@@ -7,7 +7,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
-    <!-- The data layer: EF Core (BenchDb.cs), or plain Npgsql (BenchData.Npgsql.cs) for Native AOT (aot.Dockerfile, -p:PublishAot=true).
+    <!-- The data layer: EF Core with no-tracking queries (BenchDb.cs), Dapper over Npgsql (BenchData.Dapper.cs, -p:BenchDataLayer=Dapper), or plain Npgsql (BenchData.Npgsql.cs) for Native AOT (aot.Dockerfile, -p:PublishAot=true).
          EF Core 10 needs precompiled queries there, which cannot cover ToPageAsync (it composes the query inside the library) and whose
          generated interceptors use an InterceptsLocation form the SDK 11 compiler rejects (CS9270). -->
     <BenchDataLayer Condition="'$(BenchDataLayer)' == '' and '$(PublishAot)' == 'true'">Npgsql</BenchDataLayer>
@@ -25,11 +25,16 @@
     <ProjectReference Include="..\..\..\src\Inertia.Net.EntityFrameworkCore\Inertia.Net.EntityFrameworkCore.csproj" Condition="'$(InertiaBenchPackage)' != 'true'" />
     <PackageReference Include="Inertia.Net.EntityFrameworkCore" VersionOverride="1.9.2" Condition="'$(InertiaBenchPackage)' == 'true'" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
-    <Compile Remove="BenchData.Npgsql.cs" />
+    <Compile Remove="BenchData.Npgsql.cs;BenchData.Dapper.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(BenchDataLayer)' == 'Npgsql'">
     <PackageReference Include="Npgsql" />
-    <Compile Remove="BenchDb.cs" />
+    <Compile Remove="BenchDb.cs;BenchData.Dapper.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BenchDataLayer)' == 'Dapper'">
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="Dapper" />
+    <Compile Remove="BenchDb.cs;BenchData.Npgsql.cs" />
   </ItemGroup>
   <!-- The frontend is built separately (npm run build, by run.sh); dotnet build never needs Node. -->
   <ItemGroup>

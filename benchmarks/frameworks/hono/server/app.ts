@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { ASSIGNEES, MESSAGES } from '../ClientApp/shared/rules'
 import { computeOnPool, computeSequential, home, submissionsTable, todos } from '../ClientApp/shared/server'
 import { cachedDashboard } from './cache'
+import { swr } from './swr'
 
 // The rules of shared/ts/rules.ts, one message per field whatever check failed (the same schema as shared/ts/server.ts).
 const newTodo = z.preprocess(
@@ -26,10 +27,14 @@ const db = globalThis.__benchDb!
 
 const query = (c: { req: { url: string } }) => new URL(c.req.url).searchParams
 
+// Tuned: pages 60 s, todo lists 10 s (stale while refreshing). Compute and the form post are never cached.
+const ttl = (path: string) => (path === '/todos' ? 10 : path === '/' || path === '/dashboard' || path === '/todos/new' ? 60 : 0)
+
 export const app = new Hono()
   // Origin check for form posts (Hono's csrf middleware, as the adapter's security guide recommends). It has no XSRF-TOKEN cookie, and it
   // only inspects form content types, so these JSON posts pass through it.
   .use(csrf())
+  .use(process.env.BENCH_TUNED === '1' ? swr((r): Promise<Response> => Promise.resolve(app.fetch(r)), ttl) : async (_c, next) => next())
   .use(
     inertia({
       assets,

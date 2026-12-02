@@ -114,10 +114,10 @@ func main() {
 	r.Use(gin.Recovery(), a.session())
 	r.Static("/build", "public/build")
 
-	r.GET("/", route(i, a.home(i)))
-	r.GET("/todos", route(i, a.todos(i)))
-	r.GET("/dashboard", route(i, a.dashboard(i)))
-	r.GET("/todos/new", route(i, a.newTodo(i)))
+	r.GET("/", a.cached(i.Middleware(a.home(i)), time.Minute))
+	r.GET("/todos", a.cached(i.Middleware(a.todos(i)), 10*time.Second))
+	r.GET("/dashboard", a.cached(i.Middleware(a.dashboard(i)), time.Minute))
+	r.GET("/todos/new", a.cached(i.Middleware(a.newTodo(i)), time.Minute))
 	r.POST("/todos", route(i, a.store(i)))
 	r.GET("/compute", route(i, a.compute(i, false)))
 	r.GET("/compute/parallel", route(i, a.compute(i, true)))
@@ -473,6 +473,12 @@ func (s *flashStore) GetErrors(ctx context.Context) (inertia.ValidationErrors, e
 		errors = inertia.ValidationErrors{}
 	}
 	return errors, nil
+}
+
+func (s *flashStore) has(session string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.errors[session]) > 0
 }
 
 func (s *flashStore) Flash(context.Context, inertia.Flash) error { return nil }

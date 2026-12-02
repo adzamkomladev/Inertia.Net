@@ -8,7 +8,7 @@
 #   run.sh [options]                      parity check, then the benchmark
 #   run.sh --dev                          dev-server cold start only
 #
-# Options: --frameworks inertianet,inertianet-aot,nextjs,tanstack,nuxt,laravel,golang,hono,adonis,laravel-rust  --modes ssr,spa
+# Options: --frameworks inertianet,inertianet-aot,nextjs,tanstack,nuxt,laravel,golang,hono,laravel-rust  --modes ssr,spa
 #          Any framework id + "-tuned" (e.g. nextjs-tuned) is that app with its own caching on (BENCH_TUNED=1, see the README).
 #          nextjs-cluster, tanstack-cluster, nuxt-cluster: the plain image run as one server process per CPU (shared/cluster.mjs).
 #          --routes home,todos25,todos100,dashboard,new,create,invalid,compute,parallel
@@ -21,7 +21,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 DOTNET=${DOTNET:-dotnet}
 GO=${GO:-go}
 
-FRAMEWORKS=inertianet,inertianet-aot,nextjs,tanstack,nuxt,laravel,golang,hono,adonis,laravel-rust
+FRAMEWORKS=inertianet,inertianet-dapper,inertianet-aot,nextjs,tanstack,nuxt,laravel,golang,hono,laravel-rust
 MODES=ssr,spa
 ROUTES=home,todos25,todos100,dashboard,new,create,invalid,compute,parallel
 DURATION=10 WARMUP=5 CONNECTIONS=16 RATES=50,200 CPUS=2 MEMORY=2g SCALE=1,2,4 PORT=18080
@@ -106,6 +106,7 @@ tag() { # framework mode -> image tag (mode dev: the dev-server image)
   case $1 in
     inertianet) [ "$2" = dev ] && echo inertia-bench-fw-inertianet:dev || echo "inertia-bench-fw-inertianet:jit-$2" ;;
     inertianet-aot) echo "inertia-bench-fw-inertianet:aot-$2" ;;
+    inertianet-dapper) echo "inertia-bench-fw-inertianet:dapper-$2" ;;
     *) echo "inertia-bench-fw-$1:$2" ;;
   esac
 }
@@ -119,7 +120,7 @@ prepare() { # framework -> the shared components copied in, npm packages install
   log "building $1 on the host"
   if [ -z "${PREPARED[$dir]:-}" ]; then # the JIT and AOT apps share one client build
     case $1 in
-      inertianet* | golang | hono) shared=ClientApp/shared ;; adonis) shared=inertia/shared ;; laravel-rust) shared=resources/js/shared ;; nextjs | nuxt) shared=shared ;; tanstack) shared=src/shared ;; laravel) shared=resources/js/shared ;;
+      inertianet* | golang | hono) shared=ClientApp/shared ;; laravel-rust) shared=resources/js/shared ;; nextjs | nuxt) shared=shared ;; tanstack) shared=src/shared ;; laravel) shared=resources/js/shared ;;
     esac
     rm -rf "${dir:?}/$shared" && cp -r "$HERE/shared/ts" "$dir/$shared"
     (cd "$dir" && "$NPM" ci --no-audit --no-fund --loglevel=error >&2)
@@ -128,6 +129,7 @@ prepare() { # framework -> the shared components copied in, npm packages install
   fi
   case $1 in
     inertianet) "$DOTNET" publish "$dir" -c Release -p:UseAppHost=false -o "$dir/publish/jit" -v quiet -nologo >&2 ;;
+    inertianet-dapper) "$DOTNET" publish "$dir" -c Release -p:UseAppHost=false -p:BenchDataLayer=Dapper -o "$dir/publish/dapper" -v quiet -nologo >&2 ;;
     golang) (cd "$dir" && CGO_ENABLED=0 GOOS=linux "$GO" build -trimpath -ldflags='-s -w' -o publish/bench . >&2) ;;
     inertianet-aot)
       rm -rf "$dir/publish/aot"
@@ -152,7 +154,8 @@ build() { # framework mode
     case $1 in
       inertianet) target=(--target "jit-$2") ;;
       inertianet-aot) target=(--target "aot-$2") ;;
-      laravel | golang | hono | adonis | laravel-rust) target=(--target "$2") ;;
+      inertianet-dapper) target=(--target "dapper-$2") ;;
+      laravel | golang | hono | laravel-rust) target=(--target "$2") ;;
       # Next.js, TanStack Start and Nuxt decide SSR or SPA at build time.
       nextjs | tanstack | nuxt) (cd "$dir" && BENCH_MODE=$2 BENCH_TUNED=$tuned "$NPM" run build >&2) ;;
     esac
@@ -170,8 +173,8 @@ app_env() { # framework mode cpus -> docker run -e arguments, one per line
     golang) printf -- '-e\n%s\n' "BENCH_SSR=$ssr" "GOMAXPROCS=$3" "DATABASE_URL=postgres://bench:bench@$PG/bench?sslmode=disable" "REDIS_URL=redis://$REDIS:6379" ;;
     # Node sizes its worker pool from the host's CPUs, not the container's quota, so the pool gets the CPU limit (rounded up).
     # A -cluster build runs one server per CPU, each with a one-thread pool, so it too has one compute thread per CPU.
-    # Hono and Adonis are Node apps with Inertia; Laravel Rust is a Rust binary (Tokio sizes itself from the CPU quota via TOKIO_WORKER_THREADS).
-    hono | adonis)
+    # Hono is a Node app with Inertia; Laravel Rust is a Rust binary (Tokio sizes itself from the CPU quota via TOKIO_WORKER_THREADS).
+    hono)
       printf -- '-e\n%s\n' "BENCH_SSR=$ssr" "BENCH_WORKERS=$(awk "BEGIN{print int($3 + 0.999)}")" "DATABASE_URL=postgres://bench:bench@$PG/bench" "REDIS_URL=redis://$REDIS:6379" ;;
     laravel-rust) printf -- '-e\n%s\n' "BENCH_SSR=$ssr" "TOKIO_WORKER_THREADS=$(awk "BEGIN{print int($3 + 0.999)}")" "DATABASE_URL=postgres://bench:bench@$PG/bench" "REDIS_URL=redis://$REDIS:6379" ;;
     nextjs | tanstack | nuxt)
@@ -240,7 +243,7 @@ route_path() {
 
 route_page() { case $1 in todos*) echo todos ;; parallel) echo compute ;; *) echo "$1" ;; esac; }
 
-is_inertia() { [[ $1 == inertianet* || ${1%-tuned} == laravel || ${1%-tuned} == golang || ${1%-tuned} == hono || ${1%-tuned} == adonis || ${1%-tuned} == laravel-rust ]]; }
+is_inertia() { [[ $1 == inertianet* || ${1%-tuned} == laravel || ${1%-tuned} == golang || ${1%-tuned} == hono || ${1%-tuned} == laravel-rust ]]; }
 
 # --- The new-todo form: POST /todos (Inertia apps: 303 back to the form) or POST /api/todos (Node apps: 201, or 422 with errors) ---
 VALID='{"title":"Buy milk","priority":2,"assignee":"ada","due":"2026-06-01"}'
@@ -248,7 +251,7 @@ INVALID='{"title":"x","priority":9,"assignee":"bob","due":"2027-02-30"}' # fails
 post_path() { is_inertia "$1" && echo /todos || echo /api/todos; }
 post_status() { # framework valid|invalid -> the status that counts as success
   # Inertia only needs a 303 after PUT, PATCH and DELETE, so Inertia.Net (both posts) and Laravel (its validation redirect) answer a POST with 302.
-  if [[ $1 == inertianet* || ${1%-tuned} == adonis || ${1%-tuned} == laravel-rust ]] || { [[ ${1%-tuned} == laravel || ${1%-tuned} == hono ]] && [ "$2" = invalid ]; }; then echo 302; elif is_inertia "$1"; then echo 303; elif [ "$2" = valid ]; then echo 201; else echo 422; fi
+  if [[ $1 == inertianet* || ${1%-tuned} == laravel-rust ]] || { [[ ${1%-tuned} == laravel || ${1%-tuned} == hono ]] && [ "$2" = invalid ]; }; then echo 302; elif is_inertia "$1"; then echo 303; elif [ "$2" = valid ]; then echo 201; else echo 422; fi
 }
 # A session as a browser has it after opening the form: the cookies GET /todos/new set, and the headers an Inertia form post
 # sends (with X-XSRF-TOKEN when the app set an XSRF-TOKEN cookie). The load client reuses them for every post of a run.
@@ -364,8 +367,8 @@ load() { "$DOTNET" "$LOAD_DLL" load "$@"; } # prints {"rps","p50Ms","p95Ms","p99
 name() {
   local n
   case $(app_id "$1") in
-    inertianet) n="Inertia.Net (JIT)" ;; inertianet-aot) n="Inertia.Net (Native AOT)" ;; nextjs) n=Next.js ;;
-    tanstack) n="TanStack Start" ;; nuxt) n=Nuxt ;; laravel) n="Laravel (Octane, FrankenPHP)" ;; golang) n="Go (Gin, GORM)" ;; hono) n="Hono (Inertia)" ;; adonis) n="AdonisJS (Inertia)" ;; laravel-rust) n="Laravel Rust" ;;
+    inertianet) n="Inertia.Net (JIT, EF Core)" ;; inertianet-dapper) n="Inertia.Net (JIT, Dapper)" ;; inertianet-aot) n="Inertia.Net (Native AOT)" ;; nextjs) n=Next.js ;;
+    tanstack) n="TanStack Start" ;; nuxt) n=Nuxt ;; laravel) n="Laravel (Octane, FrankenPHP)" ;; golang) n="Go (Gin, GORM)" ;; hono) n="Hono (Inertia)" ;; laravel-rust) n="Laravel Rust" ;;
   esac
   [[ $1 == *-cluster ]] && n="$n (cluster)"
   if [[ ${1%-cluster} != *-tuned ]]; then echo "$n"; elif [[ $n == *')' ]]; then echo "${n%)}, tuned)"; else echo "$n (tuned)"; fi
@@ -474,8 +477,8 @@ bench_dev() {
   echo "| Framework | Dev command | Cold start to first 200 (ms) |" >"$WORK/dev.md"
   echo "|---|---|---:|" >>"$WORK/dev.md"
   for fw in ${FRAMEWORKS//,/ }; do
-    [ "$fw" = inertianet-aot ] && continue
-    [[ $fw == golang || $fw == hono || $fw == adonis || $fw == laravel-rust ]] && { log "golang has no dev-server image; skipping"; continue; }
+    [[ $fw == inertianet-aot || $fw == inertianet-dapper ]] && continue
+    [[ $fw == golang || $fw == hono || $fw == laravel-rust ]] && { log "golang has no dev-server image; skipping"; continue; }
     local cmd ms
     case $fw in
       inertianet) cmd="dotnet watch + vite" ;; nextjs) cmd="next dev" ;; tanstack) cmd="vite dev" ;; nuxt) cmd="nuxt dev" ;; laravel) cmd="php artisan serve + vite" ;;
@@ -488,7 +491,7 @@ bench_dev() {
 
 services_up
 if [ "$DEV" = 1 ]; then
-  for fw in ${FRAMEWORKS//,/ }; do [ "$fw" = inertianet-aot ] || [[ $fw == golang || $fw == hono || $fw == adonis || $fw == laravel-rust ]] || build "$fw" dev; done
+  for fw in ${FRAMEWORKS//,/ }; do [[ $fw == inertianet-aot || $fw == inertianet-dapper ]] || [[ $fw == golang || $fw == hono || $fw == laravel-rust ]] || build "$fw" dev; done
   bench_dev
   mkdir -p "$(dirname "$OUT")"
   { echo "## Dev-server cold start"; echo; cat "$WORK/dev.md"; } | tee "$OUT"

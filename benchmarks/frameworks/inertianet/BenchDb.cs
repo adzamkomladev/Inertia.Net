@@ -56,8 +56,9 @@ public sealed class BenchData(BenchDb db)
     }
 }
 
+// No-tracking queries: every read here is a projection returned as JSON, so the change tracker would only add cost.
 internal static class BenchDataServices
 {
     public static IServiceCollection AddBenchData(this IServiceCollection services, string connectionString) =>
-        services.AddDbContextPool<BenchDb>(o => o.UseNpgsql(connectionString)).AddScoped<BenchData>();
+        services.AddDbContextPool<BenchDb>(o => o.UseNpgsql(connectionString).UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)).AddScoped<BenchData>();
 }
