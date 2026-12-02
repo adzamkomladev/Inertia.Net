@@ -36,6 +36,13 @@ status_is() { [ "$STATUS" = "$1" ] || fail "status $STATUS, expected $1"; }
 header_is() { tr -d '\r' <"$T/h" | grep -qix "$1: $2" || fail "header '$1: $2' missing"; }
 has() { grep -qF -- "$1" "$T/b" || fail "body lacks: $1"; }
 lacks() { ! grep -qF -- "$1" "$T/b" || fail "body should not contain: $1"; }
+# Generate typed query options from the published binary, with JSON reflection disabled.
+CURRENT="--inertia-types"
+INERTIA_SMOKE_ROUTES_PATH="$T/routes.ts" ASPNETCORE_URLS="http://127.0.0.1:0" timeout 30s "$BIN" --inertia-types >"$T/routes.log" 2>&1 ||
+  { cat "$T/routes.log"; fail "could not generate routes"; }
+grep -qF "RouteQueries['typed.show']['get']" "$T/routes.ts" || fail "generated route lacks query options"
+grep -qF 'preview?: boolean | null | undefined' "$T/routes.ts" || fail "generated query contract lacks preview"
+
 # A rendered page varies on every header that selects its content (InertiaHeaders.PageVary).
 PAGE_VARY='X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose'
 
@@ -125,7 +132,7 @@ has '"sharedProps":["errors","appName","auth","requestShared"]'
 has '"deferredProps":{"default":["stats"],"charts":["chart"]}'
 has '"mergeProps":["feed.data"]'
 has '"scrollProps":{"feed":{"pageName":"page","previousPage":null,"nextPage":2,"currentPage":1,"reset":false}}'
-has '"onceProps":{"countries":{"prop":"countries","expiresAt":'
+has '"onceProps":{"countries":{"prop":"countries","expiresAt":1900000000000}'
 has '"countries":["BE","FR"]'
 has '"today":{"name":"today","value":7}'
 lacks '"lazy":'
@@ -294,6 +301,8 @@ has '"tagged":{"name":"tagged","value":2}'
 req GET / -H 'X-Nonce: c21va2U='
 has '<script data-page="app" nonce="c21va2U=" type="application/json">'
 has '<script type="module" nonce="c21va2U=" src="/build/assets/app-4f2a91c3.js"></script>'
+req GET /about -H 'X-Nonce: c21va2U='
+has '<script nonce="c21va2U=">(()=>{const n=document.currentScript?.nonce,q=["/build/assets/Home-829a.js"]'
 inertia GET /about -H 'X-Inertia-Devtools-Tab: smoke-tab'
 ID=$(tr -d '\r' <"$T/h" | sed -n 's/^X-Inertia-Devtools-Id: //Ip')
 [ -n "$ID" ] || fail "no X-Inertia-Devtools-Id header"

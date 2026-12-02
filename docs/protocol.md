@@ -164,7 +164,7 @@ collectLive(path, prop, parentWasResolved):
 
 collectOnce(path, prop):
   if isPartial and not isIncludedInPartialMetadata(path): return
-  onceProps[prop.key ?? path] = {prop: path, expiresAt: ttl ? now + ttl (ms) : null}
+  onceProps[prop.key ?? path] = {prop: path, expiresAt: deadline ?? (ttl ? now + ttl (ms) : null)}
 
 isIncludedInPartialMetadata(p) = (only == null or matchesOnly(p)) and (except == null or not matchesExcept(p))
 ```
@@ -178,7 +178,7 @@ isIncludedInPartialMetadata(p) = (only == null or matchesOnly(p)) and (except ==
 | `Optional(loader)` | IgnoreFirstLoad; can be once |
 | `Defer(loader, group = "default")` | IgnoreFirstLoad + deferred; can be merge, once, rescue |
 | `Merge(v)` / `DeepMerge(v)` | merge = true; can be once. `Append(path?, matchOn?)`, `Prepend(path?, matchOn?)`, `MatchOn(...)` |
-| `Once(loader)` | once = true. `As(key)`, `Until(ttl)`, `Fresh()` |
+| `Once(loader)` | once = true. `As(key)`, `Until(ttl)`, `ExpiresAt(deadline)`, `Fresh()` |
 | `Scroll(v, wrapper = "data", metadata)` | merge = true; not deferred unless `.Defer()`; the merge path is `"{path}.{wrapper}"` |
 | `Live(event)` / `.Live(channel, events...)` | live = true; any non-merge prop (merge, deep-merge and scroll throw). Repeatable. `Throttle(window)` |
 
@@ -329,6 +329,7 @@ exception. Policy skips use existing logs/metrics. Callback exceptions are logge
   2. `<script type="module" src="/{base}/{file}">`.
   3. `<link rel="modulepreload" href>` for each static import's `file`, recursively and de-duplicated.
 - **Prefetch** (`Vite.Prefetch`, off by default): after the tags, one inline script that, after the `load` event, appends `<link rel="prefetch" fetchpriority="low">` for the chunks reachable through the loaded chunks' `dynamicImports` (then their `imports`, `dynamicImports` and `css`, breadth first), minus the files already emitted, `PrefetchConcurrency` at a time (`Aggressive`: all at once). Laravel's `Vite::useWaterfallPrefetching()` and `useAggressivePrefetching()`.
+- **Selective prefetch** (`Vite.PrefetchEntries`): when set, include only matching reachable manifest keys and their static imports and CSS. Other dynamic imports are left on demand. An empty list emits no prefetch script.
 - **CSP nonce** (`CspNonce`): every `<script>`, `<link rel="stylesheet">` and `<link rel="modulepreload">` above, the React refresh preamble, the prefetch script (and its links) and the page `<script data-page>` carry `nonce="..."`.
 - **Development** (hot file contains the dev server origin): emit the React refresh preamble (React only, `@viteReactRefresh`), then `<script type="module" src="{origin}/@vite/client">`, then `<script type="module" src="{origin}/{entry}">`.
 

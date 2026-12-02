@@ -37,6 +37,39 @@ public sealed class CachedPropsTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cached_dot_parent_leaves_survive_an_awaited_override(bool inertia)
+    {
+        InertiaProp Auth() => Prop(() => new InertiaProps
+        {
+            ["role"] = $"original {++_loads}",
+            ["values"] = new object[] { 9_007_199_254_740_992L, "</script>" },
+        }).Cache("auth", TimeSpan.FromMinutes(1));
+
+        await _harness.PageAsync(new InertiaProps { ["auth"] = Auth() });
+        var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var context = _harness.Context();
+        if (inertia) context.AsInertia();
+        var result = Render("TestComponent", new InertiaProps
+        {
+            ["auth"] = Auth(),
+            ["auth.role"] = Prop(() => release.Task),
+        }).PreserveBigIntegers();
+        var response = Harness.ExecuteAsync(context, result);
+        Assert.False(response.IsCompleted);
+        release.SetResult("updated");
+        var body = await response;
+        var auth = Harness.ParsePage(body)["props"]!["auth"];
+        JsonAssert.Equal("""{"role":"updated","values":[{"$bigint":"9007199254740992"},"</script>"]}""", auth);
+        if (!inertia) Assert.DoesNotContain("</script>", Harness.ExtractPageJson(body), StringComparison.Ordinal);
+
+        var original = await _harness.PageAsync(new InertiaProps { ["auth"] = Auth() });
+        Assert.Equal("original 1", (string?)original["props"]!["auth"]!["role"]);
+        Assert.Equal(1, _loads);
+    }
+
+    [Theory]
     [InlineData(InertiaCacheEntryKind.Prop)]
     [InlineData(InertiaCacheEntryKind.Ssr)]
     public async Task A_rejected_replacement_does_not_break_tag_invalidation(InertiaCacheEntryKind kind)

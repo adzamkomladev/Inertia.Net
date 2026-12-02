@@ -20,7 +20,8 @@ public abstract class InertiaProp
     internal bool IsAlways;
     internal bool IsOnce;
     internal string? OnceKey;
-    internal TimeSpan? OnceTtl;
+    internal long? OnceExpiryMilliseconds;
+    internal bool OnceExpiryIsAbsolute;
     internal bool OnceFresh;
     internal bool IsMerge;
     internal bool IsDeepMerge;
@@ -82,9 +83,10 @@ public abstract class InertiaProp
             OnceKey = key;
         }
 
-        if (until is not null)
+        if (until is { } ttl)
         {
-            OnceTtl = until;
+            OnceExpiryMilliseconds = (long)ttl.TotalMilliseconds;
+            OnceExpiryIsAbsolute = false;
         }
 
         return this;
@@ -99,6 +101,21 @@ public abstract class InertiaProp
 
     /// <summary>Sets how long the client may keep a once prop (implies <see cref="Once"/>).</summary>
     public InertiaProp Until(TimeSpan ttl) => Once(until: ttl);
+
+    /// <summary>
+    /// Sets the fixed instant after which the client requests a fresh once prop on its next visit (implies <see cref="Once"/>).
+    /// Replaces a previously configured duration.
+    /// </summary>
+    /// <param name="deadline">The expiry instant, regardless of when the prop loads.</param>
+    public InertiaProp ExpiresAt(DateTimeOffset deadline)
+    {
+        IsOnce = true;
+        var milliseconds = deadline.ToUnixTimeMilliseconds();
+        // The client treats zero as no expiry. Use the preceding millisecond for that one timestamp.
+        OnceExpiryMilliseconds = milliseconds == 0 ? -1 : milliseconds;
+        OnceExpiryIsAbsolute = true;
+        return this;
+    }
 
     /// <summary>Forces a once prop to be sent even when the client already has it (implies <see cref="Once"/>).</summary>
     public InertiaProp Fresh(bool fresh = true)

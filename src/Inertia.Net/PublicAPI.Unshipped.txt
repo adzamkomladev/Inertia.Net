@@ -1,4 +1,8 @@
 #nullable enable
+Inertia.Net.InertiaProp.ExpiresAt(System.DateTimeOffset deadline) -> Inertia.Net.InertiaProp!
+Inertia.Net.ViteOptions.PrefetchEntries.get -> string![]?
+Inertia.Net.ViteOptions.PrefetchEntries.set -> void
+static Inertia.Net.InertiaEndpointRouteBuilderExtensions.WithInertiaQuery<TBuilder>(this TBuilder builder, string! name, System.Type! parameterType, bool required = false) -> TBuilder
 Inertia.Net.InertiaFeature.FlushShared() -> Inertia.Net.InertiaFeature!
 Inertia.Net.InertiaErrorPagesOptions.IncludeSharedProps.get -> bool
 Inertia.Net.InertiaErrorPagesOptions.IncludeSharedProps.set -> void

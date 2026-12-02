@@ -322,7 +322,7 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.
 Run these commands in the folder where you want to create `MyApp`.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.10.1
+dotnet new install Inertia.Net.Templates@1.10.2
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -469,19 +469,19 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Templates`](https://www.nuget.org/packages/Inertia.Net.Templates) | you want to start from a complete app. Install it with `dotnet new install Inertia.Net.Templates`. It also adds pages with `dotnet new inertia-page` |
 
 ```sh
-dotnet add package Inertia.Net --version 1.10.1
-dotnet add package Inertia.Net.Mvc --version 1.10.1            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.10.1  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.1 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.10.1        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.10.1   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.10.1        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.10.1          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.10.1       # PostgreSQL live backplane
-dotnet add package Inertia.Net.MongoDB --version 1.10.1        # MongoDB pagination
+dotnet add package Inertia.Net --version 1.10.2
+dotnet add package Inertia.Net.Mvc --version 1.10.2            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.10.2  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.2 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.10.2        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.10.2   # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.10.2        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.10.2          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.10.2       # PostgreSQL live backplane
+dotnet add package Inertia.Net.MongoDB --version 1.10.2        # MongoDB pagination
 ```
 
-Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.10.1 implements Inertia.js v3.
+Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.10.2 implements Inertia.js v3.
 
 ## Requirements
 
@@ -504,7 +504,7 @@ Every package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.10.1
+dotnet new install Inertia.Net.Templates@1.10.2
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```
@@ -1053,11 +1053,11 @@ Use this guide to add Inertia to an existing ASP.NET Core app. To create a new a
 Run these commands from the folder of your existing server project. Every app needs the core package:
 
 ```sh
-dotnet add package Inertia.Net --version 1.10.1
+dotnet add package Inertia.Net --version 1.10.2
 ```
 
 For MVC, also install `Inertia.Net.Mvc`. For FastEndpoints, install `Inertia.Net.FastEndpoints`.
-Use version `1.10.1` for each. You also need Node.js and Vite to build the client. See
+Use version `1.10.2` for each. You also need Node.js and Vite to build the client. See
 [installation](/docs/installation) for all packages, or [client setup](/docs/client-setup) for the frontend files.
 
 The **root template** is your HTML shell. A **page component** is the React, Vue or Svelte file that renders a screen.
@@ -2771,7 +2771,7 @@ Call `UseRateLimiter()` after `UseInertia()`, so the flash message of a rejected
 `dotnet new inertia --auth` creates an app with both:
 
 ```sh
-dotnet new install Inertia.Net.Templates::1.10.1
+dotnet new install Inertia.Net.Templates::1.10.2
 dotnet new inertia -n MyApp --auth                # add --framework vue or svelte for another client
 ```
 
@@ -3176,8 +3176,8 @@ Use once props for expensive values that rarely change. The client remembers a o
 - The value is left out on later visits, but the `onceProps` entry stays so the client keeps its copy.
 - `.Fresh()` sends the value even when the client has it.
 - Partial reloads always resolve once props that the reload asks for.
-- Expiry is computed from the registered `TimeProvider`, so tests can use `FakeTimeProvider`.
-- `.As(key)` and `.Until(ttl)` imply once.
+- Relative expiry uses the registered `TimeProvider`, so tests can use `FakeTimeProvider`.
+- `.As(key)`, `.Until(ttl)` and `.ExpiresAt(deadline)` imply once.
 - Sharing a key between pages lets the client reuse one value across them.
 
 ## Keys
@@ -3194,7 +3194,7 @@ Two props that share a key are treated as the same client value. Only share a ke
 
 ## Expiry
 
-`.Until(TimeSpan)` sets `expiresAt` in milliseconds since the Unix epoch. The client stops treating the key as loaded after that time and requests the value again. The server leaves the value out only when the client lists the key in `X-Inertia-Except-Once-Props`.
+Use `.Until(TimeSpan)` for a duration or `.ExpiresAt(DateTimeOffset)` for a deadline that stays fixed even if the prop loads later. The last expiry setter wins. Both send `expiresAt` in milliseconds since the Unix epoch. After expiry the client requests the value again on its next visit. The server leaves the value out only when the client lists the key in `X-Inertia-Except-Once-Props`.
 
 ## Shared once props
 
@@ -3471,7 +3471,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.1
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.2
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -3503,7 +3503,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.10.1
+dotnet add package Inertia.Net.MongoDB --version 1.10.2
 ```
 
 ```csharp
@@ -3889,7 +3889,7 @@ createInertiaApp({ live: signalr() })
 | `Public` | Anyone who reaches the hub. Set `o.AuthorizePublicChannels = true` to ask the authorizer too. |
 | `Private`, `Presence`, `EncryptedPrivate` | Only connections the authorizer allows. With no authorizer, nobody joins. |
 
-For rules that need services, implement `ILiveChannelAuthorizer` and register it with `o.Authorize<OrderChannelAuthorizer>()`. The authorizer is created for each subscription, with constructor injection. SignalR has no presence member lists or end-to-end encryption, so presence and encrypted-private channels are authorized like private ones.
+For rules that need services, implement `ILiveChannelAuthorizer` and register it with `o.Authorize<OrderChannelAuthorizer>()`. The authorizer is created for each subscription, with constructor injection. A transport's own `o.Authorize(...)` rule decides first. An `ILiveChannelAuthorizer` you register yourself is the shared fallback for a transport without its own rule. With neither, only public channels are allowed. SignalR has no presence member lists or end-to-end encryption, so presence and encrypted-private channels are authorized like private ones.
 
 The hub answers requests from other origins with 403. Add trusted origins to `o.AllowedOrigins`. The origin check takes the place of antiforgery tokens on the hub. Connections close when their authentication expires.
 
@@ -3930,7 +3930,7 @@ createInertiaApp({ live: sse() })
 The channel rules and the `ILiveChannelAuthorizer` are the same as for SignalR. One authorizer class serves both transports, and its `HubCallerContext` wraps the stream request. The channels are part of the stream URL, so the stream reopens when a page joins or leaves a channel. These cases are handled for you:
 
 - A stream from another origin gets a 403.
-- A stream ends when its sign-in expires. The client reconnects, and its channels are authorized again.
+- A stream ends when its sign-in expires, and no event is sent after that time, even one already queued. The client reconnects, and its channels are authorized again.
 - A client too slow to keep up is disconnected. It reloads its live props when it reconnects.
 
 <Callout type="info" title="One instance, or any number with a backplane">
@@ -4686,6 +4686,25 @@ const posts = computed(() => routes.users.show.url(props.user.id, { query: { tab
 `o.TypeScript.LiveEvents(...)` also exports live event names and channels as `liveEvents`. See [Live props](/docs/live-props#reloading-scroll-and-merge-props).
 
 To assert a route sent as a prop in tests, use `WhereRoute(key, url, method)`. See [Testing](/docs/testing).
+
+## Type query parameters
+
+Declare scalar and array query parameters with `WithInertiaQuery`. Use the name ASP.NET Core binds from the URL, including any binding alias:
+
+```csharp
+app.MapGet("/orders", ([FromQuery(Name = "page-size")] int size, [FromQuery] string[] tag) => ...)
+    .WithName("orders.index")
+    .WithInertiaQuery("page-size", typeof(int), required: true)
+    .WithInertiaQuery("tag", typeof(string[]));
+```
+
+```ts
+import { routes, type RouteQueries } from '../../types/routes'
+const query: RouteQueries['orders.index']['get'] = { 'page-size': 25, tag: ['open', 'recent'] }
+routes.orders.index.url({ query }) // /orders?page-size=25&tag=open&tag=recent
+```
+
+The route function and `.url()` use the primary method's query contract. Method variants such as `.get()` use their own. Methods without a declaration accept open query options. The metadata affects the generated types only; binding and validation still belong to the endpoint.
 
 ## Generating at build time
 
@@ -5893,9 +5912,9 @@ default mount is the one `AddInertia(...)` and `UseInertia()` configure, so exis
 |---|---|
 | Shared props (`o.Share`) and every other `InertiaOptions` setting | `IInertiaCache` and the cache store (choose distinct `InertiaProp.Cache(key)` keys) |
 | Asset version: the 409 check only compares against the mount's own version | `IInertiaLive` and the SignalR hub |
-| State cookie: `.Inertia.State.{name}` and `.Inertia.Previous.{name}` by default | Metrics (named mounts add an `inertia.mount` tag) and DevTools |
+| State cookie: `.Inertia.State.{name}` and `.Inertia.Previous.{name}` by default, encrypted for that mount only | Metrics (named mounts add an `inertia.mount` tag) and DevTools |
 | Root view: the mount's `RootView` file, or a keyed `IInertiaRootView` | Antiforgery and data protection |
-| Vite manifest, SSR servers, managed Node processes, TypeScript output | The SSR `HttpClient` (its `ConnectTimeout` comes from the default mount) |
+| Vite manifest, SSR servers, managed Node processes, TypeScript output, SSR `ConnectTimeout` | The SSR `HttpClient` and its handlers |
 | Error pages registered with `AddInertiaErrorPages(name, ...)` | |
 
 ## Register and map a mount
@@ -6010,7 +6029,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/redis
 `Inertia.Net.Redis` keeps [cached props](/docs/props#cached-props) (`.Cache(...)`) and SSR renders in Redis. Every app instance shares them, and a call to `IInertiaCache.RemoveByTagAsync` on one instance clears them for all instances. Inertia.Net reads a page's cached props from Redis together, not one round trip after another. The loaders of those props still run in turn unless you mark them `Parallel()`.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.10.1
+dotnet add package Inertia.Net.Redis --version 1.10.2
 ```
 
 ```csharp
@@ -6870,6 +6889,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `AssetBaseUrl` | `null` | Replaces `{PathBase}/{BuildDirectory}` as the URL prefix of built assets. |
 | `Prefetch` | `None` | `Waterfall` or `Aggressive`: prefetch code-split chunks after load. |
 | `PrefetchConcurrency` | `3` | Chunks `Waterfall` downloads at a time. |
+| `PrefetchEntries` | `null` | When prefetch is enabled, limits it to selected reachable manifest keys and their static dependencies. `null` selects all; `[]` selects none. |
 | `StartDevServer` | `false` | In Development, run the package's `dev` script with the app and stop it with the app. See [Vite](/docs/vite-integration#one-command). |
 
 ## `o.Ssr`: `SsrOptions`
@@ -7460,7 +7480,7 @@ Each feature in this table shows one idea from Inertia.Net. The right column nam
 Install the templates once, then create the app. The `--auth` option adds cookie sign-in, so you do not write that yourself. For the other clients, use `--framework vue` or `--framework svelte`. Then pick the matching tab in the examples below.
 
 ```sh
-dotnet new install Inertia.Net.Templates::1.10.1
+dotnet new install Inertia.Net.Templates::1.10.2
 dotnet new inertia -n ForgetMeNot --framework react --auth
 cd ForgetMeNot
 bun install
@@ -7786,7 +7806,7 @@ Lists and items must survive a restart, so the app needs a database. This tutori
 
 ```sh
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite --version "10.*"
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.1
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.2
 ```
 
 <Callout type="tip" title="On .NET 11?">
@@ -9677,7 +9697,7 @@ Now look at the line that connects the worker to the page. In `ListsPage`, you w
 Install the SignalR transport. It carries the "something changed" message to the browser:
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.10.1
+dotnet add package Inertia.Net.Live.SignalR --version 1.10.2
 bun add @microsoft/signalr
 ```
 
@@ -9743,7 +9763,7 @@ dotnet new xunit -n ForgetMeNot.Tests
 cd ForgetMeNot.Tests
 dotnet add reference ../ForgetMeNot/ForgetMeNot.csproj
 dotnet add package Microsoft.AspNetCore.Mvc.Testing --version "10.*"
-dotnet add package Inertia.Net.Testing --version 1.10.1
+dotnet add package Inertia.Net.Testing --version 1.10.2
 ```
 
 The test project starts your real app in memory. For that to work, add one line at the very end of the app's `Program.cs`:

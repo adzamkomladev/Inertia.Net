@@ -377,6 +377,36 @@ public class ResponseTests
         JsonAssert.Equal($$$"""{"baz":{"prop":"foo","expiresAt":{{{now.AddMinutes(1).ToUnixTimeMilliseconds()}}}}}""", page["onceProps"]);
     }
 
+    [Fact]
+    public async Task Fixed_once_expiry_is_independent_of_loading_time_and_the_last_expiry_setter_wins()
+    {
+        var now = new DateTimeOffset(2026, 1, 2, 3, 4, 5, 678, TimeSpan.Zero);
+        var deadline = now.AddMinutes(4).ToOffset(TimeSpan.FromHours(-5));
+        var clock = new FakeTimeProvider(now);
+        var harness = new Harness(timeProvider: clock);
+        var ready = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pageTask = harness.PageAsync(new InertiaProps
+        {
+            ["foo"] = Inertia.Prop(() => ready.Task).Until(TimeSpan.FromHours(1)).ExpiresAt(deadline).As("key").Fresh(),
+            ["relative"] = Inertia.Once(() => 1).ExpiresAt(deadline).Until(TimeSpan.FromMinutes(1)),
+            ["epoch"] = Inertia.Once(() => 1).ExpiresAt(DateTimeOffset.UnixEpoch),
+        });
+        Assert.False(pageTask.IsCompleted);
+        clock.Advance(TimeSpan.FromMinutes(5));
+        ready.SetResult("bar");
+        var page = await pageTask;
+        Assert.Equal(deadline.ToUnixTimeMilliseconds(), (long?)page["onceProps"]!["key"]!["expiresAt"]);
+        Assert.Equal(now.AddMinutes(6).ToUnixTimeMilliseconds(), (long?)page["onceProps"]!["relative"]!["expiresAt"]);
+        Assert.Equal(-1, (long?)page["onceProps"]!["epoch"]!["expiresAt"]);
+
+        var revisit = await harness.PageAsync(new InertiaProps
+        {
+            ["foo"] = Inertia.Once(() => "should be omitted").ExpiresAt(deadline).As("key"),
+        }, c => c.AsInertia().WithHeader(InertiaHeaders.ExceptOnceProps, "key"));
+        Assert.False(revisit["props"]!.AsObject().ContainsKey("foo"));
+        Assert.Equal(deadline.ToUnixTimeMilliseconds(), (long?)revisit["onceProps"]!["key"]!["expiresAt"]);
+    }
+
     [Theory]
     [InlineData("foo", false)]
     [InlineData(null, true)]

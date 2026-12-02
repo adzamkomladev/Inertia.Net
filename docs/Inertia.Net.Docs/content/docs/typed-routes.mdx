@@ -104,6 +104,25 @@ const posts = computed(() => routes.users.show.url(props.user.id, { query: { tab
 
 To assert a route sent as a prop in tests, use `WhereRoute(key, url, method)`. See [Testing](/docs/testing).
 
+## Type query parameters
+
+Declare scalar and array query parameters with `WithInertiaQuery`. Use the name ASP.NET Core binds from the URL, including any binding alias:
+
+```csharp
+app.MapGet("/orders", ([FromQuery(Name = "page-size")] int size, [FromQuery] string[] tag) => ...)
+    .WithName("orders.index")
+    .WithInertiaQuery("page-size", typeof(int), required: true)
+    .WithInertiaQuery("tag", typeof(string[]));
+```
+
+```ts
+import { routes, type RouteQueries } from '../../types/routes'
+const query: RouteQueries['orders.index']['get'] = { 'page-size': 25, tag: ['open', 'recent'] }
+routes.orders.index.url({ query }) // /orders?page-size=25&tag=open&tag=recent
+```
+
+The route function and `.url()` use the primary method's query contract. Method variants such as `.get()` use their own. Methods without a declaration accept open query options. The metadata affects the generated types only; binding and validation still belong to the endpoint.
+
 ## Generating at build time
 
 Set `<InertiaGenerateTypesOnBuild>true</InertiaGenerateTypesOnBuild>` in the project file. Every build, including the one inside `dotnet publish`, then runs the app once with `--inertia-types` to write both files. The app starts without listening on any port and exits. If the write fails, the build fails. In CI, compare the result with the committed files:

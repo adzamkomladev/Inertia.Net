@@ -144,6 +144,13 @@ public sealed class ViteOptions
     /// </summary>
     public VitePrefetch Prefetch { get; set; }
 
+    /// <summary>
+    /// Limits prefetch to these Vite manifest keys and their static imports and stylesheets. Keys must be reachable from the rendered
+    /// entries through dynamic imports. Null (the default) prefetches all reachable chunks; an empty list prefetches none.
+    /// Has no effect when <see cref="Prefetch"/> is <see cref="VitePrefetch.None"/>.
+    /// </summary>
+    public string[]? PrefetchEntries { get; set; }
+
     /// <summary>Maps the rendered component to a Vite manifest key for module preloading on the first HTML visit. Return null to skip a page.</summary>
     public Func<string, string?>? PageModule { get; set; }
 

@@ -404,7 +404,7 @@ public class PropsWriterTests
         Assert.True(Inertia.Merge(1).IsMerge);
         Assert.True(Inertia.DeepMerge(() => 1).IsDeepMerge);
         Assert.True(Inertia.Prop(() => 1).As("k").IsOnce);
-        Assert.Equal(TimeSpan.FromHours(1), Inertia.Prop(() => 1).Until(TimeSpan.FromHours(1)).OnceTtl);
+        Assert.Equal(3_600_000L, Inertia.Prop(() => 1).Until(TimeSpan.FromHours(1)).OnceExpiryMilliseconds);
         Assert.True(Inertia.Once(() => 1).Fresh().OnceFresh);
         Assert.False(Inertia.Once(() => 1).Fresh().Fresh(false).OnceFresh);
         Assert.True(Inertia.Defer(() => 1).Rescue().ShouldRescue);
