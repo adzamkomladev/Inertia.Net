@@ -1,0 +1,5 @@
+node_modules
+build
+.adonisjs
+public/assets
+inertia/shared/

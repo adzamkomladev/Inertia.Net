@@ -1,0 +1,10 @@
+{
+  "extends": "@adonisjs/tsconfig/tsconfig.app.json",
+  "compilerOptions": {
+    "rootDir": "./",
+    "outDir": "./build",
+    // The server compiles the client-free modules of inertia/shared (compute, data, rules, types); they import each other without extensions.
+    "module": "ESNext",
+    "moduleResolution": "Bundler"
+  }
+}

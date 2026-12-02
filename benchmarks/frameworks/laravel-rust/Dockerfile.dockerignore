@@ -1,0 +1,8 @@
+*
+!Cargo.toml
+!Cargo.lock
+!src
+!public/build
+!bootstrap/ssr
+!resources/views
+!start.sh
