@@ -9,6 +9,20 @@ Native AOT compatible.
 dotnet add package Inertia.Net.Postgres
 ```
 
+## Cache store
+
+The package also keeps [cached props](https://github.com/adzamkomladev/Inertia.Net#cached-props) and SSR renders in a PostgreSQL
+table, so a deployment that already has PostgreSQL needs no Redis:
+
+```csharp
+builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Configuration.GetConnectionString("Db"));
+```
+
+- One `UNLOGGED` table (default `inertia_cache`) holds a row per entry with its expiry and tags (`text[]`, GIN index). Each operation
+  is one statement; expired rows are never read, and every 1,024th write deletes up to 1,000 of them.
+- The table is created on first use. With `AutoCreateTable = false`, run `InertiaPostgresCacheOptions.CreateTableSql()` from a migration.
+- A failing store is logged while a page renders, which then renders without the cache; `IInertiaCache` calls throw.
+
 ## Setup
 
 ```csharp

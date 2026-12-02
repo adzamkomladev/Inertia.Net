@@ -102,8 +102,9 @@ public sealed class RedisCacheStoreTests
         await store.RemoveByTagAsync("user:1", Ct);
         Assert.Equal([4], await store.GetAsync(Key("a"), Ct));
 
+        // A kind tag is implied by the key: clearing props removes every prop entry, tagged with it or not, and leaves SSR renders.
         await store.RemoveByTagAsync(InertiaCacheTags.Props, Ct);
-        Assert.Equal([4], await store.GetAsync(Key("a"), Ct));
+        Assert.Null(await store.GetAsync(Key("a"), Ct));
         Assert.Null(await store.GetAsync(Key("b"), Ct));
         Assert.Equal([3], await store.GetAsync(new(InertiaCacheEntryKind.Ssr, "h"), Ct));
 
@@ -162,8 +163,8 @@ public sealed class RedisCacheStoreTests
 
         using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
         var db = redis.GetDatabase();
-        Assert.Equal(1, await db.SetLengthAsync(_prefix + "tags:" + Key("one")));
-        Assert.Equal(2, await db.SetLengthAsync(_prefix + "tags:" + Key("many")));
+        Assert.False(await db.KeyExistsAsync(_prefix + "v2:tags:" + Key("one"))); // the kind tag is not stored
+        Assert.Equal(1, await db.SetLengthAsync(_prefix + "v2:tags:" + Key("many")));
 
         await store.RemoveByTagAsync("user:1", Ct);
         Assert.Null(await store.GetAsync(Key("many"), Ct));
@@ -176,26 +177,26 @@ public sealed class RedisCacheStoreTests
         const int Expired = 1000;
         await using var app = App();
         var store = Store(app);
-        await store.SetAsync(Key("live"), [1], Entry(null, InertiaCacheTags.Props), Ct); // keeps the tag set alive
+        await store.SetAsync(Key("live"), [1], Entry(null, "t"), Ct); // keeps the tag set alive
         for (var i = 0; i < Expired; i++)
         {
-            await store.SetAsync(Key($"k{i}"), [1], Entry(TimeSpan.FromMilliseconds(200), InertiaCacheTags.Props), Ct);
+            await store.SetAsync(Key($"k{i}"), [1], Entry(TimeSpan.FromMilliseconds(200), "t"), Ct);
         }
 
         await Task.Delay(500, Ct);
         await store.SetAsync(Key("live"), [1], Entry(null, "other"), Ct); // a set without the tag leaves it alone
         for (var i = 0; i < Expired; i++)
         {
-            await store.SetAsync(Key("live"), [1], Entry(null, InertiaCacheTags.Props), Ct);
+            await store.SetAsync(Key("live"), [1], Entry(null, "t"), Ct);
         }
 
         using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
-        var members = await redis.GetDatabase().SetMembersAsync(_prefix + "tag:" + InertiaCacheTags.Props);
+        var members = await redis.GetDatabase().SetMembersAsync(_prefix + "v2:tag:t");
         Assert.InRange(members.Length, 1, Expired / 10);
         Assert.Contains(members, m => m == Key("live").ToString());
 
         // The live entry is still invalidated by its tag.
-        await store.RemoveByTagAsync(InertiaCacheTags.Props, Ct);
+        await store.RemoveByTagAsync("t", Ct);
         Assert.Null(await store.GetAsync(Key("live"), Ct));
     }
 
@@ -250,6 +251,86 @@ public sealed class RedisCacheStoreTests
         Random.Shared.NextBytes(value);
         await Store(app).SetAsync(Key("big"), value, Entry(), Ct);
         Assert.Equal(value, await Store(app).GetAsync(Key("big"), Ct));
+    }
+
+    [Fact]
+    public async Task Large_values_are_stored_compressed_and_small_or_incompressible_ones_as_they_are()
+    {
+        await using var app = App();
+        var store = Store(app);
+        var html = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("<div class=\"row\">Hello, world</div>", 2000)));
+        var noise = new byte[4096];
+        Random.Shared.NextBytes(noise);
+        await store.SetAsync(Key("html"), html, Entry(), Ct);
+        await store.SetAsync(Key("noise"), noise, Entry(), Ct);
+        await store.SetAsync(Key("small"), [1, 2, 3], Entry(), Ct);
+
+        Assert.Equal(html, await store.GetAsync(Key("html"), Ct));
+        Assert.Equal(noise, await store.GetAsync(Key("noise"), Ct));
+        Assert.Equal([1, 2, 3], await store.GetAsync(Key("small"), Ct));
+        using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
+        var db = redis.GetDatabase();
+        Assert.InRange(await db.StringLengthAsync(_prefix + "v2:" + Key("html")), 1, html.Length / 10);
+        Assert.Equal(noise.Length + 1, await db.StringLengthAsync(_prefix + "v2:" + Key("noise")));
+        Assert.Equal(4, await db.StringLengthAsync(_prefix + "v2:" + Key("small")));
+
+        // A value this version did not write (another format, or a key written by hand) is a miss, not garbage.
+        await db.StringSetAsync(_prefix + "v2:" + Key("foreign"), new byte[] { 9, 1, 2 });
+        Assert.Null(await store.GetAsync(Key("foreign"), Ct));
+        await db.StringSetAsync(_prefix + "v2:" + Key("huge"), new byte[] { 1, 0xff, 0xff, 0xff, 0x7f, 0 }); // claims 2 GB
+        Assert.Null(await store.GetAsync(Key("huge"), Ct));
+        await db.StringSetAsync(_prefix + "v2:" + Key("negative"), new byte[] { 1, 0xff, 0xff, 0xff, 0xff, 0 });
+        Assert.Null(await store.GetAsync(Key("negative"), Ct));
+    }
+
+    [Fact]
+    public async Task Compression_can_be_turned_off()
+    {
+        await using var app = App();
+        app.GetRequiredService<Microsoft.Extensions.Options.IOptions<InertiaRedisCacheOptions>>().Value.CompressionThreshold = null;
+        var html = new byte[8192];
+        await Store(app).SetAsync(Key("zeros"), html, Entry(), Ct);
+        using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
+        Assert.Equal(html.Length + 1, await redis.GetDatabase().StringLengthAsync(_prefix + "v2:" + Key("zeros")));
+        Assert.Equal(html, await Store(app).GetAsync(Key("zeros"), Ct));
+    }
+
+    [Fact]
+    public async Task An_untagged_write_is_one_set_and_drops_the_tags_of_the_key_it_replaces()
+    {
+        await using var app = App();
+        var store = Store(app);
+        await store.SetAsync(Key("k"), [1], Entry(null, "old", InertiaCacheTags.Props), Ct);
+        await store.SetAsync(Key("k"), [2], Entry(null, InertiaCacheTags.Props), Ct);
+
+        using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
+        Assert.Equal([_prefix + "v2:" + Key("k")], redis.GetServers()[0].Keys(pattern: _prefix + "*").Select(k => (string)k!));
+        await store.RemoveByTagAsync("old", Ct);
+        Assert.Equal([2], await store.GetAsync(Key("k"), Ct));
+    }
+
+    [Fact]
+    public async Task Clearing_a_kind_removes_more_than_a_batch_with_their_tags_and_leaves_the_other_kind()
+    {
+        await using var app = App();
+        var store = Store(app);
+        for (var i = 0; i < 600; i++)
+        {
+            await store.SetAsync(Key($"k{i}"), [1], Entry(null, i % 2 == 0 ? "even" : "odd", InertiaCacheTags.Props), Ct);
+        }
+
+        await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "h"), [3], Entry(null, "even", InertiaCacheTags.Ssr), Ct);
+        await store.SetAsync(Key("explicit-ssr"), [4], Entry(null, InertiaCacheTags.Ssr, InertiaCacheTags.Props), Ct);
+        await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "explicit-props"), [5], Entry(null, InertiaCacheTags.Props, InertiaCacheTags.Ssr), Ct);
+        await store.RemoveByTagAsync(InertiaCacheTags.Props, Ct);
+        Assert.Equal([3], await store.GetAsync(new(InertiaCacheEntryKind.Ssr, "h"), Ct));
+        Assert.Null(await store.GetAsync(new(InertiaCacheEntryKind.Ssr, "explicit-props"), Ct)); // an explicit tag still counts
+
+        using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
+        var left = redis.GetServers()[0].Keys(pattern: _prefix + "*").Select(k => (string)k!).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal([_prefix + "v2:" + new InertiaCacheKey(InertiaCacheEntryKind.Ssr, "h"), _prefix + "v2:tag:even",
+            _prefix + "v2:tags:" + new InertiaCacheKey(InertiaCacheEntryKind.Ssr, "h")], left);
+        Assert.Equal(1, await redis.GetDatabase().SetLengthAsync(_prefix + "v2:tag:even"));
     }
 
     [Fact]

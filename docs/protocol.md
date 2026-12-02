@@ -184,7 +184,7 @@ isIncludedInPartialMetadata(p) = (only == null or matchesOnly(p)) and (except ==
 
 **Semantics worth remembering:**
 
-`Page<T>` and `CursorPage<T>` are pagination helpers over `Scroll`, not additional prop kinds.
+`Page<T>` and `CursorPage<T>` are pagination helpers over `Scroll`, not additional prop kinds. A capped count (`ToCappedPageAsync`) writes `totalIsLowerBound: true` next to `total` when counting stopped at the limit, with `lastPage: null`; the member is left out otherwise, so uncapped pages serialize as before.
 
 - Partial reloads skip initial-load exclusion entirely. Once props are re-sent on a partial reload even if the client already has them.
 - `deferredProps` is only produced on non-partial renders.
@@ -238,7 +238,8 @@ Not part of the Inertia protocol: how Inertia.Net instances carry a published me
 
 **Gaps.** Pub/sub and `NOTIFY` keep no history. When a backplane's subscription drops, it reports a gap, and every local
 transport resyncs: SSE closes every stream and SignalR aborts every connection. The clients reconnect and reload their live
-props, so a missed event costs one reload instead of a stale page.
+props, so a missed event costs one reload instead of a stale page. Before closing, each SSE stream sends a `ping` event with a
+random `retry:` field of 1,000 to 10,000 ms, so `EventSource` clients spread their reconnects over several seconds.
 
 ## 5. Initial HTML (v3)
 

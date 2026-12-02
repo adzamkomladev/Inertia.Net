@@ -39,6 +39,7 @@ internal static class RenderProbe
         var rowProps = new InertiaProps { ["rows"] = rows };
         var root = BenchApp.Scalars();
         var nested = new InertiaProps { ["page"] = root };
+        var dotted = new InertiaProps { ["title"] = "Users", ["auth.user"] = "ada", ["auth.can"] = true, ["meta.count"] = 3 };
         var rowsInfo = options.GetTypeInfo(typeof(ObjectRow[]));
         var buffer = new ArrayBufferWriter<byte>(256 * 1024);
         using var writer = new Utf8JsonWriter(buffer);
@@ -61,6 +62,7 @@ internal static class RenderProbe
             }),
             ("root plain object", 4000, () => Page(root)),
             ("same object nested", 4000, () => Page(nested)),
+            ("dotted top-level keys", 4000, () => Page(dotted)),
         };
 
         var best = new double[shapes.Length];

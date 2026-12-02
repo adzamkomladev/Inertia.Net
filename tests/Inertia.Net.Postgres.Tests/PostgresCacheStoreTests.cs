@@ -1,0 +1,169 @@
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+
+namespace Inertia.Net.Postgres.Tests;
+
+/// <summary>
+/// The PostgreSQL cache store against a real server: set <c>POSTGRES_URL</c>; without it the tests are skipped. Each test uses a table
+/// of its own.
+/// </summary>
+public sealed class PostgresCacheStoreTests : IAsyncDisposable
+{
+    private static readonly string? Url = Environment.GetEnvironmentVariable("POSTGRES_URL");
+    private readonly string _table = "inertia_cache_" + Guid.NewGuid().ToString("N")[..12];
+    private ServiceProvider? _app;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private IInertiaCacheStore Store()
+    {
+        Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
+        _app ??= new ServiceCollection().AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = _table; }).BuildServiceProvider();
+        return _app.GetRequiredService<IInertiaCacheStore>();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_app is null) return;
+        await _app.DisposeAsync();
+        await using var source = NpgsqlDataSource.Create(Url!);
+        await using var drop = source.CreateCommand($"DROP TABLE IF EXISTS {_table}");
+        await drop.ExecuteNonQueryAsync();
+    }
+
+    private static InertiaCacheKey Prop(string key) => new(InertiaCacheEntryKind.Prop, key);
+
+    private static InertiaCacheKey Ssr(string key) => new(InertiaCacheEntryKind.Ssr, key);
+
+    private static InertiaCacheEntryOptions Entry(TimeSpan? ttl = null, params string[] tags) => new(ttl ?? TimeSpan.FromMinutes(1), tags);
+
+    [Fact]
+    public async Task Values_are_stored_replaced_removed_and_expire()
+    {
+        var store = Store();
+        Assert.Equal("PostgresInertiaCacheStore", store.GetType().Name);
+        Assert.Null(await store.GetAsync(Prop("a"), Ct));
+        await store.SetAsync(Prop("a"), [1, 2], Entry(), Ct);
+        await store.SetAsync(Prop("a"), [3], Entry(), Ct);
+        Assert.Equal([3], await store.GetAsync(Prop("a"), Ct));
+        await store.RemoveAsync(Prop("a"), Ct);
+        Assert.Null(await store.GetAsync(Prop("a"), Ct));
+
+        await store.SetAsync(Prop("short"), [1], Entry(TimeSpan.FromMilliseconds(50)), Ct);
+        await Task.Delay(200, Ct);
+        Assert.Null(await store.GetAsync(Prop("short"), Ct));
+        await store.SetAsync(Prop("gone"), [1], Entry(TimeSpan.Zero), Ct);
+        Assert.Null(await store.GetAsync(Prop("gone"), Ct));
+
+        var large = new byte[3 * 1024 * 1024];
+        Random.Shared.NextBytes(large);
+        await store.SetAsync(Ssr("big"), large, Entry(), Ct);
+        Assert.Equal(large, await store.GetAsync(Ssr("big"), Ct));
+    }
+
+    [Fact]
+    public async Task Instances_creating_the_table_at_once_do_not_fail()
+    {
+        Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
+        var apps = Enumerable.Range(0, 6)
+            .Select(_ => new ServiceCollection().AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = _table; }).BuildServiceProvider())
+            .ToList();
+        try
+        {
+            // Each provider is a separate app instance with its own store and first-use table creation.
+            await Task.WhenAll(apps.Select((app, i) =>
+                app.GetRequiredService<IInertiaCacheStore>().SetAsync(Prop("k" + i), [1], Entry(), Ct).AsTask()));
+            Assert.Equal([1], await apps[0].GetRequiredService<IInertiaCacheStore>().GetAsync(Prop("k5"), Ct));
+        }
+        finally
+        {
+            foreach (var app in apps) await app.DisposeAsync();
+            _app ??= new ServiceCollection().BuildServiceProvider(); // DisposeAsync drops the table
+        }
+    }
+
+    [Fact]
+    public async Task A_sweep_removes_more_expired_rows_than_one_cadence_of_writes()
+    {
+        var store = Store();
+        await store.SetAsync(Prop("seed"), [1], Entry(), Ct); // creates the table
+        await using var source = NpgsqlDataSource.Create(Url!);
+        await using (var backlog = source.CreateCommand(
+            $"INSERT INTO {_table} (key, value, expires_at, tags) SELECT 'old' || i, '\\x01', now() - interval '1 minute', '{{}}' FROM generate_series(1, 3000) i"))
+        {
+            await backlog.ExecuteNonQueryAsync(Ct);
+        }
+
+        for (var i = 1; i < 1024; i++) // the 1024th write since the store started sweeps
+            await store.SetAsync(Prop("k" + i), [1], Entry(), Ct);
+
+        await using var expired = source.CreateCommand($"SELECT count(*) FROM {_table} WHERE expires_at < now()");
+        Assert.Equal(0L, await expired.ExecuteScalarAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Tags_and_kinds_remove_their_entries_only()
+    {
+        var store = Store();
+        await store.SetAsync(Prop("a"), [1], Entry(null, "user:1", InertiaCacheTags.Props), Ct);
+        await store.SetAsync(Prop("b"), [2], Entry(null, "user:2", InertiaCacheTags.Props), Ct);
+        await store.SetAsync(Ssr("h"), [3], Entry(null, InertiaCacheTags.Ssr, "user:1"), Ct);
+        await store.SetAsync(Ssr("explicit"), [4], Entry(null, InertiaCacheTags.Ssr, InertiaCacheTags.Props), Ct);
+        await store.SetAsync(Prop("a"), [5], Entry(null, "user:3", InertiaCacheTags.Props), Ct); // no longer user:1
+
+        await store.RemoveByTagAsync("user:1", Ct);
+        Assert.Equal([5], await store.GetAsync(Prop("a"), Ct));
+        Assert.Null(await store.GetAsync(Ssr("h"), Ct));
+
+        await store.RemoveByTagAsync(InertiaCacheTags.Props, Ct); // every prop, and an SSR entry tagged inertia:props explicitly
+        Assert.Null(await store.GetAsync(Prop("a"), Ct));
+        Assert.Null(await store.GetAsync(Prop("b"), Ct));
+        Assert.Null(await store.GetAsync(Ssr("explicit"), Ct));
+
+        await store.SetAsync(Ssr("s"), [6], Entry(null, InertiaCacheTags.Ssr), Ct);
+        await store.SetAsync(Prop("p"), [7], Entry(null, InertiaCacheTags.Props), Ct);
+        await store.RemoveByTagAsync(InertiaCacheTags.Ssr, Ct);
+        Assert.Null(await store.GetAsync(Ssr("s"), Ct));
+        Assert.Equal([7], await store.GetAsync(Prop("p"), Ct));
+    }
+
+    [Fact]
+    public async Task Cached_props_render_through_the_store_and_invalidate_by_tag()
+    {
+        Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<Microsoft.Extensions.Hosting.IHostEnvironment>(new Microsoft.Extensions.Hosting.Internal.HostingEnvironment
+        {
+            EnvironmentName = "Production", ContentRootPath = Path.GetTempPath(),
+            ContentRootFileProvider = new Microsoft.Extensions.FileProviders.NullFileProvider(),
+        });
+        services.AddInertia();
+        services.AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = _table; });
+        _app = services.BuildServiceProvider();
+        var cache = _app.GetRequiredService<IInertiaCache>();
+        await cache.SetPropAsync("stats", 41, TimeSpan.FromMinutes(1), tags: ["stats"], cancellationToken: Ct);
+        Assert.NotNull(await _app.GetRequiredService<IInertiaCacheStore>().GetAsync(Prop("stats"), Ct));
+        await cache.RemoveByTagAsync("stats", Ct);
+        Assert.Null(await _app.GetRequiredService<IInertiaCacheStore>().GetAsync(Prop("stats"), Ct));
+    }
+
+    [Fact]
+    public async Task The_create_table_sql_is_idempotent_and_names_its_indexes_after_the_table()
+    {
+        Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
+        var sql = InertiaPostgresCacheOptions.CreateTableSql("public." + _table);
+        Assert.Contains($"{_table}_tags_idx", sql, StringComparison.Ordinal);
+        await using var source = NpgsqlDataSource.Create(Url!);
+        for (var i = 0; i < 2; i++)
+        {
+            await using var command = source.CreateCommand(sql);
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        Assert.Throws<ArgumentException>(() => InertiaPostgresCacheOptions.CreateTableSql("x; drop table y"));
+        _app = new ServiceCollection().AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = _table; o.AutoCreateTable = false; }).BuildServiceProvider();
+        await Store().SetAsync(Prop("k"), [1], Entry(), Ct);
+        Assert.Equal([1], await Store().GetAsync(Prop("k"), Ct));
+    }
+}

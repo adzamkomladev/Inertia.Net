@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aspire.Hosting</RootNamespace>
+    <Description>.NET Aspire hosting for Inertia.Net apps: runs the Vite dev server as an AppHost resource and points the app at it.</Description>
+    <PackageTags>$(PackageTags) aspire apphost vite</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Used by the AppHost only: the app itself reads the dev server from configuration (Inertia:Vite:DevServerUrl). -->
+    <PackageReference Include="Aspire.Hosting.JavaScript" />
+  </ItemGroup>
+</Project>

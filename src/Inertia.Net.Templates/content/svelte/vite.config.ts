@@ -26,6 +26,30 @@ function hotFile(): Plugin {
   }
 }
 
+//#if (ssr)
+export default defineConfig(({ command, isSsrBuild }) => ({
+  // Dev: assets come from the Vite origin; build: from the app's /build/ path.
+  base: command === 'build' ? '/build/' : '/',
+  publicDir: false,
+  // vite build --ssr writes ssr/ssr.js, a Node server for the app's SSR renders (port 13714 unless INERTIA_SSR_PORT is set).
+  plugins: [
+    svelte(),
+    inertia({
+      ssr: { entry: 'ClientApp/ssr.ts', host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714), sourcemap: false },
+    }),
+    hotFile(),
+  ],
+  server: { port: 5173, strictPort: true },
+  build: isSsrBuild
+    ? { outDir: 'ssr', emptyOutDir: true }
+    : {
+        outDir: 'wwwroot/build',
+        emptyOutDir: true,
+        manifest: true,
+        rolldownOptions: { input: 'ClientApp/app.ts' },
+      },
+}))
+//#else
 export default defineConfig(({ command }) => ({
   // Dev: assets come from the Vite origin; build: from the app's /build/ path.
   base: command === 'build' ? '/build/' : '/',
@@ -39,3 +63,4 @@ export default defineConfig(({ command }) => ({
     rolldownOptions: { input: 'ClientApp/app.ts' },
   },
 }))
+//#endif

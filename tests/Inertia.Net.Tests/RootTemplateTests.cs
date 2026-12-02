@@ -39,6 +39,17 @@ public sealed class RootTemplateTests : IDisposable
     }
 
     [Fact]
+    public async Task Large_page_written_in_slices_keeps_the_document_intact()
+    {
+        var big = new string('x', 200_000);
+        var html = await RenderAsync(Create("<body>@inertia</body>"), Render("Home", new InertiaProps { ["big"] = big }));
+
+        Assert.StartsWith("<body><script data-page=\"app\" type=\"application/json\">", html, StringComparison.Ordinal);
+        Assert.EndsWith("</script><div id=\"app\"></div></body>", html, StringComparison.Ordinal);
+        Assert.Equal(big, (string?)Harness.ParsePage(html)["props"]!["big"]);
+    }
+
+    [Fact]
     public async Task Custom_root_element_id_is_used()
     {
         var html = await RenderAsync(Create("@inertia", o => o.RootElementId = "root"));

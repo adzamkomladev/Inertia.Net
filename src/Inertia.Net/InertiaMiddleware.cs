@@ -14,7 +14,7 @@ namespace Inertia.Net;
 /// <item>An Inertia GET with a stale <c>X-Inertia-Version</c> gets a 409 with <c>X-Inertia-Location</c> (the request's path and query) before the handler runs; the stored state is kept.</item>
 /// <item>The stored flash/errors/history flags are loaded into <see cref="InertiaFeature"/> (and consumed), except for prefetches,
 /// which render without them and leave them stored for the visit.</item>
-/// <item>After the handler, an Inertia request answered with an empty 200 is redirected back.</item>
+/// <item>After the handler, an Inertia request answered with an empty 200 is redirected back (or handed to <see cref="InertiaOptions.OnEmptyResponse"/>).</item>
 /// <item>When the response starts: <c>Vary: X-Inertia</c>; for Inertia requests a 302 becomes a 303 for PUT/PATCH/DELETE/QUERY and a
 /// redirect to a URL with a fragment becomes a 409 with <c>X-Inertia-Redirect</c> (except prefetches); when the response is a redirect,
 /// the state set during the request plus the loaded state not rendered yet is saved, otherwise the loaded state is cleared (consumed).</item>
@@ -72,6 +72,7 @@ internal sealed class InertiaMiddleware
             var location = request.GetEncodedPathAndQuery();
             response.Headers[InertiaHeaders.Location] = location.StartsWith("//", StringComparison.Ordinal) ? request.GetEncodedUrl() : location;
             response.Headers[InertiaHeaders.Version] = _versionProvider.GetVersion(httpContext);
+            if (_pageWriter.Options.OnVersionChange is { } onVersionChange) await onVersionChange(httpContext);
             return;
         }
 
@@ -98,8 +99,36 @@ internal sealed class InertiaMiddleware
         }
         try
         {
-            await _next(httpContext);
-            if (tracker is not null) await tracker.DrainAsync(httpContext.RequestAborted);
+            var tooLarge = false;
+            try
+            {
+                await _next(httpContext);
+            }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge && !response.HasStarted && CanReportTooLarge(httpContext))
+            {
+                tooLarge = true;
+            }
+
+            if (tracker is not null)
+            {
+                // The handler's queued bytes would start the response being replaced. shortcut: only Inertia requests have a tracker, so a
+                // useHttp handler that wrote before the 413 keeps its bytes; wrap those too if that ever shows up.
+                if (tooLarge) await tracker.DiscardAsync();
+                else await tracker.DrainAsync(httpContext.RequestAborted);
+            }
+
+            if (tooLarge || (response.StatusCode == StatusCodes.Status413PayloadTooLarge && !response.HasStarted && tracker?.HasWritten != true
+                && CanReportTooLarge(httpContext)))
+            {
+                // Minimal APIs answer an oversized form with an empty 413; the client would show it as a raw error page.
+                var errors = new Dictionary<string, string[]>(StringComparer.Ordinal) { [_pageWriter.Options.RequestTooLargeErrorKey!] = [_pageWriter.Options.RequestTooLargeMessage] };
+                response.ContentLength = null; // an empty 413 may have declared 0
+                var result = InertiaPrecognition.IsPrecognitive(request)
+                    ? InertiaPrecognition.Rejected(errors) // never filtered by Validate-Only: no field was validated
+                    : InertiaValidationFilter.Respond(httpContext, errors, naming: null, schema: null)!;
+                await result.ExecuteAsync(httpContext);
+                if (tracker is not null) await tracker.DrainAsync(httpContext.RequestAborted);
+            }
 
             if (isInertia
                 && response.StatusCode == StatusCodes.Status200OK
@@ -107,8 +136,16 @@ internal sealed class InertiaMiddleware
                 && tracker?.HasWritten != true
                 && response.ContentLength is null or 0)
             {
-                response.StatusCode = RequiresSeeOther(request.Method) ? StatusCodes.Status303SeeOther : StatusCodes.Status302Found;
-                response.Headers.Location = InertiaBackResult.GetBackUrl(request, "~/", _pageWriter.Options.State);
+                if (_pageWriter.Options.OnEmptyResponse is { } onEmptyResponse)
+                {
+                    await onEmptyResponse(httpContext);
+                    if (tracker is not null) await tracker.DrainAsync(httpContext.RequestAborted); // what the hook wrote but did not flush
+                }
+                else
+                {
+                    response.StatusCode = RequiresSeeOther(request.Method) ? StatusCodes.Status303SeeOther : StatusCodes.Status302Found;
+                    response.Headers.Location = InertiaBackResult.GetBackUrl(request, "~/", _pageWriter.Options.State);
+                }
             }
 
             // Finish while outer middleware such as UseSession is still active.
@@ -150,6 +187,11 @@ internal sealed class InertiaMiddleware
             await _devTools.CompleteAsync(httpContext, capture, failed);
         }
     }
+
+    private bool CanReportTooLarge(HttpContext httpContext) =>
+        _pageWriter.Options.RequestTooLargeErrorKey is not null
+        && (InertiaPrecognition.IsPrecognitive(httpContext.Request) || InertiaValidationFilter.IsInertiaMutation(httpContext)
+            || InertiaValidationFilter.IsHttpRequest(httpContext));
 
     private static bool IsInertia(HttpRequest request) => !string.IsNullOrEmpty(request.Headers[InertiaHeaders.Inertia]);
 

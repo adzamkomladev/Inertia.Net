@@ -37,7 +37,7 @@ internal static class KeysetExpression
                 var right = Expression.Call(EfParameter.MakeGenericMethod(left.Type), Expression.Constant(key.Value, left.Type));
                 var greater = key.Descending == before;
                 var comparison = Compare(left, right, greater);
-                if (prefix is null && keys.Count == 2 && left is MemberExpression { Expression: ParameterExpression }
+                if (prefix is null && keys.Count >= 2 && left is MemberExpression { Expression: ParameterExpression }
                     && SupportsIndexBound(left.Type))
                 {
                     // This follows from the lexicographic predicate, but lets the database seek to the leading value.

@@ -23,3 +23,21 @@ Inertia.Net.Testing.FakeBackplane.Published.get -> System.Collections.Generic.IR
 Inertia.Net.Testing.FakeBackplane.SimulateGap(int? index = null) -> void
 Inertia.Net.Testing.FakeBackplane.SubscribeAsync(System.Func<System.ReadOnlyMemory<byte>, System.Threading.Tasks.ValueTask>! deliver, System.Action! missed, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.IAsyncDisposable!>
 Inertia.Net.Testing.FakeBackplane.SubscriberCount.get -> int
+Inertia.Net.Testing.AssertableInertia.ClearsHistory(bool expected = true) -> Inertia.Net.Testing.AssertableInertia!
+Inertia.Net.Testing.AssertableInertia.EncryptsHistory(bool expected = true) -> Inertia.Net.Testing.AssertableInertia!
+Inertia.Net.Testing.AssertableInertia.HasDeepMerge(string! path) -> Inertia.Net.Testing.AssertableInertia!
+Inertia.Net.Testing.AssertableInertia.HasMatchOn(string! path) -> Inertia.Net.Testing.AssertableInertia!
+Inertia.Net.Testing.AssertableInertia.HasMerge(string! path) -> Inertia.Net.Testing.AssertableInertia!
+Inertia.Net.Testing.AssertableInertia.HasOnce(string! key) -> Inertia.Net.Testing.AssertableInertia!
+Inertia.Net.Testing.AssertableInertia.HasPrepend(string! path) -> Inertia.Net.Testing.AssertableInertia!
+Inertia.Net.Testing.AssertableInertia.HasRescued(string! path) -> Inertia.Net.Testing.AssertableInertia!
+Inertia.Net.Testing.FakeBackplane.AssertPublished(string! channel, string! event) -> Inertia.Net.LiveMessage!
+Inertia.Net.Testing.LiveRecorder
+Inertia.Net.Testing.LiveRecorder.AssertPublished(string! channel, string! event) -> Inertia.Net.LiveMessage!
+Inertia.Net.Testing.LiveRecorder.Clear() -> void
+Inertia.Net.Testing.LiveRecorder.LiveRecorder() -> void
+Inertia.Net.Testing.LiveRecorder.Messages.get -> System.Collections.Generic.IReadOnlyList<Inertia.Net.LiveMessage!>!
+Inertia.Net.Testing.LiveRecorder.PublishAsync(Inertia.Net.LiveMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+static Inertia.Net.Testing.InertiaClientExtensions.AssertInertiaLocation(this System.Net.Http.HttpResponseMessage! response, string? expected = null) -> System.Net.Http.HttpResponseMessage!
+static Inertia.Net.Testing.InertiaClientExtensions.AssertRedirect(this System.Net.Http.HttpResponseMessage! response, string? expected = null) -> System.Net.Http.HttpResponseMessage!
+static Inertia.Net.Testing.InertiaClientExtensions.FollowRedirectAsync(this System.Net.Http.HttpResponseMessage! response, System.Net.Http.HttpClient! client, string? version = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage!>!

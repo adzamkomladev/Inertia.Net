@@ -7,9 +7,13 @@ dotnet new install Inertia.Net.Templates
 dotnet new inertia -n MyApp                       # React (default)
 dotnet new inertia -n MyApp --framework vue       # or svelte
 dotnet new inertia -n MyApp --auth                # with cookie sign-in
+dotnet new inertia -n MyApp --ssr                 # with server-side rendering
+dotnet new inertia -n MyApp --live sse            # the Todos list as a live prop (or --live signalr)
+dotnet new inertia -n MyApp --aot                 # publish with Native AOT
 cd MyApp
 dotnet watch                                      # the app and Vite: http://localhost:5180
 dotnet new inertia-page --component Users/Index   # add a page record and its page file (--framework vue|svelte)
+dotnet new inertia-crud --entity Product          # add list and create/edit pages for an entity (--framework vue|svelte)
 ```
 
 The app is a Minimal API with a typed Todos page: validation that redirects back with errors, flash messages, a deferred prop,
@@ -37,3 +41,20 @@ Replace the in-memory `UserStore` with ASP.NET Core Identity or your user databa
 `ClientApp/pages/Users/Index.tsx` (`.vue` or `.svelte` with `--framework`), typed with `InertiaPages['Users/Index']`. Run it in the
 project directory after the first restore: the record's namespace is the project's root namespace. Then add
 `[JsonSerializable(typeof(UsersIndexPage))]` to `AppJsonContext` in `Program.cs`, so the page renders and gets its type.
+
+With `--ssr` the app renders first visits on the server. `ClientApp/ssr` is the SSR entry, the `build` script also writes
+`ssr/ssr.js`, and outside Development the app starts and supervises that Node server (`o.Ssr.UseNodeProcess()`); in Development Vite
+renders the pages. Identical pages share a render for a minute (`o.Ssr.Cache.Duration`). Publishing copies the bundle with
+`package.json` and the lock file: install the production dependencies where the app runs.
+
+With `--live sse` or `--live signalr` the Todos list is a live prop: the endpoints that change it publish `TodosChanged` through an
+endpoint filter (`AppEvents` in `Program.cs`), and every other open tab reloads it. The option adds `Inertia.Net.Live.Sse` or
+`Inertia.Net.Live.SignalR`, maps its endpoint and enables the client transport in `ClientApp/app`.
+
+With `--aot` the project sets `PublishAot`: `dotnet publish` writes a native executable (clang on Linux, the MSVC C++ tools on Windows).
+
+`dotnet new inertia-crud --entity Product` writes `ProductEndpoints.cs` (the record, a validated `ProductInput`, the
+`ProductsIndexPage` and `ProductsFormPage` records, an in-memory `ProductStore` and `app.MapProducts()` with named endpoints under
+`/products`) and `ClientApp/pages/Products/Index` and `Form`. Pass `--plural Categories` when adding an `s` is wrong. Run it after the
+first restore, then register the store, call `app.MapProducts()` and add the three types to `AppJsonContext`, as the comment at the
+top of the file shows.

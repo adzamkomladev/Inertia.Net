@@ -134,7 +134,21 @@ public sealed class ViteAssets
         var encodedPrefix = HtmlEncoder.Default.Encode(prefix);
         var marker = NonceMarker.ToString();
         var loaded = new List<ViteManifestChunk>();
-        string Url(string file) => $"{encodedPrefix}/{HtmlEncoder.Default.Encode(file)}";
+        // With Integrity, a file's hash from the chunk that emits it (a CSS file only has one when it is its own manifest entry).
+        Dictionary<string, string>? hashes = null;
+        if (_options.Integrity)
+        {
+            hashes = new(StringComparer.Ordinal);
+            foreach (var chunk in manifest.Chunks.Values)
+            {
+                if (chunk.Integrity is { Length: > 0 } hash) hashes.TryAdd(chunk.File, hash);
+            }
+        }
+
+        // An integrity check needs a CORS fetch, which a stylesheet link only makes with crossorigin (for a CDN AssetBaseUrl).
+        string Url(string file, bool stylesheet = false) => hashes is not null && hashes.TryGetValue(file, out var hash)
+            ? $"{encodedPrefix}/{HtmlEncoder.Default.Encode(file)}\" integrity=\"{HtmlEncoder.Default.Encode(hash)}{(stylesheet ? "\" crossorigin=\"anonymous" : "")}"
+            : $"{encodedPrefix}/{HtmlEncoder.Default.Encode(file)}";
         foreach (var entry in entries)
         {
             if (!manifest.Chunks.ContainsKey(entry))
@@ -169,13 +183,13 @@ public sealed class ViteAssets
             {
                 if (emitted.Add(css))
                 {
-                    html.Append("<link rel=\"stylesheet\"").Append(marker).Append(" href=\"").Append(Url(css)).Append("\">\n");
+                    html.Append("<link rel=\"stylesheet\"").Append(marker).Append(" href=\"").Append(Url(css, stylesheet: true)).Append("\">\n");
                 }
             }
 
             if (emitted.Add(closure[0].File))
             {
-                AppendEntry(html, Url(closure[0].File), closure[0].File, marker);
+                AppendEntry(html, Url(closure[0].File, stylesheet: closure[0].File.EndsWith(".css", StringComparison.Ordinal)), closure[0].File, marker);
             }
 
             foreach (var import in closure.Skip(1))
@@ -487,4 +501,7 @@ internal sealed class ViteManifestChunk
 
     [JsonPropertyName("dynamicImports")]
     public string[]? DynamicImports { get; set; }
+
+    [JsonPropertyName("integrity")]
+    public string? Integrity { get; set; }
 }

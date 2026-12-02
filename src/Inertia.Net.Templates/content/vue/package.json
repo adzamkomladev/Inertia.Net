@@ -5,7 +5,12 @@
   "scripts": {
     "dev": "vite",
     "types": "dotnet run -- --inertia-types",
+    //#if (ssr)
+    "build": "vue-tsc --noEmit && vite build && vite build --ssr",
+    "ssr": "node ssr/ssr.js",
+    //#else
     "build": "vue-tsc --noEmit && vite build",
+    //#endif
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check"

@@ -53,6 +53,7 @@ internal sealed class InertiaPageWriter
     private readonly ConcurrentDictionary<(JsonPropertyInfo Property, JsonNumberHandling? Handling), JsonTypeInfo> _propertySerializers = new();
     private readonly ConcurrentDictionary<(JsonConverter? Converter, JsonNumberHandling? Handling), JsonSerializerOptions> _memberOptions = new();
     private readonly ConcurrentDictionary<Type, object> _defaultValues = new();
+    private const int LinearScanLimit = 16;
     private const int MinPageCapacity = 4096, MaxPageCapacityHint = 8 * 1024 * 1024, MaxComponentHints = 1024;
     private readonly ConcurrentDictionary<string, ComponentHints> _hints = new(StringComparer.Ordinal);
     private int _hintCount;
@@ -209,7 +210,9 @@ internal sealed class InertiaPageWriter
             var rootInfo = props is not null and not IEnumerable<KeyValuePair<string, object?>>
                 ? SerializerOptions.GetTypeInfo(props.GetType()) : null;
             var feature = httpContext.Features.Get<InertiaFeature>();
-            var entries = BuildProps(httpContext, feature, props, request, pooledEntries, out var sharedCount, out var hasDotKey);
+            // The props writer filters on the partial headers alone (X-Inertia is not required), so skipping factories follows the same rule.
+            var entries = BuildProps(httpContext, feature, props, request, pooledEntries,
+                string.Equals(request.PartialComponent, component, StringComparison.Ordinal), out var sharedCount, out var hasDotKey);
             if (hasDotKey)
             {
                 entries = UnpackDotProps(entries);
@@ -290,6 +293,9 @@ internal sealed class InertiaPageWriter
             EntryLists.Return(pooledEntries);
         }
     }
+
+    /// <summary>The current asset version for <paramref name="httpContext"/>.</summary>
+    internal string Version(HttpContext httpContext) => _versionProvider.GetVersion(httpContext);
 
     /// <summary>The initial page buffer size for <paramref name="component"/>: the recent page size plus headroom, at least 4 KiB.</summary>
     internal int InitialCapacity(string component, bool partial = false) =>
@@ -581,7 +587,7 @@ internal sealed class InertiaPageWriter
     // errors (always), then option shares, then request shares, then page props; later keys override earlier ones in place, so the
     // first sharedProps entries are the shared ones. Synchronous, so the Set local function captures its locals in a stack struct
     // instead of a heap closure.
-    private List<PropEntry> BuildProps(HttpContext httpContext, InertiaFeature? feature, object? props, InertiaRequest request, List<PropEntry> entries, out int sharedProps, out bool dotKeys)
+    private List<PropEntry> BuildProps(HttpContext httpContext, InertiaFeature? feature, object? props, InertiaRequest request, List<PropEntry> entries, bool partial, out int sharedProps, out bool dotKeys)
     {
         var propCount = props switch
         {
@@ -640,10 +646,13 @@ internal sealed class InertiaPageWriter
         if (feature is { OmitSharedData: true }) feature.HeadHtml = null;
         if (feature is not { SharedDefaultsCleared: true } and not { OmitSharedData: true })
         {
+            var skipUnrequested = partial && Options.Props.SkipUnrequestedSharedFactories;
             foreach (var (key, value) in Options.SharedProps)
             {
                 httpContext.RequestAborted.ThrowIfCancellationRequested();
-                Set(key, value is Func<HttpContext, object?> factory ? factory(httpContext) : value, typeof(object), shared: true);
+                // A skipped factory keeps its key, so sharedProps still lists it; the partial filter drops the null value.
+                Set(key, value is Func<HttpContext, object?> factory ? (skipUnrequested && !Requested(key, request) ? null : factory(httpContext)) : value,
+                    typeof(object), shared: true);
             }
         }
 
@@ -719,16 +728,40 @@ internal sealed class InertiaPageWriter
         return entries;
     }
 
+    // Whether a partial reload can include the top-level key: conservative, so a factory that might be needed still runs.
+    private static bool Requested(string key, InertiaRequest request)
+    {
+        var top = TopSegment(key);
+        if (request.Except is { } except)
+        {
+            foreach (var path in except)
+            {
+                if (string.Equals(path, key, StringComparison.Ordinal) || top.SequenceEqual(path)) return false;
+            }
+        }
+
+        if (request.Only is not { } only) return true;
+        foreach (var path in only)
+        {
+            if (top.SequenceEqual(TopSegment(path))) return true;
+        }
+
+        return false;
+
+        static ReadOnlySpan<char> TopSegment(string path) => path.AsSpan(0, path.IndexOf('.') is var dot and >= 0 ? dot : path.Length);
+    }
+
     // Top-level "a.b.c" keys become nested objects (Laravel unpackDotProps). Nested dictionaries are copied, never mutated.
     private static List<PropEntry> UnpackDotProps(List<PropEntry> entries)
     {
         var result = new List<PropEntry>(entries.Count);
-        var positions = new Dictionary<string, int>(StringComparer.Ordinal);
+        // Small pages scan the list (no dictionary per render); a later duplicate key wins either way.
+        var positions = entries.Count > LinearScanLimit ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
         foreach (var entry in entries)
         {
             if (!entry.Key.Contains('.', StringComparison.Ordinal))
             {
-                positions[entry.Key] = result.Count;
+                if (positions is not null) positions[entry.Key] = result.Count;
                 result.Add(entry);
             }
         }
@@ -742,9 +775,11 @@ internal sealed class InertiaPageWriter
             }
 
             var segments = entry.Key.Split('.');
-            if (!positions.TryGetValue(segments[0], out var position))
+            var position = positions is null ? Find(result, segments[0]) : positions.GetValueOrDefault(segments[0], -1);
+            if (position < 0)
             {
-                positions[segments[0]] = position = result.Count;
+                position = result.Count;
+                if (positions is not null) positions[segments[0]] = position;
                 result.Add(new PropEntry(segments[0], null, typeof(object)));
             }
 
@@ -754,6 +789,16 @@ internal sealed class InertiaPageWriter
         }
 
         return result;
+
+        static int Find(List<PropEntry> list, string key)
+        {
+            for (var i = list.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(list[i].Key, key, StringComparison.Ordinal)) return i;
+            }
+
+            return -1;
+        }
 
         // Dotted paths keep the wrapper because dictionaries do not carry member serializer metadata.
         static object? DotValue(PropEntry entry) => entry.Serializer is { } serializer ? new PropertyValue(serializer, entry.Value) : entry.Value;

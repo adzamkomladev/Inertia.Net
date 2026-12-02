@@ -23,7 +23,27 @@ public static class InertiaEndpointRouteBuilderExtensions
         ArgumentNullException.ThrowIfNull(component);
         return endpoints.MapMethods(pattern, ["GET", "HEAD"], httpContext => Inertia.Render(component, props).ExecuteAsync(httpContext))
             .WithDisplayName($"Inertia page {component}")
-            .WithMetadata(new InertiaRouteComponent(component, Automatic: true));
+            .WithMetadata(new InertiaRouteComponent(component, Automatic: true), InertiaPageEndpoint.Instance);
+    }
+
+    /// <summary>
+    /// Leaves the Inertia page endpoints of <paramref name="builder"/> (handlers that return <see cref="InertiaResult"/>, and
+    /// <see cref="MapInertia"/> routes) out of OpenAPI and API Explorer descriptions, where they would show as a <c>void</c> operation. Other
+    /// endpoints are unchanged. Apply it to a route group, or to <c>app.MapGroup("")</c> for the whole app.
+    /// </summary>
+    public static TBuilder ExcludeInertiaPagesFromDescription<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Finally(static endpoint =>
+        {
+            // A Results<InertiaResult, Ok<T>> handler also describes an API payload: it stays described.
+            if (endpoint.Metadata.Contains(InertiaPageEndpoint.Instance)
+                && endpoint.Metadata.OfType<Microsoft.AspNetCore.Http.Metadata.IProducesResponseTypeMetadata>().All(m => m.Type is null || m.Type == typeof(void)))
+            {
+                endpoint.Metadata.Add(new ExcludeFromDescriptionAttribute());
+            }
+        });
+        return builder;
     }
 
     /// <summary>Declares the final component of a named GET route for generated TypeScript instant visits.</summary>
@@ -79,3 +99,11 @@ public static class InertiaEndpointRouteBuilderExtensions
 internal sealed record InertiaRouteComponent(string Name, bool Automatic);
 
 internal sealed record InertiaRouteQuery(string Name, string Type, bool Required);
+
+/// <summary>Marks an endpoint that renders Inertia pages.</summary>
+internal sealed class InertiaPageEndpoint
+{
+    public static readonly InertiaPageEndpoint Instance = new();
+
+    private InertiaPageEndpoint() { }
+}

@@ -71,7 +71,21 @@ builder.Services.AddInertia(o =>
     o.TypeScript.OutputPath = "ClientApp/types/inertia.d.ts";
     o.TypeScript.RoutesOutputPath = "ClientApp/types/routes.ts";
     o.TypeScript.AddGeneratedPages().FlashData<Flash>(); // every IInertiaPage record, listed at compile time
+#if (ssr)
+    // Server-side rendering. While Vite runs in Development it renders the pages; otherwise the app starts `node ssr/ssr.js` (the
+    // build script writes it) and supervises it. Without either, or when a render fails, the page renders on the client.
+    o.Ssr.BundlePath = "ssr/ssr.js";
+    o.Ssr.UseNodeProcess(); // also sets Ssr.Mode to Preferred
+    o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1); // a render depends only on the page JSON, so identical pages share one
+#endif
 });
+#if (live == "sse")
+// Live props over Server-Sent Events, for one app instance. Several instances need a backplane (Inertia.Net README, "Live props").
+builder.Services.AddInertiaLive().AddSse();
+#elseif (live == "signalr")
+// Live props over SignalR. Several instances need a backplane (Inertia.Net README, "Live props").
+builder.Services.AddInertiaLive().AddSignalR();
+#endif
 // Render the Error page for production navigation errors; Development keeps its diagnostics.
 builder.Services.AddInertiaErrorPages();
 builder.Services.AddInertiaDevTools(); // the Inertia DevTools browser extension, in Development only
@@ -108,12 +122,21 @@ app.UseInertiaAntiforgery(); // after UseAuthentication(): the token is tied to 
 app.UseInertiaAntiforgery(); // after UseAuthentication() once the app has sign-in
 #endif
 app.MapInertiaDevTools();
+#if (live == "sse")
+app.MapInertiaLiveSse(); // the event stream at /inertia-live
+#elseif (live == "signalr")
+app.MapInertiaLiveHub(); // the hub at /inertia-live
+#endif
 
 app.MapInertia("/", HomePage.Component, new HomePage("Welcome to InertiaStarter, an Inertia.js app on ASP.NET Core.")).WithName("home");
 
 // A named endpoint gets a typed function in ClientApp/types/routes.ts: routes.todos.index() is { url: '/todos', method: 'get' }.
 app.MapGet("/todos", (TodoStore todos) => Render(new TodosPage(
+#if (liveProps)
+    Live(todos.All, AppEvents.TodosChanged), // reloaded in every open tab when another tab publishes TodosChanged
+#else
     todos.All(),
+#endif
     Defer(async ct =>
     {
         await Task.Delay(300, ct); // something slow: the page renders first, and the client loads this right after
@@ -130,19 +153,31 @@ app.MapPost("/todos", IResult (HttpContext http, TodoStore todos, NewTodo input)
 
     http.Inertia().Flash("success", "Todo added");
     return Results.Redirect("/todos");
+#if (liveProps)
+}).WithInertiaValidation().WithName("todos.store").AddEndpointFilter(AppEvents.PublishTodosChanged);
+#else
 }).WithInertiaValidation().WithName("todos.store");
+#endif
 
 app.MapPatch("/todos/{id:int}/toggle", (TodoStore todos, int id) =>
 {
     todos.Toggle(id);
     return Back("/todos");
+#if (liveProps)
+}).WithName("todos.toggle").AddEndpointFilter(AppEvents.PublishTodosChanged);
+#else
 }).WithName("todos.toggle");
+#endif
 
 app.MapDelete("/todos/{id:int}", (TodoStore todos, int id) =>
 {
     todos.Remove(id);
     return Back("/todos").WithFlash("success", "Todo deleted");
+#if (liveProps)
+}).WithName("todos.destroy").AddEndpointFilter(AppEvents.PublishTodosChanged);
+#else
 }).WithName("todos.destroy");
+#endif
 
 #if (auth)
 // The cookie handler sends signed-out visitors here with ?ReturnUrl=/the/page; the form posts it back.
@@ -188,11 +223,37 @@ namespace InertiaStarter
 
     public sealed record TodoStats(int Total, int Done);
 
+#if (liveProps)
+    /// <summary>The Todos/Index props. Todos is live and Stats deferred; the attributes give them types in the generated TypeScript.</summary>
+    public sealed record TodosPage(
+        [property: InertiaPropType(typeof(List<Todo>))] InertiaProp Todos,
+        [property: InertiaPropType(typeof(TodoStats))] InertiaProp Stats) : IInertiaPage
+    {
+        public static string Component => "Todos/Index";
+    }
+
+    public static class AppEvents
+    {
+        /// <summary>Published when the todo list changes. The Todos page's live <c>todos</c> prop listens for it.</summary>
+        public static LiveEvent TodosChanged { get; } = new("TodosChanged", LiveChannel.Public("todos"));
+
+        /// <summary>An endpoint filter that publishes <see cref="TodosChanged"/> after the handler, except to the tab that sent the request.</summary>
+        public static async ValueTask<object?> PublishTodosChanged(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+        {
+            var result = await next(context);
+            var http = context.HttpContext;
+            await http.RequestServices.GetRequiredService<IInertiaLive>()
+                .PublishAsync(TodosChanged, exceptSocketId: http.InertiaRequest().SocketId, cancellationToken: http.RequestAborted);
+            return result;
+        }
+    }
+#else
     /// <summary>The Todos/Index props. Stats is deferred; the attribute gives it a type in the generated TypeScript.</summary>
     public sealed record TodosPage(List<Todo> Todos, [property: InertiaPropType(typeof(TodoStats))] InertiaProp Stats) : IInertiaPage
     {
         public static string Component => "Todos/Index";
     }
+#endif
 
     /// <summary>The flash data the pages read (<c>page.flash</c>).</summary>
 #if (auth)
@@ -317,6 +378,9 @@ namespace InertiaStarter
     [JsonSerializable(typeof(HomePage))]
     [JsonSerializable(typeof(TodosPage))]
     [JsonSerializable(typeof(TodoStats))]
+#if (liveProps)
+    [JsonSerializable(typeof(List<Todo>))]
+#endif
     [JsonSerializable(typeof(Flash))]
     [JsonSerializable(typeof(NewTodo))]
 #if (auth)

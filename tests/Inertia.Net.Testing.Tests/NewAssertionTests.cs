@@ -1,0 +1,91 @@
+using System.Net;
+using System.Text.Json;
+
+namespace Inertia.Net.Testing.Tests;
+
+public class NewAssertionTests
+{
+    private static AssertableInertia Make() => new(ParsingTests.JsonResponse("""
+        {"component":"A","url":"/","props":{"items":[],"feed":[],"tree":{}},
+         "mergeProps":["items"],"prependProps":["feed"],"deepMergeProps":["tree"],"matchPropsOn":["items.id"],
+         "rescuedProps":["stats"],"onceProps":{"plans":{"prop":"plans","expiresAt":null}},"encryptHistory":true}
+        """).GetInertiaPageAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult());
+
+    [Fact]
+    public void Prop_lists_and_history_flags()
+    {
+        Make().HasMerge("items").HasPrepend("feed").HasDeepMerge("tree").HasMatchOn("items.id").HasRescued("stats").HasOnce("plans")
+            .EncryptsHistory().ClearsHistory(false);
+        Assert.Equal("Merge prop [feed] was not found; listed: [items].", Assert.Throws<InertiaAssertionException>(() => Make().HasMerge("feed")).Message);
+        Assert.Throws<InertiaAssertionException>(() => Make().HasOnce("items"));
+        Assert.Throws<InertiaAssertionException>(() => Make().ClearsHistory());
+    }
+
+    [Fact]
+    public void Redirect_and_location_assertions()
+    {
+        var redirect = new HttpResponseMessage(HttpStatusCode.SeeOther) { RequestMessage = new HttpRequestMessage(HttpMethod.Post, "http://localhost/users") };
+        redirect.Headers.Location = new Uri("http://localhost/users?page=2");
+        redirect.AssertRedirect().AssertRedirect("/users?page=2").AssertRedirect("http://localhost/users?page=2");
+        Assert.Throws<InertiaAssertionException>(() => redirect.AssertRedirect("/other"));
+        Assert.Throws<InertiaAssertionException>(() => new HttpResponseMessage(HttpStatusCode.OK).AssertRedirect());
+
+        var location = new HttpResponseMessage(HttpStatusCode.Conflict);
+        location.Headers.Add("X-Inertia-Location", "https://other.example/");
+        location.AssertInertiaLocation("https://other.example/");
+        Assert.Throws<InertiaAssertionException>(() => location.AssertInertiaLocation("/x"));
+        Assert.Throws<InertiaAssertionException>(() => redirect.AssertInertiaLocation());
+    }
+
+    [Fact]
+    public async Task Follow_redirect_sends_an_inertia_get_relative_to_the_request()
+    {
+        HttpRequestMessage? sent = null;
+        using var client = new HttpClient(new Handler(r => { sent = r; return new HttpResponseMessage(HttpStatusCode.OK); }));
+        var redirect = new HttpResponseMessage(HttpStatusCode.Found) { RequestMessage = new HttpRequestMessage(HttpMethod.Post, "http://localhost/users/1") };
+        redirect.Headers.Location = new Uri("/users", UriKind.Relative);
+
+        await redirect.FollowRedirectAsync(client, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpMethod.Get, sent!.Method);
+        Assert.Equal("http://localhost/users", sent.RequestUri!.ToString());
+        Assert.Equal("true", sent.Headers.GetValues("X-Inertia").Single());
+
+        var versioned = new HttpResponseMessage(HttpStatusCode.SeeOther) { RequestMessage = new HttpRequestMessage(HttpMethod.Put, "http://localhost/a") };
+        versioned.RequestMessage.Headers.Add("X-Inertia-Version", "v7");
+        versioned.Headers.Location = new Uri("/a", UriKind.Relative);
+        await versioned.FollowRedirectAsync(client, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("v7", sent.Headers.GetValues("X-Inertia-Version").Single());
+
+        var moved = new HttpResponseMessage(HttpStatusCode.MovedPermanently) { RequestMessage = new HttpRequestMessage(HttpMethod.Delete, "http://localhost/a") };
+        moved.Headers.Location = new Uri("/b", UriKind.Relative);
+        await Assert.ThrowsAsync<InertiaAssertionException>(() => moved.FollowRedirectAsync(client, cancellationToken: TestContext.Current.CancellationToken));
+
+        var preserving = new HttpResponseMessage(HttpStatusCode.TemporaryRedirect) { RequestMessage = new HttpRequestMessage(HttpMethod.Post, "http://localhost/a") };
+        preserving.Headers.Location = new Uri("/b", UriKind.Relative);
+        await Assert.ThrowsAsync<InertiaAssertionException>(() => preserving.FollowRedirectAsync(client, cancellationToken: TestContext.Current.CancellationToken));
+
+        var head = new HttpResponseMessage(HttpStatusCode.Found) { RequestMessage = new HttpRequestMessage(HttpMethod.Head, "http://localhost/a") };
+        head.Headers.Location = new Uri("/b", UriKind.Relative);
+        await Assert.ThrowsAsync<InertiaAssertionException>(() => head.FollowRedirectAsync(client, cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Live_recorder_and_fake_backplane_assert_publishes()
+    {
+        var recorder = new LiveRecorder();
+        var message = new LiveMessage(new LiveEvent("OrderShipped", LiveChannel.Private("orders.1")), JsonDocument.Parse("""{"__inertia":{"event":"OrderShipped"}}""").RootElement);
+        await recorder.PublishAsync(message, TestContext.Current.CancellationToken);
+        Assert.Same(message, recorder.AssertPublished("private:orders.1", "OrderShipped"));
+        Assert.Throws<InertiaAssertionException>(() => recorder.AssertPublished("private:orders.2", "OrderShipped"));
+
+        var backplane = new FakeBackplane();
+        await backplane.PublishAsync(message.Channel, LiveWire.Write(message), TestContext.Current.CancellationToken);
+        Assert.Equal("OrderShipped", backplane.AssertPublished("private:orders.1", "OrderShipped").Event);
+    }
+
+    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(respond(request));
+    }
+}

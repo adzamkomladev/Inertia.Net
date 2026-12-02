@@ -54,6 +54,20 @@ app.UseResponseCompression();                // before UseStaticFiles and UseIne
 
 Over HTTPS, the middleware compresses only when you set `o.EnableForHttps = true`. Review BREACH for your pages first. Inertia.Net keeps the antiforgery token in a cookie, not in the body. However, a page that reflects request input next to a secret is still exposed.
 
+## Output caching
+
+Pages that are the same for every visitor can be cached whole. `CacheInertiaOutput()` keys entries on the Inertia request headers and never stores a visit with pending flash or errors, a page that flashes, or an HTML page with a CSP nonce:
+
+```csharp
+builder.Services.AddOutputCache();
+app.UseInertia();
+app.UseInertiaAntiforgery(o => o.CookieRefresh = XsrfCookieRefresh.Lazy); // if used: before UseOutputCache
+app.UseOutputCache();   // after UseInertia
+app.MapGet("/pricing", () => Render("Pricing", pricing)).CacheInertiaOutput(TimeSpan.FromMinutes(5), "pricing");
+```
+
+The output cache only stores anonymous GET and HEAD `200` responses without `Set-Cookie`. With `UseInertiaAntiforgery()`, use `CookieRefresh = Lazy`, or every GET sets the XSRF cookie and nothing is stored. Call it before `UseOutputCache()`: a cache hit skips the middleware that comes after it, so a first-time visitor would get no XSRF token. Entries are also keyed on the server's asset version, so the full reload after a deploy gets fresh HTML.
+
 ## Asset caching
 
 Vite puts a content hash in every built file name, so files under `build/assets` can be cached as immutable:

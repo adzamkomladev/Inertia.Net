@@ -17,6 +17,7 @@ public class InertiaTypeScriptTests
         Assert.Contains("perPage: number", output);
         Assert.Contains("total: number | null", output);
         Assert.Contains("lastPage: number | null", output);
+        Assert.Contains("totalIsLowerBound?: boolean", output);
         Assert.Contains("from: number | null", output);
         Assert.Contains("to: number | null", output);
         Assert.Contains("hasMore: boolean", output);

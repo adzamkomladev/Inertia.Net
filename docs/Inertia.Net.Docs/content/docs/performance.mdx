@@ -161,6 +161,8 @@ Keep pages well under a megabyte:
 - **UTF-8 throughout.** SSR output and the MVC tag helpers write UTF-8 bytes. Nothing large is turned into a .NET string.
 - **Cached assets.** The Vite manifest is parsed once, the root template is parsed once into pre-encoded UTF-8 segments, and the production tags are pre-rendered per entry set and path base. The version is a precomputed string compared ordinally. A missing manifest, template or SSR bundle is re-checked at most once per second.
 - **Sync loaders stay sync.** `Func<T>` loaders are not wrapped in closures.
+- **Cached props are written as stored.** A [cached prop](/docs/props#cached-props) keeps its JSON bytes and is written without being parsed again. When dotted props such as `auth.user` are overlaid onto a cached value, the cached JSON leaves are reused rather than copied, so a partial reload that leaves them out never pays for them.
+- **Dotted keys without a dictionary.** On pages with up to 16 top-level props, dotted keys (`auth.user`) are unpacked with a small linear scan instead of a dictionary per render.
 
 Most per-request allocation in a real handler is the props you build, not the render.
 

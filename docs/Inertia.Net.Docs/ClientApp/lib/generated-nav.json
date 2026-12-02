@@ -464,6 +464,21 @@
           "depth": 2
         },
         {
+          "id": "authorization-abilities",
+          "text": "Authorization abilities",
+          "depth": 2
+        },
+        {
+          "id": "shares-for-a-route-group-or-controller",
+          "text": "Shares for a route group or controller",
+          "depth": 2
+        },
+        {
+          "id": "partial-reloads",
+          "text": "Partial reloads",
+          "depth": 2
+        },
+        {
           "id": "typescript",
           "text": "TypeScript",
           "depth": 2
@@ -491,6 +506,16 @@
         {
           "id": "mvc",
           "text": "MVC",
+          "depth": 2
+        },
+        {
+          "id": "razor-pages",
+          "text": "Razor Pages",
+          "depth": 3
+        },
+        {
+          "id": "uploads-that-are-too-large",
+          "text": "Uploads that are too large",
           "depth": 2
         },
         {
@@ -874,6 +899,21 @@
           "depth": 2
         },
         {
+          "id": "compiled-pagers",
+          "text": "Compiled pagers",
+          "depth": 3
+        },
+        {
+          "id": "capped-totals",
+          "text": "Capped totals",
+          "depth": 3
+        },
+        {
+          "id": "more-keys-and-mixed-directions",
+          "text": "More keys and mixed directions",
+          "depth": 3
+        },
+        {
           "id": "with-mongodb",
           "text": "With MongoDB",
           "depth": 2
@@ -1224,6 +1264,11 @@
           "depth": 3
         },
         {
+          "id": "net-aspire",
+          "text": ".NET Aspire",
+          "depth": 2
+        },
+        {
           "id": "options",
           "text": "Options",
           "depth": 2
@@ -1231,6 +1276,11 @@
         {
           "id": "prefetching",
           "text": "Prefetching",
+          "depth": 2
+        },
+        {
+          "id": "subresource-integrity",
+          "text": "Subresource integrity",
           "depth": 2
         },
         {
@@ -1331,6 +1381,11 @@
         {
           "id": "compression",
           "text": "Compression",
+          "depth": 2
+        },
+        {
+          "id": "output-caching",
+          "text": "Output caching",
           "depth": 2
         },
         {
@@ -1526,12 +1581,42 @@
       ]
     },
     {
+      "slug": "postgres-cache",
+      "url": "/docs/postgres-cache",
+      "title": "PostgreSQL cache",
+      "description": "Share cached props and SSR renders between app instances with a PostgreSQL table, so a deployment needs no Redis.",
+      "section": "Production",
+      "order": 10,
+      "headings": [
+        {
+          "id": "how-entries-are-stored",
+          "text": "How entries are stored",
+          "depth": 2
+        },
+        {
+          "id": "migrations",
+          "text": "Migrations",
+          "depth": 2
+        },
+        {
+          "id": "redis-or-postgresql",
+          "text": "Redis or PostgreSQL",
+          "depth": 2
+        },
+        {
+          "id": "failures",
+          "text": "Failures",
+          "depth": 2
+        }
+      ]
+    },
+    {
       "slug": "framework-comparison",
       "url": "/docs/framework-comparison",
       "title": "Framework comparison",
       "description": "Compare complete application stacks: ASP.NET Core with Inertia.Net, Next.js, TanStack Start, Nuxt and Laravel with Inertia. Understand their setup, strengths and measured performance.",
       "section": "Production",
-      "order": 10,
+      "order": 11,
       "headings": [
         {
           "id": "what-you-gain-with-each-setup",
@@ -1641,7 +1726,7 @@
       "title": "Live props at scale",
       "description": "Live props across every app instance and every job, on the Redis or PostgreSQL you already run.",
       "section": "Production",
-      "order": 11,
+      "order": 12,
       "headings": [
         {
           "id": "which-setup-do-i-need",
@@ -1751,7 +1836,7 @@
       "title": "Background jobs",
       "description": "Publish live props from Runwick, Hangfire, Quartz and BackgroundService, in the web process or in a separate worker.",
       "section": "Production",
-      "order": 12,
+      "order": 13,
       "headings": [
         {
           "id": "runwick",
@@ -1871,6 +1956,11 @@
         {
           "id": "page-assertions",
           "text": "Page assertions",
+          "depth": 2
+        },
+        {
+          "id": "redirects-and-live-publishes",
+          "text": "Redirects and live publishes",
           "depth": 2
         },
         {

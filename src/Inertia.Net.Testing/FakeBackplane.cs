@@ -29,6 +29,13 @@ public sealed class FakeBackplane : IInertiaLiveBackplane
         }
     }
 
+    /// <summary>
+    /// Asserts that <paramref name="event"/> was published through this backplane on <paramref name="channel"/> (its key, e.g.
+    /// <c>private:orders.1</c>), and returns the last such message, read back from the wire bytes.
+    /// </summary>
+    public LiveMessage AssertPublished(string channel, string @event) =>
+        LiveRecorder.Find([.. Published.Select(bytes => LiveWire.TryRead(bytes, out var message, out _, out _) ? message : null).OfType<LiveMessage>()], channel, @event);
+
     /// <summary>The number of open subscriptions (one per host with a transport).</summary>
     public int SubscriberCount
     {

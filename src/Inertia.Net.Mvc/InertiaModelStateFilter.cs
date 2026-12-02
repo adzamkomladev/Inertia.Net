@@ -12,10 +12,27 @@ namespace Inertia.Net.Mvc;
 /// back carrying the errors (bag from <c>X-Inertia-Error-Bag</c>, else <c>default</c>). Registered globally by <c>AddInertiaMvc()</c>.
 /// Keys are the model paths mapped through the page JSON contract (<c>Address.Street</c> becomes <c>address.street</c>).
 /// A request that is not an Inertia visit but carries <c>X-Requested-With: XMLHttpRequest</c> (the client's <c>useHttp</c>) gets a
-/// <c>422</c> with <c>{ "message", "errors" }</c> instead.
+/// <c>422</c> with <c>{ "message", "errors" }</c> instead. Razor Pages handlers get the same, as a page filter.
 /// </summary>
-public sealed class InertiaModelStateFilter : IAsyncActionFilter
+public sealed class InertiaModelStateFilter : IAsyncActionFilter, IAsyncPageFilter
 {
+    /// <inheritdoc />
+    public Task OnPageHandlerSelectionAsync(PageHandlerSelectedContext context) => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public async Task OnPageHandlerExecutionAsync(PageHandlerExecutingContext context, PageHandlerExecutionDelegate next)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+        if (!context.ModelState.IsValid && Respond(context, context.HandlerMethod?.MethodInfo) is { } result)
+        {
+            context.Result = result;
+            return;
+        }
+
+        await next();
+    }
+
     /// <inheritdoc />
     public Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
@@ -31,12 +48,21 @@ public sealed class InertiaModelStateFilter : IAsyncActionFilter
     }
 
     /// <summary>The redirect back of an Inertia form, the 422 of a <c>useHttp</c> request, or null for any other request.</summary>
-    internal static IActionResult? Respond(ActionContext context)
+    internal static IActionResult? Respond(ActionContext context, System.Reflection.MethodInfo? handler = null)
     {
         var httpContext = context.HttpContext;
         if (!InertiaValidationFilter.IsInertiaMutation(httpContext) && !InertiaValidationFilter.IsHttpRequest(httpContext)) return null;
         var modelState = context.ModelState;
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        // A form over the body size limit fails model binding with only a generic model-level message: the form read that failed with the
+        // server's 413 tells it apart. Report it like the middleware does.
+        if (InertiaMountServices.PageWriter(httpContext)?.Options is { RequestTooLargeErrorKey: { } tooLargeKey } options
+            && modelState.TryGetValue(string.Empty, out var root) && root.Errors.Count > 0 && FormTooLarge(httpContext))
+        {
+            errors[tooLargeKey] = [options.RequestTooLargeMessage];
+            return InertiaValidationFilter.Respond(httpContext, errors, naming: null, schema: null) is { } tooLarge ? new ResultAdapter(tooLarge) : null;
+        }
+
         foreach (var (key, entry) in modelState)
         {
             if (entry.Errors.Count > 0)
@@ -47,9 +73,17 @@ public sealed class InertiaModelStateFilter : IAsyncActionFilter
         }
 
         var naming = InertiaValidationFilter.NamingPolicy(httpContext.RequestServices);
-        var schema = context.ActionDescriptor is ControllerActionDescriptor action
-            ? InertiaValidationFilter.BodySchema(action.MethodInfo, httpContext.RequestServices) : null;
+        var method = handler ?? (context.ActionDescriptor as ControllerActionDescriptor)?.MethodInfo;
+        var schema = method is null ? null : InertiaValidationFilter.BodySchema(method, httpContext.RequestServices);
         return InertiaValidationFilter.Respond(httpContext, errors, naming, schema) is { } result ? new ResultAdapter(result) : null;
+    }
+
+    private static bool FormTooLarge(HttpContext httpContext)
+    {
+        // Only a form that binding already tried to read: the feature then returns that read's cached task instead of reading again.
+        if (httpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IFormFeature>() is not { } form) return false;
+        var read = form.ReadFormAsync(CancellationToken.None);
+        return read.IsFaulted && read.Exception?.InnerException is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge };
     }
 }
 

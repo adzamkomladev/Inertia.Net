@@ -27,6 +27,16 @@ public class ResultTests
     }
 
     [Fact]
+    public async Task Json_pages_keep_non_ascii_text_with_the_default_http_json_options()
+    {
+        var context = _harness.Context().AsInertia();
+        var body = await Harness.ExecuteAsync(context, Inertia.Render("Home", new InertiaProps { ["t"] = "日本語 Привет é <a>&'+`" }));
+
+        Assert.Contains("\"t\":\"日本語 Привет é ", body, StringComparison.Ordinal);
+        Assert.Equal("日本語 Привет é <a>&'+`", (string?)Harness.ParsePage(body)["props"]!["t"]);
+    }
+
+    [Fact]
     public async Task Other_requests_get_the_root_view_with_the_embedded_page()
     {
         var context = _harness.Context();
@@ -124,6 +134,85 @@ public class ResultTests
     }
 
     [Fact]
+    public async Task Endpoint_conventions_set_root_view_ssr_history_and_shares_and_the_handler_wins()
+    {
+        var view = new CapturingRootView();
+        var harness = new Harness(o => o.Share("global", 1), configureServices: s => s.AddSingleton<IInertiaRootView>(view));
+        var endpoint = new Endpoint(null, new EndpointMetadataCollection(
+            new InertiaRootViewAttribute("admin.html"), new InertiaSsrAttribute(SsrMode.Disabled), new InertiaEncryptHistoryAttribute(),
+            new InertiaEndpointShare("area", "admin"), new InertiaEndpointShare("user", (Func<HttpContext, object?>)(_ => "ada")),
+            new InertiaEndpointShare("area", "admin-override")), "admin");
+
+        var html = harness.Context();
+        html.SetEndpoint(endpoint);
+        await Harness.ExecuteAsync(html, Inertia.Render("Home"));
+        Assert.Equal("admin.html", view.RootView);
+        Assert.Equal(SsrMode.Disabled, view.SsrMode);
+
+        var json = harness.Context().AsInertia();
+        json.SetEndpoint(endpoint);
+        var page = Harness.ParsePage(await Harness.ExecuteAsync(json, Inertia.Render("Home")));
+        Assert.Equal("admin-override", (string?)page["props"]!["area"]);
+        Assert.Equal("ada", (string?)page["props"]!["user"]);
+        Assert.Equal(1, (int?)page["props"]!["global"]);
+        Assert.True((bool?)page["encryptHistory"]);
+
+        var own = harness.Context().AsInertia();
+        own.SetEndpoint(endpoint);
+        own.Inertia().Share("area", "mine").EncryptHistory(false);
+        var ownPage = Harness.ParsePage(await Harness.ExecuteAsync(own, Inertia.Render("Home")));
+        Assert.Equal("mine", (string?)ownPage["props"]!["area"]);
+        Assert.Null(ownPage["encryptHistory"]);
+
+        await Harness.ExecuteAsync(html, Inertia.Render("Home").WithRootView("other.html"));
+        Assert.Equal("other.html", view.RootView);
+    }
+
+    [Fact]
+    public async Task Shared_abilities_check_each_policy_for_the_current_user()
+    {
+        var harness = new Harness(o => o.ShareAbilities("can", "Admin", "Todos.Edit"), configureServices: s => s.AddAuthorization(a =>
+        {
+            a.AddPolicy("Admin", p => p.RequireRole("admin"));
+            a.AddPolicy("Todos.Edit", p => p.RequireAssertion(_ => true));
+        }));
+        var context = harness.Context().AsInertia();
+        context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "ada")], "test"));
+
+        var page = Harness.ParsePage(await Harness.ExecuteAsync(context, Inertia.Render("Home")));
+
+        Assert.False((bool?)page["props"]!["can"]!["Admin"]);
+        Assert.True((bool?)page["props"]!["can"]!["Todos.Edit"]);
+    }
+
+    [Theory]
+    [InlineData(false, 3)]
+    [InlineData(true, 2)]
+    public async Task Unrequested_shared_factories_are_skipped_on_partial_reloads_only_when_enabled(bool skip, int expected)
+    {
+        var calls = 0;
+        var harness = new Harness(o =>
+        {
+            o.Props.SkipUnrequestedSharedFactories = skip;
+            o.Share("user", _ => { calls++; return "ada"; });
+        });
+        await Harness.ExecuteAsync(harness.Context().AsInertia(), Inertia.Render("Home", new InertiaProps { ["a"] = 1 }));
+        var partial = Harness.ParsePage(await Harness.ExecuteAsync(harness.Context().AsPartial(only: "a", component: "Home"), Inertia.Render("Home", new InertiaProps { ["a"] = 1 })));
+        await Harness.ExecuteAsync(harness.Context().AsPartial(only: "user", component: "Home"), Inertia.Render("Home", new InertiaProps { ["a"] = 1 }));
+
+        Assert.Equal(expected, calls);
+        Assert.Null(partial["props"]!["user"]);
+        Assert.Contains("user", partial["sharedProps"]!.AsArray().Select(k => (string?)k)); // skipped, but still listed as shared
+
+        // A partial HTML response (partial headers without X-Inertia) filters props too, so it skips the factory as well.
+        var before = calls;
+        await Harness.ExecuteAsync(harness.Context().WithHeader(InertiaHeaders.PartialComponent, "Home").WithHeader(InertiaHeaders.PartialData, "a"),
+            Inertia.Render("Home", new InertiaProps { ["a"] = 1 }));
+        Assert.Equal(skip ? before : before + 1, calls);
+        Assert.Equal(1, (int?)partial["props"]!["a"]);
+    }
+
+    [Fact]
     public async Task Missing_registration_gives_a_helpful_error()
     {
         var context = new DefaultHttpContext { RequestServices = new ServiceCollection().BuildServiceProvider() };
@@ -214,6 +303,8 @@ public class ResultTests
     {
         public string? RootView { get; private set; }
 
+        public SsrMode? SsrMode { get; private set; }
+
         public string? Component { get; private set; }
 
         public IReadOnlyDictionary<string, object?>? ViewData { get; private set; }
@@ -224,6 +315,7 @@ public class ResultTests
 
         public ValueTask RenderAsync(InertiaRootViewContext context)
         {
+            SsrMode = context.SsrMode;
             RootView = context.RootView;
             Component = context.Component;
             ViewData = context.ViewData;

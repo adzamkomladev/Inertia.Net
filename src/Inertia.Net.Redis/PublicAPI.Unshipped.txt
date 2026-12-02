@@ -11,3 +11,5 @@ Inertia.Net.InertiaRedisBackplaneOptions.ShardCount.set -> void
 Inertia.Net.InertiaRedisBackplaneOptions.UseShardedPubSub.get -> bool
 Inertia.Net.InertiaRedisBackplaneOptions.UseShardedPubSub.set -> void
 static Inertia.Net.InertiaRedisBackplaneExtensions.AddRedisBackplane(this Inertia.Net.IInertiaLiveBuilder! builder, System.Action<Inertia.Net.InertiaRedisBackplaneOptions!>? configure = null) -> Inertia.Net.IInertiaLiveBuilder!
+Inertia.Net.InertiaRedisCacheOptions.CompressionThreshold.get -> int?
+Inertia.Net.InertiaRedisCacheOptions.CompressionThreshold.set -> void

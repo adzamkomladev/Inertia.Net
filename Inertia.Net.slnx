@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Inertia.Net.Analyzers/Inertia.Net.Analyzers.csproj" />
+    <Project Path="src/Inertia.Net.Aspire.Hosting/Inertia.Net.Aspire.Hosting.csproj" />
     <Project Path="src/Inertia.Net.EntityFrameworkCore/Inertia.Net.EntityFrameworkCore.csproj" />
     <Project Path="src/Inertia.Net.MongoDB/Inertia.Net.MongoDB.csproj" />
     <Project Path="src/Inertia.Net.Redis/Inertia.Net.Redis.csproj" />
@@ -22,6 +23,7 @@
     <Project Path="docs/Inertia.Net.Docs/Inertia.Net.Docs.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Inertia.Net.Aspire.Hosting.Tests/Inertia.Net.Aspire.Hosting.Tests.csproj" />
     <Project Path="tests/Inertia.Net.EntityFrameworkCore.Tests/Inertia.Net.EntityFrameworkCore.Tests.csproj" />
     <Project Path="tests/Inertia.Net.MongoDB.Tests/Inertia.Net.MongoDB.Tests.csproj" />
     <Project Path="tests/Inertia.Net.Redis.Tests/Inertia.Net.Redis.Tests.csproj" />

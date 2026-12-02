@@ -55,6 +55,7 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 - [Performance](https://inertia-dotnet.temtem.dev/docs/performance): Memory, requests per second and CPU with and without Inertia, hosting guidance, payload limits and the design choices behind the adapter.
 - [Multiple apps and libraries](https://inertia-dotnet.temtem.dev/docs/mounts): Mount a second Inertia UI under its own path, with its own shared props, asset version, state cookie, root view, error pages and SSR.
 - [Redis cache](https://inertia-dotnet.temtem.dev/docs/redis): Share cached props and SSR renders between app instances with the Inertia.Net.Redis cache store.
+- [PostgreSQL cache](https://inertia-dotnet.temtem.dev/docs/postgres-cache): Share cached props and SSR renders between app instances with a PostgreSQL table, so a deployment needs no Redis.
 - [Framework comparison](https://inertia-dotnet.temtem.dev/docs/framework-comparison): Compare complete application stacks: ASP.NET Core with Inertia.Net, Next.js, TanStack Start, Nuxt and Laravel with Inertia. Understand their setup, strengths and measured performance.
 - [Live props at scale](https://inertia-dotnet.temtem.dev/docs/live-props-at-scale): Live props across every app instance and every job, on the Redis or PostgreSQL you already run.
 - [Background jobs](https://inertia-dotnet.temtem.dev/docs/background-jobs): Publish live props from Runwick, Hangfire, Quartz and BackgroundService, in the web process or in a separate worker.

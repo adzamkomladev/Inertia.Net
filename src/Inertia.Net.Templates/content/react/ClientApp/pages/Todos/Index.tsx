@@ -16,7 +16,7 @@ export default function Index({ todos, stats }: InertiaPages['Todos/Index']) {
     <Layout>
       <h1>Todos</h1>
       <ul>
-        {todos.map((todo) => (
+        {(todos ?? []).map((todo) => (
           <li key={todo.id}>
             <label style={{ textDecoration: todo.done ? 'line-through' : undefined }}>
               <input type="checkbox" checked={todo.done} onChange={() => router.visit(routes.todos.toggle(todo.id))} /> {todo.title}

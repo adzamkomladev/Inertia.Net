@@ -1,0 +1,4 @@
+#nullable enable
+Aspire.Hosting.InertiaAspireExtensions
+const Aspire.Hosting.InertiaAspireExtensions.DevServerUrlVariable = "Inertia__Vite__DevServerUrl" -> string!
+static Aspire.Hosting.InertiaAspireExtensions.WithInertiaVite<T>(this Aspire.Hosting.ApplicationModel.IResourceBuilder<T>! project, string? appDirectory = null, string! runScriptName = "dev", System.Action<Aspire.Hosting.ApplicationModel.IResourceBuilder<Aspire.Hosting.JavaScript.ViteAppResource!>!>? configureVite = null) -> Aspire.Hosting.ApplicationModel.IResourceBuilder<T>!

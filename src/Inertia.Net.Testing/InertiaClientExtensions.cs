@@ -33,4 +33,62 @@ public static class InertiaClientExtensions
         assert?.Invoke(new AssertableInertia(page));
         return page;
     }
+
+    /// <summary>
+    /// Asserts that the response is a redirect (301, 302, 303, 307 or 308), to <paramref name="expected"/> when given (compared with the
+    /// <c>Location</c> header as sent, or with its path and query when the header is absolute). Returns the response.
+    /// </summary>
+    public static HttpResponseMessage AssertRedirect(this HttpResponseMessage response, string? expected = null)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        var status = (int)response.StatusCode;
+        if (status is not (301 or 302 or 303 or 307 or 308))
+            throw new InertiaAssertionException($"Expected a redirect but the response was {status}.");
+        var location = response.Headers.Location
+            ?? throw new InertiaAssertionException($"The {status} redirect has no Location header.");
+        if (expected is not null && !LocationMatches(location, expected))
+            throw new InertiaAssertionException($"Expected a redirect to [{expected}] but it was to [{location}].");
+        return response;
+    }
+
+    /// <summary>Asserts that the response is a <c>409</c> with <c>X-Inertia-Location</c> (a full page visit), to <paramref name="expected"/> when given.</summary>
+    public static HttpResponseMessage AssertInertiaLocation(this HttpResponseMessage response, string? expected = null)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        if ((int)response.StatusCode != 409 || !response.Headers.TryGetValues("X-Inertia-Location", out var values))
+            throw new InertiaAssertionException($"Expected a 409 with X-Inertia-Location but the response was {(int)response.StatusCode}.");
+        var location = values.First();
+        if (expected is not null && !string.Equals(location, expected, StringComparison.Ordinal))
+            throw new InertiaAssertionException($"Expected X-Inertia-Location [{expected}] but it was [{location}].");
+        return response;
+    }
+
+    /// <summary>
+    /// Follows the redirect as the Inertia client does: an Inertia GET to the <c>Location</c> (relative to the request), with the
+    /// original request's <c>X-Inertia-Version</c> unless <paramref name="version"/> is given. Cookies, including the state cookie with
+    /// flash and errors, travel with the client when it handles cookies (the <c>WebApplicationFactory</c> default). Create the client with
+    /// <c>AllowAutoRedirect = false</c> to see the redirect first. A redirect that a browser follows with the original method (307 or 308
+    /// after anything but GET; 301 or 302 after PUT, PATCH or DELETE), and any redirect after HEAD, is refused here: replay that request yourself.
+    /// </summary>
+    public static Task<HttpResponseMessage> FollowRedirectAsync(this HttpResponseMessage response, HttpClient client, string? version = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        AssertRedirect(response);
+        // Browsers repeat the method for 307/308, and for 301/302 after anything but GET, HEAD or POST.
+        if (response.RequestMessage is { } original && original.Method != HttpMethod.Get && original.Method != HttpMethod.Head
+            && ((int)response.StatusCode is 307 or 308 || ((int)response.StatusCode is 301 or 302 && original.Method != HttpMethod.Post)))
+            throw new InertiaAssertionException($"A {(int)response.StatusCode} after {original.Method} repeats that request; send it yourself instead of FollowRedirectAsync.");
+        if (version is null && response.RequestMessage?.Headers.TryGetValues("X-Inertia-Version", out var versions) == true) version = versions.First();
+        var location = response.Headers.Location!;
+        var target = location.IsAbsoluteUri || response.RequestMessage?.RequestUri is not { IsAbsoluteUri: true } from ? location : new Uri(from, location);
+        if (response.RequestMessage?.Method == HttpMethod.Head)
+            throw new InertiaAssertionException("A redirect after HEAD is followed with HEAD; send that request yourself instead of FollowRedirectAsync.");
+        return client.InertiaGetAsync(target.ToString(), version, cancellationToken: cancellationToken);
+    }
+
+    private static bool LocationMatches(Uri location, string expected) =>
+        string.Equals(location.OriginalString, expected, StringComparison.Ordinal)
+        || (location.IsAbsoluteUri && string.Equals(location.PathAndQuery, expected, StringComparison.Ordinal));
 }
+

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Inertia.Net.Aspire.Hosting.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/Inertia.Net.Aspire.Hosting/Inertia.Net.Aspire.Hosting.csproj" />
+  </ItemGroup>
+</Project>

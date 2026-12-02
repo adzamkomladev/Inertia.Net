@@ -72,6 +72,27 @@ Keep large or page-specific data in page props. Shared props are considered on e
 Wrapping a shared value in `Once` is the equivalent of Laravel's `shareOnce`. The client keeps the value across visits and sends `X-Inertia-Except-Once-Props`. The loader does not run again until the value expires.
 </Callout>
 
+## Authorization abilities
+
+`o.ShareAbilities("can", "Admin", "Todos.Edit")` shares `{ "Admin": false, "Todos.Edit": true }`: whether the current user passes each authorization policy, checked with `IAuthorizationService` when the page renders. Register the policies with `AddAuthorization`. The generated TypeScript types it as `Record<string, boolean>`.
+
+## Shares for a route group or controller
+
+```csharp
+var admin = app.MapGroup("/admin")
+    .WithInertiaShare("area", "admin")
+    .WithInertiaShare("stats", ctx => ctx.RequestServices.GetRequiredService<Stats>().Summary())
+    .WithInertiaHistoryEncryption()
+    .WithInertiaSsr(SsrMode.Disabled)
+    .WithInertiaRootView("admin.html");
+```
+
+MVC controllers and actions take `[InertiaEncryptHistory]`, `[InertiaSsr(SsrMode.Disabled)]` and `[InertiaRootView("admin.html")]`. What a handler sets itself wins. Group shares come after the app-wide shares, and `FlushShared()` drops them.
+
+## Partial reloads
+
+Shared factories run on every render by default, partial reloads included. Set `o.Props.SkipUnrequestedSharedFactories = true` to skip the factories whose key a partial reload does not request, as Laravel does. Keep it off if a factory returns an `Always` prop or adds errors or request shares.
+
 ## TypeScript
 
 The generated declarations infer shared props from the values passed to `o.Share(...)`. Factories and per-request shares are typed as `unknown`. Use `o.TypeScript.SharedProps<T>()` when you want an explicit shape. See [TypeScript types](/docs/typescript).

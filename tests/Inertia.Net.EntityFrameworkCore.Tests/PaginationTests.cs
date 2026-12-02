@@ -36,6 +36,68 @@ public sealed class PaginationTests
         Assert.Equal(number is int.MaxValue or 3 ? 1 : 2, fixture.Sql.Commands.Count);
     }
 
+    [Theory]
+    [InlineData(1, 30, 25L, false)]  // below the cap: exact
+    [InlineData(1, 15, 15L, true)]   // capped at the limit
+    [InlineData(2, 15, 21L, true)]   // a page past the cap: rows 11-20 and one more exist
+    [InlineData(3, 8, 25L, false)]   // the last page gives the exact total, so nothing is counted
+    public async Task Capped_counts_stop_at_the_limit_and_mark_the_total_a_lower_bound(int number, long limit, long total, bool lowerBound)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var page = await fixture.Db.Rows.OrderBy(row => row.Id).ToCappedPageAsync(new PageRequest(number, 10), countLimit: limit, ct: Ct);
+        Assert.Equal(total, page.Total);
+        Assert.Equal(lowerBound, page.TotalIsLowerBound);
+        Assert.Equal(lowerBound ? null : 3L, page.LastPage);
+        if (number < 3) Assert.Contains(fixture.Sql.Commands, sql => sql.Contains("LIMIT", StringComparison.Ordinal) && sql.Contains("COUNT", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task Compiled_pagers_match_ToPageAsync(int number)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        // An app keeps these in static fields; each fixture here builds a model of its own, and a compiled query serves one model.
+        var compiledRows = InertiaCompiledPager.Create((Database db) => db.Rows.OrderBy(row => row.Id));
+        var compiledByFlag = InertiaCompiledPager.Create((Database db, bool flag) => db.Rows.Where(row => row.Flag == flag).OrderByDescending(row => row.Id));
+        var expected = await fixture.Db.Rows.OrderBy(row => row.Id).ToPageAsync(new PageRequest(number, 10), ct: Ct);
+        var compiled = await compiledRows.ToPageAsync(fixture.Db, new PageRequest(number, 10), ct: Ct);
+        Assert.Equal(expected.Data.Select(r => r.Id), compiled.Data.Select(r => r.Id));
+        Assert.Equal((expected.Total, expected.HasMore, expected.LastPage), (compiled.Total, compiled.HasMore, compiled.LastPage));
+
+        var even = await compiledByFlag.ToPageAsync(fixture.Db, true, new PageRequest(1, 5), ct: Ct);
+        Assert.Equal([24, 22, 20, 18, 16], even.Data.Select(r => r.Id));
+        Assert.Equal(12L, even.Total);
+        var uncounted = await compiledByFlag.ToPageAsync(fixture.Db, false, new PageRequest(2, 5), countTotal: false, ct: Ct);
+
+        // A query parameter named like the pager's own (skip, take) is bound separately.
+        var named = InertiaCompiledPager.Create((Database db, int take) => db.Rows.Where(row => row.Id > take).OrderBy(row => row.Id));
+        var afterTwenty = await named.ToPageAsync(fixture.Db, 20, new PageRequest(1, 3), ct: Ct);
+        Assert.Equal([21, 22, 23], afterTwenty.Data.Select(r => r.Id));
+        Assert.Equal(5L, afterTwenty.Total);
+        Assert.Equal([15, 13, 11, 9, 7], uncounted.Data.Select(r => r.Id));
+        Assert.Null(uncounted.Total);
+    }
+
+    [Fact]
+    public async Task A_compiled_pager_passes_cancellation_to_its_count()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var pager = InertiaCompiledPager.Create((Database db) => db.Rows.OrderBy(row => row.Id));
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        fixture.Sql.OnReader = source.Cancel; // the request is canceled once the rows query has run, before the count
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pager.ToPageAsync(fixture.Db, new PageRequest(1, 5), ct: source.Token));
+    }
+
+    [Fact]
+    public void A_compiled_pager_needs_an_ordered_query()
+    {
+        Assert.Throws<InvalidOperationException>(() => InertiaCompiledPager.Create((Database db) => db.Rows.Where(row => row.Id > 0)));
+    }
+
     [Fact]
     public async Task Offset_without_count_executes_only_the_rows_query()
     {
@@ -157,6 +219,35 @@ public sealed class PaginationTests
         Assert.Equal(descending ? Enumerable.Range(1, 25).Reverse() : Enumerable.Range(1, 25), ids);
         Assert.Equal(25, ids.Distinct().Count());
         Assert.DoesNotContain(fixture.Sql.Commands, sql => sql.Contains("COUNT", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Cursor_orders_with_mixed_directions_and_three_keys_walk_forward_and_back_in_order()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var order = new CursorOrder<Row>().Descending(row => row.CreatedAt).Ascending(row => row.Flag).Descending(row => row.Id);
+        Task<CursorPage<Row>> Load(string? cursor) => fixture.Db.Rows.ToCursorPageAsync(order, new CursorRequest(cursor, 4), ct: Ct);
+        var expected = (await fixture.Db.Rows.ToListAsync(Ct)).OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Flag).ThenByDescending(r => r.Id)
+            .Select(r => r.Id).ToArray();
+
+        var pages = new List<CursorPage<Row>> { await Load(null) };
+        while (pages[^1].NextCursor is { } next) pages.Add(await Load(next));
+        Assert.Equal(expected, pages.SelectMany(p => p.Data.Select(r => r.Id)));
+        // The leading key gets its inclusive index bound with three keys too (descending: <=).
+        Assert.Contains("\"CreatedAt\" <= ", fixture.Sql.Commands[^1], StringComparison.Ordinal);
+
+        // Back from the last page, each previous page is the one seen going forward.
+        for (var i = pages.Count - 1; i > 0; i--)
+        {
+            var back = await Load(pages[i].PreviousCursor);
+            Assert.Equal(pages[i - 1].Data.Select(r => r.Id), back.Data.Select(r => r.Id));
+        }
+
+        // A cursor made for another order (two keys) or tampered with is the first page, not an error.
+        var twoKeys = await fixture.Db.Rows.ToCursorPageAsync(row => row.CreatedAt, row => row.Id, new CursorRequest(null, 4), ct: Ct);
+        Assert.Equal(pages[0].Data.Select(r => r.Id), (await Load(twoKeys.NextCursor)).Data.Select(r => r.Id));
+        Assert.Throws<ArgumentException>(() => { _ = fixture.Db.Rows.ToCursorPageAsync(new CursorOrder<Row>(), new CursorRequest(), ct: Ct); });
+        Assert.Throws<NotSupportedException>(() => { _ = fixture.Db.Rows.ToCursorPageAsync(new CursorOrder<Row>().Ascending(r => r.NullableId!.Value).Ascending(r => (short)r.Id), new CursorRequest(), ct: Ct); });
     }
 
     [Fact]
@@ -436,6 +527,7 @@ public sealed class PaginationTests
         public List<string> Commands { get; } = [];
         public Expression? Expression { get; private set; }
         public Dictionary<string, object?> Parameters { get; } = [];
+        public Action? OnReader { get; set; }
         public Expression QueryCompilationStarting(Expression queryExpression, QueryExpressionEventData eventData)
         {
             Expression = queryExpression;
@@ -445,6 +537,7 @@ public sealed class PaginationTests
             InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
             Commands.Add(command.CommandText);
+            OnReader?.Invoke();
             Parameters.Clear();
             foreach (DbParameter parameter in command.Parameters)
                 Parameters[parameter.ParameterName.TrimStart('@')] = parameter.Value;

@@ -100,8 +100,11 @@ The `Inertia.Net` package includes analyzers with these rules:
 | `INERTIA002` | A component name, in `Render("...")`, `MapInertia` or a page record, that has no page file under `$(InertiaPagesDirectory)`. |
 | `INERTIA003` | A [`Parallel()`](/docs/props#parallel-props) or [`staleFor`](/docs/props#cached-props) loader that captures an `HttpContext` or a `DbContext` declared outside the lambda (a handler parameter, a field, a controller's `HttpContext`). Use `IDbContextFactory<T>`, `Prop<TService, T>` or a scope of its own. |
 | `INERTIA004` | `Cache(...)` on a loader whose value is an `InertiaProp`, such as `Prop(() => Defer(...)).Cache(...)`, which fails at run time. Cache the inner prop instead. |
+| `INERTIA005` | `ToPageAsync` on a `DbSet` or a MongoDB `Find(...)` with no `OrderBy`/`SortBy` in the same chain, which throws at run time. |
+| `INERTIA006` | `ToCursorPageAsync` on a query or find that is already ordered, which throws at run time: the cursor keys set the order. |
+| `INERTIA007` | A cursor key that is nullable, or of a type the cursor cannot hold (such as `short` or `DateOnly`). |
 
-`INERTIA003` and `INERTIA004` check the prop built in the same expression (`Prop(...).Defer().Parallel()`). A prop stored in a variable first is not followed.
+`INERTIA003` and `INERTIA004` check the prop built in the same expression (`Prop(...).Defer().Parallel()`). A prop stored in a variable first is not followed. Likewise, `INERTIA005` and `INERTIA006` follow the query from `ToPageAsync` back to the `DbSet` or `Find(...)` in the same expression; a query passed in a variable or through a method of your own is not checked.
 
 `INERTIA002` runs when the project file sets the pages directory:
 

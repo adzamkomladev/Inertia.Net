@@ -55,6 +55,7 @@ internal sealed class SsrEndpoint : IDisposable
         Name = name;
         Instance = instance;
         RenderUrl = $"{baseUrl.TrimEnd('/')}{renderPath}";
+        RenderUri = Uri.TryCreate(RenderUrl, UriKind.Absolute, out var renderUri) ? renderUri : null;
         DisplayUrl = Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) && uri.UserInfo.Length > 0
             ? new UriBuilder(uri) { UserName = "", Password = "" }.Uri.ToString()
             : baseUrl;
@@ -76,6 +77,9 @@ internal sealed class SsrEndpoint : IDisposable
     public int? Instance { get; }
 
     public string RenderUrl { get; }
+
+    /// <summary><see cref="RenderUrl"/> parsed once, so a render does not parse it again; null when it is not absolute.</summary>
+    public Uri? RenderUri { get; }
 
     /// <summary>The base URL without user info, for logs and exception messages.</summary>
     public string DisplayUrl { get; }

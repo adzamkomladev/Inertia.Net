@@ -16,7 +16,7 @@
 <Layout>
   <h1>Todos</h1>
   <ul>
-    {#each todos as todo (todo.id)}
+    {#each todos ?? [] as todo (todo.id)}
       <li>
         <label style:text-decoration={todo.done ? 'line-through' : undefined}>
           <input type="checkbox" checked={todo.done} onchange={() => router.visit(routes.todos.toggle(todo.id))} />

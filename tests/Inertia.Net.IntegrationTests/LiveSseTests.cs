@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Inertia.Net.Live.Sse;
 using Inertia.Net.Live.SignalR;
@@ -209,21 +210,66 @@ public sealed class LiveSseTests
         var connection = new SseConnection("stream", ["private:orders.1"], 2);
         var clock = new FakeTimeProvider();
         var deadline = clock.GetUtcNow().AddMinutes(1);
-        await using var stream = InertiaLiveSseExtensions.StreamAsync(connection, "{}", TimeSpan.FromMinutes(1), deadline, clock, Ct)
+        await using var stream = InertiaLiveSseExtensions.StreamAsync(connection, "{}"u8.ToArray(), TimeSpan.FromMinutes(1), deadline, clock, Ct)
             .GetAsyncEnumerator(Ct);
         Assert.True(await stream.MoveNextAsync()); // connected
         if (draining)
         {
-            Assert.True(connection.Queue.Writer.TryWrite("before expiry"));
-            Assert.True(connection.Queue.Writer.TryWrite("queued"));
+            Assert.True(connection.Queue.Writer.TryWrite("before expiry"u8.ToArray()));
+            Assert.True(connection.Queue.Writer.TryWrite("queued"u8.ToArray()));
             Assert.True(await stream.MoveNextAsync());
         }
 
         var next = draining ? default : stream.MoveNextAsync();
         clock.Advance(TimeSpan.FromMinutes(2));
         if (draining) next = stream.MoveNextAsync();
-        else Assert.True(connection.Queue.Writer.TryWrite("after expiry"));
+        else Assert.True(connection.Queue.Writer.TryWrite("after expiry"u8.ToArray()));
         Assert.False(await next);
+    }
+
+    [Fact]
+    public async Task An_event_is_encoded_once_for_every_subscriber_and_a_resync_asks_for_a_spread_out_reconnect()
+    {
+        var connections = new SseLiveConnections();
+        var a = new SseConnection("a", ["public:feed"], 4);
+        var b = new SseConnection("b", ["public:feed"], 4);
+        connections.Add(a);
+        connections.Add(b);
+        var payload = JsonDocument.Parse("""{"n":"x"}""").RootElement;
+        await connections.DeliverAsync(new LiveMessage(new LiveEvent("E", LiveChannel.Public("feed")), payload), Ct);
+        Assert.True(a.Queue.Reader.TryRead(out var first));
+        Assert.True(b.Queue.Reader.TryRead(out var second));
+        Assert.Same(first, second);
+        Assert.Equal("""{"channel":"public:feed","payload":{"n":"x"}}""", System.Text.Encoding.UTF8.GetString(first));
+
+        await using var stream = InertiaLiveSseExtensions.StreamAsync(a, "{}"u8.ToArray(), TimeSpan.FromMinutes(1), null, TimeProvider.System, Ct)
+            .GetAsyncEnumerator(Ct);
+        Assert.True(await stream.MoveNextAsync()); // connected
+        await connections.ResyncAsync(Ct);
+        Assert.True(await stream.MoveNextAsync());
+        Assert.Equal("ping", stream.Current.EventType);
+        Assert.InRange(stream.Current.ReconnectionInterval!.Value, TimeSpan.FromSeconds(1), SseLiveConnections.ResyncSpread);
+        Assert.False(await stream.MoveNextAsync());
+    }
+
+    [Fact]
+    public async Task A_stream_keeps_sending_pings_and_events_after_reusing_its_timer()
+    {
+        var connection = new SseConnection("t", ["public:feed"], 4);
+        await using var stream = InertiaLiveSseExtensions.StreamAsync(connection, "{}"u8.ToArray(), TimeSpan.FromMilliseconds(20), null, TimeProvider.System, Ct)
+            .GetAsyncEnumerator(Ct);
+        Assert.True(await stream.MoveNextAsync());
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.True(await stream.MoveNextAsync());
+            Assert.Equal("ping", stream.Current.EventType);
+            Assert.True(connection.Queue.Writer.TryWrite("{}"u8.ToArray()));
+            Assert.True(await stream.MoveNextAsync());
+            Assert.Equal("inertia", stream.Current.EventType);
+        }
+
+        connection.Close();
+        Assert.False(await stream.MoveNextAsync());
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.IO.Pipelines;
 using System.Text;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Http;
@@ -64,6 +65,7 @@ internal sealed class RootTemplateView : IInertiaRootView
     private readonly IInertiaSsrRenderer? _ssr;
     private readonly FileCache<RootTemplate> _templates;
     private const int MaxCachedPaths = 256;
+    private const int MaxWriteSlice = 32 * 1024;
     private readonly string _contentRootPrefix;
     private readonly ConcurrentDictionary<string, string> _paths = new(StringComparer.Ordinal); // root view name -> full path
 
@@ -99,7 +101,7 @@ internal sealed class RootTemplateView : IInertiaRootView
                 }
             }
 
-            Write(context, template, ssr, vite);
+            await WriteAsync(context, template, ssr, vite);
         }
         finally
         {
@@ -113,59 +115,91 @@ internal sealed class RootTemplateView : IInertiaRootView
         await http.Response.BodyWriter.FlushAsync(http.RequestAborted);
     }
 
-    private void Write(InertiaRootViewContext context, RootTemplate template, SsrRender? ssr, byte[][]? vite)
+    private async ValueTask WriteAsync(InertiaRootViewContext context, RootTemplate template, SsrRender? ssr, byte[][]? vite)
     {
         var http = context.HttpContext;
         var writer = http.Response.BodyWriter;
         var v = 0;
         foreach (var segment in template.Segments)
         {
-            switch (segment.Kind)
+            if (segment.Kind == RootTemplate.Kind.Body)
             {
-                case RootTemplate.Kind.Literal:
-                    writer.Write(segment.Bytes);
-                    break;
-                case RootTemplate.Kind.Head:
-                    if (ssr is { } head)
-                    {
-                        writer.Write(head.Head.Span);
-                    }
-                    else if (http.Features.Get<InertiaFeature>()?.HeadHtml is { } tags)
-                    {
-                        // the client keeps them up to date
-                        for (var i = 0; i < tags.Length; i++)
-                        {
-                            if (i > 0) writer.Write("\n"u8);
-                            Utf8Output.Write(writer, tags[i]);
-                        }
-                    }
+                if (ssr is { } body)
+                {
+                    if (template.SliceableBody) await WriteSlicedAsync(writer, body.Body, http.RequestAborted);
+                    else writer.Write(body.Body.Span);
+                }
+                else if (context.PageJson.Length > MaxWriteSlice && template.SliceableBody)
+                {
+                    var id = context.WriteBodyStart(writer);
+                    await WriteSlicedAsync(writer, context.PageJson, http.RequestAborted);
+                    InertiaRootViewContext.WriteBodyEnd(writer, id);
+                }
+                else
+                {
+                    context.WriteBody(writer);
+                }
 
-                    break;
-                case RootTemplate.Kind.Body:
-                    if (ssr is { } body)
-                    {
-                        writer.Write(body.Body.Span);
-                    }
-                    else
-                    {
-                        context.WriteBody(writer);
-                    }
-
-                    break;
-                case RootTemplate.Kind.Vite:
-                    writer.Write(vite![v++]);
-                    break;
-                case RootTemplate.Kind.ReactRefresh:
-                    writer.Write(_vite.RenderReactRefreshUtf8(http));
-                    break;
-                case RootTemplate.Kind.ViewData:
-                    if (context.ViewData.TryGetValue(segment.Args![0], out var value) && Convert.ToString(value, CultureInfo.InvariantCulture) is { } text)
-                    {
-                        WriteString(writer, HtmlEncoder.Default.Encode(text));
-                    }
-
-                    break;
+                continue;
             }
+
+            WriteSegment(context, segment, ssr, vite, ref v);
+        }
+    }
+
+    // A large body goes out in flushed slices, so it waits for the client instead of Kestrel holding a second full copy of the page.
+    private static async ValueTask WriteSlicedAsync(PipeWriter writer, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
+    {
+        if (body.Length <= MaxWriteSlice)
+        {
+            writer.Write(body.Span);
+            return;
+        }
+
+        for (var offset = 0; offset < body.Length; offset += MaxWriteSlice)
+        {
+            await writer.WriteAsync(body.Slice(offset, Math.Min(MaxWriteSlice, body.Length - offset)), cancellationToken);
+        }
+    }
+
+    private void WriteSegment(InertiaRootViewContext context, RootTemplate.Segment segment, SsrRender? ssr, byte[][]? vite, ref int v)
+    {
+        var http = context.HttpContext;
+        var writer = http.Response.BodyWriter;
+        switch (segment.Kind)
+        {
+            case RootTemplate.Kind.Literal:
+                writer.Write(segment.Bytes);
+                break;
+            case RootTemplate.Kind.Head:
+                if (ssr is { } head)
+                {
+                    writer.Write(head.Head.Span);
+                }
+                else if (http.Features.Get<InertiaFeature>()?.HeadHtml is { } tags)
+                {
+                    // the client keeps them up to date
+                    for (var i = 0; i < tags.Length; i++)
+                    {
+                        if (i > 0) writer.Write("\n"u8);
+                        Utf8Output.Write(writer, tags[i]);
+                    }
+                }
+
+                break;
+            case RootTemplate.Kind.Vite:
+                writer.Write(vite![v++]);
+                break;
+            case RootTemplate.Kind.ReactRefresh:
+                writer.Write(_vite.RenderReactRefreshUtf8(http));
+                break;
+            case RootTemplate.Kind.ViewData:
+                if (context.ViewData.TryGetValue(segment.Args![0], out var value) && Convert.ToString(value, CultureInfo.InvariantCulture) is { } text)
+                {
+                    WriteString(writer, HtmlEncoder.Default.Encode(text));
+                }
+
+                break;
         }
     }
 
@@ -218,12 +252,18 @@ internal sealed class RootTemplate
     {
         Segments = segments;
         ViteCount = segments.Count(s => s.Kind == Kind.Vite);
+        // Once a slice is flushed the response has started; only tokens that cannot fail may follow the body then.
+        var body = Array.FindIndex(segments, s => s.Kind == Kind.Body);
+        SliceableBody = body >= 0 && segments.Skip(body + 1).All(s => s.Kind is Kind.Literal or Kind.Vite or Kind.Head or Kind.Body);
     }
 
     public Segment[] Segments { get; }
 
     /// <summary>The number of <c>@vite(...)</c> tokens.</summary>
     public int ViteCount { get; }
+
+    /// <summary>Whether a large body may be written in flushed slices: no token after it can throw (<c>@viewData</c>, <c>@viteReactRefresh</c>).</summary>
+    public bool SliceableBody { get; }
 
     /// <summary>Parses the template text (a leading BOM is already stripped by <see cref="File.ReadAllText(string)"/>).</summary>
     public static RootTemplate Parse(string text, string path)

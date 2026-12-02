@@ -94,6 +94,24 @@ public IActionResult Store([FromBody] CreateUserInput input)
 
 Binding failures get the generic message `The value is invalid.`, because their exception messages can expose internals.
 
+### Razor Pages
+
+With `services.AddRazorPages().AddInertiaMvc()` the filter also runs before page handlers. `this.InertiaView(props)` renders the page's own component, named by its path, and `this.Inertia(component, props)` renders any component:
+
+```csharp
+public sealed class SignupModel : PageModel
+{
+    [BindProperty, Required] public string? Email { get; set; }
+
+    public IActionResult OnGet() => this.InertiaView();              // Pages/Signup.cshtml renders "Signup"
+    public IActionResult OnPost() => this.Inertia("Signup/Done");    // an invalid Email redirects back first
+}
+```
+
+## Uploads that are too large
+
+A body over Kestrel's `MaxRequestBodySize` gets a `413` from ASP.NET Core. The Inertia middleware turns it into a redirect back with `errors.upload` for an Inertia form, and a `422` with the same error for `useHttp` and Precognition requests, so the form shows a message instead of a raw error page. Change it with `o.RequestTooLargeErrorKey` and `o.RequestTooLargeMessage`, or set the key to `null` to keep the 413.
+
 ## FastEndpoints
 
 `c.ConfigureInertia()` adds a global pre-processor. A validation failure of an Inertia non-GET request becomes a redirect back with the errors. Other requests keep FastEndpoints' 400 JSON. FluentValidation validators work as usual.

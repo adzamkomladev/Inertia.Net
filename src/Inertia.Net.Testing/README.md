@@ -63,6 +63,15 @@ Error pages: non-2xx Inertia responses are parsed too; `.Status(404)` asserts th
 Live props: `page.LiveProps` holds the `liveProps` metadata, and `HasLive("order")` or
 `HasLive("order", "private:orders.1", "OrderUpdated")` (channel as `"{type}:{name}"`) assert it.
 
+Prop metadata and history: `HasMerge`, `HasPrepend`, `HasDeepMerge`, `HasMatchOn`, `HasOnce`, `HasRescued`, `EncryptsHistory()`,
+`ClearsHistory()`.
+
+Responses: `AssertRedirect("/users")`, `AssertInertiaLocation(url)`, and `await response.FollowRedirectAsync(client)` (the client's
+Inertia GET to the `Location`, with the original `X-Inertia-Version`). Use a client with `AllowAutoRedirect = false`.
+
+Live publishes: register `new LiveRecorder()` as the `IInertiaLiveBroadcaster` and call `AssertPublished("private:orders.1",
+"OrderShipped")`; `FakeBackplane.AssertPublished` reads its wire bytes the same way.
+
 Server head tags (`Render(...).WithHead(...)`): `HasHead("title", "Users - App")` or `HasHead("description")`, keyed like the
 tags' `data-inertia` attribute (`title`, a meta name or property, a link rel).
 

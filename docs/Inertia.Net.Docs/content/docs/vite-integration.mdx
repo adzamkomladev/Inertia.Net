@@ -49,11 +49,23 @@ Set `o.Vite.StartDevServer = true` and `dotnet watch` alone is enough. In Develo
 
 Nothing starts outside Development, when `Vite.DevServerUrl` is set, or when a dev server already answers at the hot file's URL. Apps from `dotnet new inertia` turn it on.
 
-With [.NET Aspire](https://aspire.dev), run Vite as its own resource in the AppHost instead, for example with the JavaScript hosting integration's `AddViteApp`, and leave this option off.
+With [.NET Aspire](https://aspire.dev), let the AppHost run Vite instead: see [.NET Aspire](#net-aspire).
 
 <Callout type="warning" title="base must differ between dev and build">
 Built assets are served from `/build/`, so the Vite `base` is `/build/` for a build. The dev server must serve from the root because Inertia.Net emits `{origin}/@vite/client` and `{origin}/{entry}`. Use `base: command === 'build' ? '/build/' : '/'`.
 </Callout>
+
+## .NET Aspire
+
+`Inertia.Net.Aspire.Hosting` runs the app's Vite dev server as an AppHost resource and passes its URL to the app:
+
+```csharp
+// In the AppHost project: dotnet add package Inertia.Net.Aspire.Hosting
+builder.AddDotnetProject("web", "../Web/Web.csproj") // or AddProject<Projects.Web>("web")
+    .WithInertiaVite(); // a "web-vite" resource running the package's dev script in the project's directory
+```
+
+The app receives `Inertia__Vite__DevServerUrl`. Inertia.Net reads the configuration key `Inertia:Vite:DevServerUrl` as `o.Vite.DevServerUrl` when code leaves it unset (default mount only), so any orchestrator or environment can set it. With the URL set, the app never starts a dev server of its own, so `o.Vite.StartDevServer` can stay on for plain `dotnet watch`. The app waits for Vite to start, and with SSR enabled, Vite also renders the first visits. `WithInertiaVite(appDirectory, runScriptName, configureVite)` takes another directory, another script, or configures the Vite resource (`vite => vite.WithPnpm()`). `aspire publish` adds nothing: a published app serves the built assets.
 
 ## Options
 
@@ -88,6 +100,10 @@ o.Vite.Prefetch = VitePrefetch.Aggressive;  // all at once
 ```
 
 The tags get one small inline script. The script lists the chunks the entries can import later: dynamic imports, then their static imports and CSS. Chunks that are already loaded are left out. The script is rendered once per entry set.
+
+## Subresource integrity
+
+With a Vite plugin that writes an `integrity` member on each manifest chunk, such as `vite-plugin-manifest-sri`, set `o.Vite.Integrity = true`. Production script, stylesheet and modulepreload tags then carry `integrity="sha384-..."`. A file without a hash in the manifest gets no attribute.
 
 ## Content Security Policy
 
