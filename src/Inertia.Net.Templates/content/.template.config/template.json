@@ -212,7 +212,38 @@
               "//#endif"
             ],
             "trim": "true",
-            "wholeLine": "true"
+            "wholeLine": "true",
+            "actionableIf": [
+              "////#if"
+            ],
+            "actionableElse": [
+              "////#else"
+            ],
+            "actionableElseif": [
+              "////#elseif"
+            ],
+            "actions": [
+              "cStyleReduceComment",
+              "cStyleUncomment"
+            ]
+          }
+        },
+        {
+          "type": "replacement",
+          "configuration": {
+            "original": "////",
+            "replacement": "//",
+            "id": "cStyleReduceComment",
+            "onByDefault": "false"
+          }
+        },
+        {
+          "type": "replacement",
+          "configuration": {
+            "original": "//",
+            "replacement": "",
+            "id": "cStyleUncomment",
+            "onByDefault": "false"
           }
         }
       ]

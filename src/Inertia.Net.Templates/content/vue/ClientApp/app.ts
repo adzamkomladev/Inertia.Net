@@ -13,8 +13,9 @@ createInertiaApp({
   serverHead: true, // head tags set on the server with Render(...).WithHead(...)
   //#if (live == "sse")
   live: sse(), // Server-Sent Events from MapInertiaLiveSse() in Program.cs
-  //#elseif (live == "signalr")
-  live: signalr(), // the SignalR hub from MapInertiaLiveHub() in Program.cs
+  ////#elseif (live == "signalr")
+  //// The SignalR hub from MapInertiaLiveHub() in Program.cs.
+  //live: signalr(),
   //#else
   // live: signalr(),
   //#endif
