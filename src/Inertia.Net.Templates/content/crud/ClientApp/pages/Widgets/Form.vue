@@ -6,13 +6,13 @@ import { routes } from '../../types/routes'
 
 const props = defineProps<InertiaPages['Widgets/Form']>()
 
-const form = useForm({ name: props.widget?.name ?? '', notes: props.widget?.notes ?? '' })
-const submit = () => form.submit(props.widget ? routes.widgets.update(props.widget.id) : routes.widgets.store())
+const form = useForm({ name: props.item?.name ?? '', notes: props.item?.notes ?? '' })
+const submit = () => form.submit(props.item ? routes.widgets.update(props.item.id) : routes.widgets.store())
 </script>
 
 <template>
   <Layout>
-    <h1>{{ widget ? 'Edit widget' : 'New widget' }}</h1>
+    <h1>{{ item ? 'Edit widget' : 'New widget' }}</h1>
     <form @submit.prevent="submit">
       <p>
         <label>Name <input v-model="form.name" /></label>

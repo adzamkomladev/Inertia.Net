@@ -21,7 +21,7 @@ public static class InertiaCompiledPager
     public static CompiledPager<TContext, T> Create<TContext, T>(Expression<Func<TContext, IQueryable<T>>> query) where TContext : DbContext
     {
         ArgumentNullException.ThrowIfNull(query);
-        var parameter = Expression.Parameter(typeof(int), "unused");
+        var parameter = Expression.Parameter(typeof(int), "__inertia_unused");
         var pager = Compile<TContext, int, T>(Expression.Lambda<Func<TContext, int, IQueryable<T>>>(query.Body, query.Parameters[0], parameter));
         return new(pager);
     }
@@ -43,12 +43,13 @@ public static class InertiaCompiledPager
         if (!QueryOrdering.IsOrdered(query.Body))
             throw new InvalidOperationException("Order the query before paging it");
         var (db, value) = (query.Parameters[0], query.Parameters[1]);
-        var skip = Expression.Parameter(typeof(int), "skip");
-        var take = Expression.Parameter(typeof(int), "take");
+        // EF binds compiled-query parameters by name: these must not collide with the parameters of the caller's query.
+        var skip = Expression.Parameter(typeof(int), "__inertia_skip");
+        var take = Expression.Parameter(typeof(int), "__inertia_take");
         var page = Expression.Call(Take.MakeGenericMethod(typeof(T)), Expression.Call(Skip.MakeGenericMethod(typeof(T)), query.Body, skip), take);
         var rows = EF.CompileAsyncQuery(Expression.Lambda<Func<TContext, TParam, int, int, IQueryable<T>>>(page, db, value, skip, take));
         // The token parameter makes the compiled count cancellable, as LongCountAsync(token) is.
-        var token = Expression.Parameter(typeof(CancellationToken), "ct");
+        var token = Expression.Parameter(typeof(CancellationToken), "__inertia_ct");
         var count = EF.CompileAsyncQuery(Expression.Lambda<Func<TContext, TParam, CancellationToken, long>>(
             Expression.Call(LongCount.MakeGenericMethod(typeof(T)), query.Body), db, value, token));
         return new(rows, count);

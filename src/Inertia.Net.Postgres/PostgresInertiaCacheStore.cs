@@ -178,8 +178,22 @@ internal sealed class PostgresInertiaCacheStore : IInertiaCacheStore, IDisposabl
         try
         {
             if (_tableReady) return;
-            await using var command = _source.CreateCommand(InertiaPostgresCacheOptions.CreateTableSql(_options.TableName));
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            // CREATE ... IF NOT EXISTS still races between app instances on a fresh database: a transaction-scoped advisory lock
+            // keyed on the table name lets one instance create it while the others wait.
+            await using var connection = await _source.OpenConnectionAsync(cancellationToken);
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+            await using (var gate = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext($1))", connection, transaction))
+            {
+                gate.Parameters.Add(new NpgsqlParameter<string> { TypedValue = "inertia-cache:" + _options.TableName });
+                await gate.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using (var create = new NpgsqlCommand(InertiaPostgresCacheOptions.CreateTableSql(_options.TableName), connection, transaction))
+            {
+                await create.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
             _tableReady = true;
         }
         finally

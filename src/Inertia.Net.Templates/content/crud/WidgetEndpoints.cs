@@ -15,14 +15,16 @@ namespace PageNamespace;
 
 public sealed record Widget(int Id, string Name, string? Notes);
 
+// The props are named items and item whatever the entity is called, so the pages need no renaming for reserved words or acronyms.
+
 /// <summary>The list page.</summary>
-public sealed record WidgetsIndexPage(List<Widget> Widgets) : IInertiaPage
+public sealed record WidgetsIndexPage(List<Widget> Items) : IInertiaPage
 {
     public static string Component => "Widgets/Index";
 }
 
-/// <summary>The create and edit page. <c>Widget</c> is null on the create page.</summary>
-public sealed record WidgetsFormPage(Widget? Widget) : IInertiaPage
+/// <summary>The create and edit page. <c>Item</c> is null on the create page.</summary>
+public sealed record WidgetsFormPage(Widget? Item) : IInertiaPage
 {
     public static string Component => "Widgets/Form";
 }
@@ -59,7 +61,7 @@ public static class WidgetEndpoints
         }).WithInertiaValidation().WithName("widgets.store");
 
         group.MapGet("/{id:int}/edit", IResult (WidgetStore store, int id) =>
-            store.Find(id) is { } widget ? Render(new WidgetsFormPage(widget)) : Results.NotFound()).WithName("widgets.edit");
+            store.Find(id) is { } item ? Render(new WidgetsFormPage(item)) : Results.NotFound()).WithName("widgets.edit");
 
         group.MapPut("/{id:int}", IResult (HttpContext http, WidgetStore store, int id, WidgetInput input) =>
         {
@@ -109,9 +111,9 @@ public sealed class WidgetStore
     {
         lock (_lock)
         {
-            var widget = new Widget(_nextId++, name, notes);
-            _items.Add(widget);
-            return widget;
+            var item = new Widget(_nextId++, name, notes);
+            _items.Add(item);
+            return item;
         }
     }
 

@@ -3,7 +3,7 @@ import Layout from '../../Layout'
 import type { InertiaPages } from '../../types/inertia'
 import { routes } from '../../types/routes'
 
-export default function Index({ widgets }: InertiaPages['Widgets/Index']) {
+export default function Index({ items }: InertiaPages['Widgets/Index']) {
   const destroy = (id: number) => {
     if (confirm('Delete this widget?')) router.visit(routes.widgets.destroy(id))
   }
@@ -24,15 +24,15 @@ export default function Index({ widgets }: InertiaPages['Widgets/Index']) {
           </tr>
         </thead>
         <tbody>
-          {widgets.map((widget) => (
-            <tr key={widget.id}>
-              <td>{widget.name}</td>
-              <td>{widget.notes}</td>
+          {items.map((item) => (
+            <tr key={item.id}>
+              <td>{item.name}</td>
+              <td>{item.notes}</td>
               <td>
-                <Link href={routes.widgets.edit(widget.id)}>Edit</Link>
+                <Link href={routes.widgets.edit(item.id)}>Edit</Link>
               </td>
               <td>
-                <button onClick={() => destroy(widget.id)}>Delete</button>
+                <button onClick={() => destroy(item.id)}>Delete</button>
               </td>
             </tr>
           ))}

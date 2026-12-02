@@ -71,6 +71,12 @@ public sealed class PaginationTests
         Assert.Equal([24, 22, 20, 18, 16], even.Data.Select(r => r.Id));
         Assert.Equal(12L, even.Total);
         var uncounted = await compiledByFlag.ToPageAsync(fixture.Db, false, new PageRequest(2, 5), countTotal: false, ct: Ct);
+
+        // A query parameter named like the pager's own (skip, take) is bound separately.
+        var named = InertiaCompiledPager.Create((Database db, int take) => db.Rows.Where(row => row.Id > take).OrderBy(row => row.Id));
+        var afterTwenty = await named.ToPageAsync(fixture.Db, 20, new PageRequest(1, 3), ct: Ct);
+        Assert.Equal([21, 22, 23], afterTwenty.Data.Select(r => r.Id));
+        Assert.Equal(5L, afterTwenty.Total);
         Assert.Equal([15, 13, 11, 9, 7], uncounted.Data.Select(r => r.Id));
         Assert.Null(uncounted.Total);
     }

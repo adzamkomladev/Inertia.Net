@@ -4,7 +4,7 @@
   import type { InertiaPages } from '../../types/inertia'
   import { routes } from '../../types/routes'
 
-  let { widgets }: InertiaPages['Widgets/Index'] = $props()
+  let { items }: InertiaPages['Widgets/Index'] = $props()
 
   const destroy = (id: number) => {
     if (confirm('Delete this widget?')) router.visit(routes.widgets.destroy(id))
@@ -24,12 +24,12 @@
       </tr>
     </thead>
     <tbody>
-      {#each widgets as widget (widget.id)}
+      {#each items as item (item.id)}
         <tr>
-          <td>{widget.name}</td>
-          <td>{widget.notes}</td>
-          <td><Link href={routes.widgets.edit(widget.id)}>Edit</Link></td>
-          <td><button onclick={() => destroy(widget.id)}>Delete</button></td>
+          <td>{item.name}</td>
+          <td>{item.notes}</td>
+          <td><Link href={routes.widgets.edit(item.id)}>Edit</Link></td>
+          <td><button onclick={() => destroy(item.id)}>Delete</button></td>
         </tr>
       {/each}
     </tbody>

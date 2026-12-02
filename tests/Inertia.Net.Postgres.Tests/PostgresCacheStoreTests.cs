@@ -62,6 +62,27 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Instances_creating_the_table_at_once_do_not_fail()
+    {
+        Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
+        var apps = Enumerable.Range(0, 6)
+            .Select(_ => new ServiceCollection().AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = _table; }).BuildServiceProvider())
+            .ToList();
+        try
+        {
+            // Each provider is a separate app instance with its own store and first-use table creation.
+            await Task.WhenAll(apps.Select((app, i) =>
+                app.GetRequiredService<IInertiaCacheStore>().SetAsync(Prop("k" + i), [1], Entry(), Ct).AsTask()));
+            Assert.Equal([1], await apps[0].GetRequiredService<IInertiaCacheStore>().GetAsync(Prop("k5"), Ct));
+        }
+        finally
+        {
+            foreach (var app in apps) await app.DisposeAsync();
+            _app ??= new ServiceCollection().BuildServiceProvider(); // DisposeAsync drops the table
+        }
+    }
+
+    [Fact]
     public async Task A_sweep_removes_more_expired_rows_than_one_cadence_of_writes()
     {
         var store = Store();

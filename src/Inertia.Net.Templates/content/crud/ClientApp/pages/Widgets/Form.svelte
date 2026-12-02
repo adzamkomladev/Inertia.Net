@@ -4,17 +4,17 @@
   import type { InertiaPages } from '../../types/inertia'
   import { routes } from '../../types/routes'
 
-  let { widget }: InertiaPages['Widgets/Form'] = $props()
+  let { item }: InertiaPages['Widgets/Form'] = $props()
 
-  const form = useForm({ name: widget?.name ?? '', notes: widget?.notes ?? '' })
+  const form = useForm({ name: item?.name ?? '', notes: item?.notes ?? '' })
   const submit = (e: SubmitEvent) => {
     e.preventDefault()
-    form.submit(widget ? routes.widgets.update(widget.id) : routes.widgets.store())
+    form.submit(item ? routes.widgets.update(item.id) : routes.widgets.store())
   }
 </script>
 
 <Layout>
-  <h1>{widget ? 'Edit widget' : 'New widget'}</h1>
+  <h1>{item ? 'Edit widget' : 'New widget'}</h1>
   <form onsubmit={submit}>
     <p>
       <label>Name <input bind:value={form.name} /></label>

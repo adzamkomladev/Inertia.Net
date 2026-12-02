@@ -25,11 +25,11 @@ const destroy = (id: number) => {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="widget in widgets" :key="widget.id">
-          <td>{{ widget.name }}</td>
-          <td>{{ widget.notes }}</td>
-          <td><Link :href="routes.widgets.edit(widget.id)">Edit</Link></td>
-          <td><button @click="destroy(widget.id)">Delete</button></td>
+        <tr v-for="item in items" :key="item.id">
+          <td>{{ item.name }}</td>
+          <td>{{ item.notes }}</td>
+          <td><Link :href="routes.widgets.edit(item.id)">Edit</Link></td>
+          <td><button @click="destroy(item.id)">Delete</button></td>
         </tr>
       </tbody>
     </table>

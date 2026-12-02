@@ -4,17 +4,17 @@ import Layout from '../../Layout'
 import type { InertiaPages } from '../../types/inertia'
 import { routes } from '../../types/routes'
 
-export default function Form({ widget }: InertiaPages['Widgets/Form']) {
-  const form = useForm({ name: widget?.name ?? '', notes: widget?.notes ?? '' })
+export default function Form({ item }: InertiaPages['Widgets/Form']) {
+  const form = useForm({ name: item?.name ?? '', notes: item?.notes ?? '' })
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    form.submit(widget ? routes.widgets.update(widget.id) : routes.widgets.store())
+    form.submit(item ? routes.widgets.update(item.id) : routes.widgets.store())
   }
 
   return (
     <Layout>
-      <h1>{widget ? 'Edit widget' : 'New widget'}</h1>
+      <h1>{item ? 'Edit widget' : 'New widget'}</h1>
       <form onSubmit={submit}>
         <p>
           <label>
