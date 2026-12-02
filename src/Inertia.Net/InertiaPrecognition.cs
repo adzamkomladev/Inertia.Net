@@ -59,6 +59,9 @@ public static class InertiaPrecognition
     /// <summary>A <c>422</c> with <c>{ message, errors }</c> (client keys), the body <c>useHttp</c> reads into <c>form.errors</c>.</summary>
     internal static IResult Unprocessable(Dictionary<string, string[]> errors) => new ValidationErrorsResult(errors, precognitive: false);
 
+    // A precognitive 422 not limited by Precognition-Validate-Only: for failures that happened before any field was validated.
+    internal static IResult Rejected(Dictionary<string, string[]> errors) => new ValidationErrorsResult(errors, precognitive: true);
+
     // A field matches itself and, when it names an object or array, everything below it: the key, or a prefix of it ending before a
     // '.' or '['. One lookup per prefix, so a long header costs no more per error than a short one.
     private static bool Matches(string key, HashSet<string>.AlternateLookup<ReadOnlySpan<char>> fields)

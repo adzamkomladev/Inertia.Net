@@ -114,6 +114,36 @@ public sealed class PaginationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Capped_counts_stop_at_the_limit_and_keep_the_filter()
+    {
+        var capped = await All().SortBy(r => r.Number).ToCappedPageAsync(new PageRequest(1, 5), countLimit: 8, ct: Ct);
+        Assert.Equal(8L, capped.Total);
+        Assert.True(capped.TotalIsLowerBound);
+        Assert.Null(capped.LastPage);
+        var exact = await Find(r => r.Active).SortBy(r => r.Number).ToCappedPageAsync(new PageRequest(2, 5), countLimit: 100, ct: Ct);
+        Assert.Equal(13L, exact.Total);
+        Assert.False(exact.TotalIsLowerBound);
+        Assert.Equal([11, 13, 15, 17, 19], exact.Data.Select(r => r.Number));
+    }
+
+    [Fact]
+    public async Task Cursor_orders_with_mixed_directions_and_three_keys_walk_forward_and_back_in_order()
+    {
+        var order = new CursorOrder<Row>().Descending(r => r.CreatedAt).Ascending(r => r.Active).Descending(r => r.Id);
+        Task<CursorPage<Row>> Load(string? cursor) => All().ToCursorPageAsync(order, new CursorRequest(cursor, 4), ct: Ct);
+        var expected = _seeded.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Active).ThenByDescending(r => r.Id).Select(r => r.Number).ToArray();
+
+        var pages = new List<CursorPage<Row>> { await Load(null) };
+        while (pages[^1].NextCursor is { } next) pages.Add(await Load(next));
+        Assert.Equal(expected, pages.SelectMany(p => p.Data.Select(r => r.Number)));
+        for (var i = pages.Count - 1; i > 0; i--)
+        {
+            var back = await Load(pages[i].PreviousCursor);
+            Assert.Equal(pages[i - 1].Data.Select(r => r.Number), back.Data.Select(r => r.Number));
+        }
+    }
+
+    [Fact]
     public async Task Offset_counts_the_filter_and_can_skip_the_count()
     {
         var active = await Find(r => r.Active).SortBy(r => r.Number).ToPageAsync(new PageRequest(2, 5), ct: Ct);

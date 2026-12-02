@@ -62,6 +62,42 @@
       "datatype": "bool",
       "defaultValue": "false",
       "description": "Adds cookie sign-in: a login page with a demo user, a protected dashboard, logout and a sign-in rate limit."
+    },
+    "ssr": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "Renders first visits on the server: an SSR entry and build, a Node process started with the app, and a one-minute SSR response cache."
+    },
+    "live": {
+      "type": "parameter",
+      "datatype": "choice",
+      "defaultValue": "none",
+      "description": "Live props: the Todos list refreshes in every open tab when it changes.",
+      "choices": [
+        {
+          "choice": "none",
+          "description": "No live props"
+        },
+        {
+          "choice": "sse",
+          "description": "Server-Sent Events (Inertia.Net.Live.Sse), one app instance"
+        },
+        {
+          "choice": "signalr",
+          "description": "SignalR (Inertia.Net.Live.SignalR)"
+        }
+      ]
+    },
+    "liveProps": {
+      "type": "computed",
+      "value": "(live == \"sse\" || live == \"signalr\")"
+    },
+    "aot": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "Publishes with Native AOT (PublishAot): a self-contained native executable with a fast start."
     }
   },
   "sources": [
@@ -135,11 +171,51 @@
       "source": "./auth/svelte/",
       "target": "./",
       "condition": "(auth && framework == \"svelte\")"
+    },
+    {
+      "source": "./ssr/react/",
+      "target": "./",
+      "condition": "(ssr && framework == \"react\")"
+    },
+    {
+      "source": "./ssr/vue/",
+      "target": "./",
+      "condition": "(ssr && framework == \"vue\")"
+    },
+    {
+      "source": "./ssr/svelte/",
+      "target": "./",
+      "condition": "(ssr && framework == \"svelte\")"
     }
   ],
   "primaryOutputs": [
     {
       "path": "InertiaStarter.csproj"
     }
-  ]
+  ],
+  "SpecialCustomOperations": {
+    "**/*.tsx": {
+      "operations": [
+        {
+          "type": "conditional",
+          "configuration": {
+            "if": [
+              "//#if"
+            ],
+            "else": [
+              "//#else"
+            ],
+            "elseif": [
+              "//#elseif"
+            ],
+            "endif": [
+              "//#endif"
+            ],
+            "trim": "true",
+            "wholeLine": "true"
+          }
+        }
+      ]
+    }
+  }
 }

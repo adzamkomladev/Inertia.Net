@@ -215,4 +215,46 @@ public sealed class AssertableInertia : AssertableJsonBase<AssertableInertia>
         if (!found) Fail($"Live prop [{path}] does not listen to [{@event}] on channel [{channel}].");
         return this;
     }
+
+    /// <summary>Asserts that <paramref name="path"/> is listed in <c>mergeProps</c> (appended on the client).</summary>
+    public AssertableInertia HasMerge(string path) => Listed(_page.MergeProps, path, "Merge");
+
+    /// <summary>Asserts that <paramref name="path"/> is listed in <c>prependProps</c>.</summary>
+    public AssertableInertia HasPrepend(string path) => Listed(_page.PrependProps, path, "Prepend");
+
+    /// <summary>Asserts that <paramref name="path"/> is listed in <c>deepMergeProps</c>.</summary>
+    public AssertableInertia HasDeepMerge(string path) => Listed(_page.DeepMergeProps, path, "Deep merge");
+
+    /// <summary>Asserts that <paramref name="path"/> is listed in <c>matchPropsOn</c> (for example <c>items.id</c>).</summary>
+    public AssertableInertia HasMatchOn(string path) => Listed(_page.MatchPropsOn, path, "Match-on");
+
+    /// <summary>Asserts that <paramref name="path"/> is listed in <c>rescuedProps</c> (its loader failed and was rescued).</summary>
+    public AssertableInertia HasRescued(string path) => Listed(_page.RescuedProps, path, "Rescued");
+
+    /// <summary>Asserts that <paramref name="key"/> is a once prop (listed in <c>onceProps</c>).</summary>
+    public AssertableInertia HasOnce(string key)
+    {
+        if (!_page.OnceProps.ContainsKey(key)) Fail($"Once prop [{key}] was not found.");
+        return this;
+    }
+
+    /// <summary>Asserts the page's <c>encryptHistory</c> flag.</summary>
+    public AssertableInertia EncryptsHistory(bool expected = true)
+    {
+        if (_page.EncryptHistory != expected) Fail($"Inertia page encryptHistory expected to be {expected} but was {_page.EncryptHistory}.");
+        return this;
+    }
+
+    /// <summary>Asserts the page's <c>clearHistory</c> flag.</summary>
+    public AssertableInertia ClearsHistory(bool expected = true)
+    {
+        if (_page.ClearHistory != expected) Fail($"Inertia page clearHistory expected to be {expected} but was {_page.ClearHistory}.");
+        return this;
+    }
+
+    private AssertableInertia Listed(string[] list, string path, string kind)
+    {
+        if (!list.Contains(path, StringComparer.Ordinal)) Fail($"{kind} prop [{path}] was not found; listed: [{string.Join(", ", list)}].");
+        return this;
+    }
 }

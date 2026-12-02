@@ -73,6 +73,28 @@ public sealed class ViteAssetsTests : IDisposable
     }
 
     [Fact]
+    public void Integrity_comes_from_the_manifest_chunk_of_each_file_when_enabled()
+    {
+        Manifest("""
+            {
+              "src/app.tsx": { "file": "assets/app.js", "isEntry": true, "css": ["assets/app.css", "assets/plain.css"], "imports": ["_v.js"], "integrity": "sha384-app" },
+              "_v.js": { "file": "assets/v.js", "integrity": "sha384-v\"x" },
+              "style": { "file": "assets/app.css", "integrity": "sha384-css" }
+            }
+            """);
+
+        Assert.Equal(
+            [
+                """<link rel="stylesheet" href="/build/assets/app.css" integrity="sha384-css" crossorigin="anonymous">""",
+                """<link rel="stylesheet" href="/build/assets/plain.css">""",
+                """<script type="module" src="/build/assets/app.js" integrity="sha384-app"></script>""",
+                """<link rel="modulepreload" href="/build/assets/v.js" integrity="sha384-v&quot;x">""",
+            ],
+            Lines(Create(o => o.Integrity = true).RenderTags(Ctx(), "src/app.tsx")));
+        Assert.DoesNotContain("integrity", Create().RenderTags(Ctx(), "src/app.tsx"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Current_page_module_preloads_once_and_other_dynamic_entries_still_prefetch()
     {
         Manifest("""

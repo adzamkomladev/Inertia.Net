@@ -34,6 +34,13 @@ internal sealed class ResponseWriteTracker(IHttpResponseBodyFeature inner, DevTo
     {
         if (_writer is { UnflushedBytes: > 0 }) await _writer.FlushAsync(cancellationToken);
     }
+    // Drops what was written to the body writer but not flushed (completing with an error writes nothing), for a replacement response.
+    internal async ValueTask DiscardAsync()
+    {
+        if (_writer is null) return;
+        await _writer.CompleteAsync(ScopeEnded);
+        _writer = null;
+    }
     // Return the wrapper's pooled pipe buffers without closing the server-owned response stream.
     internal ValueTask ReleaseAsync() => _writer?.CompleteAsync(ScopeEnded) ?? ValueTask.CompletedTask;
     public async Task CompleteAsync()

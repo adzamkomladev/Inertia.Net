@@ -58,6 +58,30 @@ public class PageTests
     }
 
     [Fact]
+    public async Task A_capped_count_marks_the_total_as_a_lower_bound_and_has_no_last_page()
+    {
+        var rows = Enumerable.Range(1, 50).ToArray();
+        Task<IReadOnlyList<int>> Fetch(int skip, int take, CancellationToken _) => Task.FromResult<IReadOnlyList<int>>(rows.Skip(skip).Take(take).ToArray());
+        long? asked = null;
+        Task<long> Count(long upTo, CancellationToken _) { asked = upTo; return Task.FromResult(Math.Min(upTo, rows.Length)); }
+
+        var capped = await Pagination.PaginateCappedAsync(new PageRequest(1, 10), Fetch, Count, 20, null, TestContext.Current.CancellationToken);
+        Assert.Equal(21L, asked);
+        Assert.Equal(20L, capped.Total);
+        Assert.True(capped.TotalIsLowerBound);
+        Assert.Null(capped.LastPage);
+        Assert.Equal("""{"data":[1],"currentPage":1,"perPage":1,"total":20,"totalIsLowerBound":true,"lastPage":null,"from":1,"to":1,"hasMore":true,"pageName":"page"}""",
+            JsonSerializer.Serialize(new Page<int>([1], 1, 1, 20, true) { TotalIsLowerBound = true }, JsonSerializerOptions.Web));
+
+        var deep = await Pagination.PaginateCappedAsync(new PageRequest(4, 10), Fetch, Count, 20, null, TestContext.Current.CancellationToken);
+        Assert.Equal(41L, deep.Total); // rows 31-40 and the one after them exist
+        var exact = await Pagination.PaginateCappedAsync(new PageRequest(1, 10), Fetch, Count, 100, null, TestContext.Current.CancellationToken);
+        Assert.Equal(50L, exact.Total);
+        Assert.False(exact.TotalIsLowerBound);
+        Assert.Equal(5L, exact.LastPage);
+    }
+
+    [Fact]
     public void Unknown_total_and_cursor_page_have_the_documented_json_shape()
     {
         Assert.Equal("""{"data":[3],"currentPage":2,"perPage":2,"total":null,"lastPage":null,"from":3,"to":3,"hasMore":false,"pageName":"page"}""",

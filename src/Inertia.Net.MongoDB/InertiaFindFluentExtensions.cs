@@ -28,6 +28,28 @@ public static class InertiaFindFluentExtensions
             countTotal ? token => CountAsync(find, token) : null, pageName, ct);
     }
 
+    /// <summary>
+    /// Creates a numbered page from a sorted find with a total that stops counting after <paramref name="countLimit"/> documents
+    /// (<c>CountOptions.Limit</c>). Past the limit, <see cref="Page{T}.TotalIsLowerBound"/> is true.
+    /// </summary>
+    /// <remarks>Sort the find by a stable, fully unique order before calling this method. The find's skip and limit are replaced.</remarks>
+    public static Task<Page<T>> ToCappedPageAsync<T>(this IFindFluent<T, T> find, PageRequest request, long countLimit, string? pageName = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(find);
+        ArgumentNullException.ThrowIfNull(request);
+        Pagination.Validate(request.Page, request.PerPage);
+        if (find.Options.Sort is null)
+            throw new InvalidOperationException("Sort the find before paging it");
+        return Pagination.PaginateCappedAsync(request,
+            async (skip, take, token) => (IReadOnlyList<T>)await find.Skip(skip).Limit(take).ToListAsync(token).ConfigureAwait(false),
+            (upTo, token) =>
+            {
+                find.Options.Skip = null;
+                find.Options.Limit = (int)upTo; // CountDocuments honors the find's limit
+                return find.CountDocumentsAsync(token);
+            }, countLimit, pageName, ct);
+    }
+
     /// <summary>Creates a cursor page, sorting the find by one unique key: <c>ToCursorPageAsync(p =&gt; p.Id, request)</c>.</summary>
     /// <remarks>
     /// The find must be unsorted; the keyset condition is added to its filter. Keys may be <see cref="ObjectId"/> or a type the cursor
@@ -48,6 +70,29 @@ public static class InertiaFindFluentExtensions
         ArgumentNullException.ThrowIfNull(key);
         ArgumentNullException.ThrowIfNull(tieBreaker);
         return Keyset<T, TKey, TTie>.PageAsync(find, key, tieBreaker, request, descending, cursorName, ct);
+    }
+
+    /// <summary>
+    /// Creates a cursor page sorted by any number of keys, each ascending or descending:
+    /// <c>find.ToCursorPageAsync(new CursorOrder&lt;Post&gt;().Descending(p =&gt; p.Score).Ascending(p =&gt; p.Id), request)</c>.
+    /// </summary>
+    /// <remarks>The find must be unsorted; the keyset condition is added to its filter. The keys together must be unique.</remarks>
+    public static Task<CursorPage<T>> ToCursorPageAsync<T>(this IFindFluent<T, T> find, CursorOrder<T> order, CursorRequest request,
+        string? cursorName = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(find);
+        ArgumentNullException.ThrowIfNull(order);
+        ArgumentNullException.ThrowIfNull(request);
+        Pagination.Validate(1, request.PerPage);
+        if (find.Options.Sort is not null)
+            throw new InvalidOperationException("Cursor pagination applies its own sort; remove SortBy before calling ToCursorPageAsync.");
+        order.Validate();
+        foreach (var key in order.Keys)
+        {
+            if (key.Type != typeof(ObjectId)) CursorCodec.ValidateType(key.Type);
+        }
+
+        return OrderedKeyset<T>.FetchAsync(find, order.Keys, request, cursorName ?? request.CursorName, ct);
     }
 
     // CountDocuments honors the find's skip and limit, which the page query has just set: count the filter alone.
@@ -184,4 +229,76 @@ internal static class Codec<TValue>
     public static readonly bool IsObjectId = typeof(TValue) == typeof(ObjectId);
 
     public static TValue Parse(string value) => ObjectId.Parse(value) is TValue id ? id : throw new InvalidOperationException($"{typeof(TValue)} is not ObjectId.");
+}
+
+/// <summary>Keyset paging on a find by a <see cref="CursorOrder{T}"/>; an <see cref="ObjectId"/> key is held as its string in the cursor.</summary>
+internal static class OrderedKeyset<T>
+{
+    public static async Task<CursorPage<T>> FetchAsync(IFindFluent<T, T> find, IReadOnlyList<CursorOrderKey<T>> order, CursorRequest request,
+        string cursorName, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var position = Decode(request.Cursor, order);
+        if (position is null) request.LogInvalidCursor();
+        var (filter, sort) = Build(order, position);
+        if (filter is not null) find.Filter &= filter;
+        var before = position?.Direction == CursorDirection.Before;
+        var rows = await find.Sort(sort).Limit(request.PerPage + 1).ToListAsync(ct).ConfigureAwait(false);
+        return Pagination.CreateCursorPage(rows, request.PerPage, before, position is not null, position is null ? null : request.Cursor, cursorName,
+            new OrderEncoder<T>(order, static value => value is ObjectId id ? id.ToString() : value));
+    }
+
+    /// <summary>
+    /// The keyset condition (null on the first page) and the sort. The condition is the lexicographic one, with each key compared in its
+    /// own direction: k1 past v1, or k1 = v1 and k2 past v2, and so on. A <see cref="CursorDirection.Before"/> cursor reverses every direction.
+    /// </summary>
+    internal static (FilterDefinition<T>? Filter, SortDefinition<T> Sort) Build(IReadOnlyList<CursorOrderKey<T>> order,
+        (CursorDirection Direction, object[] Values)? position)
+    {
+        var before = position?.Direction == CursorDirection.Before;
+        var sorts = new List<SortDefinition<T>>(order.Count);
+        var terms = new List<FilterDefinition<T>>(order.Count);
+        var equal = new List<FilterDefinition<T>>(order.Count);
+        for (var i = 0; i < order.Count; i++)
+        {
+            var part = order[i].Accept(new Part(order[i].Descending ^ before, position?.Values[i]));
+            sorts.Add(part.Sort);
+            if (position is null) continue;
+            terms.Add(equal.Count == 0 ? part.Past! : Builders<T>.Filter.And([.. equal, part.Past!]));
+            equal.Add(part.Equal!);
+        }
+
+        var sort = Builders<T>.Sort.Combine(sorts);
+        return (position is null ? null : terms.Count == 1 ? terms[0] : Builders<T>.Filter.Or(terms), sort);
+    }
+
+    private static (CursorDirection Direction, object[] Values)? Decode(string? cursor, IReadOnlyList<CursorOrderKey<T>> order)
+    {
+        var decoded = CursorCodec.Decode(cursor, [.. order.Select(static k => k.Type == typeof(ObjectId) ? typeof(string) : k.Type)]);
+        if (decoded is not { } value) return null;
+        for (var i = 0; i < order.Count; i++)
+        {
+            if (order[i].Type != typeof(ObjectId)) continue;
+            if (!ObjectId.TryParse((string)value.Values[i], out var id)) return null; // invalid, like any tampered cursor
+            value.Values[i] = id;
+        }
+
+        return value;
+    }
+
+    private readonly record struct Built(SortDefinition<T> Sort, FilterDefinition<T>? Past, FilterDefinition<T>? Equal);
+
+    // Builds one key's sort and typed filters with the key's static type, so values serialize as the field's own serializer says.
+    private readonly struct Part(bool down, object? value) : ICursorKeyVisitor<T, Built>
+    {
+        public Built Visit<TKey>(Expression<Func<T, TKey>> key, bool descending) where TKey : notnull
+        {
+            var sort = down ? Builders<T>.Sort.Descending(new ExpressionFieldDefinition<T>(key)) : Builders<T>.Sort.Ascending(new ExpressionFieldDefinition<T>(key));
+            if (value is null) return new(sort, null, null);
+            var field = new ExpressionFieldDefinition<T, TKey>(key);
+            var typed = (TKey)value;
+            var filters = Builders<T>.Filter;
+            return new(sort, down ? filters.Lt(field, typed) : filters.Gt(field, typed), filters.Eq(field, typed));
+        }
+    }
 }

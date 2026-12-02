@@ -14,7 +14,7 @@ const submit = () => form.submit(routes.todos.store(), { onSuccess: () => form.r
   <Layout>
     <h1>Todos</h1>
     <ul>
-      <li v-for="todo in todos" :key="todo.id">
+      <li v-for="todo in todos ?? []" :key="todo.id">
         <label :style="{ textDecoration: todo.done ? 'line-through' : undefined }">
           <input type="checkbox" :checked="todo.done" @change="router.visit(routes.todos.toggle(todo.id))" /> {{ todo.title }}
         </label>

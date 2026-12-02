@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Inertia.Net;
 
+#pragma warning disable RS0026 // ToCursorPageAsync(key, ...) and ToCursorPageAsync(CursorOrder, ...) differ by type, as in Inertia.Net.MongoDB.
 /// <summary>Creates pagination values from Entity Framework Core queries.</summary>
 public static class InertiaQueryableExtensions
 {
@@ -18,6 +19,23 @@ public static class InertiaQueryableExtensions
         return Pagination.PaginateAsync(request,
             async (skip, take, token) => (IReadOnlyList<T>)await query.Skip(skip).Take(take).ToListAsync(token).ConfigureAwait(false),
             countTotal ? token => query.LongCountAsync(token) : null, pageName, ct);
+    }
+
+    /// <summary>
+    /// Creates a numbered page from an ordered query with a total that stops counting after <paramref name="countLimit"/> rows, so the
+    /// middle pages of a large table do not pay for a full count. Past the limit, <see cref="Page{T}.TotalIsLowerBound"/> is true.
+    /// </summary>
+    /// <remarks>Apply a stable, fully unique ordering before calling this method. The count is <c>query.Take(countLimit + 1).LongCountAsync()</c>.</remarks>
+    public static Task<Page<T>> ToCappedPageAsync<T>(this IQueryable<T> query, PageRequest request, long countLimit, string? pageName = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(request);
+        Pagination.Validate(request.Page, request.PerPage);
+        if (!QueryOrdering.IsOrdered(query.Expression))
+            throw new InvalidOperationException("Order the query before paging it");
+        return Pagination.PaginateCappedAsync(request,
+            async (skip, take, token) => (IReadOnlyList<T>)await query.Skip(skip).Take(take).ToListAsync(token).ConfigureAwait(false),
+            (upTo, token) => query.Take((int)upTo).LongCountAsync(token), countLimit, pageName, ct);
     }
 
     /// <summary>Creates a cursor page, ordering the query by one unique non-null key.</summary>
@@ -47,6 +65,36 @@ public static class InertiaQueryableExtensions
         ValidateKey<TKey>();
         ValidateKey<TTie>();
         return FetchCompositePageAsync(query, key, tieBreaker, request, descending, cursorName ?? request.CursorName, ct);
+    }
+
+    /// <summary>
+    /// Creates a cursor page ordered by any number of keys, each ascending or descending:
+    /// <c>query.ToCursorPageAsync(new CursorOrder&lt;Post&gt;().Descending(p =&gt; p.Score).Ascending(p =&gt; p.Id), request)</c>.
+    /// </summary>
+    /// <remarks>The query must be unordered. Every key must be non-null and translatable by the provider, and the keys together unique.</remarks>
+    public static Task<CursorPage<T>> ToCursorPageAsync<T>(this IQueryable<T> query, CursorOrder<T> order, CursorRequest request,
+        string? cursorName = null, CancellationToken ct = default)
+    {
+        ValidateCursorQuery(query, request);
+        ArgumentNullException.ThrowIfNull(order);
+        order.Validate();
+        foreach (var key in order.Keys) CursorCodec.ValidateType(key.Type);
+        return FetchOrderedPageAsync(query, order.Keys, request, cursorName ?? request.CursorName, ct);
+    }
+
+    private static async Task<CursorPage<T>> FetchOrderedPageAsync<T>(IQueryable<T> query, IReadOnlyList<CursorOrderKey<T>> order,
+        CursorRequest request, string cursorName, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var cursor = CursorCodec.Decode(request.Cursor, [.. order.Select(static k => k.Type)]);
+        if (cursor is null) request.LogInvalidCursor();
+        var before = cursor?.Direction == CursorDirection.Before;
+        var keys = new KeysetKey[order.Count];
+        for (var i = 0; i < keys.Length; i++) keys[i] = new(order[i].Selector, cursor?.Values[i], order[i].Descending);
+        var ordered = KeysetExpression.Apply(query, keys, cursor is not null, before);
+        var rows = await ordered.Take(request.PerPage + 1).ToListAsync(ct).ConfigureAwait(false);
+        return Pagination.CreateCursorPage(rows, request.PerPage, before, cursor is not null, cursor is null ? null : request.Cursor, cursorName,
+            new OrderEncoder<T>(order));
     }
 
     private static async Task<CursorPage<T>> FetchCompositePageAsync<T, TKey, TTie>(IQueryable<T> query,
@@ -88,3 +136,4 @@ public static class InertiaQueryableExtensions
         public string Encode(T row, CursorDirection direction) => CursorCodec.Encode(new Cursor<TKey>(direction, key(row)), tieBreaker(row));
     }
 }
+#pragma warning restore RS0026

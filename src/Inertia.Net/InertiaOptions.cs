@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Inertia.Net;
 
@@ -57,6 +59,28 @@ public sealed class InertiaOptions
     /// </summary>
     public bool ConvertExternalRedirects { get; set; } = true;
 
+    /// <summary>
+    /// Runs after a stale <c>X-Inertia-Version</c> has been answered with the 409 (status, <c>X-Inertia-Location</c> and version
+    /// headers already set), before the response starts. Use it to log, count or change the response. Null (the default) does nothing.
+    /// </summary>
+    public Func<HttpContext, Task>? OnVersionChange { get; set; }
+
+    /// <summary>
+    /// Replaces the redirect back that an Inertia request answered with an empty 200 gets. The delegate sets the response, for example
+    /// a redirect elsewhere; a response it leaves as an empty 200 is sent as it is. Null (the default) redirects back.
+    /// </summary>
+    public Func<HttpContext, Task>? OnEmptyResponse { get; set; }
+
+    /// <summary>
+    /// The error key that a request rejected as too large (413, for example over Kestrel's <c>MaxRequestBodySize</c>) is reported under:
+    /// an Inertia form is redirected back with this error, and a <c>useHttp</c> request gets a 422, instead of the client showing a
+    /// raw 413. Null leaves the 413 as it is. Default <c>"upload"</c>.
+    /// </summary>
+    public string? RequestTooLargeErrorKey { get; set; } = "upload";
+
+    /// <summary>The message for <see cref="RequestTooLargeErrorKey"/>. Default <c>"The upload is too large."</c></summary>
+    public string RequestTooLargeMessage { get; set; } = "The upload is too large.";
+
     /// <summary>Returns the page <c>url</c>. Null (the default) uses PathBase, Path and QueryString, e.g. <c>/app/users?page=2</c>.</summary>
     public Func<HttpContext, string>? UrlResolver { get; set; }
 
@@ -114,6 +138,33 @@ public sealed class InertiaOptions
         SharedPropTypes[key] = typeof(T);
         return this;
     }
+
+    /// <summary>
+    /// Shares <c>{ policy: true|false }</c> under <paramref name="key"/>: whether the current user passes each authorization
+    /// <paramref name="policies"/> entry (<c>IAuthorizationService.AuthorizeAsync(user, policy)</c>), checked when the page renders, so a
+    /// partial reload that leaves the key out checks nothing. Typed as <c>Record&lt;string, boolean&gt;</c> in the generated TypeScript.
+    /// Needs <c>services.AddAuthorization(...)</c> with the policies. Example: <c>o.ShareAbilities("can", "Admin", "Todos.Edit")</c>.
+    /// </summary>
+    public InertiaOptions ShareAbilities(string key, params string[] policies)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(policies);
+        string[] names = [.. policies];
+        Share(key, context => Inertia.Prop(async cancellationToken =>
+        {
+            var authorization = context.RequestServices.GetRequiredService<IAuthorizationService>();
+            var abilities = new InertiaProps();
+            foreach (var policy in names)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                abilities[policy] = (await authorization.AuthorizeAsync(context.User, policy)).Succeeded;
+            }
+
+            return abilities;
+        }));
+        SharedPropTypes[key] = typeof(Dictionary<string, bool>);
+        return this;
+    }
 }
 
 /// <summary>Vite integration settings.</summary>
@@ -150,6 +201,13 @@ public sealed class ViteOptions
     /// Has no effect when <see cref="Prefetch"/> is <see cref="VitePrefetch.None"/>.
     /// </summary>
     public string[]? PrefetchEntries { get; set; }
+
+    /// <summary>
+    /// Adds <c>integrity</c> (subresource integrity) to the production script, stylesheet and modulepreload tags, from the
+    /// <c>integrity</c> member that a Vite plugin such as <c>vite-plugin-manifest-sri</c> writes on each manifest chunk. A file without
+    /// one gets no attribute. Default <c>false</c>.
+    /// </summary>
+    public bool Integrity { get; set; }
 
     /// <summary>Maps the rendered component to a Vite manifest key for module preloading on the first HTML visit. Return null to skip a page.</summary>
     public Func<string, string?>? PageModule { get; set; }
@@ -459,4 +517,12 @@ public sealed class InertiaPropsOptions
     /// <c>null</c>, keeps them in the app's <c>IMemoryCache</c> with no bound of their own. Must be positive; other stores ignore it.
     /// </summary>
     public long? CacheMaxBytes { get; set; }
+
+    /// <summary>
+    /// On a partial reload, skip the <c>Share(key, factory)</c> factories whose key the request leaves out (not in
+    /// <c>X-Inertia-Partial-Data</c>, or in <c>X-Inertia-Partial-Except</c>), as Laravel does, so deferred loads, polling and infinite
+    /// scroll stop paying for them. Default <c>false</c>, because a skipped factory no longer runs: one that returns an
+    /// <c>Always</c> prop, or that adds errors or request shares, must stay off this path (share an <c>Always</c> prop as a value).
+    /// </summary>
+    public bool SkipUnrequestedSharedFactories { get; set; }
 }

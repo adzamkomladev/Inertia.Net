@@ -26,10 +26,15 @@ public sealed record Page<T> : IProvidesScrollMetadata, IPaginatedValue
     public int CurrentPage { get; init; }
     /// <summary>The requested page size.</summary>
     public int PerPage { get; init; }
-    /// <summary>The total item count, if counted.</summary>
+    /// <summary>The total item count, if counted. With <see cref="TotalIsLowerBound"/>, at least this many items exist.</summary>
     public long? Total { get; init; }
-    /// <summary>The last page number, if counted.</summary>
-    public long? LastPage => Total is long total ? Math.Max(1, total / PerPage + (total % PerPage == 0 ? 0 : 1)) : null;
+    /// <summary>
+    /// Whether <see cref="Total"/> is a lower bound: a count capped with <c>countLimit</c> stopped there, so show it as "1,000+".
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] // only when true, so uncapped pages keep their shape
+    public bool TotalIsLowerBound { get; init; }
+    /// <summary>The last page number, if counted exactly.</summary>
+    public long? LastPage => Total is long total && !TotalIsLowerBound ? Math.Max(1, total / PerPage + (total % PerPage == 0 ? 0 : 1)) : null;
     /// <summary>The one-based index of the first item, or null for an empty page.</summary>
     public long? From => Data.Count == 0 ? null : ((long)CurrentPage - 1) * PerPage + 1;
     /// <summary>The one-based index of the last item, or null for an empty page.</summary>

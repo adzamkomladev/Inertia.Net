@@ -58,6 +58,87 @@ internal static class CursorCodec
         return Base64Url.EncodeToString(buffer.WrittenMemory.Span);
     }
 
+    internal static void ValidateType(Type type)
+    {
+        if (type != typeof(int) && type != typeof(long) && type != typeof(Guid) && type != typeof(string)
+            && type != typeof(DateTime) && type != typeof(DateTimeOffset) && type != typeof(decimal)
+            && type != typeof(double) && type != typeof(bool))
+            throw new NotSupportedException(Nullable.GetUnderlyingType(type) is not null
+                ? $"Cursor key type '{type}' is not supported. Keyset paging needs non-null keys: order by a non-null column or coalesce the expression, and add a unique tie-breaker."
+                : $"Cursor key type '{type}' is not supported.");
+    }
+
+    /// <summary>Encodes any number of key values, each of a type <see cref="ValidateType(Type)"/> accepts.</summary>
+    internal static string Encode(CursorDirection direction, ReadOnlySpan<object> values)
+    {
+        using var buffer = new PooledBufferWriter(256);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            WriteStart(writer, direction);
+            foreach (var value in values)
+            {
+                switch (value)
+                {
+                    case int v: Write(writer, v); break;
+                    case long v: Write(writer, v); break;
+                    case Guid v: Write(writer, v); break;
+                    case string v: Write(writer, v); break;
+                    case DateTime v: Write(writer, v); break;
+                    case DateTimeOffset v: Write(writer, v); break;
+                    case decimal v: Write(writer, v); break;
+                    case double v: Write(writer, v); break;
+                    case bool v: Write(writer, v); break;
+                    default: throw new NotSupportedException("Keyset paging needs non-null keys of a supported type.");
+                }
+            }
+
+            writer.WriteEndArray();
+        }
+
+        return Base64Url.EncodeToString(buffer.WrittenMemory.Span);
+    }
+
+    /// <summary>Decodes a cursor of exactly <paramref name="types"/>.Count values, or null for a missing or invalid one.</summary>
+    internal static (CursorDirection Direction, object[] Values)? Decode(string? encoded, IReadOnlyList<Type> types)
+    {
+        if (string.IsNullOrEmpty(encoded)) return null;
+        byte[]? rented = null;
+        var length = Base64Url.GetMaxDecodedLength(encoded.Length);
+        Span<byte> bytes = length <= 1024 ? stackalloc byte[length] : rented = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            if (!Base64Url.TryDecodeFromChars(encoded, bytes, out var written)) return null;
+            var reader = new Utf8JsonReader(bytes[..written]);
+            if (!ReadStart(ref reader, out var direction)) return null;
+            var values = new object[types.Count];
+            for (var i = 0; i < values.Length; i++)
+            {
+                if (!reader.Read()) return null;
+                var type = types[i];
+                values[i] = type == typeof(int) ? Read<int>(ref reader)
+                    : type == typeof(long) ? Read<long>(ref reader)
+                    : type == typeof(Guid) ? Read<Guid>(ref reader)
+                    : type == typeof(string) ? Read<string>(ref reader)
+                    : type == typeof(DateTime) ? Read<DateTime>(ref reader)
+                    : type == typeof(DateTimeOffset) ? Read<DateTimeOffset>(ref reader)
+                    : type == typeof(decimal) ? Read<decimal>(ref reader)
+                    : type == typeof(double) ? Read<double>(ref reader)
+                    : type == typeof(bool) ? Read<bool>(ref reader)
+                    : throw new NotSupportedException($"Cursor key type '{type}' is not supported.");
+            }
+
+            return reader.Read() && reader.TokenType == JsonTokenType.EndArray && !reader.Read() ? (direction, values) : null;
+        }
+        catch (Exception e) when (e is FormatException or JsonException or InvalidOperationException or OverflowException or ArgumentException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (rented is not null) ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
     private static void WriteStart(Utf8JsonWriter writer, CursorDirection direction)
     {
         writer.WriteStartArray();

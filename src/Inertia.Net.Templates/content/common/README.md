@@ -39,6 +39,33 @@ Staging) the demo account is switched off and the login page hides the hint: rep
 Identity or your user database before you publish.
 
 <!--#endif -->
+<!--#if (ssr) -->
+## Server-side rendering
+
+The first visit to a page is rendered on the server. In Development, Vite renders it while `dotnet watch` runs. The `build`
+script also writes `ssr/ssr.js`, a Node server. In other environments the app starts it (`o.Ssr.UseNodeProcess()`), restarts it
+if it exits and stops it with the app, so Node.js and the production `node_modules` must be installed where the app runs. A failed
+render falls back to the client, and identical pages share a render for a minute (`o.Ssr.Cache.Duration`). To run the server
+yourself, start the `ssr` script and replace `o.Ssr.UseNodeProcess()` with `o.Ssr.Mode = SsrMode.Preferred`.
+
+<!--#endif -->
+<!--#if (liveProps) -->
+## Live props
+
+The Todos list is a live prop. Open `/todos` in two tabs and add a todo in one: the endpoints that change the list publish
+`TodosChanged` (`AppEvents` in `Program.cs`), and the other tabs reload `todos`. Publish from a background job with `IInertiaLive`
+the same way. To run several app instances, add a backplane (`AddRedisBackplane` or `AddPostgresBackplane`), so a publish on one
+instance reaches the tabs connected to the others.
+
+<!--#endif -->
+<!--#if (aot) -->
+## Native AOT
+
+`dotnet publish -c Release` writes a native executable that starts fast and needs no .NET runtime. It needs clang on Linux or the
+MSVC C++ tools on Windows. Every type the app serializes needs source-generated metadata: add it to `AppJsonContext` at the end of
+`Program.cs`. The build reports code that Native AOT cannot run as warnings.
+
+<!--#endif -->
 ## Where things are
 
 | Path | What |
@@ -56,8 +83,10 @@ The template disables reflection-based JSON serialization. Use named DTOs and re
 
 - Add a page: a component under `ClientApp/pages`, a route that calls `Render`, and `o.TypeScript.Page<TProps>(...)` for its types.
 - Install the Inertia DevTools browser extension: the app records requests for it in Development.
+<!--#if (!liveProps) -->
 - Live props (props that refresh when the server broadcasts an event): add the `Inertia.Net.Live.SignalR` package, call
   `builder.Services.AddInertiaLive().AddSignalR()` and `app.MapInertiaLiveHub()`, add `@microsoft/signalr` with your package manager, then uncomment `live: signalr()` in `ClientApp/app`.
   For a `Scroll(...)` or `Merge(...)` feed, register its event with `o.TypeScript.LiveEvents(...)` and call
   `liveReload(live, liveEvents.PostCreated, { only: ['posts'], reset: ['posts'] })` from the page (`liveEvents` is in `routes.ts`).
+<!--#endif -->
 - Server-side rendering, once props, infinite scroll and the rest are in the Inertia.Net README.

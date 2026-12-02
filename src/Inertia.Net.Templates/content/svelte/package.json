@@ -5,7 +5,12 @@
   "scripts": {
     "dev": "vite",
     "types": "dotnet run -- --inertia-types",
+    //#if (ssr)
+    "build": "svelte-check --tsgo --tsconfig ./tsconfig.json && vite build && vite build --ssr",
+    "ssr": "node ssr/ssr.js",
+    //#else
     "build": "svelte-check --tsgo --tsconfig ./tsconfig.json && vite build",
+    //#endif
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check"

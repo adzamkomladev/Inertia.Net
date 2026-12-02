@@ -1,1 +1,10 @@
 #nullable enable
+static Inertia.Net.InertiaQueryableExtensions.ToCappedPageAsync<T>(this System.Linq.IQueryable<T>! query, Inertia.Net.PageRequest! request, long countLimit, string? pageName = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.Page<T>!>!
+static Inertia.Net.InertiaQueryableExtensions.ToCursorPageAsync<T>(this System.Linq.IQueryable<T>! query, Inertia.Net.CursorOrder<T>! order, Inertia.Net.CursorRequest! request, string? cursorName = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.CursorPage<T>!>!
+Inertia.Net.CompiledPager<TContext, T>
+Inertia.Net.CompiledPager<TContext, T>.ToPageAsync(TContext! db, Inertia.Net.PageRequest! request, bool countTotal = true, string? pageName = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.Page<T>!>!
+Inertia.Net.CompiledPager<TContext, TParam, T>
+Inertia.Net.CompiledPager<TContext, TParam, T>.ToPageAsync(TContext! db, TParam value, Inertia.Net.PageRequest! request, bool countTotal = true, string? pageName = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.Page<T>!>!
+Inertia.Net.InertiaCompiledPager
+static Inertia.Net.InertiaCompiledPager.Create<TContext, T>(System.Linq.Expressions.Expression<System.Func<TContext!, System.Linq.IQueryable<T>!>!>! query) -> Inertia.Net.CompiledPager<TContext!, T>!
+static Inertia.Net.InertiaCompiledPager.Create<TContext, TParam, T>(System.Linq.Expressions.Expression<System.Func<TContext!, TParam, System.Linq.IQueryable<T>!>!>! query) -> Inertia.Net.CompiledPager<TContext!, TParam, T>!

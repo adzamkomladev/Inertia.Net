@@ -96,11 +96,37 @@ The page assertions are:
 - `HasLive(path)` and `HasLive(path, channel, event)` for [live props](/docs/live-props). Write the channel as `"{type}:{name}"`, for example `private:orders.1`.
 - `HasHead(key)` or `HasHead(key, contains)` for [head tags](/docs/head-tags). The key matches the tags' `data-inertia` attribute: `title`, a meta name or property, or a link rel.
 
+- `HasMerge`, `HasPrepend`, `HasDeepMerge`, `HasMatchOn("items.id")`, `HasOnce(key)` and `HasRescued(path)` for the prop metadata lists.
+- `EncryptsHistory()` and `ClearsHistory()`, each with an optional expected value.
+
 For example:
 
 ```csharp
 await response.AssertInertiaAsync(page => page.HasHead("title", "Users - App").HasHead("description"));
 ```
+
+## Redirects and live publishes
+
+```csharp
+var client = factory.CreateClient(new() { AllowAutoRedirect = false });
+var posted = await client.InertiaRequestAsync(HttpMethod.Post, "/users", JsonContent.Create(new { name = "" }));
+posted.AssertRedirect("/users/create");
+var back = await posted.FollowRedirectAsync(client);   // the Inertia GET the client sends, with the same version header
+await back.AssertInertiaAsync(p => p.HasError("name"));
+```
+
+`AssertInertiaLocation(url)` checks a `409` with `X-Inertia-Location`. A `307` or `308` after a POST is refused by `FollowRedirectAsync`, because the browser would repeat the POST.
+
+To test code that publishes live props, register a recorder as the broadcaster and assert on it:
+
+```csharp
+var recorder = new LiveRecorder();
+services.AddSingleton<IInertiaLiveBroadcaster>(recorder);
+// ... run the code ...
+recorder.AssertPublished("private:orders.1", "OrderShipped");
+```
+
+`FakeBackplane.AssertPublished` does the same for tests of several instances.
 
 ## Prop assertions
 

@@ -16,6 +16,14 @@ builder.Services.AddInertiaRedisCache(o =>
 - Each entry is a Redis string with the entry's expiration. Each tag is a set of entry keys that lives as long as its longest
   entry, and each entry keeps an index of its tags. Storing or removing an entry is one script, so a removal racing a store
   leaves the entry either removed or whole and still tagged.
+- Values of 1 KB or more are stored Brotli-compressed when that makes them smaller (`CompressionThreshold`, `null` to turn it off).
+  SSR HTML and large JSON props typically shrink several times, in Redis memory and on the network.
+- The built-in `inertia:props` and `inertia:ssr` tags are not stored: an entry without tags of its own is a short script around one `SET`, and
+  clearing all props or all SSR renders scans their keys (`SCAN` + `UNLINK`), a rare admin operation.
+- Keys live under `{KeyPrefix}v2:`. 1.11 changed the stored format, so during a rolling deploy older instances and 1.11
+  instances do not read each other's entries; the old ones expire on their own. Invalidation does not cross versions either: an entry that
+  a 1.11 instance cached can miss a removal made by an older instance. If stale entries matter, call `ClearPropsAsync()` and
+  `ClearSsrAsync()` on `IInertiaCache` once the rollout ends, or deploy every instance at once.
 - On Redis Cluster, put a hash tag in the prefix (`{myapp}:`): an entry, its index and its tag sets change together in one script.
 - Failures are not swallowed. While a page renders, Inertia.Net logs a failing store (rate-limited) and renders without the cache;
   `IInertiaCache` calls throw, so a failed invalidation is not silent.

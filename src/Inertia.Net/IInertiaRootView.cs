@@ -64,6 +64,13 @@ public sealed class InertiaRootViewContext
     public void WriteBody(IBufferWriter<byte> writer)
     {
         ArgumentNullException.ThrowIfNull(writer);
+        var id = WriteBodyStart(writer);
+        writer.Write(PageJson.Span);
+        WriteBodyEnd(writer, id);
+    }
+
+    internal string WriteBodyStart(IBufferWriter<byte> writer)
+    {
         var id = HtmlEncoder.Default.Encode(RootElementId);
         writer.Write("<script data-page=\""u8);
         Write(writer, id);
@@ -76,7 +83,11 @@ public sealed class InertiaRootViewContext
         }
 
         writer.Write(" type=\"application/json\">"u8);
-        writer.Write(PageJson.Span);
+        return id;
+    }
+
+    internal static void WriteBodyEnd(IBufferWriter<byte> writer, string id)
+    {
         writer.Write("</script><div id=\""u8);
         Write(writer, id);
         writer.Write("\"></div>"u8);

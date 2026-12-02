@@ -11,7 +11,10 @@ values as `Inertia.Net.EntityFrameworkCore`, built from `IFindFluent<T, T>`.
 ```
 
 - `ToPageAsync` needs a sorted find (skip and limit are replaced) and counts the filter with `CountDocuments` unless
-  `countTotal: false`, or the page already gives the total (a first page with no more rows, a last page with rows).
+  `countTotal: false`, or the page already gives the total (a first page with no more rows, a last page with rows). `ToCappedPageAsync(request,
+  countLimit: 1000)` stops the count after 1,000 documents and marks the total as a lower bound.
+- `ToCursorPageAsync(new CursorOrder<Post>().Descending(p => p.Score).Ascending(p => p.Id), request)` sorts by any number of keys,
+  each in its own direction.
 - `ToCursorPageAsync` needs an unsorted find: it adds the keyset condition to the find's filter and sorts by the key (and
   tie-breaker). Keys may be `ObjectId` (held in the cursor as its 24-character string), `int`, `long`, `string`, `Guid`,
   `DateTime`, `DateTimeOffset`, `decimal`, `double` or `bool`. A tampered or unparseable cursor starts at the first page.

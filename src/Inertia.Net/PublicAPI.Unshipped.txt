@@ -69,3 +69,40 @@ const Inertia.Net.LiveWire.Version = 1 -> int
 static Inertia.Net.LiveWire.TryRead(System.ReadOnlySpan<byte> utf8, out Inertia.Net.LiveMessage? message, out string? origin, out long? reference) -> bool
 static Inertia.Net.LiveWire.WithoutValues(Inertia.Net.LiveMessage! message) -> Inertia.Net.LiveMessage!
 static Inertia.Net.LiveWire.Write(Inertia.Net.LiveMessage! message, string? origin = null, long? reference = null) -> byte[]!
+Inertia.Net.InertiaOptions.OnEmptyResponse.get -> System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.Task!>?
+Inertia.Net.InertiaOptions.OnEmptyResponse.set -> void
+Inertia.Net.InertiaOptions.OnVersionChange.get -> System.Func<Microsoft.AspNetCore.Http.HttpContext!, System.Threading.Tasks.Task!>?
+Inertia.Net.InertiaOptions.OnVersionChange.set -> void
+Inertia.Net.InertiaOptions.RequestTooLargeErrorKey.get -> string?
+Inertia.Net.InertiaOptions.RequestTooLargeErrorKey.set -> void
+Inertia.Net.InertiaOptions.RequestTooLargeMessage.get -> string!
+Inertia.Net.InertiaOptions.RequestTooLargeMessage.set -> void
+static Inertia.Net.InertiaEndpointRouteBuilderExtensions.ExcludeInertiaPagesFromDescription<TBuilder>(this TBuilder builder) -> TBuilder
+Inertia.Net.InertiaEncryptHistoryAttribute
+Inertia.Net.InertiaEncryptHistoryAttribute.Encrypt.get -> bool
+Inertia.Net.InertiaEncryptHistoryAttribute.InertiaEncryptHistoryAttribute(bool encrypt = true) -> void
+Inertia.Net.InertiaEndpointConventionExtensions
+Inertia.Net.InertiaRootViewAttribute
+Inertia.Net.InertiaRootViewAttribute.InertiaRootViewAttribute(string! rootView) -> void
+Inertia.Net.InertiaRootViewAttribute.RootView.get -> string!
+Inertia.Net.InertiaSsrAttribute
+Inertia.Net.InertiaSsrAttribute.InertiaSsrAttribute(Inertia.Net.SsrMode mode) -> void
+Inertia.Net.InertiaSsrAttribute.Mode.get -> Inertia.Net.SsrMode
+static Inertia.Net.InertiaEndpointConventionExtensions.WithInertiaHistoryEncryption<TBuilder>(this TBuilder builder, bool encrypt = true) -> TBuilder
+static Inertia.Net.InertiaEndpointConventionExtensions.WithInertiaRootView<TBuilder>(this TBuilder builder, string! rootView) -> TBuilder
+static Inertia.Net.InertiaEndpointConventionExtensions.WithInertiaShare<TBuilder>(this TBuilder builder, string! key, System.Func<Microsoft.AspNetCore.Http.HttpContext!, object?>! factory) -> TBuilder
+static Inertia.Net.InertiaEndpointConventionExtensions.WithInertiaShare<TBuilder>(this TBuilder builder, string! key, object? value) -> TBuilder
+static Inertia.Net.InertiaEndpointConventionExtensions.WithInertiaSsr<TBuilder>(this TBuilder builder, Inertia.Net.SsrMode mode) -> TBuilder
+Inertia.Net.InertiaOutputCacheExtensions
+static Inertia.Net.InertiaOutputCacheExtensions.CacheInertiaOutput<TBuilder>(this TBuilder builder, System.TimeSpan? duration = null, params string![]! tags) -> TBuilder
+Inertia.Net.InertiaOptions.ShareAbilities(string! key, params string![]! policies) -> Inertia.Net.InertiaOptions!
+Inertia.Net.ViteOptions.Integrity.get -> bool
+Inertia.Net.ViteOptions.Integrity.set -> void
+Inertia.Net.InertiaPropsOptions.SkipUnrequestedSharedFactories.get -> bool
+Inertia.Net.InertiaPropsOptions.SkipUnrequestedSharedFactories.set -> void
+Inertia.Net.Page<T>.TotalIsLowerBound.get -> bool
+Inertia.Net.Page<T>.TotalIsLowerBound.init -> void
+Inertia.Net.CursorOrder<T>
+Inertia.Net.CursorOrder<T>.Ascending<TKey>(System.Linq.Expressions.Expression<System.Func<T, TKey>!>! key) -> Inertia.Net.CursorOrder<T>!
+Inertia.Net.CursorOrder<T>.CursorOrder() -> void
+Inertia.Net.CursorOrder<T>.Descending<TKey>(System.Linq.Expressions.Expression<System.Func<T, TKey>!>! key) -> Inertia.Net.CursorOrder<T>!

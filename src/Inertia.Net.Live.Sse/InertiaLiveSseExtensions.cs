@@ -1,7 +1,7 @@
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
-using System.Text;
+using System.Buffers;
 using System.Text.Json;
 using System.Threading.Channels;
 using Inertia.Net.Live.Sse;
@@ -9,6 +9,7 @@ using Inertia.Net.Live.SignalR;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -124,8 +125,15 @@ public static class InertiaLiveSseExtensions
         connections.Add(connection);
         try
         {
-            await TypedResults.ServerSentEvents(StreamAsync(connection, Connected(id, refused), options.HeartbeatInterval, expires, clock, aborted.Token))
-                .ExecuteAsync(http);
+            // The headers TypedResults.ServerSentEvents sets; its string items would re-encode every event per subscriber.
+            var response = http.Response;
+            response.ContentType = "text/event-stream";
+            response.Headers.CacheControl = "no-cache,no-store";
+            response.Headers.Pragma = "no-cache";
+            response.Headers.ContentEncoding = "identity";
+            http.Features.GetRequiredFeature<IHttpResponseBodyFeature>().DisableBuffering();
+            await SseFormatter.WriteAsync(StreamAsync(connection, Connected(id, refused), options.HeartbeatInterval, expires, clock, aborted.Token),
+                response.Body, static (item, writer) => writer.Write(item.Data.Span), aborted.Token);
         }
         catch (OperationCanceledException) when (aborted.IsCancellationRequested)
         {
@@ -161,45 +169,62 @@ public static class InertiaLiveSseExtensions
         }
     }
 
-    internal static async IAsyncEnumerable<SseItem<string>> StreamAsync(SseConnection connection, string connected, TimeSpan heartbeat,
+    internal static async IAsyncEnumerable<SseItem<ReadOnlyMemory<byte>>> StreamAsync(SseConnection connection, byte[] connected, TimeSpan heartbeat,
         DateTimeOffset? expires, TimeProvider clock, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        yield return new SseItem<string>(connected, "connected");
+        yield return new(connected, "connected");
         var reader = connection.Queue.Reader;
-        while (expires is null || expires > clock.GetUtcNow())
-        {
-            var ready = await WaitAsync(reader, heartbeat, cancellationToken);
-            if (expires <= clock.GetUtcNow() || ready is false) yield break; // closed for falling behind
-            if (ready is null)
-            {
-                yield return new SseItem<string>("", "ping");
-                continue;
-            }
-
-            while (reader.TryRead(out var data))
-            {
-                if (expires <= clock.GetUtcNow()) yield break;
-                yield return new SseItem<string>(data, "inertia");
-            }
-        }
-    }
-
-    // True when events are queued, false when the queue was closed, null when the heartbeat interval passed first.
-    private static async ValueTask<bool?> WaitAsync(ChannelReader<string> reader, TimeSpan heartbeat, CancellationToken cancellationToken)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(heartbeat);
+        // One timer source per stream, reset after each wait, instead of a linked source and timer per wait.
+        var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
         {
-            return await reader.WaitToReadAsync(timeout.Token);
+            while (expires is null || expires > clock.GetUtcNow())
+            {
+                bool? ready;
+                timeout.CancelAfter(heartbeat);
+                try
+                {
+                    ready = await reader.WaitToReadAsync(timeout.Token);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    ready = null; // the heartbeat interval passed first
+                }
+
+                if (!timeout.TryReset())
+                {
+                    timeout.Dispose();
+                    timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                }
+
+                if (expires <= clock.GetUtcNow()) yield break;
+                if (ready is false)
+                {
+                    // Closed for falling behind or by a resync, which asks the client to wait a moment before reconnecting.
+                    if (connection.RetryAfter is { } retry) yield return new(ReadOnlyMemory<byte>.Empty, "ping") { ReconnectionInterval = retry };
+                    yield break;
+                }
+
+                if (ready is null)
+                {
+                    yield return new(ReadOnlyMemory<byte>.Empty, "ping");
+                    continue;
+                }
+
+                while (reader.TryRead(out var data))
+                {
+                    if (expires <= clock.GetUtcNow()) yield break;
+                    yield return new(data, "inertia");
+                }
+            }
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        finally
         {
-            return null;
+            timeout.Dispose();
         }
     }
 
-    private static string Connected(string id, List<string> refused)
+    private static byte[] Connected(string id, List<string> refused)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -212,6 +237,6 @@ public static class InertiaLiveSseExtensions
             writer.WriteEndObject();
         }
 
-        return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
+        return stream.ToArray();
     }
 }

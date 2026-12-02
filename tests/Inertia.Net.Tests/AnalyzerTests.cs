@@ -188,6 +188,97 @@ public sealed class AnalyzerTests
         Assert.Equal(2, diagnostics.Count(d => d.Id == "INERTIA004"));
     }
 
+    [Fact]
+    public async Task Paging_analyzer_reports_runtime_paging_mistakes()
+    {
+        var source = """
+            using System;
+            using System.Linq;
+            using System.Linq.Expressions;
+            using System.Threading.Tasks;
+            using Microsoft.EntityFrameworkCore;
+            using MongoDB.Driver;
+            using MongoDB.Bson;
+
+            namespace Microsoft.EntityFrameworkCore
+            {
+                public abstract class DbSet<T> : IQueryable<T>
+                {
+                    public abstract Type ElementType { get; }
+                    public abstract Expression Expression { get; }
+                    public abstract IQueryProvider Provider { get; }
+                    public abstract System.Collections.Generic.IEnumerator<T> GetEnumerator();
+                    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+                }
+                public static class EntityFrameworkQueryableExtensions { public static IQueryable<T> AsNoTracking<T>(this IQueryable<T> q) => q; }
+            }
+            namespace MongoDB.Bson { public struct ObjectId { } }
+            namespace MongoDB.Driver
+            {
+                public interface IFindFluent<TDocument, TProjection> { IFindFluent<TDocument, TProjection> Limit(int? limit); }
+                public interface IMongoCollection<T> { }
+                public static class Extensions
+                {
+                    public static IFindFluent<T, T> Find<T>(this IMongoCollection<T> c, Expression<Func<T, bool>> filter) => null!;
+                    public static IFindFluent<T, T> SortBy<T>(this IFindFluent<T, T> f, Expression<Func<T, object>> key) => f;
+                }
+            }
+            namespace Inertia.Net
+            {
+                public static class InertiaQueryableExtensions
+                {
+                    public static Task<Page<T>> ToPageAsync<T>(this IQueryable<T> q, PageRequest r) => null!;
+                    public static Task<CursorPage<T>> ToCursorPageAsync<T, TKey>(this IQueryable<T> q, Expression<Func<T, TKey>> key, CursorRequest r) where TKey : notnull => null!;
+                    public static Task<CursorPage<T>> ToCursorPageAsync<T>(this IQueryable<T> q, CursorOrder<T> order, CursorRequest r) => null!;
+                }
+                public static class InertiaFindFluentExtensions
+                {
+                    public static Task<Page<T>> ToPageAsync<T>(this IFindFluent<T, T> f, PageRequest r) => null!;
+                    public static Task<CursorPage<T>> ToCursorPageAsync<T, TKey>(this IFindFluent<T, T> f, Expression<Func<T, TKey>> key, CursorRequest r) where TKey : notnull => null!;
+                }
+            }
+            namespace App
+            {
+                using Inertia.Net;
+                public sealed class Post { public int Id { get; set; } public DateTime? DeletedAt { get; set; } public short Rank { get; set; } public ObjectId Oid { get; set; } }
+                public static class AppQueries
+                {
+                    public static IQueryable<Post> Where(this IQueryable<Post> q, bool newest) => q.OrderBy(p => p.Id);
+                    public static IFindFluent<Post, Post> Find(this IMongoCollection<Post> c, bool newest) => c.Find(p => true).SortBy(p => p.Id);
+                }
+                public static class Endpoints
+                {
+                    public static void Run(DbSet<Post> posts, IQueryable<Post> passed, IMongoCollection<Post> mongo, PageRequest page, CursorRequest cursor)
+                    {
+                        _ = posts.Where(p => p.Id > 0).ToPageAsync(page);                       // INERTIA005
+                        _ = posts.OrderBy(p => p.Id).AsNoTracking().ToPageAsync(page);          // fine
+                        _ = passed.ToPageAsync(page);                                          // a variable: not followed
+                        _ = posts.OrderBy(p => p.Id).ToCursorPageAsync(p => p.Id, cursor);     // INERTIA006
+                        _ = posts.ToCursorPageAsync(p => p.DeletedAt, cursor);                 // INERTIA007 nullable
+                        _ = posts.ToCursorPageAsync(p => p.Rank, cursor);                      // INERTIA007 type
+                        _ = posts.ToCursorPageAsync(new CursorOrder<Post>().Descending(p => p.Rank).Ascending(p => p.Id), cursor); // INERTIA007 type
+                        _ = mongo.Find(p => true).ToPageAsync(page);                           // INERTIA005
+                        _ = mongo.Find(p => true).SortBy(p => p.Id).ToPageAsync(page);         // fine
+                        _ = mongo.Find(p => true).SortBy(p => p.Id).ToCursorPageAsync(p => p.Id, cursor); // INERTIA006
+                        _ = mongo.Find(p => true).ToCursorPageAsync(p => p.Oid, cursor);       // fine: ObjectId
+                        _ = posts.Where(true).ToPageAsync(page);                               // fine: the app's own Where may order
+                        _ = mongo.Find(true).ToPageAsync(page);                                // fine: the app's own Find may sort
+                    }
+                }
+            }
+            """;
+        var compilation = CSharpCompilation.Create("App", [CSharpSyntaxTree.ParseText(source, CSharpParseOptions.Default, cancellationToken: TestContext.Current.CancellationToken)], References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.Empty(compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        var diagnostics = await compilation.WithAnalyzers([new PagingAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        // Each reported line carries its rule id in a comment; every other line must stay quiet.
+        var lines = source.Split('\n');
+        var expected = lines.Select((line, n) => (line, n)).Where(x => x.line.Contains("// INERTIA00", StringComparison.Ordinal))
+            .Select(x => $"{x.line[(x.line.IndexOf("// INERTIA00", StringComparison.Ordinal) + 3)..][..10]}@{x.n}");
+        var actual = diagnostics.Select(d => $"{d.Id}@{d.Location.GetLineSpan().StartLinePosition.Line}");
+        Assert.Equal(expected.Order(StringComparer.Ordinal), actual.Order(StringComparer.Ordinal));
+    }
+
     private static async Task<ImmutableArray<Diagnostic>> AnalyzeLoadersAsync(string source)
     {
         var compilation = Compile(source);

@@ -145,7 +145,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.2
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.3
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -168,6 +168,38 @@ return Render("Feed", new InertiaProps { ["posts"] = Scroll(cursorPage) });
 
 Both results contain the selected group in `data`. A cursor is a marker. Send it back unchanged to request the next or previous group. `ToPageAsync` requires an ordered query and counts rows by default. To skip the count, pass `countTotal: false`. Then `total` and `lastPage` are null. `ToCursorPageAsync` rejects a query that is already ordered. It orders by the supplied key and optional tie-breaker itself. Both guards throw `InvalidOperationException`. The cursor helper fetches in both directions without counting.
 
+### Compiled pagers
+
+For a hot list, compile the query once and keep the pager in a static field. A compiled query skips the expression work that `ToPageAsync` repeats on every request. In the SQLite probe, a page took about 30% less time and 26% fewer allocations. A pager can take one value, such as a user id. Like any EF Core compiled query, a pager serves the one model of its context type.
+
+```csharp
+static readonly CompiledPager<AppDb, int, Post> PostsByAuthor =
+    InertiaCompiledPager.Create((AppDb db, int author) => db.Posts.Where(p => p.AuthorId == author).OrderByDescending(p => p.Id));
+
+var page = await PostsByAuthor.ToPageAsync(db, authorId, PageRequest.From(http), ct: ct);
+```
+
+### Capped totals
+
+Middle pages of a large table do not need an exact total. Call `ToCappedPageAsync(request, countLimit)` instead, and the count stops after that many rows. EF Core counts `Take(n + 1)`, and MongoDB sets `CountOptions.Limit`. Past the limit, `total` is a lower bound, `totalIsLowerBound` is `true` and `lastPage` is null, so show the total as "1,000+". `totalIsLowerBound` is left out of the JSON when it is false, so other pages keep their shape.
+
+```csharp
+var page = await db.Posts.OrderByDescending(p => p.Id).ToCappedPageAsync(request, countLimit: 1000, ct: ct);
+```
+
+### More keys and mixed directions
+
+To order a cursor page by more than two keys, or by keys in different directions, pass a `CursorOrder<T>`. Every key must be non-null, and the last key must make the order unique. MongoDB takes the same order.
+
+```csharp
+var order = new CursorOrder<Post>().Descending(p => p.Score).Ascending(p => p.Title).Ascending(p => p.Id);
+var feed = await db.Posts.ToCursorPageAsync(order, cursorRequest, ct: ct);
+```
+
+A cursor made for another order starts at the first page.
+
+**Index seeks on deep pages.** The keyset condition for two or more keys is an `OR` of comparisons, which a database cannot always match to an index. EF Core cursor queries whose leading key is a column (directly, or through the composite `CursorOrder<T>`) also get an inclusive bound on that key, such as `"CreatedAt" <= @p AND (...)`. The bound changes no result, but a composite index that starts with the leading key can seek to the page instead of scanning from the start. Index the cursor keys in order, for example `(CreatedAt, Id)`.
+
 Choose a stable, fully unique ordering. Use a unique key, or add a unique tie-breaker when the first key can repeat. Nullable keys are not supported. The cursor codec supports the types listed above, but EF translation and ordering for each type depend on the database provider. For example, SQLite needs a suitable value conversion to order `DateTimeOffset`. The corresponding page parameter uses the name from a bound request or `From(...)`. An explicit `pageName` or `cursorName` argument takes precedence.
 
 The EF Core package is not marked Native AOT compatible. EF Core has its own compiled-model requirements. For Native AOT applications, use the core delegate paginators with an AOT-compatible data source instead.
@@ -177,7 +209,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.10.2
+dotnet add package Inertia.Net.MongoDB --version 1.10.3
 ```
 
 ```csharp

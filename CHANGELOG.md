@@ -7,6 +7,48 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.10.3] - 2026-12-02
+
+### Added
+
+- `InertiaOptions.OnVersionChange` and `OnEmptyResponse` hooks for the version-mismatch `409` and the empty-response redirect back.
+- A request rejected as too large (`413`) becomes a redirect back with an `upload` error for Inertia forms, and a `422` for `useHttp` and Precognition requests (`RequestTooLargeErrorKey`, `RequestTooLargeMessage`).
+- `Inertia.Net.Mvc`: Razor Pages support. `InertiaModelStateFilter` also runs before page handlers, and `PageModel.InertiaView(props)` and `PageModel.Inertia(component, props)` render pages.
+- `Inertia.Net.Testing`: `HasMerge`, `HasPrepend`, `HasDeepMerge`, `HasMatchOn`, `HasOnce`, `HasRescued`, `EncryptsHistory` and `ClearsHistory`; `AssertRedirect`, `AssertInertiaLocation` and `FollowRedirectAsync` on responses; `LiveRecorder` and `FakeBackplane.AssertPublished` for live props.
+- `ExcludeInertiaPagesFromDescription()` leaves page endpoints out of OpenAPI and API Explorer descriptions.
+- Settings for a route group, endpoint or MVC controller: `WithInertiaShare`, `WithInertiaHistoryEncryption`, `WithInertiaSsr` and `WithInertiaRootView`, and the attributes `[InertiaEncryptHistory]`, `[InertiaSsr]` and `[InertiaRootView]`.
+- `CacheInertiaOutput()`: ASP.NET Core output caching for anonymous pages, keyed on the Inertia request headers, that never stores a response with per-visitor state.
+- `o.ShareAbilities(key, policies...)` shares whether the current user passes each authorization policy.
+- `o.Vite.Integrity` adds subresource integrity hashes from the Vite manifest to the asset tags.
+- `o.Props.SkipUnrequestedSharedFactories` skips the shared factories a partial reload does not request.
+- `Inertia.Net.Postgres`: `AddInertiaPostgresCache()` keeps cached props and SSR renders in an `UNLOGGED` PostgreSQL table, so a deployment needs no Redis for the cache.
+- Analyzers INERTIA005 to INERTIA007 report paging calls that throw at run time: an unordered numbered page, an ordered cursor page, and a nullable or unsupported cursor key.
+- Capped page totals: `ToCappedPageAsync(request, countLimit: 1000)` for EF Core and MongoDB stops counting after the limit and sets `Page<T>.TotalIsLowerBound` (written as `totalIsLowerBound` only when true).
+- `CursorOrder<T>`: cursor pages ordered by any number of keys, each ascending or descending, for EF Core and MongoDB.
+- `Inertia.Net.Mvc`: a form over the body size limit that fails MVC model binding gets the `RequestTooLargeErrorKey` error too.
+- `dotnet new inertia` options: `--ssr` (SSR entry and build, a Node process the app supervises, and a one-minute SSR cache), `--live sse|signalr` (the Todos list as a live prop that refreshes every open tab) and `--aot` (`PublishAot`).
+- `dotnet new inertia-crud --entity Product`: list and create/edit pages for one entity, with named endpoints, validation, an in-memory store to replace, and React, Vue or Svelte pages.
+- `Inertia.Net.Aspire.Hosting`: `WithInertiaVite()` runs the app's Vite dev server as a .NET Aspire AppHost resource and passes its URL to the app.
+- The configuration key `Inertia:Vite:DevServerUrl` sets `o.Vite.DevServerUrl` of the default mount when code leaves it unset.
+
+### Performance
+
+- Write the page JSON or SSR body of a first visit in flushed 32 KB slices when it is larger than that, as JSON responses already do, so Kestrel no longer holds a second full copy of a large HTML document.
+- Unpack dotted top-level props (`auth.user`) without a dictionary per render on pages with up to 16 props: 1,840 to 1,376 B and 3.5 to 2.6 µs per render in the render probe.
+- Keep the SSR HTTP handler for the life of the app. The transport already recycles connections every 2 minutes, so the factory's own 2-minute handler rotation only made in-flight renders reconnect together.
+- `InertiaCompiledPager.Create(...)` compiles an EF Core page query and its count once. In the SQLite probe a page took 228 instead of 336 µs and allocated 47.8 instead of 64.6 KB.
+- EF Core cursor orders of three or more keys also get the inclusive leading-key bound that lets an index seek.
+- `Inertia.Net.Live.Sse`: encode each event to UTF-8 once for all subscribers instead of once per stream, and reuse each stream's heartbeat timer instead of creating a linked cancellation source per wait.
+- `Inertia.Net.Live.Sse`: after a backplane gap, each closing stream sends a random `retry:` delay of 1 to 10 seconds, so clients reconnect and reload over several seconds instead of all at once.
+- `Inertia.Net.Redis`: the built-in `inertia:props` and `inertia:ssr` tags are no longer kept as Redis sets. An entry without tags of its own is a three-command script around one `SET` instead of about ten commands, and no set grows with every cached entry. Clearing a kind scans its keys.
+- `Inertia.Net.Redis`: values of 1 KB or more are stored Brotli-compressed when that makes them smaller (`InertiaRedisCacheOptions.CompressionThreshold`).
+- Parse each SSR server's render URL once instead of on every render, and reuse the mount's metrics instead of resolving them per response.
+
+### Changed
+
+- `Inertia.Net.Redis`: keys now live under `{KeyPrefix}v2:`, because the stored value format changed. During a rolling deploy, instances before and after 1.10.3 do not share cache entries or invalidations; old entries expire on their own. If stale entries matter, clear props and SSR renders (`IInertiaCache.ClearPropsAsync`, `ClearSsrAsync`) once the rollout ends. `RemoveByTagAsync(InertiaCacheTags.Props)` now removes every cached prop, including an entry written by a custom store caller without that tag.
+- An Inertia form whose body is too large now gets a redirect back with an error instead of a raw `413`. Set `RequestTooLargeErrorKey = null` to keep the old behavior.
+
 ## [1.10.2]
 
 ### Added

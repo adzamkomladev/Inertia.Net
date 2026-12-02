@@ -1,0 +1,143 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Inertia.Net contributors",
+  "classifications": [
+    "Web",
+    "Inertia",
+    "React",
+    "Vue",
+    "Svelte"
+  ],
+  "identity": "Inertia.Net.Crud",
+  "name": "Inertia.Net CRUD pages",
+  "description": "List, create, edit and delete pages for one entity: endpoints, page records, validation and React, Vue or Svelte pages. Run it in the project directory: dotnet new inertia-crud --entity Product.",
+  "shortName": "inertia-crud",
+  "preferNameDirectory": false,
+  "tags": {
+    "language": "C#",
+    "type": "item"
+  },
+  "forms": {
+    "addS": {
+      "identifier": "replace",
+      "pattern": "$",
+      "replacement": "s"
+    },
+    "camel": {
+      "identifier": "firstLowerCaseInvariant"
+    },
+    "kebab": {
+      "identifier": "kebabCase"
+    }
+  },
+  "symbols": {
+    "entity": {
+      "type": "parameter",
+      "datatype": "string",
+      "isRequired": true,
+      "description": "The entity name in PascalCase, singular: Product writes ProductEndpoints.cs and ClientApp/pages/Products.",
+      "replaces": "Widget",
+      "fileRename": "Widget"
+    },
+    "plural": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "The plural in PascalCase, when adding an s is wrong: --entity Category --plural Categories."
+    },
+    "entityPlusS": {
+      "type": "derived",
+      "valueSource": "entity",
+      "valueTransform": "addS"
+    },
+    "pluralName": {
+      "type": "generated",
+      "generator": "coalesce",
+      "parameters": {
+        "sourceVariableName": "plural",
+        "fallbackVariableName": "entityPlusS"
+      },
+      "replaces": "Widgets",
+      "fileRename": "Widgets"
+    },
+    "pluralCamel": {
+      "type": "derived",
+      "valueSource": "pluralName",
+      "valueTransform": "camel",
+      "replaces": "widgets"
+    },
+    "pluralPath": {
+      "type": "derived",
+      "valueSource": "pluralName",
+      "valueTransform": "kebab",
+      "replaces": "widget-path"
+    },
+    "entityCamel": {
+      "type": "derived",
+      "valueSource": "entity",
+      "valueTransform": "camel",
+      "replaces": "widget"
+    },
+    "framework": {
+      "type": "parameter",
+      "datatype": "choice",
+      "defaultValue": "react",
+      "description": "The client-side framework of the page files.",
+      "choices": [
+        {
+          "choice": "react",
+          "description": ".tsx pages for @inertiajs/react"
+        },
+        {
+          "choice": "vue",
+          "description": ".vue pages for @inertiajs/vue3"
+        },
+        {
+          "choice": "svelte",
+          "description": ".svelte pages for @inertiajs/svelte"
+        }
+      ]
+    },
+    "namespace": {
+      "type": "bind",
+      "binding": "msbuild:RootNamespace",
+      "replaces": "PageNamespace",
+      "defaultValue": "App"
+    }
+  },
+  "sources": [
+    {
+      "modifiers": [
+        {
+          "condition": "(framework != \"react\")",
+          "exclude": [
+            "ClientApp/pages/Widgets/*.tsx"
+          ]
+        },
+        {
+          "condition": "(framework != \"vue\")",
+          "exclude": [
+            "ClientApp/pages/Widgets/*.vue"
+          ]
+        },
+        {
+          "condition": "(framework != \"svelte\")",
+          "exclude": [
+            "ClientApp/pages/Widgets/*.svelte"
+          ]
+        }
+      ]
+    }
+  ],
+  "postActions": [
+    {
+      "description": "Wire up the endpoints and register the records in the app's JSON context.",
+      "manualInstructions": [
+        {
+          "text": "In Program.cs, add builder.Services.AddSingleton<(entity)Store>() and app.Map(plural)(), and add [JsonSerializable] for the (plural)IndexPage, (plural)FormPage and (entity)Input types to AppJsonContext. The comment at the top of (entity)Endpoints.cs has the exact lines."
+        }
+      ],
+      "actionId": "AC1156F7-BB77-4DB8-B28F-24EEBCCA1E5C",
+      "continueOnError": true
+    }
+  ]
+}

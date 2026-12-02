@@ -1,1 +1,6 @@
 #nullable enable
+Inertia.Net.Mvc.InertiaModelStateFilter.OnPageHandlerExecutionAsync(Microsoft.AspNetCore.Mvc.Filters.PageHandlerExecutingContext! context, Microsoft.AspNetCore.Mvc.Filters.PageHandlerExecutionDelegate! next) -> System.Threading.Tasks.Task!
+Inertia.Net.Mvc.InertiaModelStateFilter.OnPageHandlerSelectionAsync(Microsoft.AspNetCore.Mvc.Filters.PageHandlerSelectedContext! context) -> System.Threading.Tasks.Task!
+Inertia.Net.Mvc.InertiaPageModelExtensions
+static Inertia.Net.Mvc.InertiaPageModelExtensions.Inertia(this Microsoft.AspNetCore.Mvc.RazorPages.PageModel! page, string! component, object? props = null) -> Microsoft.AspNetCore.Mvc.IActionResult!
+static Inertia.Net.Mvc.InertiaPageModelExtensions.InertiaView(this Microsoft.AspNetCore.Mvc.RazorPages.PageModel! page, object? props = null) -> Microsoft.AspNetCore.Mvc.IActionResult!

@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Security.Claims;
-using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
@@ -56,7 +55,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
         ArgumentNullException.ThrowIfNull(message);
         var key = message.Channel.Key;
         if (!_channels.TryGetValue(key, out var members)) return default;
-        string? data = null;
+        byte[]? data = null; // encoded once, shared by every subscriber's queue
         // Enumerating the dictionary itself avoids the snapshot .Values takes on every publish.
         foreach (var (_, connection) in members)
         {
@@ -71,12 +70,21 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
 
     public ValueTask ResyncAsync(CancellationToken cancellationToken = default)
     {
-        // Ending every stream makes each EventSource reconnect, and a reconnect reloads the page's live props.
-        foreach (var connection in _connections.Values) connection.Close();
+        // Ending every stream makes each EventSource reconnect, and a reconnect reloads the page's live props. Each stream first sends
+        // a random retry delay, so the reloads after a backplane failover spread out instead of arriving at once.
+        foreach (var connection in _connections.Values)
+        {
+            connection.RetryAfter = TimeSpan.FromMilliseconds(Random.Shared.Next(1_000, (int)ResyncSpread.TotalMilliseconds));
+            connection.Close();
+        }
+
         return default;
     }
 
-    private static string Event(string channel, JsonElement payload)
+    /// <summary>The longest reconnect delay a resync asks for.</summary>
+    internal static readonly TimeSpan ResyncSpread = TimeSpan.FromSeconds(10);
+
+    private static byte[] Event(string channel, JsonElement payload)
     {
         var buffer = new ArrayBufferWriter<byte>(256);
         using (var writer = new Utf8JsonWriter(buffer))
@@ -88,7 +96,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
             writer.WriteEndObject();
         }
 
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return buffer.WrittenSpan.ToArray();
     }
 }
 
@@ -106,7 +114,10 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
     private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _closed;
 
-    public Channel<string> Queue { get; } = Channel.CreateBounded<string>(new BoundedChannelOptions(capacity)
+    /// <summary>Set before <see cref="Close"/> to send a <c>retry:</c> delay as the stream's last event.</summary>
+    public TimeSpan? RetryAfter { get; set; }
+
+    public Channel<byte[]> Queue { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity)
     {
         SingleReader = true,
         FullMode = BoundedChannelFullMode.Wait, // TryWrite fails when full instead of dropping an event silently

@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.IO.Compression;
 using Microsoft.Extensions.Options;
 using StackExchange.Redis;
 
@@ -20,18 +23,53 @@ public sealed class InertiaRedisCacheOptions
 
     /// <summary>The Redis database number; -1 for the connection's default.</summary>
     public int Database { get; set; } = -1;
+
+    /// <summary>
+    /// Values of at least this many bytes are stored Brotli-compressed when that makes them smaller: SSR HTML and large props shrink
+    /// several times, in Redis memory and on the network. Default 1024; null stores every value as it is.
+    /// </summary>
+    public int? CompressionThreshold { get; set; } = 1024;
 }
 
 /// <summary>
 /// Keeps cached props and SSR renders in Redis, so every app instance shares them. An entry is a string with the entry's expiration;
 /// each tag is a set of entry keys that lives as long as its longest entry, and each entry has an index of its tags. Storing an entry
 /// and removing one (or a batch of a tag's entries) are each a single script, so an entry is never left half stored or half removed.
+/// The kind tags (<see cref="InertiaCacheTags.Props"/>, <see cref="InertiaCacheTags.Ssr"/>) are not stored, since the key already says
+/// the kind: an entry with no other tag is one <c>SET</c>, and clearing a kind scans its keys. Keys live under
+/// <c>{KeyPrefix}v2:</c>; the version changes whenever the stored format does, so instances of an older version are never confused.
 /// Errors are not swallowed: while a page renders, Inertia.Net logs a failing store and renders without the cache, and
 /// <see cref="IInertiaCache"/> reports a failed removal to its caller.
 /// </summary>
 internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IDisposable
 {
     private const int RemoveBatch = 256;
+    private const string Version = "v2:";
+    private const byte Raw = 0, Brotli = 1; // the first byte of every stored value
+    private const int MaxDecodedLength = 512 * 1024 * 1024; // Redis's own string limit; a corrupt length past it is a miss
+
+    // KEYS: entry, tag index. ARGV: value, entry ttl (ms), prefix. An untagged entry leaves the tags a tagged one of the same key had.
+    private static readonly LuaScript SetUntagged = LuaScript.Prepare("""
+        local member = string.sub(KEYS[1], string.len(ARGV[3]) + 1)
+        for _, old in ipairs(redis.call('SMEMBERS', KEYS[2])) do
+          redis.call('SREM', ARGV[3] .. 'tag:' .. old, member)
+        end
+        redis.call('UNLINK', KEYS[2])
+        return redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+        """);
+
+    // KEYS: entries. ARGV: prefix. Removes each entry with its tag index and tag memberships (clearing a kind after a SCAN).
+    private static readonly LuaScript RemoveMany = LuaScript.Prepare("""
+        for _, entry in ipairs(KEYS) do
+          local member = string.sub(entry, string.len(ARGV[1]) + 1)
+          local index = ARGV[1] .. 'tags:' .. member
+          for _, tag in ipairs(redis.call('SMEMBERS', index)) do
+            redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
+          end
+          redis.call('UNLINK', entry, index)
+        end
+        return #KEYS
+        """);
 
     // KEYS: entry, tag index, tag sets. ARGV: value, entry ttl (ms), prefix, tag set ttl (ms), tags (one per tag set).
     private static readonly LuaScript Set = LuaScript.Prepare("""
@@ -103,12 +141,49 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IDisposable
 
     private IDatabase Database => _connection.GetDatabase(_options.Database);
 
-    private string Prefix => _options.KeyPrefix;
+    private string Prefix => _options.KeyPrefix + Version;
 
     public async ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return (byte[]?)await Database.StringGetAsync(Prefix + key);
+        return Decode((byte[]?)await Database.StringGetAsync(Prefix + key));
+    }
+
+    internal static byte[]? Decode(byte[]? stored)
+    {
+        if (stored is not { Length: > 0 }) return null;
+        if (stored[0] == Raw) return stored.AsSpan(1).ToArray();
+        if (stored[0] != Brotli || stored.Length < 5) return null; // not a format this version wrote: a miss
+        var length = BinaryPrimitives.ReadInt32LittleEndian(stored.AsSpan(1));
+        if (length is < 0 or > MaxDecodedLength) return null;
+        var value = new byte[length];
+        return BrotliDecoder.TryDecompress(stored.AsSpan(5), value, out var written) && written == value.Length ? value : null;
+    }
+
+    internal static byte[] Encode(byte[] value, int? threshold)
+    {
+        if (threshold is { } min && value.Length >= min)
+        {
+            var buffer = ArrayPool<byte>.Shared.Rent(BrotliEncoder.GetMaxCompressedLength(value.Length) + 5);
+            try
+            {
+                // Quality 4 compresses HTML and JSON several times over at a small fraction of the default quality's cost.
+                if (BrotliEncoder.TryCompress(value, buffer.AsSpan(5), out var written, quality: 4, window: 22) && written + 5 < value.Length)
+                {
+                    buffer[0] = Brotli;
+                    BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(1), value.Length);
+                    return buffer.AsSpan(0, written + 5).ToArray();
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
+        var raw = new byte[value.Length + 1];
+        value.CopyTo(raw.AsSpan(1));
+        return raw;
     }
 
     public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
@@ -123,17 +198,26 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IDisposable
         }
 
         var member = key.ToString();
+        var stored = Encode(value, _options.CompressionThreshold);
         var tags = options.Tags;
-        if (tags.Count > 1)
+        if (tags.Count > 0)
         {
-            tags = tags.Distinct(StringComparer.Ordinal).ToArray();
+            // Only the tag the key's kind implies is left out; a prop explicitly tagged inertia:ssr is indexed like any other tag.
+            var implied = key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
+            tags = tags.Where(t => t != implied).Distinct(StringComparer.Ordinal).ToArray();
+        }
+
+        if (tags.Count == 0)
+        {
+            await Database.ScriptEvaluateAsync(SetUntagged.ExecutableScript, [Prefix + member, Prefix + "tags:" + member], [stored, ttl, Prefix]);
+            return;
         }
 
         var keys = new RedisKey[tags.Count + 2];
         var args = new RedisValue[tags.Count + 4];
         keys[0] = Prefix + member;
         keys[1] = Prefix + "tags:" + member;
-        args[0] = value;
+        args[0] = stored;
         args[1] = ttl;
         args[2] = Prefix;
         args[3] = ttl;
@@ -156,11 +240,53 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IDisposable
     public async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tag);
+        if (tag is InertiaCacheTags.Props or InertiaCacheTags.Ssr)
+        {
+            // Every entry of the kind, then (below) the entries of the other kind that carry the tag explicitly.
+            await ClearKindAsync(tag == InertiaCacheTags.Ssr ? "inertia:ssr:" : "inertia:prop:", cancellationToken);
+        }
+
         RedisKey set = Prefix + "tag:" + tag;
         // In batches, so a tag on every entry (InertiaCacheTags.Props) does not block the server in one long script.
         while ((int)await Database.ScriptEvaluateAsync(RemoveTagged.ExecutableScript, [set], [Prefix, RemoveBatch, tag]) == RemoveBatch)
         {
             cancellationToken.ThrowIfCancellationRequested();
         }
+    }
+
+    // A rare admin operation, so a SCAN of every primary replaces a set that every write would have to maintain.
+    private async Task ClearKindAsync(string kind, CancellationToken cancellationToken)
+    {
+        var database = Database.Database;
+        var pattern = Glob(Prefix + kind) + "*";
+        var batch = new List<RedisKey>(RemoveBatch);
+        foreach (var server in _connection.GetServers().Where(static s => !s.IsReplica))
+        {
+            await foreach (var key in server.KeysAsync(database, pattern, RemoveBatch).WithCancellation(cancellationToken))
+            {
+                batch.Add(key);
+                if (batch.Count == RemoveBatch) await RemoveBatchAsync(batch);
+            }
+
+            if (batch.Count > 0) await RemoveBatchAsync(batch);
+        }
+    }
+
+    private async Task RemoveBatchAsync(List<RedisKey> keys)
+    {
+        await Database.ScriptEvaluateAsync(RemoveMany.ExecutableScript, [.. keys], [Prefix]);
+        keys.Clear();
+    }
+
+    private static string Glob(string literal)
+    {
+        var builder = new System.Text.StringBuilder(literal.Length + 4);
+        foreach (var c in literal)
+        {
+            if (c is '*' or '?' or '[' or ']' or '\\') builder.Append('\\');
+            builder.Append(c);
+        }
+
+        return builder.ToString();
     }
 }

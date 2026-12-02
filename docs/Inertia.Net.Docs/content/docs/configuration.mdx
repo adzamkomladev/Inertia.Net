@@ -26,6 +26,9 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `CspNonce` | `null` | `Func<HttpContext, string?>`: the request's CSP nonce. |
 | `ConvertExternalRedirects` | `true` | Turn an Inertia redirect to another origin into `409` + `X-Inertia-Location`. |
 | `UrlResolver` | `null` | `Func<HttpContext, string>`: the page `url`. |
+| `OnVersionChange` | `null` | `Func<HttpContext, Task>` run after a stale version got its `409`, to log, count or change the response. |
+| `OnEmptyResponse` | `null` | `Func<HttpContext, Task>` that replaces the redirect back after an empty 200 to an Inertia request. |
+| `RequestTooLargeErrorKey` / `RequestTooLargeMessage` | `"upload"` / `"The upload is too large."` | A `413` becomes a redirect back with this error (a `422` for `useHttp` and Precognition). `null` keeps the 413. |
 | `Pages.Directory` / `Pages.Extensions` | `null` / `.tsx .jsx .ts .js .vue .svelte` | Development check that a rendered component has a page file. |
 | `TypeScript.OutputPath`, `.Page<T>(component)`, `.SharedProps<T>()`, `.FlashData<T>()` | `null` | TypeScript declarations, written in Development. |
 | `Share(key, value)` / `Share(key, Func<HttpContext, object?>)` | none | Shared props. |
@@ -53,6 +56,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `AssetBaseUrl` | `null` | Replaces `{PathBase}/{BuildDirectory}` as the URL prefix of built assets. |
 | `Prefetch` | `None` | `Waterfall` or `Aggressive`: prefetch code-split chunks after load. |
 | `PrefetchConcurrency` | `3` | Chunks `Waterfall` downloads at a time. |
+| `Integrity` | `false` | Add `integrity` from the manifest's `integrity` members to the asset tags. |
 | `PrefetchEntries` | `null` | When prefetch is enabled, limits it to selected reachable manifest keys and their static dependencies. `null` selects all; `[]` selects none. |
 | `StartDevServer` | `false` | In Development, run the package's `dev` script with the app and stop it with the app. See [Vite](/docs/vite-integration#one-command). |
 
@@ -89,6 +93,7 @@ To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr(
 |---|---|---|
 | `MaxConcurrency` | `4` | Loaders marked `.Parallel()` that run at once per render. Must be positive. |
 | `CacheMaxBytes` | `null` | Size of the default store's cached props. When set, cached props go in a private cache and the least recently used are evicted. `null` keeps them in the app's `IMemoryCache` without a bound of their own. |
+| `SkipUnrequestedSharedFactories` | `false` | On a partial reload, skip the shared factories whose key is not requested. |
 
 ## `o.State`: `InertiaStateOptions`
 
@@ -123,6 +128,7 @@ See [Error pages](/docs/error-pages) for setup, shared props and existing except
 | `app.UseInertia()` | The protocol middleware. Call it before the endpoints, and after `UseSession()` when used. |
 | `app.UseInertiaAntiforgery(configure?)` | Issues the `XSRF-TOKEN` cookie and validates unsafe requests (`419` on failure). |
 | `app.MapInertia(pattern, component, props?)` | GET and HEAD endpoint that renders the component. |
+| `group.ExcludeInertiaPagesFromDescription()` | Leaves the group's page endpoints out of OpenAPI and API Explorer. API endpoints stay. |
 | `services.AddInertiaDevTools(configure?)` / `app.MapInertiaDevTools()` | DevTools recorder and read API. Inertia.Net logs a warning when recording is enabled outside Development without an `Authorize` callback. The read API then returns 404. |
 | `app.UseInertiaAntiforgeryCookie(cookieName = "XSRF-TOKEN")` | Only writes the token cookie. You validate the token yourself. |
 | `endpoint.WithInertiaValidation()` | Minimal API: validation failures redirect back with errors. |

@@ -151,12 +151,14 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
                 feature.HeadOrNull = _head; // no shared tags to merge into: the page's own tags are the head (Removed entries are skipped)
             }
         }
-        var services = httpContext.RequestServices;
+        var rootViewName = _rootView;
+        var ssrMode = _ssrMode;
+        InertiaEndpointConventionExtensions.Apply(httpContext, ref rootViewName, ref ssrMode);
         var pageWriter = InertiaMountServices.PageWriter(httpContext)
             ?? throw new InvalidOperationException("Inertia.Net services are not registered. Call services.AddInertia() at startup.");
         pageWriter = pageWriter.ForBigIntegers(_preserveBigIntegers);
         var component = pageWriter.Options.ComponentTransformer?.Invoke(Component) ?? Component;
-        var metrics = services.GetService<InertiaMetrics>();
+        var metrics = pageWriter.Metrics;
         var started = metrics?.PageDurationEnabled == true ? Stopwatch.GetTimestamp() : 0;
         var request = new InertiaRequest(httpContext.Request.Headers);
         var response = httpContext.Response;
@@ -209,11 +211,11 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
         await rootView.RenderAsync(new InertiaRootViewContext(
             httpContext,
             component,
-            _rootView ?? pageWriter.Options.RootView,
+            rootViewName ?? pageWriter.Options.RootView,
             _viewData ?? (IReadOnlyDictionary<string, object?>)InertiaRootViewContext.EmptyViewData,
             page.WrittenMemory,
             pageWriter.Options.RootElementId,
-            _ssrMode,
+            ssrMode,
             CspNonce.Resolve(pageWriter.Options.CspNonce, httpContext),
             _ssrCache));
         if (devTools is not null)
@@ -230,6 +232,7 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status200OK, typeof(void), ["text/html", "application/json"]));
+        if (!builder.Metadata.Contains(InertiaPageEndpoint.Instance)) builder.Metadata.Add(InertiaPageEndpoint.Instance);
     }
 }
 

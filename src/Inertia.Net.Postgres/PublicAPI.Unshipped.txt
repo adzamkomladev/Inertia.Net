@@ -32,3 +32,14 @@ Inertia.Net.Postgres.PostgresLiveBackplane.SubscribeAsync(System.Func<System.Rea
 const Inertia.Net.Postgres.PostgresLiveBackplane.NotifyLimit = 7900 -> int
 static Inertia.Net.InertiaPostgresBackplaneExtensions.AddPostgresBackplane(this Inertia.Net.IInertiaLiveBuilder! builder, System.Action<Inertia.Net.Postgres.InertiaPostgresBackplaneOptions!>? configure = null) -> Inertia.Net.IInertiaLiveBuilder!
 static Inertia.Net.Postgres.PostgresLiveBackplane.CreateTableSql(string! tableName = "inertia_live_messages", bool durable = false) -> string!
+Inertia.Net.InertiaPostgresCacheExtensions
+Inertia.Net.InertiaPostgresCacheOptions
+Inertia.Net.InertiaPostgresCacheOptions.AutoCreateTable.get -> bool
+Inertia.Net.InertiaPostgresCacheOptions.AutoCreateTable.set -> void
+Inertia.Net.InertiaPostgresCacheOptions.ConnectionString.get -> string?
+Inertia.Net.InertiaPostgresCacheOptions.ConnectionString.set -> void
+Inertia.Net.InertiaPostgresCacheOptions.InertiaPostgresCacheOptions() -> void
+Inertia.Net.InertiaPostgresCacheOptions.TableName.get -> string!
+Inertia.Net.InertiaPostgresCacheOptions.TableName.set -> void
+static Inertia.Net.InertiaPostgresCacheExtensions.AddInertiaPostgresCache(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Inertia.Net.InertiaPostgresCacheOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Inertia.Net.InertiaPostgresCacheOptions.CreateTableSql(string! tableName = "inertia_cache") -> string!

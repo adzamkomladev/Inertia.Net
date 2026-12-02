@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -9,6 +10,9 @@ namespace Inertia.Net;
 /// <summary>Registers Inertia.Net services.</summary>
 public static class InertiaServiceCollectionExtensions
 {
+    /// <summary>The configuration key that sets <see cref="ViteOptions.DevServerUrl"/> of the default mount when code leaves it null.</summary>
+    internal const string DevServerUrlKey = "Inertia:Vite:DevServerUrl";
+
 #pragma warning disable RS0027 // the shipped overload keeps its optional parameter; the named overload is new
     /// <summary>Adds the Inertia.Net services and the options of the default mount.</summary>
     public static IServiceCollection AddInertia(this IServiceCollection services, Action<InertiaOptions>? configure = null) =>
@@ -45,6 +49,15 @@ public static class InertiaServiceCollectionExtensions
             options.Configure(configure);
         }
 
+        if (name.Length == 0)
+        {
+            // An orchestrator (Inertia.Net.Aspire.Hosting's WithInertiaVite) passes the Vite dev server it runs as configuration:
+            // Inertia__Vite__DevServerUrl. A value set in code wins.
+            // shortcut: only the default mount reads it; give named mounts their own key if multi-mount apps need it.
+            options.PostConfigure<IServiceProvider>(static (o, sp) =>
+                o.Vite.DevServerUrl ??= sp.GetService<IConfiguration>()?[DevServerUrlKey] is { Length: > 0 } url ? url : null);
+        }
+
         options.ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<InertiaOptions>, InertiaOptionsValidator>());
 
@@ -64,7 +77,9 @@ public static class InertiaServiceCollectionExtensions
         if (firstMount)
         {
             // Applications can supply their own primary handler or delegating handlers on this shared named client.
-            services.AddHttpClient(SsrGateway.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan).RemoveAllLoggers();
+            // The transport recycles its own connections (PooledConnectionLifetime), so the factory never rebuilds the pool under load.
+            services.AddHttpClient(SsrGateway.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+                .SetHandlerLifetime(Timeout.InfiniteTimeSpan).RemoveAllLoggers();
             services.Configure<HttpClientFactoryOptions>(SsrGateway.HttpClientName, o => o.HttpMessageHandlerBuilderActions.Insert(0,
                 static builder => builder.PrimaryHandler = SsrHttpTransport.Create(builder.Services)));
         }

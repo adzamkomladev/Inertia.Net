@@ -116,3 +116,38 @@ internal sealed class MvcRouteBodySource : IRouteBodySource
         endpoint.Metadata.GetMetadata<Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor>()?.Parameters
             .FirstOrDefault(p => p.BindingInfo?.BindingSource == Microsoft.AspNetCore.Mvc.ModelBinding.BindingSource.Body)?.ParameterType;
 }
+
+/// <summary>Inertia helpers for Razor Pages.</summary>
+public static class InertiaPageModelExtensions
+{
+    /// <summary>
+    /// Renders the page's own component, named by its path: <c>return this.InertiaView(props);</c> in <c>Pages/Users/Index.cshtml</c>
+    /// renders <c>Users/Index</c> (with an area, <c>{Area}/Users/Index</c>).
+    /// </summary>
+    /// <param name="page">The page model.</param>
+    /// <param name="props">The page props, as for <c>Render</c>.</param>
+    public static IActionResult InertiaView(this Microsoft.AspNetCore.Mvc.RazorPages.PageModel page, object? props = null)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        return page.Inertia(DefaultComponent(page.PageContext), props);
+    }
+
+    /// <summary>Renders <paramref name="component"/> from a page handler: <c>return this.Inertia("Users/Index", props);</c></summary>
+    /// <param name="page">The page model.</param>
+    /// <param name="component">The page component.</param>
+    /// <param name="props">The page props, as for <c>Render</c>.</param>
+    public static IActionResult Inertia(this Microsoft.AspNetCore.Mvc.RazorPages.PageModel page, string component, object? props = null)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        return new ResultAdapter(global::Inertia.Net.Inertia.Render(component, props));
+    }
+
+    internal static string DefaultComponent(Microsoft.AspNetCore.Mvc.RazorPages.PageContext context)
+    {
+        var descriptor = context.ActionDescriptor
+            ?? throw new InvalidOperationException("InertiaView() needs the page's PageContext; call it from a page handler.");
+        var component = descriptor.ViewEnginePath.TrimStart('/');
+        return string.IsNullOrEmpty(descriptor.AreaName) ? component : $"{descriptor.AreaName}/{component}";
+    }
+}
+

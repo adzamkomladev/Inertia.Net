@@ -53,7 +53,7 @@ public static class InertiaHeaders
 
     // The request headers that select a rendered page's status, props or metadata. A shared cache must key a page on all of them:
     // a full and a partial visit to the same URL (or a current and a stale asset version) get different responses.
-    private static readonly string[] PageVaryHeaders =
+    internal static readonly string[] PageVaryHeaders =
         [Inertia, Version, PartialComponent, PartialData, PartialExcept, Reset, ExceptOnceProps, ErrorBag, InfiniteScrollMergeIntent, Purpose];
 
     internal static readonly string PageVary = string.Join(", ", PageVaryHeaders);
