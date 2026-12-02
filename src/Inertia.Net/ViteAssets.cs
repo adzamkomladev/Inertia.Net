@@ -32,6 +32,7 @@ public sealed class ViteAssets
     private readonly FileCache<string> _hotFiles;
     private readonly FileCache<string> _manifestHashes;
     private readonly string[] _manifestCandidates;
+    private readonly HashSet<string>? _prefetchEntries;
 
     /// <summary>Creates the service; registered as a singleton by <c>AddInertia</c>.</summary>
     public ViteAssets(IOptions<InertiaOptions> options, IHostEnvironment environment, TimeProvider timeProvider)
@@ -40,6 +41,7 @@ public sealed class ViteAssets
         ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(timeProvider);
         _options = options.Value.Vite;
+        _prefetchEntries = _options.PrefetchEntries?.ToHashSet(StringComparer.Ordinal);
         _nonce = options.Value.CspNonce;
         _contentRoot = environment.ContentRootPath;
         _development = environment.IsDevelopment();
@@ -94,7 +96,7 @@ public sealed class ViteAssets
         if (!manifest.Rendered.TryGetValue((key, pathBase, pageModule), out var tags))
         {
             var prefix = _options.AssetBaseUrl?.TrimEnd('/') ?? $"{pathBase}/{_options.BuildDirectory.Trim('/')}";
-            tags = TagSet.Create(RenderProduction(manifest, entries, prefix, _options, pageModule), NonceMarker);
+            tags = TagSet.Create(RenderProduction(manifest, entries, prefix, pageModule), NonceMarker);
             if (manifest.Rendered.Count < MaxCachedTagSets)
             {
                 manifest.Rendered[(key, pathBase, pageModule)] = tags;
@@ -125,7 +127,7 @@ public sealed class ViteAssets
     }
 
     // The tags, with a NonceMarker wherever a nonce attribute goes.
-    private static string RenderProduction(ManifestState manifest, string[] entries, string prefix, ViteOptions options, string? pageModule)
+    private string RenderProduction(ManifestState manifest, string[] entries, string prefix, string? pageModule)
     {
         var html = new StringBuilder();
         var emitted = new HashSet<string>(StringComparer.Ordinal);
@@ -192,9 +194,10 @@ public sealed class ViteAssets
             html.Append("<link rel=\"modulepreload\"").Append(marker).Append(" href=\"").Append(Url(page.File)).Append("\">\n");
         }
 
-        if (options.Prefetch != VitePrefetch.None && PrefetchFiles(manifest, loaded, emitted) is { Count: > 0 } files)
+        if (_options.Prefetch != VitePrefetch.None && _prefetchEntries is not { Count: 0 }
+            && PrefetchFiles(manifest, loaded, emitted, _prefetchEntries) is { Count: > 0 } files)
         {
-            var concurrency = options.Prefetch == VitePrefetch.Aggressive ? files.Count : options.PrefetchConcurrency;
+            var concurrency = _options.Prefetch == VitePrefetch.Aggressive ? files.Count : _options.PrefetchConcurrency;
             AppendPrefetch(html, [.. files.Select(file => $"{prefix}/{file}")], concurrency, marker);
         }
 
@@ -220,11 +223,26 @@ public sealed class ViteAssets
 
     // The chunks the loaded ones can import later (dynamic imports, then their static and dynamic imports and CSS), minus what the
     // tags already load, in breadth-first order so the nearest pages come first.
-    private static List<string> PrefetchFiles(ManifestState manifest, List<ViteManifestChunk> loaded, HashSet<string> emitted)
+    private static List<string> PrefetchFiles(ManifestState manifest, List<ViteManifestChunk> loaded, HashSet<string> emitted, HashSet<string>? selected)
     {
         var files = new List<string>();
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var pending = new Queue<string>(loaded.SelectMany(c => c.DynamicImports ?? []));
+        if (selected is not null)
+        {
+            // Find selected chunks even behind an unselected dynamic import, without prefetching that parent.
+            var roots = new Queue<string>();
+            while (pending.TryDequeue(out var key))
+            {
+                if (!visited.Add(key) || !manifest.Chunks.TryGetValue(key, out var chunk)) continue;
+                if (selected.Contains(key)) roots.Enqueue(key);
+                foreach (var next in (chunk.Imports ?? []).Concat(chunk.DynamicImports ?? [])) pending.Enqueue(next);
+            }
+
+            pending = roots;
+            visited.Clear();
+        }
+
         while (pending.TryDequeue(out var key))
         {
             if (!visited.Add(key) || !manifest.Chunks.TryGetValue(key, out var chunk))
@@ -245,7 +263,7 @@ public sealed class ViteAssets
                 }
             }
 
-            foreach (var next in (chunk.Imports ?? []).Concat(chunk.DynamicImports ?? []))
+            foreach (var next in (chunk.Imports ?? []).Concat(selected is null ? chunk.DynamicImports ?? [] : []))
             {
                 pending.Enqueue(next);
             }

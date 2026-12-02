@@ -30,18 +30,28 @@ internal static class KeysetExpression
             var parameter = Expression.Parameter(typeof(T), "row");
             Expression? predicate = null;
             Expression? prefix = null;
+            BinaryExpression? leadingBound = null;
             foreach (var key in keys)
             {
                 var left = new ReplaceParameter(key.Selector.Parameters[0], parameter).Visit(key.Selector.Body)!;
                 var right = Expression.Call(EfParameter.MakeGenericMethod(left.Type), Expression.Constant(key.Value, left.Type));
-                var comparison = Compare(left, right, key.Descending == before);
+                var greater = key.Descending == before;
+                var comparison = Compare(left, right, greater);
+                if (prefix is null && keys.Count == 2 && left is MemberExpression { Expression: ParameterExpression }
+                    && SupportsIndexBound(left.Type))
+                {
+                    // This follows from the lexicographic predicate, but lets the database seek to the leading value.
+                    leadingBound = greater ? Expression.GreaterThanOrEqual(left, right) : Expression.LessThanOrEqual(left, right);
+                }
+
                 var term = prefix is null ? comparison : Expression.AndAlso(prefix, comparison);
                 predicate = predicate is null ? term : Expression.OrElse(predicate, term);
                 var equal = Expression.Equal(left, right);
                 prefix = prefix is null ? equal : Expression.AndAlso(prefix, equal);
             }
 
-            query = query.Where(Expression.Lambda<Func<T, bool>>(predicate!, parameter));
+            query = query.Where(Expression.Lambda<Func<T, bool>>(
+                leadingBound is null ? predicate! : Expression.AndAlso(leadingBound, predicate!), parameter));
         }
 
         for (var index = 0; index < keys.Count; index++)
@@ -58,6 +68,11 @@ internal static class KeysetExpression
 
         return query;
     }
+
+    private static bool SupportsIndexBound(Type type) =>
+        type == typeof(byte) || type == typeof(sbyte) || type == typeof(short) || type == typeof(ushort)
+        || type == typeof(int) || type == typeof(uint) || type == typeof(long) || type == typeof(ulong)
+        || type == typeof(DateTime);
 
     private static BinaryExpression Compare(Expression left, Expression right, bool greater)
     {

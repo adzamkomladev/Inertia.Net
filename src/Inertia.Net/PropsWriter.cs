@@ -1120,9 +1120,11 @@ internal sealed partial class PropsWriter
         }
 
         var path = new string(Path);
-        long? expiresAt = prop.OnceTtl is { } ttl
-            ? _owner.TimeProvider.GetUtcNow().ToUnixTimeMilliseconds() + (long)ttl.TotalMilliseconds
-            : null;
+        var expiresAt = prop.OnceExpiryMilliseconds;
+        if (expiresAt is not null && !prop.OnceExpiryIsAbsolute)
+        {
+            expiresAt += _owner.TimeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+        }
         (_onceProps ??= new(StringComparer.Ordinal))[prop.OnceKey ?? path] = (path, expiresAt);
     }
 

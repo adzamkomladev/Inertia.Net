@@ -29,7 +29,7 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
     private readonly IRouteBodySource[] _sources = [.. bodySources ?? [], .. Registered.Values];
 
     /// <summary>Top-level names the file declares, kept free for the request-body types.</summary>
-    internal static readonly string[] ReservedNames = ["routeConfig", "Method", "RouteDefinition", "QueryScalar", "RouteOptions", "Part", "build", "routes", "RouteBodies", "liveEvents"];
+    internal static readonly string[] ReservedNames = ["routeConfig", "Method", "RouteDefinition", "QueryScalar", "RouteOptions", "Part", "build", "routes", "RouteBodies", "RouteQueries", "liveEvents"];
 
     private static readonly string[] ClientMethods = ["get", "post", "put", "patch", "delete", "query"];
 
@@ -79,6 +79,9 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
             var component = methods.Contains("get") && metadata is not null && (!metadata.Automatic || automaticComponents)
                 ? metadata.Name : null;
             var pattern = Template(endpoint.RoutePattern);
+            var queries = endpoint.Metadata.GetOrderedMetadata<InertiaRouteQuery>()
+                .GroupBy(q => q.Name, StringComparer.Ordinal).Select(group => group.Last())
+                .OrderBy(q => q.Name, StringComparer.Ordinal).ToArray();
             if (routes.TryGetValue(name, out var existing))
             {
                 if (existing.Pattern.Template != pattern.Template)
@@ -92,6 +95,7 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
                     existing.Component = !existing.Methods.Contains("get") || existing.Component == component ? component : null;
                 }
 
+                existing.AddQueries(methods, queries);
                 existing.Methods.AddRange(methods.Where(m => !existing.Methods.Contains(m)));
                 continue;
             }
@@ -102,6 +106,7 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
                 Component = component,
                 Body = methods.Any(m => m is "post" or "put" or "patch") ? BodyType(endpoint) : null,
             };
+            routes[name].AddQueries(methods, queries);
         }
 
         var text = new StringBuilder();
@@ -146,6 +151,8 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
         }
 
         text.Append("export const routes = ").Append(Literal(root, "")).Append('\n');
+
+        WriteQueries(text, routes.Values);
 
         // Live events, for liveReload(live, liveEvents.OrderUpdated, ...): the names the server publishes, not retyped on the client.
         if (liveEvents?.Any() == true)
@@ -204,11 +211,11 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
         var id = route.Identifier!;
         var methods = route.Methods;
         string args;
-        string signature;
+        string? pathType = null;
+        var optionalPath = parameters.All(p => !p.Required);
         if (parameters.Count == 0)
         {
             args = "undefined";
-            signature = "options?: RouteOptions";
         }
         else
         {
@@ -220,27 +227,77 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
                 type += $" | {parameters[0].Type}";
             }
 
-            var optional = parameters.All(p => !p.Required);
             args = "args";
-            signature = $"args{(optional ? "?" : "")}: {type}, options?: RouteOptions";
+            pathType = type;
+        }
+
+        string Signature(InertiaRouteQuery[]? fields, string method)
+        {
+            var required = fields?.Any(q => q.Required) == true;
+            var queryType = fields is null ? "RouteOptions"
+                : $"{{ query{(required ? "" : "?")}: RouteQueries[{Quote(route.Name)}][{Quote(method)}] }}";
+            var options = $"options{(required ? "" : "?")}: {queryType}";
+            if (pathType is null) return options;
+            if (!optionalPath) return $"args: {pathType}, {options}";
+            return required ? $"args: {pathType} | undefined, {options}" : $"args?: {pathType}, {options}";
         }
 
         var names = "[" + string.Join(", ", parameters.Select(p => Quote(p.Name))) + "]";
         var component = route.Component is null ? "" : ", component: " + Quote(route.Component);
         var call = parameters.Count == 0 ? "options" : "args, options";
-        text.Append("const ").Append(id).Append("_url = (").Append(signature).Append("): string => build(")
+        var primary = route.QueryFields(methods[0]);
+        var primarySignature = Signature(primary, methods[0]);
+        text.Append("const ").Append(id).Append("_url = (").Append(Signature(null, methods[0])).Append("): string => build(")
             .Append(route.Pattern.Segments).Append(", ").Append(names).Append(", ").Append(args).Append(", options)\n");
-        text.Append("const ").Append(id).Append(" = Object.assign(\n  (").Append(signature).Append("): RouteDefinition<")
+        text.Append("const ").Append(id).Append(" = Object.assign(\n  (").Append(primarySignature).Append("): RouteDefinition<")
             .Append(Quote(methods[0])).Append("> => ({ url: ").Append(id).Append("_url(").Append(call).Append("), method: ")
-            .Append(Quote(methods[0])).Append(methods[0] == "get" ? component : "").Append(" }),\n  {\n    url: ").Append(id).Append("_url,\n    definition: { methods: [")
+            .Append(Quote(methods[0])).Append(methods[0] == "get" ? component : "").Append(" }),\n  {\n    url: ");
+        if (primary is not null)
+        {
+            text.Append('(').Append(primarySignature).Append("): string => ").Append(id).Append("_url(").Append(call).Append(')');
+        }
+        else
+        {
+            text.Append(id).Append("_url");
+        }
+
+        text.Append(",\n    definition: { methods: [")
             .Append(string.Join(", ", methods.Select(Quote))).Append("] as const, url: ").Append(Quote(route.Pattern.Template)).Append(" },\n");
         foreach (var method in methods)
         {
-            text.Append("    ").Append(method).Append(": (").Append(signature).Append("): RouteDefinition<").Append(Quote(method))
+            text.Append("    ").Append(method).Append(": (").Append(Signature(route.QueryFields(method), method)).Append("): RouteDefinition<").Append(Quote(method))
                 .Append("> => ({ url: ").Append(id).Append("_url(").Append(call).Append("), method: ").Append(Quote(method)).Append(method == "get" ? component : "").Append(" }),\n");
         }
 
         text.Append("  },\n)\n\n");
+    }
+
+    private static void WriteQueries(StringBuilder text, IEnumerable<Route> routes)
+    {
+        var typed = routes.Where(route => route.Methods.Any(method => route.QueryFields(method) is not null)).ToArray();
+        if (typed.Length == 0) return;
+
+        text.Append("\nexport interface RouteQueries {\n");
+        foreach (var route in typed)
+        {
+            text.Append("  ").Append(Quote(route.Name)).Append(": {\n");
+            foreach (var method in route.Methods)
+            {
+                if (route.QueryFields(method) is not { } fields) continue;
+                text.Append("    ").Append(method).Append(": {\n");
+                foreach (var field in fields)
+                {
+                    text.Append("      ").Append(Key(field.Name)).Append(field.Required ? ": " : "?: ")
+                        .Append(field.Type).Append(field.Required ? "\n" : " | null | undefined\n");
+                }
+
+                text.Append("    }\n");
+            }
+
+            text.Append("  }\n");
+        }
+
+        text.Append("}\n");
     }
 
     // Minimal API and FastEndpoints describe the body with IAcceptsMetadata; MVC through a source its package registers.
@@ -327,6 +384,8 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
 
     private sealed class Route(string name, Pattern pattern, List<string> methods)
     {
+        private readonly Dictionary<string, InertiaRouteQuery[]> _queries = new(StringComparer.Ordinal);
+
         public string Name { get; } = name;
 
         public Pattern Pattern { get; } = pattern;
@@ -338,6 +397,21 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
         public Type? Body { get; init; }
 
         public string? Component { get; set; }
+
+        public InertiaRouteQuery[]? QueryFields(string method) =>
+            _queries.TryGetValue(method, out var fields) && fields.Length > 0 ? fields : null;
+
+        public void AddQueries(List<string> methods, InertiaRouteQuery[] fields)
+        {
+            foreach (var method in methods)
+            {
+                // If multiple endpoints describe the same method differently, preserve open query options for it.
+                if (!_queries.TryAdd(method, fields) && !_queries[method].SequenceEqual(fields))
+                {
+                    _queries[method] = [];
+                }
+            }
+        }
     }
 
     private sealed class Node

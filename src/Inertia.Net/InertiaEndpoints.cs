@@ -33,6 +33,49 @@ public static class InertiaEndpointRouteBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(component);
         return builder.WithMetadata(new InertiaRouteComponent(component, Automatic: false));
     }
+
+    /// <summary>
+    /// Declares a query parameter for a named endpoint's generated TypeScript route. Repeat for each supported parameter.
+    /// This describes the client contract; it does not change ASP.NET Core binding or validation.
+    /// </summary>
+    /// <param name="builder">The endpoint builder, such as a Minimal API route or controller endpoint.</param>
+    /// <param name="name">The name sent in the URL, including any binding alias.</param>
+    /// <param name="parameterType">A supported scalar CLR type or a one-dimensional array of supported scalars.</param>
+    /// <param name="required">Whether the generated route requires a value for this parameter.</param>
+    /// <exception cref="ArgumentException">The name or parameter type is unsupported.</exception>
+    public static TBuilder WithInertiaQuery<TBuilder>(this TBuilder builder, string name, Type parameterType, bool required = false)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(parameterType);
+        if (name.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029'))
+        {
+            throw new ArgumentException("Query parameter names cannot contain control characters or line separators.", nameof(name));
+        }
+
+        var array = parameterType.IsSZArray;
+        var scalar = array ? parameterType.GetElementType()! : parameterType;
+        scalar = Nullable.GetUnderlyingType(scalar) ?? scalar;
+        var type = scalar switch
+        {
+            _ when scalar == typeof(bool) => "boolean",
+            _ when scalar.IsEnum => "string | number",
+            _ when scalar == typeof(string) || scalar == typeof(char) || scalar == typeof(Guid) || scalar == typeof(Uri)
+                || scalar == typeof(DateOnly) || scalar == typeof(TimeOnly) || scalar == typeof(TimeSpan)
+                || scalar == typeof(DateTime) || scalar == typeof(DateTimeOffset) => "string",
+            _ when (scalar.IsPrimitive && scalar != typeof(IntPtr) && scalar != typeof(UIntPtr)) || scalar == typeof(decimal) => "number",
+            _ => throw new ArgumentException($"Unsupported route query type '{parameterType}'. Use a scalar or an array of scalars.", nameof(parameterType)),
+        };
+        if (array)
+        {
+            type = $"Array<{type}>";
+        }
+
+        return builder.WithMetadata(new InertiaRouteQuery(name, type, required));
+    }
 }
 
 internal sealed record InertiaRouteComponent(string Name, bool Automatic);
+
+internal sealed record InertiaRouteQuery(string Name, string Type, bool Required);

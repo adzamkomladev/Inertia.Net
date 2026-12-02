@@ -137,6 +137,43 @@ public sealed class CspAndPrefetchTests : IDisposable
     }
 
     [Fact]
+    public void Selected_prefetches_include_static_dependencies_but_not_other_dynamic_imports()
+    {
+        var vite = Create(o =>
+        {
+            UseNonce(o);
+            o.Vite.PageModule = _ => "src/pages/Home.tsx";
+            o.Vite.Prefetch = VitePrefetch.Waterfall;
+            o.Vite.PrefetchEntries = ["src/pages/Home.tsx", "src/pages/Users.tsx", "missing.tsx"];
+        });
+        var context = Context("abc");
+        context.Request.PathBase = "/app";
+        var tags = System.Text.Encoding.UTF8.GetString(vite.RenderTagsUtf8(context, ["src/app.tsx"], "src/app.tsx", "Home"));
+        Assert.Contains("""<link rel="modulepreload" nonce="abc" href="/app/build/assets/Home-3.js">""", tags, StringComparison.Ordinal);
+        Assert.Contains("""q=["/app/build/assets/Users-4.js","/app/build/assets/Users-4.css","/app/build/assets/chart-6.js"]""",
+            tags, StringComparison.Ordinal);
+        Assert.DoesNotContain("Deep-5.js", tags, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_nested_selection_does_not_prefetch_its_dynamic_parent_and_an_empty_list_disables_prefetch()
+    {
+        var tags = Create(o =>
+        {
+            o.Vite.Prefetch = VitePrefetch.Aggressive;
+            o.Vite.PrefetchEntries = ["src/pages/Deep.tsx"];
+        }).RenderTags(Context(), "src/app.tsx");
+        Assert.Contains("""q=["/build/assets/Deep-5.js"]""", tags, StringComparison.Ordinal);
+
+        var empty = Create(o =>
+        {
+            o.Vite.Prefetch = VitePrefetch.Waterfall;
+            o.Vite.PrefetchEntries = [];
+        }).RenderTags(Context(), "src/app.tsx");
+        Assert.DoesNotContain("prefetch", empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Prefetch_urls_follow_the_asset_base_url_and_cannot_close_the_script()
     {
         _root.Write("wwwroot/build/.vite/manifest.json", """

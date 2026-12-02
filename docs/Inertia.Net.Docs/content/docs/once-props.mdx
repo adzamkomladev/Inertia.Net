@@ -30,8 +30,8 @@ Use once props for expensive values that rarely change. The client remembers a o
 - The value is left out on later visits, but the `onceProps` entry stays so the client keeps its copy.
 - `.Fresh()` sends the value even when the client has it.
 - Partial reloads always resolve once props that the reload asks for.
-- Expiry is computed from the registered `TimeProvider`, so tests can use `FakeTimeProvider`.
-- `.As(key)` and `.Until(ttl)` imply once.
+- Relative expiry uses the registered `TimeProvider`, so tests can use `FakeTimeProvider`.
+- `.As(key)`, `.Until(ttl)` and `.ExpiresAt(deadline)` imply once.
 - Sharing a key between pages lets the client reuse one value across them.
 
 ## Keys
@@ -48,7 +48,7 @@ Two props that share a key are treated as the same client value. Only share a ke
 
 ## Expiry
 
-`.Until(TimeSpan)` sets `expiresAt` in milliseconds since the Unix epoch. The client stops treating the key as loaded after that time and requests the value again. The server leaves the value out only when the client lists the key in `X-Inertia-Except-Once-Props`.
+Use `.Until(TimeSpan)` for a duration or `.ExpiresAt(DateTimeOffset)` for a deadline that stays fixed even if the prop loads later. The last expiry setter wins. Both send `expiresAt` in milliseconds since the Unix epoch. After expiry the client requests the value again on its next visit. The server leaves the value out only when the client lists the key in `X-Inertia-Except-Once-Props`.
 
 ## Shared once props
 

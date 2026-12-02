@@ -9,7 +9,7 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.10.1** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.10.2** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
 <a id="implementation-tasks"></a>
 
@@ -45,7 +45,7 @@ Inertia.Net **1.10.1** is a server adapter for the **Inertia.js v3** protocol. I
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.10.1
+dotnet new install Inertia.Net.Templates@1.10.2
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -259,7 +259,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.10.1
+dotnet new install Inertia.Net.Templates@1.10.2
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -421,19 +421,19 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Templates`](https://www.nuget.org/packages/Inertia.Net.Templates) | `dotnet new install Inertia.Net.Templates`: `dotnet new inertia` starts an app (React, Vue or Svelte), `dotnet new inertia-page` adds a page |
 
 ```sh
-dotnet add package Inertia.Net --version 1.10.1
-dotnet add package Inertia.Net.Mvc --version 1.10.1 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.10.1 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.1 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.10.1 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.10.1 # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.10.1 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.10.1 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.10.1 # PostgreSQL live backplane
-dotnet add package Inertia.Net.MongoDB --version 1.10.1 # MongoDB pagination
+dotnet add package Inertia.Net --version 1.10.2
+dotnet add package Inertia.Net.Mvc --version 1.10.2 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.10.2 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.2 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.10.2 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.10.2 # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.10.2 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.10.2 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.10.2 # PostgreSQL live backplane
+dotnet add package Inertia.Net.MongoDB --version 1.10.2 # MongoDB pagination
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.10.1` for all Inertia.Net packages. Inertia.Net 1.10.1 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.10.2` for all Inertia.Net packages. Inertia.Net 1.10.2 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 
@@ -998,7 +998,7 @@ props at the page level.
 | `Defer(() => ..., group: "name")` | Left out of the first response. The client loads it right away, together with the other props of its group. |
 | `Merge(value)` | The client appends the new value to its current one. Chain `.Prepend()`, `.Append(path, matchOn)`, `.MatchOn(...)`. |
 | `DeepMerge(value)` | The client deep merges the value. |
-| `Once(() => ...)` | Resolved once and remembered by the client. Chain `.Until(ttl)`, `.As(key)`, `.Fresh()`. |
+| `Once(() => ...)` | Resolved once and remembered by the client. Chain `.Until(ttl)`, `.ExpiresAt(deadline)`, `.As(key)`, `.Fresh()`. |
 | `Scroll(page, wrapper: "data", metadata)` | An infinite-scroll prop: merged at `{path}.{wrapper}` plus paging metadata. `Page<T>` and `CursorPage<T>` supply metadata and use `data` as their wrapper. |
 | `Live(() => ..., LiveEvent)` | Reloaded (or updated in place) when the event is broadcast. Chain `.Live(...)` on any non-merge prop, `.Throttle(window)`. See [Live props](#live-props). |
 
@@ -1014,7 +1014,7 @@ Prop(ct => repo.GetValueTaskAsync(ct))             // Func<CancellationToken, Va
 
 The cancellation token is `HttpContext.RequestAborted`. The overloads bind so that an `async` lambda always selects the overload that awaits it. An `async` lambda never becomes "a prop whose value is a Task".
 
-Fluent methods change the prop instance they are called on and return that same instance. Create a separate prop for each use. Do not share prop instances across requests. `.Fresh(false)` clears freshness and keeps the once behavior. `.WithGroup(name)` delegates to `.Defer(name)`. Repeated `.MatchOn(...)` calls accumulate keys. Root append and root prepend are mutually exclusive. The fluent methods are: `.Once(key?, until?)`, `.As(key)`, `.Until(ttl)`, `.Fresh()`, `.Append(path?, matchOn?)`, `.Prepend(path?, matchOn?)`, `.DeepMerge()`, `.MatchOn(params keys)`, `.Defer(group)`, `.WithGroup(group)`, `.Rescue()`, `.Parallel()`, `.Timeout(timeout)`, `.Cache(key, duration)`, `.Cache(key, duration, staleFor?, tags?)`, `.Live(event)`, `.Live(channel, events)`, `.Throttle(window)`.
+Fluent methods change the prop instance they are called on and return that same instance. Create a separate prop for each use. Do not share prop instances across requests. `.Fresh(false)` clears freshness and keeps the once behavior. `.WithGroup(name)` delegates to `.Defer(name)`. Repeated `.MatchOn(...)` calls accumulate keys. Root append and root prepend are mutually exclusive. The fluent methods are: `.Once(key?, until?)`, `.As(key)`, `.Until(ttl)`, `.ExpiresAt(deadline)`, `.Fresh()`, `.Append(path?, matchOn?)`, `.Prepend(path?, matchOn?)`, `.DeepMerge()`, `.MatchOn(params keys)`, `.Defer(group)`, `.WithGroup(group)`, `.Rescue()`, `.Parallel()`, `.Timeout(timeout)`, `.Cache(key, duration)`, `.Cache(key, duration, staleFor?, tags?)`, `.Live(event)`, `.Live(channel, events)`, `.Throttle(window)`.
 
 **Loaders run sequentially** by default, in prop order, and only when their prop is included in the response. That makes a scoped EF Core `DbContext` safe to use in several loaders. Mark independent async loaders with [`.Parallel()`](#parallel-props) to start them together. A loader that returns another prop (for example `Prop(() => Defer(...))`) is unwrapped once.
 
@@ -1252,7 +1252,7 @@ Render("Users/Index", new InertiaProps
 }
 ```
 
-`expiresAt` is milliseconds since the Unix epoch, or `null` without `.Until(...)`. When the client already holds the key, it sends `X-Inertia-Except-Once-Props`. The response then leaves the value out and keeps the `onceProps` entry.
+`expiresAt` is milliseconds since the Unix epoch, or `null` when no expiry is set. Use `.ExpiresAt(DateTimeOffset)` when the value has a fixed cutoff, for example when a promotion ends. The last expiry setter wins. The client requests a fresh value on its next visit after expiry; no reload is scheduled. When the client already holds the unexpired key, it sends `X-Inertia-Except-Once-Props`. The response then leaves the value out and keeps the `onceProps` entry.
 
 **Scroll**
 
@@ -2667,11 +2667,12 @@ so the next navigation does not wait for them. Laravel's equivalent is `Vite::us
 
 ```csharp
 o.Vite.Prefetch = VitePrefetch.Waterfall;   // PrefetchConcurrency (default 3) at a time; VitePrefetch.Aggressive starts all at once
+o.Vite.PrefetchEntries = ["ClientApp/Pages/Orders/Index.tsx"]; // optional: keys from the built manifest
 ```
 
 With prefetching on, the tags get one small inline script. The script lists the chunks that the entries can import later: dynamic
 imports, then their static imports and CSS, minus the chunks that are already loaded. The script is rendered once per entry set, like
-the other tags.
+the other tags. `PrefetchEntries` limits that list to reachable selected chunks, their static imports and their stylesheets. Other dynamic imports still load on demand. Leave it `null` to prefetch all reachable chunks, or use `[]` for none. This does not change current-page module preloading.
 
 ### Content Security Policy
 
@@ -3080,6 +3081,24 @@ The generated file follows these rules:
 - Unnamed endpoints are skipped.
 
 `o.TypeScript.LiveEvents(...)` also exports [live event](#reloading-scroll-and-merge-props) names and channels as `liveEvents`.
+
+To type a route's query, declare its scalar or array parameters using their URL names. The names must match the endpoint's binding,
+including any alias. These declarations affect only the generated client:
+
+```csharp
+app.MapGet("/orders", ([FromQuery(Name = "page-size")] int size, [FromQuery] string[] tag) => ...)
+    .WithName("orders.index")
+    .WithInertiaQuery("page-size", typeof(int), required: true)
+    .WithInertiaQuery("tag", typeof(string[]));
+```
+
+```ts
+import { routes, type RouteQueries } from '../types/routes'
+const query: RouteQueries['orders.index']['get'] = { 'page-size': 25, tag: ['open', 'recent'] }
+routes.orders.index.url({ query }) // /orders?page-size=25&tag=open&tag=recent
+```
+
+The route function and `.url()` use the primary method's query contract; method variants use their own. Methods without a declaration keep open query options.
 
 ### Generating at build time
 

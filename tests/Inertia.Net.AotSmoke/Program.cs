@@ -27,7 +27,9 @@ builder.Services.AddInertia(o =>
     o.CspNonce = ctx => ctx.Request.Headers["X-Nonce"].ToString();
     o.Vite.PageModule = component => $"src/pages/{component}.tsx";
     o.Vite.Prefetch = VitePrefetch.Waterfall;
+    o.Vite.PrefetchEntries = ["src/pages/Home.tsx"];
     o.TypeScript.AddGeneratedPages(); // source-generated Page<TPage>() calls: no assembly scan under Native AOT
+    o.TypeScript.RoutesOutputPath = Environment.GetEnvironmentVariable("INERTIA_SMOKE_ROUTES_PATH");
 });
 // Live props over SignalR (Inertia.Net.Live.SignalR): smoke.sh subscribes with a long-polling client made of curl calls. SSE runs beside
 // it (a second local transport, at /inertia-live-sse), and both backplanes are compiled in (trim and AOT analysis); one is used when its
@@ -103,7 +105,8 @@ if (configuredFastEndpoints == 0)
 app.MapGet("/throw", (Func<IResult>)(() => throw new InvalidOperationException("smoke")));
 app.MapGet("/healthz", () => "ok");
 // A page record names its component (a static abstract member: no reflection under Native AOT).
-app.MapGet("/typed/{id:int}", (int id) => Render(new TypedPage(id))).WithName("typed.show");
+app.MapGet("/typed/{id:int}", (int id, bool? preview) => Render(new TypedPage(id))).WithName("typed.show")
+    .WithInertiaQuery("preview", typeof(bool?));
 app.MapMethods("/secret", ["GET", "PUT"], () => Render("Secret")).RequireAuthorization();
 // A loader taking a scoped service, with server-rendered head tags.
 app.MapGet("/scoped", () => Render("Scoped", new InertiaProps
@@ -135,7 +138,7 @@ app.MapGet("/dashboard", (HttpContext context, PageRequest request) =>
         ["user"] = new InertiaProps { ["name"] = "Ada", ["roles"] = Always(new[] { "admin" }) },
         ["stats"] = Defer(ct => ValueTask.FromResult(new Stat("visits", 1234))).Parallel(),
         ["chart"] = Defer(() => new[] { 1, 2, 3 }, "charts"),
-        ["countries"] = Once(() => new[] { "BE", "FR" }).Until(TimeSpan.FromHours(1)),
+        ["countries"] = Once(() => new[] { "BE", "FR" }).ExpiresAt(DateTimeOffset.FromUnixTimeMilliseconds(1_900_000_000_000)),
         ["feed"] = Scroll(() => Pagination.Paginate(SmokeData.Stats, request)),
         ["filters"] = Always(() => "all"),
         ["lazy"] = Optional(() => "loaded"),

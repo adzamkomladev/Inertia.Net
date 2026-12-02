@@ -7,6 +7,19 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.10.2]
+
+### Added
+
+- `ExpiresAt(DateTimeOffset)` gives once props a fixed expiry on subsequent visits.
+- `Vite.PrefetchEntries` limits production prefetch to selected manifest chunks and their static dependencies.
+- `WithInertiaQuery(...)` adds endpoint-specific query types to generated TypeScript routes and exports their `RouteQueries` contracts.
+
+### Performance
+
+- Reuse cached JSON leaves when overlaying dotted props, avoiding copies of values that partial reloads can omit.
+- Give eligible two-column EF Core cursor queries an inclusive leading bound so a matching index can seek into deep pages.
+
 ## [1.10.1] - 2026-11-28
 
 ### Security

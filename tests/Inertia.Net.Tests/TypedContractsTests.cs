@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
@@ -197,6 +199,39 @@ public sealed class TypedContractsTests
     }
 
     [Fact]
+    public void Query_contracts_are_per_method_and_ambiguous_methods_stay_open()
+    {
+        RouteEndpoint Typed(RouteEndpoint endpoint, params InertiaRouteQuery[] fields) =>
+            new(endpoint.RequestDelegate!, endpoint.RoutePattern, endpoint.Order,
+                new EndpointMetadataCollection([.. endpoint.Metadata, .. fields]), endpoint.DisplayName);
+
+        var get = Endpoint("/search/{term?}", "search", "GET");
+        var post = Endpoint("/search/{term?}", "search", "POST");
+        var typedGet = Typed(get, new InertiaRouteQuery("page-size", "number", true), new InertiaRouteQuery("tag", "Array<string>", false));
+        var typedPost = Typed(post, new InertiaRouteQuery("draft", "boolean", false));
+        var ts = new RoutesGenerator().Generate([typedPost, typedGet]).ReplaceLineEndings("\n");
+        Assert.Contains("url: (args: { term?: string | number } | [term?: string | number] | string | number | undefined, options: { query: RouteQueries['search']['get'] })", ts, StringComparison.Ordinal);
+        Assert.Contains("options?: { query?: RouteQueries['search']['post'] }", ts, StringComparison.Ordinal);
+        Assert.Contains("""
+            export interface RouteQueries {
+              'search': {
+                get: {
+                  'page-size': number
+                  tag?: Array<string> | null | undefined
+                }
+                post: {
+                  draft?: boolean | null | undefined
+                }
+              }
+            }
+            """.ReplaceLineEndings("\n"), ts, StringComparison.Ordinal);
+
+        var ambiguous = new RoutesGenerator().Generate([typedGet, get, typedPost]);
+        Assert.DoesNotContain("RouteQueries['search']['get']", ambiguous, StringComparison.Ordinal);
+        Assert.Contains("RouteQueries['search']['post']", ambiguous, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Registered_live_events_are_exported_as_constants()
     {
         var orders = new LiveEvent("OrderUpdated", LiveChannel.Private("orders.1"));
@@ -250,6 +285,14 @@ public sealed class TypedContractsTests
     {
         Assert.SkipUnless(SsrNodeProcessTests.NodeAvailable, "node is not on PATH");
         using var root = new TempRoot();
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapGet("/typed-search", ([FromQuery(Name = "page-size")] int pageSize, [FromQuery(Name = "tag")] string[] tags) =>
+            $"{pageSize}: {string.Join(", ", tags)}")
+            .WithName("typedSearch")
+            .WithInertiaQuery("page-size", typeof(int), required: true)
+            .WithInertiaQuery("tag", typeof(string[]))
+            .WithInertiaQuery("active", typeof(bool?));
+        var typedSearch = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).Single();
         root.Write("routes.ts", new RoutesGenerator().Generate(
         [
             Endpoint("/todos/{id:int}", "todos.show", "GET"),
@@ -259,6 +302,7 @@ public sealed class TypedContractsTests
             Endpoint("/files/{*path}", "files", "GET"),
             Endpoint("/search/{term?}", "search", "GET"),
             Endpoint("/", "home", "GET"),
+            typedSearch,
         ]));
         // Node 23.6+ runs TypeScript by stripping the types, so this also checks that the file is plain erasable TypeScript.
         root.Write("check.ts", """
@@ -279,11 +323,13 @@ public sealed class TypedContractsTests
             assert.equal(routes.search.url(), '/search')
             assert.equal(routes.search.url('q'), '/search/q')
             assert.equal(routes.home.url(), '/')
+            const search = routes.typedSearch.url({ query: { 'page-size': 3, tag: ['a b', 'x&y'], active: null } })
+            assert.equal(search, '/typed-search?page-size=3&tag=a+b&tag=x%26y')
             assert.throws(() => routes.todos.show.url({} as never), /'id' is required/)
             routeConfig.base = '/app'
             assert.equal(routes.todos.show.url(1), '/app/todos/1')
             assert.equal(routes.home.url(), '/app/')
-            console.log('ok')
+            console.log(search)
             """);
         using var node = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("node", "check.ts")
         {
@@ -295,6 +341,8 @@ public sealed class TypedContractsTests
         var error = await node.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
         await node.WaitForExitAsync(TestContext.Current.CancellationToken);
         Assert.True(node.ExitCode == 0, error);
-        Assert.Equal("ok", output.Trim());
+        var request = new Harness().Context(output.Trim());
+        await typedSearch.RequestDelegate!(request);
+        Assert.Equal("3: a b, x&y", Harness.Body(request));
     }
 }

@@ -836,6 +836,7 @@ internal sealed class InertiaPageWriter
 
         public void Add(string[] segments, int start, object? value) => _assignments.Add((segments, start, value));
 
+        // The caller owns the JsonDocument until the awaited write of this overlay has completed.
         public InertiaProps ApplyCached(JsonElement value) => Apply(CopyCachedObject(value));
 
         private static InertiaProps CopyCachedObject(JsonElement value)
@@ -846,7 +847,7 @@ internal sealed class InertiaPageWriter
                 foreach (var property in value.EnumerateObject())
                 {
                     result[property.Name] = property.Value.ValueKind == JsonValueKind.Object
-                        ? CopyCachedObject(property.Value) : property.Value.Clone();
+                        ? CopyCachedObject(property.Value) : property.Value;
                 }
             }
 

@@ -1104,6 +1104,11 @@
           "depth": 2
         },
         {
+          "id": "type-query-parameters",
+          "text": "Type query parameters",
+          "depth": 2
+        },
+        {
           "id": "generating-at-build-time",
           "text": "Generating at build time",
           "depth": 2
