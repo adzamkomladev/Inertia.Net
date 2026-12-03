@@ -23,9 +23,25 @@ internal static class KeysetExpression
     private static MethodInfo QueryableMethod(string name) =>
         typeof(Queryable).GetMethods().Single(m => m.Name == name && m.GetParameters().Length == 2);
 
-    internal static IQueryable<T> Apply<T>(IQueryable<T> query, IReadOnlyList<KeysetKey> keys, bool hasCursor, bool before)
+    internal static IQueryable<T> Apply<T>(IQueryable<T> query, IReadOnlyList<KeysetKey> keys, bool hasCursor, bool before,
+        LambdaExpression? compositeComparison = null)
     {
-        if (hasCursor)
+        if (hasCursor && compositeComparison is not null)
+        {
+            var row = Expression.Parameter(typeof(T), "row");
+            var first = new ReplaceParameter(keys[0].Selector.Parameters[0], row).Visit(keys[0].Selector.Body)!;
+            var second = new ReplaceParameter(keys[1].Selector.Parameters[0], row).Visit(keys[1].Selector.Body)!;
+            var firstBoundary = ParameterValue(first.Type, keys[0].Value);
+            var secondBoundary = ParameterValue(second.Type, keys[1].Value);
+            Expression[] arguments = keys[0].Descending == before
+                ? [first, second, firstBoundary, secondBoundary]
+                : [firstBoundary, secondBoundary, first, second];
+            var body = compositeComparison.Body;
+            for (var i = 0; i < arguments.Length; i++)
+                body = new ReplaceParameter(compositeComparison.Parameters[i], arguments[i]).Visit(body)!;
+            query = query.Where(Expression.Lambda<Func<T, bool>>(body, row));
+        }
+        else if (hasCursor)
         {
             var parameter = Expression.Parameter(typeof(T), "row");
             Expression? predicate = null;
@@ -34,7 +50,7 @@ internal static class KeysetExpression
             foreach (var key in keys)
             {
                 var left = new ReplaceParameter(key.Selector.Parameters[0], parameter).Visit(key.Selector.Body)!;
-                var right = Expression.Call(EfParameter.MakeGenericMethod(left.Type), Expression.Constant(key.Value, left.Type));
+                var right = ParameterValue(left.Type, key.Value);
                 var greater = key.Descending == before;
                 var comparison = Compare(left, right, greater);
                 if (prefix is null && keys.Count >= 2 && left is MemberExpression { Expression: ParameterExpression }
@@ -69,6 +85,9 @@ internal static class KeysetExpression
         return query;
     }
 
+    private static MethodCallExpression ParameterValue(Type type, object? value) =>
+        Expression.Call(EfParameter.MakeGenericMethod(type), Expression.Constant(value, type));
+
     private static bool SupportsIndexBound(Type type) =>
         type == typeof(byte) || type == typeof(sbyte) || type == typeof(short) || type == typeof(ushort)
         || type == typeof(int) || type == typeof(uint) || type == typeof(long) || type == typeof(ulong)
@@ -97,7 +116,7 @@ internal static class KeysetExpression
         : type == typeof(DateTimeOffset) ? DateTimeOffsetCompareTo
         : null;
 
-    private sealed class ReplaceParameter(ParameterExpression source, ParameterExpression replacement) : ExpressionVisitor
+    private sealed class ReplaceParameter(ParameterExpression source, Expression replacement) : ExpressionVisitor
     {
         protected override Expression VisitParameter(ParameterExpression node) => node == source ? replacement : node;
     }

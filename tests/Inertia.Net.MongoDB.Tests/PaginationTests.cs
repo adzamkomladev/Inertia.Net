@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Events;
 
 namespace Inertia.Net.MongoDB.Tests;
 
@@ -63,11 +64,18 @@ public sealed class PaginationTests : IAsyncLifetime
     private IMongoDatabase? _database;
     private IMongoCollection<Row> _rows = null!;
     private List<Row> _seeded = [];
+    private BsonDocument? _lastProjection;
 
     public async ValueTask InitializeAsync()
     {
         if (Uri is null) return;
-        _client = new MongoClient(Uri);
+        var settings = MongoClientSettings.FromConnectionString(Uri);
+        settings.ClusterConfigurator = cluster => cluster.Subscribe<CommandStartedEvent>(command =>
+        {
+            if (command.CommandName == "find" && command.Command.TryGetValue("projection", out var projection))
+                _lastProjection = projection.AsBsonDocument;
+        });
+        _client = new MongoClient(settings);
         _database = _client.GetDatabase("inertia_tests_" + Guid.NewGuid().ToString("N"));
         _rows = _database.GetCollection<Row>("rows");
         var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -125,6 +133,26 @@ public sealed class PaginationTests : IAsyncLifetime
         Assert.False(exact.TotalIsLowerBound);
         Assert.Equal([11, 13, 15, 17, 19], exact.Data.Select(r => r.Number));
     }
+
+    [Fact]
+    public async Task Projected_cursor_pages_fetch_only_summary_fields_and_keep_existing_cursors()
+    {
+        Task<CursorPage<Summary>> Project(string? cursor) => All().ToProjectedCursorPageAsync(
+            r => r.CreatedAt, r => r.Id, r => new Summary(r.Id, r.CreatedAt, r.Name),
+            r => r.CreatedAt, r => r.Id, new CursorRequest(cursor, 4), ct: Ct);
+        var first = await All().ToCursorPageAsync(r => r.CreatedAt, r => r.Id, new CursorRequest(null, 4), ct: Ct);
+        var projected = await Project(null);
+        Assert.Equal(first.NextCursor, projected.NextCursor);
+        Assert.Equal(first.Data.Select(r => r.Id), projected.Data.Select(r => r.Id));
+        var next = await Project(first.NextCursor);
+        Assert.Equal(_seeded.Skip(4).Take(4).Select(r => r.Id), next.Data.Select(r => r.Id));
+        Assert.Equal(projected.Data, (await Project(next.PreviousCursor)).Data);
+        Assert.NotNull(_lastProjection);
+        Assert.DoesNotContain("Active", _lastProjection.Names);
+        Assert.DoesNotContain("Number", _lastProjection.Names);
+    }
+
+    private sealed record Summary(ObjectId Id, DateTime CreatedAt, string Name);
 
     [Fact]
     public async Task Cursor_orders_with_mixed_directions_and_three_keys_walk_forward_and_back_in_order()

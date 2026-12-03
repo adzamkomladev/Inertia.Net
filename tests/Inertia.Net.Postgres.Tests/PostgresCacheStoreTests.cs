@@ -94,10 +94,19 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
             await backlog.ExecuteNonQueryAsync(Ct);
         }
 
-        for (var i = 1; i < 1024; i++) // the 1024th write since the store started sweeps
+        await using var connection = await source.OpenConnectionAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await using (var locked = new NpgsqlCommand($"SELECT key FROM {_table} WHERE key = 'old1' FOR UPDATE", connection, transaction))
+            await locked.ExecuteScalarAsync(Ct);
+        for (var i = 1; i < 1023; i++)
             await store.SetAsync(Prop("k" + i), [1], Entry(), Ct);
+        // The triggering write completes even while the background delete would block on the locked row.
+        await store.SetAsync(Prop("last"), [1], Entry(), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        await transaction.CommitAsync(Ct);
 
         await using var expired = source.CreateCommand($"SELECT count(*) FROM {_table} WHERE expires_at < now()");
+        for (var attempt = 0; attempt < 100 && (long)(await expired.ExecuteScalarAsync(Ct))! != 0; attempt++)
+            await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
         Assert.Equal(0L, await expired.ExecuteScalarAsync(Ct));
     }
 

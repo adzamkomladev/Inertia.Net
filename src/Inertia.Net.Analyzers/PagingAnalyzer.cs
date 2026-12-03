@@ -100,10 +100,10 @@ public sealed class PagingAnalyzer : DiagnosticAnalyzer
                     return;
                 }
 
-                if (method.Name != "ToCursorPageAsync") return;
+                if (method.Name is not ("ToCursorPageAsync" or "ToCursorPageWithComparisonAsync" or "ToProjectedCursorPageAsync")) return;
                 if (sorted is not null)
                     operation.ReportDiagnostic(Diagnostic.Create(Ordered, sorted.Syntax.GetLocation(), sorted.TargetMethod.Name));
-                foreach (var key in method.TypeArguments.Skip(1))
+                foreach (var key in method.TypeArguments.Skip(method.Name == "ToProjectedCursorPageAsync" ? 2 : 1))
                 {
                     CheckKey(operation, invocation, key, allowObjectId: isMongo);
                 }

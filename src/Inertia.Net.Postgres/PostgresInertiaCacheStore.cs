@@ -1,6 +1,8 @@
+using System.Threading.Channels;
 using Inertia.Net.Postgres;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
@@ -20,6 +22,12 @@ public sealed class InertiaPostgresCacheOptions
     /// schema, and run <see cref="CreateTableSql"/> from one.
     /// </summary>
     public bool AutoCreateTable { get; set; } = true;
+
+    /// <summary>
+    /// Removes expired entries in the background after every 1,024 successful writes. Disable when database maintenance
+    /// already deletes expired rows. Expiration on reads applies either way.
+    /// </summary>
+    public bool AutoRemoveExpired { get; set; } = true;
 
     /// <summary>
     /// The SQL that creates the cache table and its indexes, for a migration when <see cref="AutoCreateTable"/> is off
@@ -62,18 +70,19 @@ public static class InertiaPostgresCacheExtensions
         options.Validate(static o => { try { PostgresLiveBackplane.ValidTableName(o.TableName, nameof(o.TableName)); return true; } catch (ArgumentException) { return false; } },
             "InertiaPostgresCacheOptions.TableName must be an identifier, optionally schema-qualified.").ValidateOnStart();
         services.Replace(ServiceDescriptor.Singleton<IInertiaCacheStore>(static sp => new PostgresInertiaCacheStore(
-            sp.GetRequiredService<IOptions<InertiaPostgresCacheOptions>>().Value, sp.GetService<NpgsqlDataSource>())));
+            sp.GetRequiredService<IOptions<InertiaPostgresCacheOptions>>().Value, sp.GetService<NpgsqlDataSource>(),
+            sp.GetService<ILogger<PostgresInertiaCacheStore>>())));
         return services;
     }
 }
 
 /// <summary>
 /// Cached props and SSR renders in one <c>UNLOGGED</c> table: a row per entry with its expiry and tags (a <c>text[]</c> with a GIN index).
-/// Each operation is one statement. Expired rows are never read, and every 1,024th write deletes up to 1,000 of them. The kind tags
+/// Expired rows are never read. A coalesced background sweep deletes up to 4,096 of them. The kind tags
 /// (<see cref="InertiaCacheTags.Props"/>, <see cref="InertiaCacheTags.Ssr"/>) are implied by the key, so clearing a kind matches the key prefix.
 /// Large values are compressed by PostgreSQL itself (TOAST).
 /// </summary>
-internal sealed class PostgresInertiaCacheStore : IInertiaCacheStore, IDisposable
+internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, IDisposable, IAsyncDisposable
 {
     private const int SweepEvery = 1024;
     private const int SweepBatch = 4 * SweepEvery; // more than one cadence of writes, so a backlog of expired rows shrinks
@@ -84,10 +93,17 @@ internal sealed class PostgresInertiaCacheStore : IInertiaCacheStore, IDisposabl
     private readonly SemaphoreSlim _tableGate = new(1, 1);
     private volatile bool _tableReady;
     private int _writes;
+    private int _disposed;
+    private readonly Channel<byte>? _sweepRequests;
+    private readonly CancellationTokenSource? _stopping;
+    private readonly Task? _sweeper;
+    private readonly ILogger<PostgresInertiaCacheStore>? _logger;
+    private readonly string _table;
 
-    public PostgresInertiaCacheStore(InertiaPostgresCacheOptions options, NpgsqlDataSource? registered)
+    public PostgresInertiaCacheStore(InertiaPostgresCacheOptions options, NpgsqlDataSource? registered, ILogger<PostgresInertiaCacheStore>? logger)
     {
         _options = options;
+        _logger = logger;
         var table = PostgresLiveBackplane.ValidTableName(options.TableName, nameof(options.TableName));
         if (options.ConnectionString is { } connectionString)
         {
@@ -108,11 +124,32 @@ internal sealed class PostgresInertiaCacheStore : IInertiaCacheStore, IDisposabl
         _removeTag = $"DELETE FROM {table} WHERE tags @> ARRAY[$1]";
         _clearKind = $"DELETE FROM {table} WHERE starts_with(key, $1) OR tags @> ARRAY[$2]";
         _sweep = $"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch}))";
+        _table = table;
+        if (options.AutoRemoveExpired)
+        {
+            _sweepRequests = Channel.CreateBounded<byte>(new BoundedChannelOptions(1) { SingleReader = true });
+            _stopping = new CancellationTokenSource();
+            _sweeper = SweepAsync(_sweepRequests.Reader, _stopping.Token);
+        }
     }
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _stopping?.Cancel();
+        _sweeper?.GetAwaiter().GetResult();
+        _stopping?.Dispose();
         if (_ownsSource) _source.Dispose();
+        _tableGate.Dispose();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (_stopping is not null) await _stopping.CancelAsync().ConfigureAwait(false);
+        if (_sweeper is not null) await _sweeper.ConfigureAwait(false);
+        _stopping?.Dispose();
+        if (_ownsSource) await _source.DisposeAsync().ConfigureAwait(false);
         _tableGate.Dispose();
     }
 
@@ -145,12 +182,42 @@ internal sealed class PostgresInertiaCacheStore : IInertiaCacheStore, IDisposabl
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        if (Interlocked.Increment(ref _writes) % SweepEvery == 0)
-        {
-            await using var sweep = _source.CreateCommand(_sweep);
-            await sweep.ExecuteNonQueryAsync(cancellationToken);
-        }
+        if (_sweepRequests is not null && Interlocked.Increment(ref _writes) % SweepEvery == 0)
+            _sweepRequests.Writer.TryWrite(0);
     }
+
+    private async Task SweepAsync(ChannelReader<byte> requests, CancellationToken stopping)
+    {
+        try
+        {
+            await foreach (var _ in requests.ReadAllAsync(stopping).ConfigureAwait(false))
+            {
+                stopping.ThrowIfCancellationRequested();
+                try
+                {
+                    await using var connection = await _source.OpenConnectionAsync(stopping).ConfigureAwait(false);
+                    await using var transaction = await connection.BeginTransactionAsync(stopping).ConfigureAwait(false);
+                    // Resolve aliases like "cache" and "public.cache" to the same table identity.
+                    await using var gate = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(6873046000000000000 + to_regclass($1)::oid::bigint)", connection, transaction);
+                    gate.Parameters.Add(new NpgsqlParameter<string> { TypedValue = _table });
+                    if (await gate.ExecuteScalarAsync(stopping).ConfigureAwait(false) is not true) continue;
+
+                    await using var sweep = new NpgsqlCommand(_sweep, connection, transaction);
+                    await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
+                    await transaction.CommitAsync(stopping).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    if (stopping.IsCancellationRequested) return;
+                    if (_logger is not null) LogSweepFailed(_logger, ex);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The PostgreSQL Inertia cache could not remove expired entries.")]
+    private static partial void LogSweepFailed(ILogger logger, Exception exception);
 
     public async ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
     {
