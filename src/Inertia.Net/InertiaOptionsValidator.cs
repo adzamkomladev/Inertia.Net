@@ -34,6 +34,7 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
         Check(ssr.Cache.Duration >= TimeSpan.Zero, "Ssr.Cache.Duration must not be negative.");
         Check(ssr.Cache.StaleFor >= TimeSpan.Zero, "Ssr.Cache.StaleFor must not be negative.");
         Check(ssr.Cache.MaxBytes > 0, "Ssr.Cache.MaxBytes must be positive.");
+        Check(ssr.Cache.RefreshMaxPendingBytes is null or > 0, "Ssr.Cache.RefreshMaxPendingBytes must be positive or null.");
         foreach (var url in ssr.Urls)
         {
             Check(Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps),

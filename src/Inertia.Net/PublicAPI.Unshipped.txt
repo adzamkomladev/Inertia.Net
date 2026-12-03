@@ -107,3 +107,6 @@ Inertia.Net.CursorOrder<T>.Ascending<TKey>(System.Linq.Expressions.Expression<Sy
 Inertia.Net.CursorOrder<T>.CursorOrder() -> void
 Inertia.Net.CursorOrder<T>.Descending<TKey>(System.Linq.Expressions.Expression<System.Func<T, TKey>!>! key) -> Inertia.Net.CursorOrder<T>!
 static Inertia.Net.InertiaEndpointConventionExtensions.WithInertiaLazyShare<TBuilder>(this TBuilder builder, string! key, System.Func<Microsoft.AspNetCore.Http.HttpContext!, object?>! factory) -> TBuilder
+Inertia.Net.SsrCacheOptions.RefreshMaxPendingBytes.get -> long?
+Inertia.Net.SsrCacheOptions.RefreshMaxPendingBytes.set -> void
+Inertia.Net.InertiaHead.Alternate(string! language, string! href) -> Inertia.Net.InertiaHead!

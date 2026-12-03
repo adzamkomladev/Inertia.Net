@@ -306,6 +306,40 @@ public sealed class DeveloperExperienceTests : IDisposable
     }
 
     [Fact]
+    public async Task Checking_types_reports_missing_and_stale_outputs_without_writing()
+    {
+        var path = Path.Combine(_root.Path, "ClientApp/types/ci.d.ts");
+        var harness = new Harness(o => o.TypeScript.OutputPath = "ClientApp/types/ci.d.ts", contentRoot: _root.Path);
+        InertiaTypeScriptWriter Writer(bool check) => new(
+            harness.Services.GetRequiredService<IOptions<InertiaOptions>>(),
+            harness.Services.GetRequiredService<IHostEnvironment>(),
+            harness.Services.GetRequiredService<InertiaPageWriter>(),
+            harness.Services.GetRequiredService<ILogger<InertiaTypeScriptWriter>>()) { GenerateOnly = true, CheckOnly = check };
+        var savedExitCode = Environment.ExitCode;
+        try
+        {
+            Environment.ExitCode = 0;
+            await Writer(true).StartAsync(CancellationToken.None);
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.False(File.Exists(path));
+            await Writer(false).StartAsync(CancellationToken.None);
+            Environment.ExitCode = 0;
+            var written = File.GetLastWriteTimeUtc(path);
+            await Writer(true).StartAsync(CancellationToken.None);
+            Assert.Equal(0, Environment.ExitCode);
+            Assert.Equal(written, File.GetLastWriteTimeUtc(path));
+            await File.WriteAllTextAsync(path, "old", TestContext.Current.CancellationToken);
+            await Writer(true).StartAsync(CancellationToken.None);
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Equal("old", await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            Environment.ExitCode = savedExitCode;
+        }
+    }
+
+    [Fact]
     public void Member_number_handling_overrides_type_and_global_settings()
     {
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)

@@ -197,6 +197,12 @@ public sealed class DevToolsTests
         Assert.Equal("[REDACTED]", (string?)values["user"]!["apiToken"]);
         Assert.Equal("[REDACTED]", (string?)values["secretKey"]);
         Assert.Equal("[REDACTED]", (string?)entry["http"]!["responseBody"]!["value"]!["props"]!["user"]!["apiToken"]);
+        var sizes = entry["propValueBytes"]!.AsObject();
+        Assert.Equal(2, (int?)sizes["errors"]); // "{}"
+        Assert.True((int?)sizes["feed"] > 0);
+        Assert.False(sizes.ContainsKey("user")); // a nested field is redacted
+        Assert.False(sizes.ContainsKey("secretKey"));
+        Assert.False(sizes.ContainsKey("stats")); // deferred, not sent on this visit
         Assert.Equal("navigate", (string?)entry["__meta"]!["requestType"]);
     }
 

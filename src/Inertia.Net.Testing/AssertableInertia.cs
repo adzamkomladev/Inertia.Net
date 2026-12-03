@@ -18,6 +18,15 @@ public sealed class AssertableInertia : AssertableJsonBase<AssertableInertia>
 
     private static void Fail(string message) => throw new InertiaAssertionException(message);
 
+    /// <summary>Asserts that the original uncompressed page JSON fits in <paramref name="maxBytes"/> UTF-8 bytes.</summary>
+    public AssertableInertia PageJsonAtMost(int maxBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+        if (_page.PageJsonBytes > maxBytes)
+            Fail($"Inertia page [{_page.Component}] JSON is [{_page.PageJsonBytes}] bytes, exceeding the [{maxBytes}]-byte budget.");
+        return this;
+    }
+
     /// <summary>Asserts the HTTP response status code.</summary>
     public AssertableInertia Status(int expected)
     {

@@ -701,6 +701,7 @@ internal sealed partial class DevToolsRecorder
             writer.WriteEndObject();
 
             WriteProps(writer, page, capture);
+            WritePropValueBytes(writer, capture.PageJson);
 
             writer.WriteStartObject("route");
             var endpoint = httpContext.GetEndpoint();
@@ -751,6 +752,46 @@ internal sealed partial class DevToolsRecorder
             catch (JsonException) { return Body.Omitted("unserializable"); }
         }
         return Body.Json(JsonValue.Create(text));
+    }
+
+    // Measure the exact serialized value, but omit a whole prop when any nested property would be redacted.
+    private void WritePropValueBytes(Utf8JsonWriter writer, byte[]? page)
+    {
+        if (page is null)
+        {
+            writer.WriteNull("propValueBytes");
+            return;
+        }
+
+        writer.WriteStartObject("propValueBytes");
+        var reader = new Utf8JsonReader(page);
+        while (reader.Read())
+        {
+            if (reader.CurrentDepth != 1 || reader.TokenType != JsonTokenType.PropertyName || !reader.ValueTextEquals("props"u8)) continue;
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) break;
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+            {
+                var name = reader.GetString()!;
+                reader.Read();
+                var start = reader.TokenStartIndex;
+                var sensitive = IsSensitive(name);
+                if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                {
+                    var depth = reader.CurrentDepth;
+                    while (reader.Read() && reader.CurrentDepth > depth)
+                    {
+                        if (!sensitive && reader.TokenType == JsonTokenType.PropertyName)
+                            sensitive = IsSensitive(reader.GetString()!);
+                    }
+                }
+
+                if (!sensitive) writer.WriteNumber(name, reader.BytesConsumed - start);
+            }
+
+            break;
+        }
+
+        writer.WriteEndObject();
     }
 
     // props: metadata per dotted path, from the page object's own lists; propValues: the top-level values, redacted.

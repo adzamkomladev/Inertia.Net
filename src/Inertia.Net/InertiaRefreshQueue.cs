@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Inertia.Net;
 
@@ -8,7 +9,8 @@ namespace Inertia.Net;
 /// Bounded, host-owned refresh work. Response completion only enqueues; it never awaits a loader or renderer. A few workers drain the
 /// queue, and each refresh gets a deadline, so one loader that hangs neither blocks the others nor holds its key's claim for good.
 /// </summary>
-internal sealed partial class InertiaRefreshQueue(InertiaMetrics metrics, TimeProvider timeProvider, ILogger<InertiaRefreshQueue> logger) : BackgroundService
+internal sealed partial class InertiaRefreshQueue(InertiaMetrics metrics, TimeProvider timeProvider, ILogger<InertiaRefreshQueue> logger,
+    IOptions<InertiaOptions> options) : BackgroundService
 {
     internal const int Capacity = 64;
     internal const int Workers = 4;
@@ -23,18 +25,58 @@ internal sealed partial class InertiaRefreshQueue(InertiaMetrics metrics, TimePr
     });
     private int _pending;
     private int _reservedSsr;
+    private long _reservedSsrBytes;
+    private readonly long _ssrByteLimit = options.Value.Ssr.Cache.RefreshMaxPendingBytes ?? long.MaxValue;
 
     // The queue receives SSR work after response completion. Bound the copies retained before that callback as well.
-    public bool TryReserveSsr()
+    public SsrReservation? TryReserveSsr(int bytes)
     {
-        if (Interlocked.Increment(ref _reservedSsr) <= Capacity) return true;
-        ReleaseSsr();
+        if (Interlocked.Increment(ref _reservedSsr) <= Capacity)
+        {
+            long current;
+            do
+            {
+                current = Volatile.Read(ref _reservedSsrBytes);
+                if (bytes > _ssrByteLimit - current) break;
+                if (Interlocked.CompareExchange(ref _reservedSsrBytes, current + bytes, current) == current)
+                    return new SsrReservation(this, bytes);
+            }
+            while (true);
+        }
+
+        Interlocked.Decrement(ref _reservedSsr);
         metrics.RecordDroppedRefresh("ssr");
         LogDrop("ssr");
-        return false;
+        return null;
     }
 
-    public void ReleaseSsr() => Interlocked.Decrement(ref _reservedSsr);
+    internal sealed class SsrReservation(InertiaRefreshQueue queue, int bytes)
+    {
+        private int _state;
+
+        public async Task RunAsync(Func<CancellationToken, Task> refresh, CancellationToken token)
+        {
+            if (Interlocked.CompareExchange(ref _state, 1, 0) != 0) return;
+            try
+            {
+                await refresh(token);
+            }
+            finally
+            {
+                // WaitAsync can time out before the actual refresh stops using its copy.
+                Release(1);
+            }
+        }
+
+        public void ReleaseIfPending() => Release(0);
+
+        private void Release(int expected)
+        {
+            if (Interlocked.CompareExchange(ref _state, 2, expected) != expected) return;
+            Interlocked.Add(ref queue._reservedSsrBytes, -bytes);
+            Interlocked.Decrement(ref queue._reservedSsr);
+        }
+    }
 
     private long _nextDropLog;
     private int _suppressedDrops;

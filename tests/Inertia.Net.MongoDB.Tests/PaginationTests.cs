@@ -137,8 +137,8 @@ public sealed class PaginationTests : IAsyncLifetime
     [Fact]
     public async Task Projected_cursor_pages_fetch_only_summary_fields_and_keep_existing_cursors()
     {
-        Task<CursorPage<Summary>> Project(string? cursor) => All().ToProjectedCursorPageAsync(
-            r => r.CreatedAt, r => r.Id, r => new Summary(r.Id, r.CreatedAt, r.Name),
+        Task<CursorPage<CursorSummary>> Project(string? cursor) => All().ToProjectedCursorPageAsync(
+            r => r.CreatedAt, r => r.Id, r => new CursorSummary(r.Id, r.CreatedAt, r.Name),
             r => r.CreatedAt, r => r.Id, new CursorRequest(cursor, 4), ct: Ct);
         var first = await All().ToCursorPageAsync(r => r.CreatedAt, r => r.Id, new CursorRequest(null, 4), ct: Ct);
         var projected = await Project(null);
@@ -152,7 +152,7 @@ public sealed class PaginationTests : IAsyncLifetime
         Assert.DoesNotContain("Number", _lastProjection.Names);
     }
 
-    private sealed record Summary(ObjectId Id, DateTime CreatedAt, string Name);
+    private sealed record CursorSummary(ObjectId Id, DateTime CreatedAt, string Name);
 
     [Fact]
     public async Task Cursor_orders_with_mixed_directions_and_three_keys_walk_forward_and_back_in_order()

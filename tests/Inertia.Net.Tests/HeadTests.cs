@@ -15,6 +15,24 @@ public sealed class HeadTests : IDisposable
         [.. page["props"]![prop]!.AsArray().Select(t => (string)t!)];
 
     [Fact]
+    public async Task Alternate_languages_keep_distinct_keys_in_html_and_the_page_prop()
+    {
+        _root.Write("app.html", "<html><head>@inertiaHead</head><body>@inertia</body></html>");
+        var harness = new Harness(contentRoot: _root.Path);
+        var context = harness.Context();
+        context.Inertia().Head.Alternate("en", "/en").Alternate("fr", "/old").Alternate("x-default", "/");
+        var html = await Harness.ExecuteAsync(context, Render("TestComponent").WithHead(h => h.Alternate("FR", "/fr?a=1&b=2")));
+        var head = Head(Harness.ParsePage(html));
+        Assert.Equal(
+            [
+                """<link rel="alternate" hreflang="en" href="/en" data-inertia="alternate:en">""",
+                """<link rel="alternate" hreflang="fr" href="/fr?a=1&amp;b=2" data-inertia="alternate:fr">""",
+                """<link rel="alternate" hreflang="x-default" href="/" data-inertia="alternate:x-default">""",
+            ], head);
+        foreach (var tag in head) Assert.Contains(tag, html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Every_builder_encodes_names_and_values()
     {
         var page = await new Harness().PageAsync(null, c => c.Inertia().Head

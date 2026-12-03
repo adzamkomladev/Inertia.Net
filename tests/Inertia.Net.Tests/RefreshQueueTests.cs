@@ -11,15 +11,27 @@ public sealed class RefreshQueueTests
     public void Ssr_reservations_are_bounded_before_enqueue()
     {
         var worker = new Harness().Services.GetRequiredService<InertiaRefreshQueue>();
-        for (var i = 0; i < InertiaRefreshQueue.Capacity; i++)
-            Assert.True(worker.TryReserveSsr());
-
-        Assert.False(worker.TryReserveSsr());
+        var reservations = Enumerable.Range(0, InertiaRefreshQueue.Capacity)
+            .Select(_ => Assert.IsType<InertiaRefreshQueue.SsrReservation>(worker.TryReserveSsr(1))).ToArray();
+        Assert.Null(worker.TryReserveSsr(1));
         Assert.Equal(0, worker.PendingCount);
-        worker.ReleaseSsr();
-        Assert.True(worker.TryReserveSsr());
-        for (var i = 0; i < InertiaRefreshQueue.Capacity; i++)
-            worker.ReleaseSsr();
+        reservations[0].ReleaseIfPending();
+        Assert.IsType<InertiaRefreshQueue.SsrReservation>(worker.TryReserveSsr(1)).ReleaseIfPending();
+        foreach (var reservation in reservations) reservation.ReleaseIfPending();
+    }
+
+    [Fact]
+    public async Task Ssr_byte_reservations_wait_for_the_task_even_after_the_worker_releases_its_claim()
+    {
+        var worker = new Harness(o => o.Ssr.Cache.RefreshMaxPendingBytes = 10).Services.GetRequiredService<InertiaRefreshQueue>();
+        var reservation = Assert.IsType<InertiaRefreshQueue.SsrReservation>(worker.TryReserveSsr(8));
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = reservation.RunAsync(_ => finish.Task, TestContext.Current.CancellationToken);
+        reservation.ReleaseIfPending();
+        Assert.Null(worker.TryReserveSsr(3));
+        finish.SetResult();
+        await running;
+        Assert.IsType<InertiaRefreshQueue.SsrReservation>(worker.TryReserveSsr(10)).ReleaseIfPending();
     }
 
     [Fact]

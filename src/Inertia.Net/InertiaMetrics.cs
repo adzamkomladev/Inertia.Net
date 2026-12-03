@@ -33,6 +33,7 @@ internal sealed class InertiaMetrics
     private readonly Counter<long> _processRestarts;
     private readonly Counter<long> _rescued;
     private readonly Counter<long> _droppedRefreshes;
+    private readonly Counter<long> _outputCacheBypasses;
     private readonly Counter<long>[] _backplane;
     private Func<IEnumerable<Measurement<int>>>[] _circuitStates = [];
 
@@ -50,6 +51,8 @@ internal sealed class InertiaMetrics
         _processRestarts = meter.CreateCounter<long>("inertia.ssr.process.restarts", "{restart}", "Managed Node SSR process restarts.");
         _rescued = meter.CreateCounter<long>("inertia.props.rescued", "{prop}", "Props whose loader failed and that were rescued (left out and listed in rescuedProps).");
         _droppedRefreshes = meter.CreateCounter<long>("inertia.cache.refresh.dropped", "{refresh}", "Cache refreshes dropped because the background queue is full or stopping.");
+        _outputCacheBypasses = meter.CreateCounter<long>("inertia.output_cache.bypasses", "{response}",
+            "Requests for which the Inertia output-cache policy vetoed lookup or storage.");
         _backplane =
         [
             meter.CreateCounter<long>("inertia.live.backplane.published", "{message}", "Live messages sent to the backplane."),
@@ -160,6 +163,14 @@ internal sealed class InertiaMetrics
         {
             _droppedRefreshes.Add(1, new KeyValuePair<string, object?>("inertia.cache.kind", kind));
         }
+    }
+
+    public void RecordOutputCacheBypass(string stage, string reason, string? mount)
+    {
+        if (!_outputCacheBypasses.Enabled) return;
+        var tags = Tags(mount, new("inertia.cache.stage", stage));
+        tags.Add("inertia.cache.reason", reason);
+        _outputCacheBypasses.Add(1, tags);
     }
 
     internal const int BackplanePublished = 0, BackplaneReceived = 1, BackplaneResyncs = 2, BackplaneOversize = 3, BackplaneErrors = 4;

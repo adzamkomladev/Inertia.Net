@@ -12,6 +12,51 @@ public class NewAssertionTests
         """).GetInertiaPageAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult());
 
     [Fact]
+    public async Task Payload_budget_measures_original_utf8_json_on_initial_and_json_visits()
+    {
+        const string json = """{"component":"A", "url":"/", "props":{"text":"é\u0026"}}""";
+        using var visit = ParsingTests.JsonResponse(json);
+        using var first = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent($"<main>{new string('x', 1000)}<script data-page=\"app\" type=\"application/json\">{json}</script></main>",
+                System.Text.Encoding.UTF8, "text/html"),
+        };
+        var bytes = System.Text.Encoding.UTF8.GetByteCount(json);
+        foreach (var response in new[] { first, visit })
+        {
+            var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(bytes), TestContext.Current.CancellationToken);
+            Assert.Equal(bytes, page.PageJsonBytes);
+            Assert.Contains("[A]", Assert.Throws<InertiaAssertionException>(() => new AssertableInertia(page).PageJsonAtMost(bytes - 1)).Message,
+                StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_visit_only_advertises_once_props_that_are_present_and_not_expired()
+    {
+        using var original = ParsingTests.JsonResponse("""
+            {"component":"A","url":"/","version":"v1","props":{"plans":null,"old":1,"future":2},
+             "onceProps":{"custom":{"prop":"plans","expiresAt":null},"deferred":{"prop":"notLoaded","expiresAt":null},
+                          "retired":{"prop":"old","expiresAt":1000},"future":{"prop":"future","expiresAt":2000}}}
+            """);
+        var page = await original.GetInertiaPageAsync(TestContext.Current.CancellationToken);
+        using var client = new HttpClient(new Handler(request =>
+        {
+            Assert.Equal("v1", request.Headers.GetValues("X-Inertia-Version").Single());
+            Assert.Equal("custom,future", request.Headers.GetValues("X-Inertia-Except-Once-Props").Single());
+            Assert.False(request.Headers.Contains("X-Inertia-Partial-Component"));
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+        using var next = await page.VisitWithOncePropsAsync(client, "http://localhost/b", new FixedClock(), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+    }
+
+    private sealed class FixedClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.FromUnixTimeMilliseconds(1000);
+    }
+
+    [Fact]
     public void Prop_lists_and_history_flags()
     {
         Make().HasMerge("items").HasPrepend("feed").HasDeepMerge("tree").HasMatchOn("items.id").HasRescued("stats").HasOnce("plans")
