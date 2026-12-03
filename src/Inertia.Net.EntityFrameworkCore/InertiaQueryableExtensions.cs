@@ -64,7 +64,26 @@ public static class InertiaQueryableExtensions
         ArgumentNullException.ThrowIfNull(tieBreaker);
         ValidateKey<TKey>();
         ValidateKey<TTie>();
-        return FetchCompositePageAsync(query, key, tieBreaker, request, descending, cursorName ?? request.CursorName, ct);
+        return FetchCompositePageAsync(query, key, tieBreaker, request, descending, cursorName ?? request.CursorName, null, ct);
+    }
+
+    /// <summary>
+    /// Creates a two-key cursor page using a provider-translatable strict lexicographic greater-than comparison, such as
+    /// Npgsql's <c>EF.Functions.GreaterThan(ValueTuple.Create(left, leftTie), ValueTuple.Create(right, rightTie))</c>.
+    /// </summary>
+    /// <remarks>Both keys must be non-null and together unique. The comparison must match the database's order for both columns.</remarks>
+    public static Task<CursorPage<T>> ToCursorPageWithComparisonAsync<T, TKey, TTie>(this IQueryable<T> query,
+        Expression<Func<T, TKey>> key, Expression<Func<T, TTie>> tieBreaker, CursorRequest request,
+        Expression<Func<TKey, TTie, TKey, TTie, bool>> greaterThan, bool descending = false, string? cursorName = null,
+        CancellationToken ct = default) where TKey : notnull where TTie : notnull
+    {
+        ValidateCursorQuery(query, request);
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(tieBreaker);
+        ArgumentNullException.ThrowIfNull(greaterThan);
+        ValidateKey<TKey>();
+        ValidateKey<TTie>();
+        return FetchCompositePageAsync(query, key, tieBreaker, request, descending, cursorName ?? request.CursorName, greaterThan, ct);
     }
 
     /// <summary>
@@ -99,7 +118,7 @@ public static class InertiaQueryableExtensions
 
     private static async Task<CursorPage<T>> FetchCompositePageAsync<T, TKey, TTie>(IQueryable<T> query,
         Expression<Func<T, TKey>> key, Expression<Func<T, TTie>> tieBreaker, CursorRequest request,
-        bool descending, string cursorName, CancellationToken ct) where TKey : notnull where TTie : notnull
+        bool descending, string cursorName, LambdaExpression? comparison, CancellationToken ct) where TKey : notnull where TTie : notnull
     {
         ct.ThrowIfCancellationRequested();
         var cursor = CursorCodec.Decode<TKey, TTie>(request.Cursor);
@@ -109,7 +128,7 @@ public static class InertiaQueryableExtensions
             new(key, cursor is { } value ? value.Cursor.Value : null, descending),
             new(tieBreaker, cursor is { } tie ? tie.TieBreaker : null, descending),
         ];
-        var ordered = KeysetExpression.Apply(query, keys, cursor is not null, before);
+        var ordered = KeysetExpression.Apply(query, keys, cursor is not null, before, comparison);
         var rows = await ordered.Take(request.PerPage + 1).ToListAsync(ct).ConfigureAwait(false);
         return Pagination.CreateCursorPage<T, CompositeEncoder<T, TKey, TTie>>(rows, request.PerPage, before,
             cursor is not null, cursor is null ? null : request.Cursor, cursorName, new(KeyReader.For(key), KeyReader.For(tieBreaker)));

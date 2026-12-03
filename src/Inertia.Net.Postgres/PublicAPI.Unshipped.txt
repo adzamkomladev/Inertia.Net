@@ -43,3 +43,5 @@ Inertia.Net.InertiaPostgresCacheOptions.TableName.get -> string!
 Inertia.Net.InertiaPostgresCacheOptions.TableName.set -> void
 static Inertia.Net.InertiaPostgresCacheExtensions.AddInertiaPostgresCache(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Inertia.Net.InertiaPostgresCacheOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Inertia.Net.InertiaPostgresCacheOptions.CreateTableSql(string! tableName = "inertia_cache") -> string!
+Inertia.Net.InertiaPostgresCacheOptions.AutoRemoveExpired.get -> bool
+Inertia.Net.InertiaPostgresCacheOptions.AutoRemoveExpired.set -> void

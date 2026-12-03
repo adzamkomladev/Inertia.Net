@@ -95,6 +95,26 @@ public static class InertiaFindFluentExtensions
         return OrderedKeyset<T>.FetchAsync(find, order.Keys, request, cursorName ?? request.CursorName, ct);
     }
 
+    /// <summary>
+    /// Creates a two-key cursor page using a server-side projection. Both sort keys must be present in the projected row;
+    /// <paramref name="projectedKey"/> and <paramref name="projectedTieBreaker"/> read them to create compatible cursors.
+    /// </summary>
+    public static Task<CursorPage<TProjection>> ToProjectedCursorPageAsync<TDocument, TProjection, TKey, TTie>(
+        this IFindFluent<TDocument, TDocument> find, Expression<Func<TDocument, TKey>> key, Expression<Func<TDocument, TTie>> tieBreaker,
+        Expression<Func<TDocument, TProjection>> projection, Func<TProjection, TKey> projectedKey, Func<TProjection, TTie> projectedTieBreaker,
+        CursorRequest request, bool descending = false, string? cursorName = null, CancellationToken ct = default)
+        where TKey : notnull where TTie : notnull
+    {
+        ArgumentNullException.ThrowIfNull(find);
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(tieBreaker);
+        ArgumentNullException.ThrowIfNull(projection);
+        ArgumentNullException.ThrowIfNull(projectedKey);
+        ArgumentNullException.ThrowIfNull(projectedTieBreaker);
+        return Keyset<TDocument, TKey, TTie>.PageAsync(find.Project(projection), key, tieBreaker,
+            new Keyset<TDocument, TKey, TTie>.Encoder<TProjection>(projectedKey, projectedTieBreaker), request, descending, cursorName, ct);
+    }
+
     // CountDocuments honors the find's skip and limit, which the page query has just set: count the filter alone.
     private static Task<long> CountAsync<TDocument, TProjection>(IFindFluent<TDocument, TProjection> find, CancellationToken ct)
     {
@@ -112,7 +132,12 @@ public static class InertiaFindFluentExtensions
 internal static class Keyset<T, TKey, TTie> where TKey : notnull where TTie : notnull
 {
     public static Task<CursorPage<T>> PageAsync(IFindFluent<T, T> find, Expression<Func<T, TKey>> key, Expression<Func<T, TTie>>? tieBreaker,
-        CursorRequest request, bool descending, string? cursorName, CancellationToken ct)
+        CursorRequest request, bool descending, string? cursorName, CancellationToken ct) =>
+        PageAsync(find, key, tieBreaker, new Encoder<T>(KeyReader.For(key), tieBreaker is null ? null : KeyReader.For(tieBreaker)),
+            request, descending, cursorName, ct);
+
+    public static Task<CursorPage<TRow>> PageAsync<TRow>(IFindFluent<T, TRow> find, Expression<Func<T, TKey>> key, Expression<Func<T, TTie>>? tieBreaker,
+        Encoder<TRow> encoder, CursorRequest request, bool descending, string? cursorName, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(find);
         ArgumentNullException.ThrowIfNull(request);
@@ -121,11 +146,11 @@ internal static class Keyset<T, TKey, TTie> where TKey : notnull where TTie : no
             throw new InvalidOperationException("Cursor pagination applies its own sort; remove SortBy before calling ToCursorPageAsync.");
         Validate<TKey>();
         if (tieBreaker is not null) Validate<TTie>();
-        return FetchAsync(find, key, tieBreaker, request, descending, cursorName ?? request.CursorName, ct);
+        return FetchAsync(find, key, tieBreaker, encoder, request, descending, cursorName ?? request.CursorName, ct);
     }
 
-    private static async Task<CursorPage<T>> FetchAsync(IFindFluent<T, T> find, Expression<Func<T, TKey>> key, Expression<Func<T, TTie>>? tieBreaker,
-        CursorRequest request, bool descending, string cursorName, CancellationToken ct)
+    private static async Task<CursorPage<TRow>> FetchAsync<TRow>(IFindFluent<T, TRow> find, Expression<Func<T, TKey>> key, Expression<Func<T, TTie>>? tieBreaker,
+        Encoder<TRow> encoder, CursorRequest request, bool descending, string cursorName, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var after = Decode(request.Cursor, tieBreaker is not null);
@@ -135,7 +160,7 @@ internal static class Keyset<T, TKey, TTie> where TKey : notnull where TTie : no
         if (filter is not null) find.Filter &= filter;
         var rows = await find.Sort(sort).Limit(request.PerPage + 1).ToListAsync(ct).ConfigureAwait(false);
         return Pagination.CreateCursorPage(rows, request.PerPage, before, after is not null, after is null ? null : request.Cursor, cursorName,
-            new Encoder(KeyReader.For(key), tieBreaker is null ? null : KeyReader.For(tieBreaker)));
+            encoder);
     }
 
     /// <summary>The keyset condition (null on the first page) and the sort: reversed for a <see cref="CursorDirection.Before"/> cursor.</summary>
@@ -202,9 +227,9 @@ internal static class Keyset<T, TKey, TTie> where TKey : notnull where TTie : no
         if (!Codec<TValue>.IsObjectId) CursorCodec.ValidateType<TValue>();
     }
 
-    private readonly struct Encoder(Func<T, TKey> key, Func<T, TTie>? tieBreaker) : ICursorEncoder<T>
+    internal readonly struct Encoder<TRow>(Func<TRow, TKey> key, Func<TRow, TTie>? tieBreaker) : ICursorEncoder<TRow>
     {
-        public string Encode(T row, CursorDirection direction)
+        public string Encode(TRow row, CursorDirection direction)
         {
             var k = key(row);
             if (tieBreaker is null)

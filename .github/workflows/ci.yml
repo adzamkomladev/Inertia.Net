@@ -315,7 +315,7 @@ jobs:
 
   # dotnet new templates: create an app per framework, build it against the packages of this commit, then build its client.
   templates:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -392,9 +392,14 @@ jobs:
       - name: Sign-in smoke test
         if: matrix.auth && matrix.tfm == 'net10.0'
         working-directory: tests/e2e
+        timeout-minutes: 5
         env:
           STARTER_DIR: ${{ runner.temp }}/Starter
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          npx playwright install chromium
+          # The hosted runner often already has the browser libraries. Only use apt if Chromium cannot start.
+          if ! node --input-type=module -e "import { chromium } from '@playwright/test'; const browser = await chromium.launch(); await browser.close();"; then
+            timeout 120s npx playwright install-deps chromium
+          fi
           npx playwright test -c template/playwright.config.ts

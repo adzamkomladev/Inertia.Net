@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using System.Text.Json;
@@ -17,6 +18,9 @@ public sealed partial class InertiaPage
 
     /// <summary>The HTTP response status code, including non-success error page responses.</summary>
     public int StatusCode { get; private init; }
+
+    /// <summary>The uncompressed UTF-8 bytes of the original page JSON, excluding any surrounding HTML.</summary>
+    public int PageJsonBytes { get; private init; }
 
     /// <summary>The whole page object.</summary>
     public JsonObject Raw { get; }
@@ -127,7 +131,27 @@ public sealed partial class InertiaPage
         if (raw["component"] is not JsonValue c || !c.TryGetValue<string>(out _)) throw Invalid("page has no string 'component'.");
         if (raw["url"] is not JsonValue u || !u.TryGetValue<string>(out _)) throw Invalid("page has no string 'url'.");
         if (raw["props"] is not JsonObject props) throw Invalid("page has no 'props' object.");
-        return new InertiaPage(raw, props) { StatusCode = (int)response.StatusCode };
+        return new InertiaPage(raw, props) { StatusCode = (int)response.StatusCode, PageJsonBytes = Encoding.UTF8.GetByteCount(json) };
+    }
+
+    /// <summary>
+    /// Visits another page with this page's asset version and the unexpired once values it actually received.
+    /// Keep using the same client to carry cookies. This is a regular visit, not a partial reload.
+    /// </summary>
+    public Task<HttpResponseMessage> VisitWithOncePropsAsync(HttpClient client, string url, TimeProvider? timeProvider = null,
+        CancellationToken cancellationToken = default)
+    {
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow().ToUnixTimeMilliseconds();
+        var keys = OnceProps.Where(entry => entry.Value is JsonObject metadata
+            && metadata["prop"] is JsonValue prop && prop.TryGetValue<string>(out var path) && HasProp(path)
+            && (metadata["expiresAt"] is null || metadata["expiresAt"] is JsonValue expiry
+                && expiry.TryGetValue<long>(out var milliseconds) && milliseconds > now))
+            .Select(static entry => entry.Key);
+        var retained = string.Join(',', keys);
+        return client.InertiaGetAsync(url, Version, request =>
+        {
+            if (retained.Length != 0) request.Headers.TryAddWithoutValidation("X-Inertia-Except-Once-Props", retained);
+        }, cancellationToken);
     }
 
     /// <summary>Partial reload asking only for <paramref name="only"/>; asserts that those props exist in the result.</summary>

@@ -41,3 +41,6 @@ Inertia.Net.Testing.LiveRecorder.PublishAsync(Inertia.Net.LiveMessage! message, 
 static Inertia.Net.Testing.InertiaClientExtensions.AssertInertiaLocation(this System.Net.Http.HttpResponseMessage! response, string? expected = null) -> System.Net.Http.HttpResponseMessage!
 static Inertia.Net.Testing.InertiaClientExtensions.AssertRedirect(this System.Net.Http.HttpResponseMessage! response, string? expected = null) -> System.Net.Http.HttpResponseMessage!
 static Inertia.Net.Testing.InertiaClientExtensions.FollowRedirectAsync(this System.Net.Http.HttpResponseMessage! response, System.Net.Http.HttpClient! client, string? version = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage!>!
+Inertia.Net.Testing.AssertableInertia.PageJsonAtMost(int maxBytes) -> Inertia.Net.Testing.AssertableInertia!
+Inertia.Net.Testing.InertiaPage.PageJsonBytes.get -> int
+Inertia.Net.Testing.InertiaPage.VisitWithOncePropsAsync(System.Net.Http.HttpClient! client, string! url, System.TimeProvider? timeProvider = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage!>!

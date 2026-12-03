@@ -20,7 +20,7 @@ public sealed class PostgresCursorTests
         await connection.OpenAsync(ct);
         await using (var setup = new NpgsqlCommand("""
             CREATE TEMP TABLE cursor_rows ("Id" integer, "Tenant" integer, "Created" integer);
-            INSERT INTO cursor_rows SELECT id, id % 2, id / 10 FROM generate_series(1, 250000) AS id;
+            INSERT INTO cursor_rows SELECT id, id % 2, id / 100000 FROM generate_series(1, 250000) AS id;
             CREATE INDEX ON cursor_rows ("Tenant", "Created", "Id");
             ANALYZE cursor_rows;
             """, connection))
@@ -31,7 +31,7 @@ public sealed class PostgresCursorTests
         using var capture = new Capture();
         await using var db = new CursorDb(new DbContextOptionsBuilder<CursorDb>()
             .UseNpgsql(connection).AddInterceptors(capture).Options);
-        const int boundary = 225_005;
+        const int boundary = 195_005;
         var step = descending ? -2 : 2;
         var query = db.Set<Row>().Where(row => row.Tenant == 1);
         Task<CursorPage<Row>> Load(IQueryable<Row> source, string? cursor = null, int size = 25) =>
@@ -56,6 +56,24 @@ public sealed class PostgresCursorTests
 
         var previous = await Load(query, next.PreviousCursor);
         Assert.Equal(Enumerable.Range(-24, 25).Select(n => boundary + n * step), previous.Data.Select(row => row.Id));
+        Task<CursorPage<Row>> LoadComparison(string? cursor) => query.ToCursorPageWithComparisonAsync(
+            row => row.Created, row => row.Id, new CursorRequest(cursor, 25),
+            (left, leftId, right, rightId) => EF.Functions.GreaterThan(ValueTuple.Create(left, leftId), ValueTuple.Create(right, rightId)),
+            descending, ct: ct);
+        var comparison = await LoadComparison(anchor.NextCursor);
+        Assert.Equal(next.Data.Select(row => row.Id), comparison.Data.Select(row => row.Id));
+        Assert.Equal(next.PreviousCursor, comparison.PreviousCursor);
+        await using (var explain = capture.TakeCommand())
+        {
+            explain.CommandText = "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) " + explain.CommandText;
+            await using var reader = await explain.ExecuteReaderAsync(ct);
+            var plan = new List<string>();
+            while (await reader.ReadAsync(ct)) plan.Add(reader.GetString(0));
+            Assert.Contains(plan, line => line.Contains("Index Cond:", StringComparison.Ordinal) && line.Contains("ROW(", StringComparison.Ordinal));
+            Assert.DoesNotContain(plan, line => line.Contains("Rows Removed by Filter:", StringComparison.Ordinal));
+        }
+
+        Assert.Equal(previous.Data.Select(row => row.Id), (await LoadComparison(comparison.PreviousCursor)).Data.Select(row => row.Id));
     }
 
     private sealed class Capture : DbCommandInterceptor, IDisposable

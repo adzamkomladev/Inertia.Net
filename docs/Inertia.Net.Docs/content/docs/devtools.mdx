@@ -95,3 +95,8 @@ A reverse proxy on the same machine makes remote requests look local if it adds 
 If recording is enabled outside Development without an `Authorize` callback, the app logs a warning and the read API returns 404. Map the read API with `MapInertiaDevTools()` and authorize its users.
 
 The recorder's process-wide latch stays active after first use. The process-wide latch for parallel-prop planning does too.
+## Find the props that make a page large
+
+The recorder's `propValueBytes` object maps top-level prop names to the number of uncompressed UTF-8 bytes their serialized values occupy. It excludes property names, enclosing punctuation and page metadata. If a prop or a nested field is redacted, that prop's size is omitted as well. If the page was not captured, the breakdown is `null`.
+
+For cached routes, subscribe to `inertia.output_cache.bypasses` on the `Inertia.Net` meter. `inertia.cache.stage` is `lookup` or `store`; `inertia.cache.reason` identifies pending state, response state, history encryption, CSP nonce or cache-control. This is an adapter-veto metric. ASP.NET Core can bypass caching independently.

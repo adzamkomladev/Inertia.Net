@@ -322,7 +322,7 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.
 Run these commands in the folder where you want to create `MyApp`.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.10.3
+dotnet new install Inertia.Net.Templates@1.10.4
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -470,20 +470,20 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a .NET Aspire AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it ([Vite integration](/docs/vite-integration#net-aspire)) |
 
 ```sh
-dotnet add package Inertia.Net --version 1.10.3
-dotnet add package Inertia.Net.Mvc --version 1.10.3            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.10.3  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.3 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.10.3        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.10.3   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.10.3        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.10.3          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.10.3       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.10.3        # MongoDB pagination
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.10.3 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.10.4
+dotnet add package Inertia.Net.Mvc --version 1.10.4            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.10.4  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.4 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.10.4        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.10.4   # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.10.4        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.10.4          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.10.4       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.10.4        # MongoDB pagination
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.10.4 # in a .NET Aspire AppHost
 ```
 
-Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.10.3 implements Inertia.js v3.
+Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.10.4 implements Inertia.js v3.
 
 ## Requirements
 
@@ -506,7 +506,7 @@ Every package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.10.3
+dotnet new install Inertia.Net.Templates@1.10.4
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```
@@ -1068,11 +1068,11 @@ Use this guide to add Inertia to an existing ASP.NET Core app. To create a new a
 Run these commands from the folder of your existing server project. Every app needs the core package:
 
 ```sh
-dotnet add package Inertia.Net --version 1.10.3
+dotnet add package Inertia.Net --version 1.10.4
 ```
 
 For MVC, also install `Inertia.Net.Mvc`. For FastEndpoints, install `Inertia.Net.FastEndpoints`.
-Use version `1.10.3` for each. You also need Node.js and Vite to build the client. See
+Use version `1.10.4` for each. You also need Node.js and Vite to build the client. See
 [installation](/docs/installation) for all packages, or [client setup](/docs/client-setup) for the frontend files.
 
 The **root template** is your HTML shell. A **page component** is the React, Vue or Svelte file that renders a screen.
@@ -2109,6 +2109,8 @@ var admin = app.MapGroup("/admin")
     .WithInertiaRootView("admin.html");
 ```
 
+On a polling endpoint, use `WithInertiaLazyShare("stats", ctx => ...)` for a pure factory. The factory runs on a full visit or when a matching partial reload could include the key. Skipping preserves its entry in `sharedProps`. Keep `WithInertiaShare` for factories that intentionally set errors, add other shares, or return an `Always` prop.
+
 MVC controllers and actions take `[InertiaEncryptHistory]`, `[InertiaSsr(SsrMode.Disabled)]` and `[InertiaRootView("admin.html")]`. What a handler sets itself wins. Group shares come after the app-wide shares, and `FlushShared()` drops them.
 
 ## Partial reloads
@@ -2825,7 +2827,7 @@ Call `UseRateLimiter()` after `UseInertia()`, so the flash message of a rejected
 `dotnet new inertia --auth` creates an app with both:
 
 ```sh
-dotnet new install Inertia.Net.Templates::1.10.3
+dotnet new install Inertia.Net.Templates::1.10.4
 dotnet new inertia -n MyApp --auth                # add --framework vue or svelte for another client
 ```
 
@@ -2880,6 +2882,16 @@ Put `@inertiaHead` (or `<inertia-head />` in Razor) before the template's own `<
 - `o.Head.PropName` renames the prop.
 
 In tests, `HasHead("title", "Users - App")` asserts a tag. See [Testing](/docs/testing).
+## Alternate-language URLs
+
+```csharp
+return Inertia.Render("About").WithHead(head => head
+    .Alternate("en", "/en/about")
+    .Alternate("fr", "/fr/a-propos")
+    .Alternate("x-default", "/about"));
+```
+
+Each link gets an independent `head-key`, for example `alternate:fr`. Replacing or removing it leaves the other languages in place. The normal canonical link stays independent.
 
 ---
 
@@ -3525,7 +3537,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.3
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.4
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -3589,7 +3601,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.10.3
+dotnet add package Inertia.Net.MongoDB --version 1.10.4
 ```
 
 ```csharp
@@ -3632,6 +3644,30 @@ var page = await articles.Find(a => a.Published)
     .Project(a => new ArticleSummary(a.Id, a.Title))
     .ToProjectedPageAsync(request, ct: ct);
 ```
+## Avoid extra database work
+
+When a capped numbered page already sees enough rows (including the lookahead) to prove the total is **strictly above** the cap, EF Core and MongoDB skip the count. The response still marks the total as a lower bound. If you do not show totals, use `countTotal: false` on ordinary numbered pages instead.
+
+For PostgreSQL feeds with many rows tied on the first sort key, Npgsql can compare both cursor values against a composite index:
+
+```csharp
+var page = await posts.ToCursorPageWithComparisonAsync(
+    p => p.Priority, p => p.Id, request,
+    (left, leftId, right, rightId) => EF.Functions.GreaterThan(
+        ValueTuple.Create(left, leftId), ValueTuple.Create(right, rightId)), ct: ct);
+```
+
+The comparison represents ascending order for both keys; the pager accounts for descending order or backward navigation. Keep the portable cursor API for mixed directions or providers without a row comparison.
+
+For documents with large fields that a feed does not display, project the feed in MongoDB:
+
+```csharp
+var page = await posts.Find(p => p.Published).ToProjectedCursorPageAsync(
+    p => p.CreatedAt, p => p.Id, p => new PostSummary(p.Id, p.CreatedAt, p.Title),
+    row => row.CreatedAt, row => row.Id, request, ct: ct);
+```
+
+Keep both cursor keys in the projection. Existing two-key cursors remain valid.
 
 ---
 
@@ -4668,6 +4704,13 @@ Number handling follows member settings, then type settings, then the global JSO
 <Callout type="info" title="Validation and JSON names">
 Props and MVC validation error keys use the HTTP `JsonOptions`. FastEndpoints error keys use its binding serializer policy. Keep client field names aligned with the applicable policy. Custom resolvers without member metadata may require client JSON names for aliases.
 </Callout>
+## Verify generated contracts in CI
+
+```bash
+dotnet run -- --inertia-types --check
+```
+
+This exits with an error when a configured declarations or routes file is missing or out of date, without modifying the checkout. Run `dotnet run -- --inertia-types` to refresh it.
 
 ---
 
@@ -5305,6 +5348,11 @@ With `StaleFor`, a render past its `Duration` is still served. The bounded backg
 `Ssr.ConnectTimeout` defaults to five seconds and limits the time to establish a connection. `Ssr.Timeout` limits the entire render. In `Required` mode, exceptions use a generic public message. Diagnostic properties can contain private renderer details, so do not display them to users.
 
 A stale SSR cache hit returns immediately and schedules a refresh on a bounded background worker. The worker's queue holds 64 pending refreshes. A dropped refresh logs a warning and increments `inertia.cache.refresh.dropped` with `inertia.cache.kind=ssr`. Cached prop loaders used with stale refresh must use singleton dependencies or create their own scope. Never capture request-scoped services or `HttpContext`. Global `Ssr.Cache.Duration` is suitable for anonymous pages. Prefer per-page `WithSsrCache` and keys that account for all user and tenant data.
+## Budget memory for stale render refreshes
+
+Set `o.Ssr.Cache.RefreshMaxPendingBytes` on the default mount to cap the total size of page JSON copies waiting for or used by background refreshes across all mounts. The default is 32 MiB; `null` retains only the count limit. When the budget is full, an eligible visit still receives its stale cached render, and a later visit can try to schedule a refresh.
+
+`Ssr.Cache.MaxBytes` is separate: it limits cached SSR **output** in the default in-memory store.
 
 ---
 
@@ -5441,6 +5489,7 @@ The nonce must be base64 or base64url. Anything else throws. Cached tags are spl
 <Callout type="tip" title="Static assets">
 Use `app.UseStaticFiles()` with a long `Cache-Control` for `/build/assets`, or `app.MapStaticAssets()` when the client is built before `dotnet publish`. See [Deploying](/docs/deploying).
 </Callout>
+When `Vite.PageModule` maps a page to a chunk that is absent from the production manifest, the server reuses the ordinary entry tags. Other page names with the same fallback do not take additional tag-cache slots.
 
 ---
 
@@ -6150,7 +6199,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/redis
 `Inertia.Net.Redis` keeps [cached props](/docs/props#cached-props) (`.Cache(...)`) and SSR renders in Redis. Every app instance shares them, and a call to `IInertiaCache.RemoveByTagAsync` on one instance clears them for all instances. Inertia.Net reads a page's cached props from Redis together, not one round trip after another. The loaders of those props still run in turn unless you mark them `Parallel()`.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.10.3
+dotnet add package Inertia.Net.Redis --version 1.10.4
 ```
 
 ```csharp
@@ -6217,7 +6266,7 @@ builder.Services.AddInertiaPostgresCache(o =>
 ## How entries are stored
 
 - One `UNLOGGED` table holds a row per entry: the key, the value (`bytea`), its expiry and its tags (`text[]` with a GIN index). A cache needs no crash safety, so the table skips the write-ahead log. After a crash or a replica promotion, the cache starts empty.
-- Each read, write and removal is one statement. A read never returns an expired row, and every 1,024th write deletes up to 1,000 expired rows.
+- Each read, write and removal is one statement. A read never returns an expired row.
 - Removing a tag deletes the rows that carry it. Clearing all props or all SSR renders matches the key prefix, so the built-in `inertia:props` and `inertia:ssr` tags are not stored.
 - PostgreSQL compresses large values itself (TOAST), so SSR HTML does not take its full size on disk.
 
@@ -6236,6 +6285,9 @@ Redis answers a cache read in well under a millisecond and keeps the cache away 
 ## Failures
 
 As with Redis, a failing store is logged (rate-limited) while a page renders, and the page renders without the cache. `IInertiaCache` calls throw, so a failed invalidation is not silent.
+## Expired rows
+
+Every 1,024 successful writes signals a background sweep that deletes up to 4,096 expired rows. The write does not wait for cleanup, and a table-level advisory lock keeps replicas from sweeping concurrently. Set `AutoRemoveExpired = false` if you run your own maintenance. Expired values are ignored by reads in either mode.
 
 ---
 
@@ -7367,6 +7419,21 @@ await redirected.AssertInertiaAsync(page => page.HasErrors().HasError("email"));
 ```
 
 Import `System.Net` and `System.Net.Http.Json`. For a named error bag, use `HasErrorBag("createUser")` and `HasError("email", bag: "createUser")`. Dotted keys such as `items.0.email` are matched as flat error keys. With all errors enabled, a message assertion matches any message. `GetXsrfToken()` and `WithXsrfToken()` accept custom cookie and header names. The cookie container must keep the antiforgery cookie as well as the Inertia state cookie.
+## Enforce a page payload budget
+
+```csharp
+var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(32 * 1024));
+```
+
+The budget measures the original UTF-8 page JSON on both initial HTML and JSON visits. The HTML shell, SSR markup and HTTP compression do not count.
+
+## Test a visit with retained once props
+
+```csharp
+using var next = await page.VisitWithOncePropsAsync(client, "/another-page");
+```
+
+Use the same cookie-enabled client. The helper sends the page's asset version and only once keys whose values are present and unexpired. Pass a `TimeProvider` to test expiry deterministically; deferred metadata without a delivered value does not count.
 
 ---
 
@@ -7466,6 +7533,11 @@ A reverse proxy on the same machine makes remote requests look local if it adds 
 If recording is enabled outside Development without an `Authorize` callback, the app logs a warning and the read API returns 404. Map the read API with `MapInertiaDevTools()` and authorize its users.
 
 The recorder's process-wide latch stays active after first use. The process-wide latch for parallel-prop planning does too.
+## Find the props that make a page large
+
+The recorder's `propValueBytes` object maps top-level prop names to the number of uncompressed UTF-8 bytes their serialized values occupy. It excludes property names, enclosing punctuation and page metadata. If a prop or a nested field is redacted, that prop's size is omitted as well. If the page was not captured, the breakdown is `null`.
+
+For cached routes, subscribe to `inertia.output_cache.bypasses` on the `Inertia.Net` meter. `inertia.cache.stage` is `lookup` or `store`; `inertia.cache.reason` identifies pending state, response state, history encryption, CSP nonce or cache-control. This is an adapter-veto metric. ASP.NET Core can bypass caching independently.
 
 ---
 
@@ -7682,7 +7754,7 @@ Each feature in this table shows one idea from Inertia.Net. The right column nam
 Install the templates once, then create the app. The `--auth` option adds cookie sign-in, so you do not write that yourself. For the other clients, use `--framework vue` or `--framework svelte`. Then pick the matching tab in the examples below.
 
 ```sh
-dotnet new install Inertia.Net.Templates::1.10.3
+dotnet new install Inertia.Net.Templates::1.10.4
 dotnet new inertia -n ForgetMeNot --framework react --auth
 cd ForgetMeNot
 bun install
@@ -8008,7 +8080,7 @@ Lists and items must survive a restart, so the app needs a database. This tutori
 
 ```sh
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite --version "10.*"
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.3
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.4
 ```
 
 <Callout type="tip" title="On .NET 11?">
@@ -9899,7 +9971,7 @@ Now look at the line that connects the worker to the page. In `ListsPage`, you w
 Install the SignalR transport. It carries the "something changed" message to the browser:
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.10.3
+dotnet add package Inertia.Net.Live.SignalR --version 1.10.4
 bun add @microsoft/signalr
 ```
 
@@ -9965,7 +10037,7 @@ dotnet new xunit -n ForgetMeNot.Tests
 cd ForgetMeNot.Tests
 dotnet add reference ../ForgetMeNot/ForgetMeNot.csproj
 dotnet add package Microsoft.AspNetCore.Mvc.Testing --version "10.*"
-dotnet add package Inertia.Net.Testing --version 1.10.3
+dotnet add package Inertia.Net.Testing --version 1.10.4
 ```
 
 The test project starts your real app in memory. For that to work, add one line at the very end of the app's `Program.cs`:

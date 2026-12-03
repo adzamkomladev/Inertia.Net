@@ -399,6 +399,12 @@ public sealed class SsrCacheOptions
     /// it. Default 64 MiB. Another <see cref="IInertiaCacheStore"/> sets its own limits.
     /// </summary>
     public long MaxBytes { get; set; } = 64 * 1024 * 1024;
+
+    /// <summary>
+    /// Host-wide byte limit for page JSON copies held by stale SSR refreshes across all mounts. Set on the default mount.
+    /// Defaults to 32 MiB. Null keeps only the existing refresh count limit.
+    /// </summary>
+    public long? RefreshMaxPendingBytes { get; set; } = 32 * 1024 * 1024;
 }
 
 /// <summary>Where the client-side page components live (<see cref="InertiaOptions.Pages"/>).</summary>

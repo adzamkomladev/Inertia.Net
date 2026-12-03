@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -69,6 +71,63 @@ public sealed class OutputCacheTests
         await Visit("/p/x?t=2&t=1");
         Assert.Equal(13, calls);
         await app.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Metrics_distinguish_lookup_and_storage_policy_vetoes()
+    {
+        var measurements = new ConcurrentQueue<(string? Stage, string? Reason)>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Meter.Name == InertiaDiagnostics.MeterName && instrument.Name == "inertia.output_cache.bypasses")
+                meter.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            string? stage = null;
+            string? reason = null;
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "inertia.cache.stage") stage = tag.Value as string;
+                if (tag.Key == "inertia.cache.reason") reason = tag.Value as string;
+            }
+
+            measurements.Enqueue((stage, reason));
+        });
+        listener.Start();
+        var root = Directory.CreateTempSubdirectory("inertia-cache-metrics-");
+        try
+        {
+            var ct = TestContext.Current.CancellationToken;
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "app.html"), "<html><body>@inertia</body></html>", ct);
+            var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = root.FullName });
+            builder.WebHost.UseTestServer();
+            builder.Services.AddInertia(o => o.CspNonce = _ => "bm9uY2U=");
+            builder.Services.AddOutputCache();
+            await using var app = builder.Build();
+            app.UseInertia();
+            app.Use((http, next) =>
+            {
+                if (http.Request.Path == "/flash") http.Inertia().Flash("toast", "message");
+                return next(http);
+            });
+            app.UseOutputCache();
+            app.MapGet("/flash", () => Inertia.Render("About")).CacheInertiaOutput();
+            app.MapGet("/nonce", () => Inertia.Render("About")).CacheInertiaOutput();
+            await app.StartAsync(ct);
+            using var client = app.GetTestClient();
+            using var flash = await client.GetAsync("/flash", ct);
+            using var nonce = await client.GetAsync("/nonce", ct);
+            flash.EnsureSuccessStatusCode();
+            nonce.EnsureSuccessStatusCode();
+            Assert.Contains(("lookup", "pending-state"), measurements);
+            Assert.Contains(("store", "csp-nonce"), measurements);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 
     [Fact]

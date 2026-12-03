@@ -314,7 +314,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     private void ScheduleRefresh(HttpContext http, InertiaCacheKey key, ReadOnlyMemory<byte> pageJson, TimeSpan duration, TimeSpan staleFor, long stamp)
     {
         if (!_caching.TryBeginRefresh(key, out var claim)) return;
-        if (!_refreshes.TryReserveSsr())
+        if (_refreshes.TryReserveSsr(pageJson.Length) is not { } reservation)
         {
             _caching.EndRefresh(key, claim);
             return;
@@ -322,23 +322,26 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
         try
         {
-            OnCompleted(http, key, claim, pageJson.ToArray(), duration, staleFor, stamp);
+            OnCompleted(http, key, claim, pageJson.ToArray(), duration, staleFor, stamp, reservation);
         }
         catch
         {
-            _refreshes.ReleaseSsr();
+            reservation.ReleaseIfPending();
             _caching.EndRefresh(key, claim);
             throw;
         }
     }
 
     // Its own method: the closure would otherwise be allocated on every stale hit, refresh or not.
-    private void OnCompleted(HttpContext http, InertiaCacheKey key, long claim, byte[] pageJson, TimeSpan duration, TimeSpan staleFor, long stamp)
+    private void OnCompleted(HttpContext http, InertiaCacheKey key, long claim, byte[] pageJson, TimeSpan duration, TimeSpan staleFor, long stamp,
+        InertiaRefreshQueue.SsrReservation reservation)
     {
-        var work = new RefreshWork(ct => RefreshAsync(key, pageJson, duration, staleFor, stamp, ct), () =>
+        Task Refresh(CancellationToken ct) => RefreshAsync(key, pageJson, duration, staleFor, stamp, ct);
+        var refresh = (Func<CancellationToken, Task>)Refresh;
+        var work = new RefreshWork(ct => reservation.RunAsync(refresh, ct), () =>
         {
             _caching.EndRefresh(key, claim);
-            _refreshes.ReleaseSsr();
+            reservation.ReleaseIfPending();
         }, "ssr");
         http.Response.OnCompleted(() =>
         {

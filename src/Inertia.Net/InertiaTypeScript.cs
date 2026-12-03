@@ -149,6 +149,7 @@ internal sealed partial class InertiaTypeScriptWriter(
     internal static bool IsGenerateOnly { get; } = Environment.GetCommandLineArgs().Contains(GenerateFlag, StringComparer.Ordinal);
 
     internal bool GenerateOnly { get; init; } = IsGenerateOnly;
+    internal bool CheckOnly { get; init; } = IsGenerateOnly && Environment.GetCommandLineArgs().Contains("--check", StringComparer.Ordinal);
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -244,6 +245,12 @@ internal sealed partial class InertiaTypeScriptWriter(
             // Unchanged content is not rewritten, so the Vite dev server does not reload for nothing.
             if (!File.Exists(path) || File.ReadAllText(path) != content)
             {
+                if (CheckOnly)
+                {
+                    LogOutdated(logger, path);
+                    return false;
+                }
+
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, content);
                 LogWritten(logger, path);
@@ -260,6 +267,9 @@ internal sealed partial class InertiaTypeScriptWriter(
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Inertia TypeScript output {Path} is missing or outdated. Update it with dotnet run -- --inertia-types.")]
+    private static partial void LogOutdated(ILogger logger, string path);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Inertia TypeScript declarations written to {Path}.")]
     private static partial void LogWritten(ILogger logger, string path);

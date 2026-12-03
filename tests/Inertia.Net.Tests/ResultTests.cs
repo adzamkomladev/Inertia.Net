@@ -169,6 +169,28 @@ public class ResultTests
     }
 
     [Fact]
+    public async Task Lazy_endpoint_shares_filter_against_the_transformed_component_and_keep_the_shared_key()
+    {
+        var calls = 0;
+        var harness = new Harness(o => o.ComponentTransformer = c => "Pages/" + c);
+        var endpoint = new Endpoint(null, new EndpointMetadataCollection(new InertiaEndpointShare("sidebar.title",
+            new InertiaLazyEndpointShare(_ => { calls++; return "Title"; }))), "page");
+        async Task<System.Text.Json.Nodes.JsonObject> Render(HttpContext context)
+        {
+            context.SetEndpoint(endpoint);
+            return Harness.ParsePage(await Harness.ExecuteAsync(context, Inertia.Render("Home", new InertiaProps { ["main"] = 1 })));
+        }
+
+        var partial = await Render(harness.Context().AsPartial("main", component: "Pages/Home"));
+        Assert.Null(partial["props"]!["sidebar"]);
+        Assert.Contains("sidebar", partial["sharedProps"]!.AsArray().Select(p => (string?)p));
+        Assert.Equal(0, calls);
+        Assert.Equal("Title", (string?)(await Render(harness.Context().AsPartial("sidebar", component: "Pages/Home")))["props"]!["sidebar"]!["title"]);
+        await Render(harness.Context().AsPartial("main", component: "Other"));
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
     public async Task Shared_abilities_check_each_policy_for_the_current_user()
     {
         var harness = new Harness(o => o.ShareAbilities("can", "Admin", "Todos.Edit"), configureServices: s => s.AddAuthorization(a =>

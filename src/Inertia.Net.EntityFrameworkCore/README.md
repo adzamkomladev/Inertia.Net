@@ -1,5 +1,19 @@
 # Inertia.Net.EntityFrameworkCore
 
+`ToCappedPageAsync` skips the count when the rows and lookahead already prove there are strictly more matches than the cap.
+
+For Npgsql, use a row-value comparison when both keys use the same direction and large groups share the first key:
+
+```csharp
+var page = await db.Posts.Where(p => p.Published).ToCursorPageWithComparisonAsync(
+    p => p.Priority, p => p.Id, request,
+    (left, leftId, right, rightId) => EF.Functions.GreaterThan(
+        ValueTuple.Create(left, leftId), ValueTuple.Create(right, rightId)),
+    ct: ct);
+```
+
+The comparison describes **ascending** lexicographic order; `descending: true` and backward traversal swap operands as needed. Declare a composite index matching the filters and order, and check its execution plan. The ordinary cursor APIs and mixed-direction `CursorOrder<T>` still use the portable predicate.
+
 Page EF Core queries with [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net#pagination). Install this package alongside an EF Core provider:
 
 ```sh

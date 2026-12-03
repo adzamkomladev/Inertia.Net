@@ -1,5 +1,7 @@
 # Inertia.Net.Postgres
 
+With `AddInertiaPostgresCache`, every 1,024 successful writes signal a coalesced background sweep of at most 4,096 expired rows. Replicas use a nonblocking advisory lock on the table; writes do not wait for cleanup. If maintenance is handled separately, set `AutoRemoveExpired = false`. Reads still ignore expired rows.
+
 A PostgreSQL backplane for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net) [live props](https://github.com/adzamkomladev/Inertia.Net#live-props).
 It carries every published event to every app instance and worker over `LISTEN`/`NOTIFY`, so you can run several instances with
 the database you already have. It can publish inside your transaction, so clients hear about a change only once it commits.
@@ -19,7 +21,7 @@ builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Confi
 ```
 
 - One `UNLOGGED` table (default `inertia_cache`) holds a row per entry with its expiry and tags (`text[]`, GIN index). Each operation
-  is one statement; expired rows are never read, and every 1,024th write deletes up to 1,000 of them.
+  is one statement; expired rows are never read.
 - The table is created on first use. With `AutoCreateTable = false`, run `InertiaPostgresCacheOptions.CreateTableSql()` from a migration.
 - A failing store is logged while a page renders, which then renders without the cache; `IInertiaCache` calls throw.
 

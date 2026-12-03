@@ -664,7 +664,10 @@ internal sealed class InertiaPageWriter
         {
             foreach (var (key, value) in requestShared)
             {
-                Set(key, value, typeof(object), shared: true);
+                var resolved = value is InertiaLazyEndpointShare lazy
+                    ? (partial && !Requested(key, request) ? null : lazy.Factory(httpContext))
+                    : value;
+                Set(key, resolved, typeof(object), shared: true);
             }
         }
 

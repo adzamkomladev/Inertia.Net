@@ -19,6 +19,7 @@ public sealed class InertiaHead
         Meta,
         Property,
         Link,
+        Alternate,
         Removed, // a Remove() in WithHead(...) that also drops the shared tag
     }
 
@@ -54,6 +55,17 @@ public sealed class InertiaHead
 
     /// <summary>Sets <c>&lt;link rel="<paramref name="rel"/>" href="<paramref name="href"/>"&gt;</c>, e.g. the canonical URL.</summary>
     public InertiaHead Link(string rel, string href) => Set(rel, Kind.Link, rel, href);
+
+    /// <summary>
+    /// Sets an alternate URL for <paramref name="language"/> (such as <c>en</c> or <c>x-default</c>).
+    /// Its head key is <c>alternate:{language}</c>, with the language lowercased.
+    /// </summary>
+    public InertiaHead Alternate(string language, string href)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(language);
+        var normalized = language.ToLowerInvariant();
+        return Set("alternate:" + normalized, Kind.Alternate, normalized, href);
+    }
 
     /// <summary>
     /// Removes the tag with <paramref name="key"/> (<c>"title"</c>, a meta name or property, or a link rel); in <c>WithHead(...)</c>
@@ -131,6 +143,7 @@ public sealed class InertiaHead
                 Kind.Title => $"<title data-inertia=\"{dataKey}\">{encoder.Encode(titleTemplate is null ? value : string.Format(System.Globalization.CultureInfo.InvariantCulture, titleTemplate, value))}</title>",
                 Kind.Meta => $"<meta name=\"{encoder.Encode(name)}\" content=\"{encoder.Encode(value)}\" data-inertia=\"{dataKey}\">",
                 Kind.Property => $"<meta property=\"{encoder.Encode(name)}\" content=\"{encoder.Encode(value)}\" data-inertia=\"{dataKey}\">",
+                Kind.Alternate => $"<link rel=\"alternate\" hreflang=\"{encoder.Encode(name)}\" href=\"{encoder.Encode(value)}\" data-inertia=\"{dataKey}\">",
                 _ => $"<link rel=\"{encoder.Encode(name)}\" href=\"{encoder.Encode(value)}\" data-inertia=\"{dataKey}\">",
             };
         }

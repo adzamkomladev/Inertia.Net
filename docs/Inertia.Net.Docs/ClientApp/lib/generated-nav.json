@@ -717,6 +717,11 @@
           "id": "how-tags-are-keyed",
           "text": "How tags are keyed",
           "depth": 2
+        },
+        {
+          "id": "alternate-language-urls",
+          "text": "Alternate-language URLs",
+          "depth": 2
         }
       ]
     },
@@ -932,6 +937,11 @@
           "id": "project-mongodb-lists-into-a-dto",
           "text": "Project MongoDB lists into a DTO",
           "depth": 3
+        },
+        {
+          "id": "avoid-extra-database-work",
+          "text": "Avoid extra database work",
+          "depth": 2
         }
       ]
     },
@@ -1127,6 +1137,11 @@
           "id": "mapping",
           "text": "Mapping",
           "depth": 2
+        },
+        {
+          "id": "verify-generated-contracts-in-ci",
+          "text": "Verify generated contracts in CI",
+          "depth": 2
         }
       ]
     },
@@ -1231,6 +1246,11 @@
         {
           "id": "connection-timeout-and-cached-renders",
           "text": "Connection timeout and cached renders",
+          "depth": 2
+        },
+        {
+          "id": "budget-memory-for-stale-render-refreshes",
+          "text": "Budget memory for stale render refreshes",
           "depth": 2
         }
       ]
@@ -1607,6 +1627,11 @@
           "id": "failures",
           "text": "Failures",
           "depth": 2
+        },
+        {
+          "id": "expired-rows",
+          "text": "Expired rows",
+          "depth": 2
         }
       ]
     },
@@ -1982,6 +2007,16 @@
           "id": "testing-a-form-with-antiforgery",
           "text": "Testing a form with antiforgery",
           "depth": 2
+        },
+        {
+          "id": "enforce-a-page-payload-budget",
+          "text": "Enforce a page payload budget",
+          "depth": 2
+        },
+        {
+          "id": "test-a-visit-with-retained-once-props",
+          "text": "Test a visit with retained once props",
+          "depth": 2
         }
       ]
     },
@@ -2016,6 +2051,11 @@
         {
           "id": "what-to-check-before-deploying",
           "text": "What to check before deploying",
+          "depth": 2
+        },
+        {
+          "id": "find-the-props-that-make-a-page-large",
+          "text": "Find the props that make a page large",
           "depth": 2
         }
       ]

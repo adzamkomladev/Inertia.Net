@@ -40,15 +40,17 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
 
     public ValueTask CacheRequestAsync(OutputCacheContext context, CancellationToken cancellation)
     {
+        var writer = InertiaMountServices.PageWriter(context.HttpContext);
         // Pending flash or errors were loaded for (or set by middleware before) this visit: it must render them, not a cached page (and must not store one).
         if (context.HttpContext.Features.Get<InertiaFeature>() is { StateLoaded: true } or { HasState: true })
         {
             context.AllowCacheLookup = false;
             context.AllowCacheStorage = false;
+            writer?.Metrics.RecordOutputCacheBypass("lookup", "pending-state", writer.Options.Mount);
         }
 
         // After a deploy, the full reload that follows a 409 sends no version header: keyed on the server's version, it gets fresh HTML.
-        if (InertiaMountServices.PageWriter(context.HttpContext) is { } writer)
+        if (writer is not null)
             context.CacheVaryByRules.VaryByValues["inertia-version"] = writer.Version(context.HttpContext);
 
         // The default key ignores path case and the order of repeated query values, but page.url echoes both: key on them exactly.
@@ -64,14 +66,21 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
     {
         var http = context.HttpContext;
         var feature = http.Features.Get<InertiaFeature>();
+        InertiaPageWriter? writer = null;
         var htmlWithNonce = string.IsNullOrEmpty(http.Request.Headers[InertiaHeaders.Inertia])
-            && InertiaMountServices.PageWriter(http)?.Options.CspNonce is not null;
+            && (writer = InertiaMountServices.PageWriter(http))?.Options.CspNonce is not null;
         // A handler that marks its response private or no-store has said it is not for every visitor.
         var personal = CacheControlHeaderValue.TryParse(http.Response.Headers.CacheControl.ToString(), out var cacheControl)
             && (cacheControl.NoStore || cacheControl.Private);
-        if (feature is { HasState: true } or { HistoryEncrypted: true } || htmlWithNonce || personal)
+        var reason = feature is { HasState: true } ? "response-state"
+            : feature is { HistoryEncrypted: true } ? "history-encryption"
+            : htmlWithNonce ? "csp-nonce"
+            : personal ? "cache-control" : null;
+        if (reason is not null)
         {
             context.AllowCacheStorage = false;
+            writer ??= InertiaMountServices.PageWriter(http);
+            writer?.Metrics.RecordOutputCacheBypass("store", reason, writer.Options.Mount);
         }
 
         return ValueTask.CompletedTask;
