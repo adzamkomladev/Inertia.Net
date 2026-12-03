@@ -34,7 +34,8 @@ public sealed class UsersEndpoint : EndpointWithoutRequest
             return new Stats(AppState.Users.Count);
         }),
         ["plans"] = Once(() => new Plans([new("Free", 0), new("Pro", 9)], AppState.NextPlansCount())),
-    }).WithHead(h => h.Title("Users").Meta("description", "Paginated users with deferred stats")));
+    }).WithHead(h => h.Title("Users").Meta("description", "Paginated users with deferred stats")
+        .Alternate("en", "/users").Alternate("fr", "/users?lang=fr")));
 }
 
 public sealed class CreateContactPageEndpoint : EndpointWithoutRequest<InertiaResult>

@@ -16,7 +16,8 @@ public sealed class PagesController : Controller
             return new Stats(AppState.Users.Count);
         }),
         ["plans"] = Once(() => new Plans([new("Free", 0), new("Pro", 9)], AppState.NextPlansCount())),
-    }).WithHead(h => h.Title("Users").Meta("description", "Paginated users with deferred stats"));
+    }).WithHead(h => h.Title("Users").Meta("description", "Paginated users with deferred stats")
+        .Alternate("en", "/users").Alternate("fr", "/users?lang=fr"));
 
     [HttpDelete("/users/{id:int}", Name = "users.destroy")]
     public IResult DeleteUser(int id)
