@@ -87,6 +87,8 @@ var admin = app.MapGroup("/admin")
     .WithInertiaRootView("admin.html");
 ```
 
+On a polling endpoint, use `WithInertiaLazyShare("stats", ctx => ...)` for a pure factory. The factory runs on a full visit or when a matching partial reload could include the key. Skipping preserves its entry in `sharedProps`. Keep `WithInertiaShare` for factories that intentionally set errors, add other shares, or return an `Always` prop.
+
 MVC controllers and actions take `[InertiaEncryptHistory]`, `[InertiaSsr(SsrMode.Disabled)]` and `[InertiaRootView("admin.html")]`. What a handler sets itself wins. Group shares come after the app-wide shares, and `FlushShared()` drops them.
 
 ## Partial reloads

@@ -1,5 +1,12 @@
 # Inertia.Net.Testing
 
+```csharp
+var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(32 * 1024));
+using var next = await page.VisitWithOncePropsAsync(client, "/other-page");
+```
+
+The budget measures the original UTF-8 JSON, excluding the HTML shell, SSR markup and compression. The once-prop helper sends the page version and keys whose values the page actually received and still holds; pass a `TimeProvider` to test expiry. Use the same cookie-enabled client.
+
 Test helpers for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net): Laravel-style fluent assertions over Inertia responses, for any test framework. It parses JSON responses and the first-visit HTML `<script data-page>`, and throws `InertiaAssertionException` when an assertion fails.
 
 ```sh

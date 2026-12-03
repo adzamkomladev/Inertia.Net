@@ -199,3 +199,18 @@ await redirected.AssertInertiaAsync(page => page.HasErrors().HasError("email"));
 ```
 
 Import `System.Net` and `System.Net.Http.Json`. For a named error bag, use `HasErrorBag("createUser")` and `HasError("email", bag: "createUser")`. Dotted keys such as `items.0.email` are matched as flat error keys. With all errors enabled, a message assertion matches any message. `GetXsrfToken()` and `WithXsrfToken()` accept custom cookie and header names. The cookie container must keep the antiforgery cookie as well as the Inertia state cookie.
+## Enforce a page payload budget
+
+```csharp
+var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(32 * 1024));
+```
+
+The budget measures the original UTF-8 page JSON on both initial HTML and JSON visits. The HTML shell, SSR markup and HTTP compression do not count.
+
+## Test a visit with retained once props
+
+```csharp
+using var next = await page.VisitWithOncePropsAsync(client, "/another-page");
+```
+
+Use the same cookie-enabled client. The helper sends the page's asset version and only once keys whose values are present and unexpired. Pass a `TimeProvider` to test expiry deterministically; deferred metadata without a delivered value does not count.

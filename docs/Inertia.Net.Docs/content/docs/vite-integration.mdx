@@ -132,3 +132,4 @@ The nonce must be base64 or base64url. Anything else throws. Cached tags are spl
 <Callout type="tip" title="Static assets">
 Use `app.UseStaticFiles()` with a long `Cache-Control` for `/build/assets`, or `app.MapStaticAssets()` when the client is built before `dotnet publish`. See [Deploying](/docs/deploying).
 </Callout>
+When `Vite.PageModule` maps a page to a chunk that is absent from the production manifest, the server reuses the ordinary entry tags. Other page names with the same fallback do not take additional tag-cache slots.

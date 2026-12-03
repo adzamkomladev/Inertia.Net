@@ -145,7 +145,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.3
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.4
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -209,7 +209,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.10.3
+dotnet add package Inertia.Net.MongoDB --version 1.10.4
 ```
 
 ```csharp
@@ -252,3 +252,27 @@ var page = await articles.Find(a => a.Published)
     .Project(a => new ArticleSummary(a.Id, a.Title))
     .ToProjectedPageAsync(request, ct: ct);
 ```
+## Avoid extra database work
+
+When a capped numbered page already sees enough rows (including the lookahead) to prove the total is **strictly above** the cap, EF Core and MongoDB skip the count. The response still marks the total as a lower bound. If you do not show totals, use `countTotal: false` on ordinary numbered pages instead.
+
+For PostgreSQL feeds with many rows tied on the first sort key, Npgsql can compare both cursor values against a composite index:
+
+```csharp
+var page = await posts.ToCursorPageWithComparisonAsync(
+    p => p.Priority, p => p.Id, request,
+    (left, leftId, right, rightId) => EF.Functions.GreaterThan(
+        ValueTuple.Create(left, leftId), ValueTuple.Create(right, rightId)), ct: ct);
+```
+
+The comparison represents ascending order for both keys; the pager accounts for descending order or backward navigation. Keep the portable cursor API for mixed directions or providers without a row comparison.
+
+For documents with large fields that a feed does not display, project the feed in MongoDB:
+
+```csharp
+var page = await posts.Find(p => p.Published).ToProjectedCursorPageAsync(
+    p => p.CreatedAt, p => p.Id, p => new PostSummary(p.Id, p.CreatedAt, p.Title),
+    row => row.CreatedAt, row => row.Id, request, ct: ct);
+```
+
+Keep both cursor keys in the projection. Existing two-key cursors remain valid.

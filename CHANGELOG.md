@@ -7,6 +7,26 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.10.4] - 2026-12-03
+
+### Added
+
+- `WithInertiaLazyShare(key, factory)` for route-group and endpoint shares skips pure factories on partial reloads that leave their key out.
+- `Inertia.Net.EntityFrameworkCore`: `ToCursorPageWithComparisonAsync` accepts a provider-translatable comparison for two uniformly ordered keys. Npgsql's row-value comparison can seek directly into a large group of equal leading keys.
+- `Inertia.Net.MongoDB`: `ToProjectedCursorPageAsync` fetches just the list fields and both cursor keys. It accepts cursors from the existing two-key pager.
+- `Inertia.Net.Testing`: `PageJsonAtMost` asserts the original UTF-8 page size, and `VisitWithOncePropsAsync` reuses the initial page's unexpired once values on a subsequent visit.
+- `--inertia-types --check` checks the generated TypeScript declarations and routes without changing files.
+- `InertiaHead.Alternate(language, href)` emits several alternate-language links with independent head keys.
+- `inertia.output_cache.bypasses` explains why the Inertia output-cache policy vetoed lookup or storage. Recorded DevTools entries include `propValueBytes` for non-redacted props.
+
+### Performance
+
+- Capped EF Core and MongoDB numbered pages skip the count when their lookahead already proves a lower bound strictly greater than the cap.
+- Vite components whose module is absent from the manifest share the cached fallback tags.
+- Single-token Inertia list headers reuse the original string, and live messages avoid a temporary JSON document clone.
+- Pending stale SSR refresh inputs have a host-wide 32 MiB budget (`Ssr.Cache.RefreshMaxPendingBytes`). When the budget is used, stale output is still served and a later request can retry the refresh.
+- PostgreSQL cache expiry cleanup runs in bounded background batches instead of delaying the triggering write. Set `AutoRemoveExpired = false` if you already schedule expiry cleanup externally.
+
 ## [1.10.3] - 2026-12-02
 
 ### Added

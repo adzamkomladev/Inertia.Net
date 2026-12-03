@@ -1,5 +1,13 @@
 # Inertia.Net
 
+Use `WithInertiaLazyShare("sidebar", ctx => ...)` for a pure route-group share that should skip unrelated partial reloads. `WithInertiaShare` still runs an eager factory. A skipped share keeps its key in `sharedProps`.
+
+The default mount's `Ssr.Cache.RefreshMaxPendingBytes` limits pending SSR refresh input copies across mounts (32 MiB by default). Inertia still serves the stale render when it cannot admit a refresh.
+
+For CI, `dotnet run -- --inertia-types --check` reports missing or outdated contracts without writing. For localized head tags, `head.Alternate("fr", "/fr")` sets the `alternate:fr` entry.
+
+On the `Inertia.Net` meter, `inertia.output_cache.bypasses` reports adapter vetoes by stage and reason. DevTools entries include `propValueBytes` for captured top-level values that do not contain redacted fields.
+
 The core of Inertia.Net, a .NET 10 and .NET 11 server adapter for the [Inertia.js](https://inertiajs.com) **v3** protocol. It works with Minimal APIs (this package), MVC (`Inertia.Net.Mvc`) and FastEndpoints (`Inertia.Net.FastEndpoints`), with the React, Vue and Svelte clients, and is Native AOT and trim compatible.
 
 ```sh

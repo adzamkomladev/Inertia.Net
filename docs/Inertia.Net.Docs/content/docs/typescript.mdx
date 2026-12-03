@@ -132,3 +132,10 @@ Number handling follows member settings, then type settings, then the global JSO
 <Callout type="info" title="Validation and JSON names">
 Props and MVC validation error keys use the HTTP `JsonOptions`. FastEndpoints error keys use its binding serializer policy. Keep client field names aligned with the applicable policy. Custom resolvers without member metadata may require client JSON names for aliases.
 </Callout>
+## Verify generated contracts in CI
+
+```bash
+dotnet run -- --inertia-types --check
+```
+
+This exits with an error when a configured declarations or routes file is missing or out of date, without modifying the checkout. Run `dotnet run -- --inertia-types` to refresh it.

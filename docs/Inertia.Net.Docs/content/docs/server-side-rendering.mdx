@@ -480,3 +480,8 @@ With `StaleFor`, a render past its `Duration` is still served. The bounded backg
 `Ssr.ConnectTimeout` defaults to five seconds and limits the time to establish a connection. `Ssr.Timeout` limits the entire render. In `Required` mode, exceptions use a generic public message. Diagnostic properties can contain private renderer details, so do not display them to users.
 
 A stale SSR cache hit returns immediately and schedules a refresh on a bounded background worker. The worker's queue holds 64 pending refreshes. A dropped refresh logs a warning and increments `inertia.cache.refresh.dropped` with `inertia.cache.kind=ssr`. Cached prop loaders used with stale refresh must use singleton dependencies or create their own scope. Never capture request-scoped services or `HttpContext`. Global `Ssr.Cache.Duration` is suitable for anonymous pages. Prefer per-page `WithSsrCache` and keys that account for all user and tenant data.
+## Budget memory for stale render refreshes
+
+Set `o.Ssr.Cache.RefreshMaxPendingBytes` on the default mount to cap the total size of page JSON copies waiting for or used by background refreshes across all mounts. The default is 32 MiB; `null` retains only the count limit. When the budget is full, an eligible visit still receives its stale cached render, and a later visit can try to schedule a refresh.
+
+`Ssr.Cache.MaxBytes` is separate: it limits cached SSR **output** in the default in-memory store.

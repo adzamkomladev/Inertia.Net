@@ -23,7 +23,7 @@ builder.Services.AddInertiaPostgresCache(o =>
 ## How entries are stored
 
 - One `UNLOGGED` table holds a row per entry: the key, the value (`bytea`), its expiry and its tags (`text[]` with a GIN index). A cache needs no crash safety, so the table skips the write-ahead log. After a crash or a replica promotion, the cache starts empty.
-- Each read, write and removal is one statement. A read never returns an expired row, and every 1,024th write deletes up to 1,000 expired rows.
+- Each read, write and removal is one statement. A read never returns an expired row.
 - Removing a tag deletes the rows that carry it. Clearing all props or all SSR renders matches the key prefix, so the built-in `inertia:props` and `inertia:ssr` tags are not stored.
 - PostgreSQL compresses large values itself (TOAST), so SSR HTML does not take its full size on disk.
 
@@ -42,3 +42,6 @@ Redis answers a cache read in well under a millisecond and keeps the cache away 
 ## Failures
 
 As with Redis, a failing store is logged (rate-limited) while a page renders, and the page renders without the cache. `IInertiaCache` calls throw, so a failed invalidation is not silent.
+## Expired rows
+
+Every 1,024 successful writes signals a background sweep that deletes up to 4,096 expired rows. The write does not wait for cleanup, and a table-level advisory lock keeps replicas from sweeping concurrently. Set `AutoRemoveExpired = false` if you run your own maintenance. Expired values are ignored by reads in either mode.

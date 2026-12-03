@@ -40,3 +40,13 @@ Put `@inertiaHead` (or `<inertia-head />` in Razor) before the template's own `<
 - `o.Head.PropName` renames the prop.
 
 In tests, `HasHead("title", "Users - App")` asserts a tag. See [Testing](/docs/testing).
+## Alternate-language URLs
+
+```csharp
+return Inertia.Render("About").WithHead(head => head
+    .Alternate("en", "/en/about")
+    .Alternate("fr", "/fr/a-propos")
+    .Alternate("x-default", "/about"));
+```
+
+Each link gets an independent `head-key`, for example `alternate:fr`. Replacing or removing it leaves the other languages in place. The normal canonical link stays independent.
