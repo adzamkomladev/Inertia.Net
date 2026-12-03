@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
@@ -64,7 +65,8 @@ public sealed class PaginationTests : IAsyncLifetime
     private IMongoDatabase? _database;
     private IMongoCollection<Row> _rows = null!;
     private List<Row> _seeded = [];
-    private BsonDocument? _lastProjection;
+    private string[]? _lastProjection;
+    private readonly ConcurrentQueue<string> _commands = new();
 
     public async ValueTask InitializeAsync()
     {
@@ -72,8 +74,9 @@ public sealed class PaginationTests : IAsyncLifetime
         var settings = MongoClientSettings.FromConnectionString(Uri);
         settings.ClusterConfigurator = cluster => cluster.Subscribe<CommandStartedEvent>(command =>
         {
+            _commands.Enqueue(command.CommandName);
             if (command.CommandName == "find" && command.Command.TryGetValue("projection", out var projection))
-                _lastProjection = projection.AsBsonDocument;
+                _lastProjection = [.. projection.AsBsonDocument.Names];
         });
         _client = new MongoClient(settings);
         _database = _client.GetDatabase("inertia_tests_" + Guid.NewGuid().ToString("N"));
@@ -132,6 +135,12 @@ public sealed class PaginationTests : IAsyncLifetime
         Assert.Equal(13L, exact.Total);
         Assert.False(exact.TotalIsLowerBound);
         Assert.Equal([11, 13, 15, 17, 19], exact.Data.Select(r => r.Number));
+
+        _commands.Clear();
+        var known = await All().SortBy(r => r.Number).ToCappedPageAsync(new PageRequest(2, 5), countLimit: 10, ct: Ct);
+        Assert.Equal(11L, known.Total);
+        Assert.True(known.TotalIsLowerBound);
+        Assert.Equal(["find"], _commands);
     }
 
     [Fact]
@@ -148,8 +157,8 @@ public sealed class PaginationTests : IAsyncLifetime
         Assert.Equal(_seeded.Skip(4).Take(4).Select(r => r.Id), next.Data.Select(r => r.Id));
         Assert.Equal(projected.Data, (await Project(next.PreviousCursor)).Data);
         Assert.NotNull(_lastProjection);
-        Assert.DoesNotContain("Active", _lastProjection.Names);
-        Assert.DoesNotContain("Number", _lastProjection.Names);
+        Assert.DoesNotContain("Active", _lastProjection);
+        Assert.DoesNotContain("Number", _lastProjection);
     }
 
     private sealed record CursorSummary(ObjectId Id, DateTime CreatedAt, string Name);
