@@ -26,9 +26,14 @@ public static class Pagination
     /// last page that has rows. Offsets above <c>int.MaxValue</c> return an empty page without fetching; the optional count still runs.
     /// A page beyond <see cref="PaginationOptions.MaxPage"/> is empty too, and its count does not run (the total is null).
     /// </remarks>
-    public static async Task<Page<T>> PaginateAsync<T>(PageRequest request,
+    public static Task<Page<T>> PaginateAsync<T>(PageRequest request,
         Func<int, int, CancellationToken, Task<IReadOnlyList<T>>> fetch,
-        Func<CancellationToken, Task<long>>? count = null, string? pageName = null, CancellationToken ct = default)
+        Func<CancellationToken, Task<long>>? count = null, string? pageName = null, CancellationToken ct = default) =>
+        FetchNumberedPageAsync(request, fetch, count, null, null, pageName, ct);
+
+    private static async Task<Page<T>> FetchNumberedPageAsync<T>(PageRequest request,
+        Func<int, int, CancellationToken, Task<IReadOnlyList<T>>> fetch, Func<CancellationToken, Task<long>>? count,
+        Func<long, CancellationToken, Task<long>>? countUpTo, long? countLimit, string? pageName, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(fetch);
@@ -45,30 +50,41 @@ public static class Pagination
             : await fetch((int)skip, request.PerPage + 1, ct).ConfigureAwait(false);
         var hasMore = rows.Count > request.PerPage;
         var data = Trim(rows, request.PerPage, false);
-        var total = count is null ? (long?)null
-            : !hasMore && (data.Count > 0 || skip == 0) ? skip + data.Count
-            : await count(ct).ConfigureAwait(false);
-        return new Page<T>(data, request.Page, request.PerPage, total, hasMore, pageName ?? request.PageName);
+        long? total = null;
+        var lowerBound = false;
+        if (count is not null || countUpTo is not null)
+        {
+            if (!hasMore && (data.Count > 0 || skip == 0))
+            {
+                total = skip + data.Count;
+            }
+            else if (countLimit is { } limit)
+            {
+                var observed = hasMore ? skip + data.Count + 1 : 0;
+                var counted = observed > limit ? observed : await countUpTo!(limit + 1, ct).ConfigureAwait(false);
+                lowerBound = counted > limit;
+                total = lowerBound ? Math.Max(observed, limit) : counted;
+            }
+            else
+            {
+                total = await count!(ct).ConfigureAwait(false);
+            }
+        }
+
+        return new Page<T>(data, request.Page, request.PerPage, total, hasMore, pageName ?? request.PageName) { TotalIsLowerBound = lowerBound };
     }
 
     /// <summary>
     /// Pages like <see cref="PaginateAsync{T}(PageRequest, Func{int, int, CancellationToken, Task{IReadOnlyList{T}}}, Func{CancellationToken, Task{long}}?, string?, CancellationToken)"/>,
     /// with a count that stops after <paramref name="countLimit"/> rows: <paramref name="countUpTo"/> gets the most rows to count.
     /// </summary>
-    internal static async Task<Page<T>> PaginateCappedAsync<T>(PageRequest request, Func<int, int, CancellationToken, Task<IReadOnlyList<T>>> fetch,
+    internal static Task<Page<T>> PaginateCappedAsync<T>(PageRequest request, Func<int, int, CancellationToken, Task<IReadOnlyList<T>>> fetch,
         Func<long, CancellationToken, Task<long>> countUpTo, long countLimit, string? pageName, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(countLimit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(countLimit, int.MaxValue); // providers take an int row limit, and the count asks for one more
-        var capped = false;
-        var page = await PaginateAsync(request, fetch, async token =>
-        {
-            var counted = await countUpTo(countLimit + 1, token).ConfigureAwait(false);
-            capped = counted > countLimit;
-            return capped ? countLimit : counted;
-        }, pageName, ct).ConfigureAwait(false);
-        // A deep page can be past the cap: the rows on it and the one after it are known to exist.
-        return capped ? page with { Total = Math.Max(countLimit, (page.To ?? 0) + (page.HasMore ? 1 : 0)), TotalIsLowerBound = true } : page;
+        ArgumentNullException.ThrowIfNull(countUpTo);
+        return FetchNumberedPageAsync(request, fetch, null, countUpTo, countLimit, pageName, ct);
     }
 
     /// <summary>Pages data fetched in cursor order and returns it in display order.</summary>

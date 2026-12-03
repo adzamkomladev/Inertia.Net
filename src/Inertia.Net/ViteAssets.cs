@@ -92,6 +92,7 @@ public sealed class ViteAssets
 
         var manifest = LoadManifest();
         var pageModule = component is null ? null : _options.PageModule?.Invoke(component);
+        if (pageModule is not null && !manifest.Chunks.ContainsKey(pageModule)) pageModule = null;
         var pathBase = context.Request.PathBase.ToUriComponent();
         if (!manifest.Rendered.TryGetValue((key, pathBase, pageModule), out var tags))
         {

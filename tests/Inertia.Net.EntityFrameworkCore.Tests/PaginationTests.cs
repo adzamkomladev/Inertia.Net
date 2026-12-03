@@ -48,7 +48,8 @@ public sealed class PaginationTests
         Assert.Equal(total, page.Total);
         Assert.Equal(lowerBound, page.TotalIsLowerBound);
         Assert.Equal(lowerBound ? null : 3L, page.LastPage);
-        if (number < 3) Assert.Contains(fixture.Sql.Commands, sql => sql.Contains("LIMIT", StringComparison.Ordinal) && sql.Contains("COUNT", StringComparison.OrdinalIgnoreCase));
+        if (number == 1) Assert.Contains(fixture.Sql.Commands, sql => sql.Contains("LIMIT", StringComparison.Ordinal) && sql.Contains("COUNT", StringComparison.OrdinalIgnoreCase));
+        else Assert.Single(fixture.Sql.Commands);
     }
 
     [Theory]

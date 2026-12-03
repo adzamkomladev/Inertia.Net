@@ -95,6 +95,25 @@ public sealed class ViteAssetsTests : IDisposable
     }
 
     [Fact]
+    public void Missing_page_modules_share_the_fallback_without_displacing_a_real_module()
+    {
+        Manifest("""
+            {
+              "app": {"file":"app.js","dynamicImports":["pages/Home"]},
+              "pages/Home": {"file":"home.js","isDynamicEntry":true}
+            }
+            """);
+        var assets = Create(o => o.PageModule = static c => c);
+        var context = Ctx();
+        var fallback = assets.RenderTagsUtf8(context, ["app"], "app");
+        for (var i = 0; i < 260; i++)
+            Assert.Same(fallback, assets.RenderTagsUtf8(context, ["app"], "app", $"missing/{i}"));
+        var home = assets.RenderTagsUtf8(context, ["app"], "app", "pages/Home");
+        Assert.Contains("home.js", System.Text.Encoding.UTF8.GetString(home), StringComparison.Ordinal);
+        Assert.Same(home, assets.RenderTagsUtf8(context, ["app"], "app", "pages/Home"));
+    }
+
+    [Fact]
     public void Current_page_module_preloads_once_and_other_dynamic_entries_still_prefetch()
     {
         Manifest("""

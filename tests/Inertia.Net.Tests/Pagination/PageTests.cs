@@ -73,7 +73,9 @@ public class PageTests
         Assert.Equal("""{"data":[1],"currentPage":1,"perPage":1,"total":20,"totalIsLowerBound":true,"lastPage":null,"from":1,"to":1,"hasMore":true,"pageName":"page"}""",
             JsonSerializer.Serialize(new Page<int>([1], 1, 1, 20, true) { TotalIsLowerBound = true }, JsonSerializerOptions.Web));
 
+        asked = null;
         var deep = await Pagination.PaginateCappedAsync(new PageRequest(4, 10), Fetch, Count, 20, null, TestContext.Current.CancellationToken);
+        Assert.Null(asked);
         Assert.Equal(41L, deep.Total); // rows 31-40 and the one after them exist
         var exact = await Pagination.PaginateCappedAsync(new PageRequest(1, 10), Fetch, Count, 100, null, TestContext.Current.CancellationToken);
         Assert.Equal(50L, exact.Total);

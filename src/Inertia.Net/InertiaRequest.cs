@@ -216,6 +216,23 @@ public readonly struct InertiaRequest
     // Two passes (count, then copy) so the result is allocated once at its exact size.
     private static string[]? ParseList(StringValues values)
     {
+        if (values.Count == 1 && values[0] is { Length: > 0 } value)
+        {
+            var comma = value.AsSpan().IndexOf(',');
+            if (comma < 0)
+            {
+                var token = value.AsSpan().Trim();
+                return token.IsEmpty ? null : [token.Length == value.Length ? value : token.ToString()];
+            }
+
+            var countWithHead = value.AsSpan(0, comma).Trim().IsEmpty ? 0 : 1;
+            countWithHead = CopyTokens(value.AsSpan(comma + 1), null, countWithHead);
+            if (countWithHead == 0) return null;
+            var tokens = new string[countWithHead];
+            CopyTokens(value, tokens, 0);
+            return tokens;
+        }
+
         var count = ParseList(values, null);
         if (count == 0)
         {
@@ -233,19 +250,21 @@ public readonly struct InertiaRequest
         var count = 0;
         foreach (var value in values)
         {
-            var span = value.AsSpan();
-            foreach (var range in span.Split(','))
-            {
-                var part = span[range].Trim();
-                if (!part.IsEmpty)
-                {
-                    if (target is not null)
-                    {
-                        target[count] = part.ToString();
-                    }
+            count = CopyTokens(value.AsSpan(), target, count);
+        }
 
-                    count++;
-                }
+        return count;
+    }
+
+    private static int CopyTokens(ReadOnlySpan<char> span, string[]? target, int count)
+    {
+        foreach (var range in span.Split(','))
+        {
+            var part = span[range].Trim();
+            if (!part.IsEmpty)
+            {
+                if (target is not null) target[count] = part.ToString();
+                count++;
             }
         }
 

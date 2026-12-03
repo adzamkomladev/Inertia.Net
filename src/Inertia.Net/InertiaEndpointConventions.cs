@@ -33,6 +33,8 @@ public sealed class InertiaRootViewAttribute(string rootView) : Attribute
 /// <summary>A prop shared with the Inertia pages of an endpoint or route group.</summary>
 internal sealed record InertiaEndpointShare(string Key, object? Value);
 
+internal sealed record InertiaLazyEndpointShare(Func<HttpContext, object?> Factory);
+
 /// <summary>Inertia settings for an endpoint or a route group, such as an admin area.</summary>
 public static class InertiaEndpointConventionExtensions
 {
@@ -52,6 +54,19 @@ public static class InertiaEndpointConventionExtensions
     {
         ArgumentNullException.ThrowIfNull(factory);
         return builder.WithInertiaShare(key, (object)factory);
+    }
+
+    /// <summary>
+    /// Shares a pure value factory with the endpoint's pages. On a partial reload that leaves out the key, the factory is skipped
+    /// and the key is still listed in shared props. Use <c>WithInertiaShare</c> for factories with side effects or that return <c>Always</c>.
+    /// </summary>
+    public static TBuilder WithInertiaLazyShare<TBuilder>(this TBuilder builder, string key, Func<HttpContext, object?> factory)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ArgumentNullException.ThrowIfNull(factory);
+        return builder.WithInertiaShare(key, new InertiaLazyEndpointShare(factory));
     }
 
     /// <summary>Encrypts the browser history of these endpoints' pages (see <see cref="InertiaEncryptHistoryAttribute"/>).</summary>

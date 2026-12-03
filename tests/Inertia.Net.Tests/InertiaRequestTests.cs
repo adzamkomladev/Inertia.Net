@@ -52,6 +52,8 @@ public class InertiaRequestTests
     [InlineData(",", null)]
     [InlineData(" , ,", null)]
     [InlineData("a", new[] { "a" })]
+    [InlineData(" \t a.b \t ", new[] { "a.b" })]
+    [InlineData(",a", new[] { "a" })]
     [InlineData("a,b", new[] { "a", "b" })]
     [InlineData("a,", new[] { "a" })]
     [InlineData(" a , b.c ,, ", new[] { "a", "b.c" })]
@@ -67,6 +69,17 @@ public class InertiaRequestTests
     public void Repeated_header_lines_are_combined()
     {
         Assert.Equal(new[] { "a", "b", "c" }, Parse(InertiaHeaders.PartialData, new StringValues(["a", "b,c"])).Only);
+    }
+
+    [Fact]
+    public void Single_selector_reuses_the_string_without_sharing_the_array()
+    {
+        var value = new string('x', 8);
+        var first = Parse(InertiaHeaders.PartialData, value).Only!;
+        var second = Parse(InertiaHeaders.PartialData, value).Only!;
+        Assert.Same(value, first[0]);
+        first[0] = "changed";
+        Assert.Same(value, second[0]);
     }
 
     [Fact]

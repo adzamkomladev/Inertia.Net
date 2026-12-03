@@ -24,8 +24,7 @@ internal static class LiveEnvelope
             writer.WriteEndObject();
         }
 
-        using var document = JsonDocument.Parse(buffer.WrittenMemory);
-        return document.RootElement.Clone();
+        return JsonElement.Parse(buffer.WrittenMemory.Span);
     }
 
     public static void ThrowIfInvalidProps(object? props, JsonTypeInfo info)
