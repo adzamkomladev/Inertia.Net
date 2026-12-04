@@ -169,6 +169,10 @@ public static class InertiaLiveSseExtensions
         }
     }
 
+    // The idle ping travels through the queue, so the loop waits on the queue alone: no Task.WhenAny, AsTask or per-wait
+    // cancellation registration per delivered event.
+    private static readonly byte[] Ping = [];
+
     internal static async IAsyncEnumerable<SseItem<ReadOnlyMemory<byte>>> StreamAsync(SseConnection connection, byte[] connected, TimeSpan heartbeat,
         DateTimeOffset? expires, TimeProvider clock, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -176,64 +180,74 @@ public static class InertiaLiveSseExtensions
         var reader = connection.Queue.Reader;
         var minimumPeriod = TimeSpan.FromMilliseconds(1);
         if (heartbeat < minimumPeriod) heartbeat = minimumPeriod;
-        using var timer = new PeriodicTimer(heartbeat, clock);
-        using var pending = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        Task<bool>? read = null, tick = null;
-        var lastActivity = clock.GetTimestamp();
-        try
+        var idle = new IdlePing(connection, heartbeat, minimumPeriod, clock);
+        using var timer = clock.CreateTimer(static state => ((IdlePing)state!).Tick(), idle, heartbeat, Timeout.InfiniteTimeSpan);
+        idle.Timer = timer;
+        // Ending the queue wakes the wait; the cancellation is rethrown below.
+        using var cancelled = cancellationToken.UnsafeRegister(static state => ((ChannelWriter<byte[]>)state!).TryComplete(), connection.Queue.Writer);
+        while (expires is null || expires > clock.GetUtcNow())
         {
-            while (expires is null || expires > clock.GetUtcNow())
+            if (!await reader.WaitToReadAsync(CancellationToken.None))
             {
-                // Keep the channel read pending across idle pings; a timeout is a normal timer signal.
-                read ??= reader.WaitToReadAsync(pending.Token).AsTask();
-                if (!read.IsCompleted)
-                {
-                    tick ??= timer.WaitForNextTickAsync(pending.Token).AsTask();
-                    await Task.WhenAny(read, tick);
-                }
+                cancellationToken.ThrowIfCancellationRequested();
+                if (connection.RetryAfter is { } retry) yield return new(ReadOnlyMemory<byte>.Empty, "ping") { ReconnectionInterval = retry };
+                yield break;
+            }
 
+            while (reader.TryRead(out var data))
+            {
                 if (expires <= clock.GetUtcNow()) yield break;
-                if (tick?.IsCompleted == true)
+                if (ReferenceEquals(data, Ping))
                 {
-                    if (!await tick) yield break;
-                    tick = null;
-                    // The queue may already contain data while the pending read's completion is being scheduled.
-                    if (!read.IsCompleted && !reader.Completion.IsCompleted && !reader.TryPeek(out _))
+                    // An event already queued behind the ping keeps the stream active by itself.
+                    if (idle.PingDue() && !reader.TryPeek(out _))
                     {
-                        var remaining = heartbeat - clock.GetElapsedTime(lastActivity);
-                        if (remaining > TimeSpan.Zero)
-                        {
-                            timer.Period = remaining < minimumPeriod ? minimumPeriod : remaining;
-                            continue;
-                        }
-
-                        lastActivity = clock.GetTimestamp();
                         // Rearm from the actual ping; variations in continuation scheduling must not skip the next tick.
-                        timer.Period = heartbeat;
+                        idle.Touch();
+                        timer.Change(heartbeat, Timeout.InfiniteTimeSpan);
                         yield return new(ReadOnlyMemory<byte>.Empty, "ping");
                     }
+
+                    continue;
                 }
 
-                if (!read.IsCompleted) continue;
-                if (!await read)
-                {
-                    if (connection.RetryAfter is { } retry) yield return new(ReadOnlyMemory<byte>.Empty, "ping") { ReconnectionInterval = retry };
-                    yield break;
-                }
-                read = null;
-
-                while (reader.TryRead(out var data))
-                {
-                    if (expires <= clock.GetUtcNow()) yield break;
-                    yield return new(data, "inertia");
-                }
-                lastActivity = clock.GetTimestamp();
-                timer.Period = heartbeat;
+                yield return new(data, "inertia");
             }
+
+            idle.Touch();
         }
-        finally
+    }
+
+    private sealed class IdlePing(SseConnection connection, TimeSpan heartbeat, TimeSpan minimumPeriod, TimeProvider clock)
+    {
+        private long _lastActivity = clock.GetTimestamp();
+
+        public ITimer? Timer { get; set; }
+
+        public void Touch() => Volatile.Write(ref _lastActivity, clock.GetTimestamp());
+
+        // The ping was queued for an idle stream; an event that arrived since then makes it unnecessary.
+        public bool PingDue()
         {
-            await pending.CancelAsync();
+            Volatile.Write(ref connection.PingQueued, 0);
+            return clock.GetElapsedTime(Volatile.Read(ref _lastActivity)) >= heartbeat;
+        }
+
+        public void Tick()
+        {
+            var remaining = heartbeat - clock.GetElapsedTime(Volatile.Read(ref _lastActivity));
+            if (remaining > TimeSpan.Zero)
+            {
+                Timer?.Change(remaining < minimumPeriod ? minimumPeriod : remaining, Timeout.InfiniteTimeSpan);
+                return;
+            }
+
+            // At most one ping in the queue, in the slot kept for it. If events took that slot in a race, try again a heartbeat later.
+            if (Interlocked.Exchange(ref connection.PingQueued, 1) == 0 && !connection.Queue.Writer.TryWrite(Ping))
+            {
+                Volatile.Write(ref connection.PingQueued, 0);
+                if (!connection.Queue.Reader.Completion.IsCompleted) Timer?.Change(heartbeat, Timeout.InfiniteTimeSpan);
+            }
         }
     }
 

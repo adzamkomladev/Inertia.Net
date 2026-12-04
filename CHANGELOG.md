@@ -16,6 +16,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - Return a loaded Vite manifest and its hash without a clock read or candidate scan outside Development.
 - `UseInertia` skips the response-body and DevTools feature lookups for requests that are neither Inertia requests nor recorded.
 - Pooled props writers reuse their merge, deferred and once metadata lists, and top-level prop paths reuse the key string.
+- The SSE stream loop waits on its event queue alone; the idle ping goes through the queue, so delivering an event allocates nothing per subscriber.
 
 ## [1.11.0] - 2026-12-04
 

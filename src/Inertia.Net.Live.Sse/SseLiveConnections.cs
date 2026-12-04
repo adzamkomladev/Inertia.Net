@@ -62,7 +62,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
             if (connection.Id == message.ExceptSocketId) continue;
             data ??= Event(key, message.Payload);
             // A connection that cannot keep up is closed: its client reconnects and reloads its live props, so nothing is lost.
-            if (!connection.Queue.Writer.TryWrite(data)) connection.Close();
+            if (!connection.TryEnqueue(data)) connection.Close();
         }
 
         return default;
@@ -117,11 +117,24 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
     /// <summary>Set before <see cref="Close"/> to send a <c>retry:</c> delay as the stream's last event.</summary>
     public TimeSpan? RetryAfter { get; set; }
 
-    public Channel<byte[]> Queue { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity)
+    // One slot beyond Capacity is the heartbeat's (see TryEnqueue): a queued ping never makes an event overflow the queue.
+    public Channel<byte[]> Queue { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity + 1)
     {
         SingleReader = true,
         FullMode = BoundedChannelFullMode.Wait, // TryWrite fails when full instead of dropping an event silently
     });
+
+    /// <summary>1 while the stream's idle ping is in <see cref="Queue"/>; at most one is ever queued.</summary>
+    internal int PingQueued;
+
+    /// <summary>Queues a live event unless <see cref="Capacity"/> events are already waiting.</summary>
+    /// <remarks>shortcut: a ping consumed between the two reads can admit one event above Capacity; the channel still bounds the queue at
+    /// Capacity + 1. Count the events separately if an exact limit is ever needed.</remarks>
+    public bool TryEnqueue(byte[] data)
+    {
+        var ping = Volatile.Read(ref PingQueued);
+        return Queue.Reader.Count - ping < Capacity && Queue.Writer.TryWrite(data);
+    }
 
     /// <summary>Aborts the HTTP connection (set by the endpoint).</summary>
     public Action? Abort { get; set; }
