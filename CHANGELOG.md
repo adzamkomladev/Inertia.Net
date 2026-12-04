@@ -15,6 +15,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - Skip parsing request cookies when no `Cookie` header can hold the Inertia state or session cookie name.
 - Return a loaded Vite manifest and its hash without a clock read or candidate scan outside Development.
 - `UseInertia` skips the response-body and DevTools feature lookups for requests that are neither Inertia requests nor recorded.
+- Pooled props writers reuse their merge, deferred and once metadata lists, and top-level prop paths reuse the key string.
 
 ## [1.11.0] - 2026-12-04
 
