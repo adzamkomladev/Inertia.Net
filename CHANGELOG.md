@@ -7,6 +7,10 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+### Performance
+
+- Render Vite tags once for every path base when `Vite.AssetBaseUrl` points at a fixed CDN, instead of once per path base.
+
 ## [1.11.0] - 2026-12-04
 
 ### Added

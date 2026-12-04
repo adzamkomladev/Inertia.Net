@@ -234,6 +234,101 @@ public sealed class ViteAssetsTests : IDisposable
     }
 
     [Fact]
+    public void A_fixed_asset_base_url_shares_one_tag_set_across_path_bases()
+    {
+        Manifest(Sample);
+        var cdn = Create(v => v.AssetBaseUrl = "https://cdn.example/build");
+        var first = cdn.RenderTagsUtf8(Ctx("/t0"), ["src/app.tsx"]);
+        for (var i = 1; i < 320; i++)
+            Assert.Same(first, cdn.RenderTagsUtf8(Ctx($"/t{i}"), ["src/app.tsx"]));
+        Assert.Contains("""src="https://cdn.example/build/assets/app-1.js""", System.Text.Encoding.UTF8.GetString(first), StringComparison.Ordinal);
+        Assert.DoesNotContain("/t0", System.Text.Encoding.UTF8.GetString(first), StringComparison.Ordinal);
+
+        // Without a CDN every path base keeps its own URLs, past the cache limit too.
+        var local = Create();
+        for (var i = 0; i < 320; i++)
+        {
+            var tags = local.RenderTags(Ctx($"/t{i}"), "src/app.tsx");
+            Assert.Contains($"""src="/t{i}/build/assets/app-1.js""", tags, StringComparison.Ordinal);
+            Assert.Contains($"""href="/t{i}/build/assets/app-1.css""", tags, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void A_fixed_asset_base_url_keeps_page_modules_integrity_and_prefetch_apart()
+    {
+        Manifest("""
+            {
+              "app": {"file":"app.js","isEntry":true,"css":["app.css"],"dynamicImports":["pages/Home","pages/Other"],"integrity":"sha384-app"},
+              "style": {"file":"app.css","integrity":"sha384-css"},
+              "pages/Home": {"file":"home.js","isDynamicEntry":true,"integrity":"sha384-home"},
+              "pages/Other": {"file":"other.js","isDynamicEntry":true}
+            }
+            """);
+        var assets = Create(o =>
+        {
+            o.AssetBaseUrl = "https://cdn.example/b";
+            o.Integrity = true;
+            o.PageModule = component => "pages/" + component;
+            o.Prefetch = VitePrefetch.Waterfall;
+        });
+        string Tags(string pathBase, string page) => System.Text.Encoding.UTF8.GetString(assets.RenderTagsUtf8(Ctx(pathBase), ["app"], "app", page));
+
+        var home = Tags("/a", "Home");
+        Assert.Equal(home, Tags("/b", "Home"));
+        Assert.Contains("""<link rel="stylesheet" href="https://cdn.example/b/app.css" integrity="sha384-css" crossorigin="anonymous">""", home, StringComparison.Ordinal);
+        Assert.Contains("""<link rel="modulepreload" href="https://cdn.example/b/home.js" integrity="sha384-home">""", home, StringComparison.Ordinal);
+        Assert.Contains("\"https://cdn.example/b/other.js\"", home, StringComparison.Ordinal); // prefetched
+        var other = Tags("/b", "Other");
+        Assert.NotEqual(home, other);
+        Assert.Contains("""<link rel="modulepreload" href="https://cdn.example/b/other.js">""", other, StringComparison.Ordinal);
+        Assert.Equal(other, Tags("/a", "Other"));
+    }
+
+    [Fact]
+    public void A_shared_tag_set_never_keeps_a_request_nonce()
+    {
+        Manifest(Sample);
+        var options = new InertiaOptions { CspNonce = context => context.Items["nonce"] as string };
+        options.Vite.AssetBaseUrl = "https://cdn.example/build";
+        var assets = new ViteAssets(Options.Create(options), new TestHostEnvironment(_root.Path, "Production"), _time);
+        HttpContext WithNonce(string pathBase, string? nonce)
+        {
+            var context = Ctx(pathBase);
+            context.Items["nonce"] = nonce;
+            return context;
+        }
+
+        var one = assets.RenderTags(WithNonce("/a", "n0nce1"), "src/app.tsx");
+        var two = assets.RenderTags(WithNonce("/b", "n0nce2"), "src/app.tsx");
+        var none = assets.RenderTags(WithNonce("/c", null), "src/app.tsx");
+        Assert.Equal(Lines(one).Length, CountOf(one, "nonce=\"n0nce1\""));
+        Assert.DoesNotContain("n0nce2", one, StringComparison.Ordinal);
+        Assert.Equal(Lines(two).Length, CountOf(two, "nonce=\"n0nce2\""));
+        Assert.DoesNotContain("n0nce1", two, StringComparison.Ordinal);
+        Assert.DoesNotContain("nonce", none, StringComparison.Ordinal);
+        Assert.Equal(none, one.Replace(" nonce=\"n0nce1\"", "", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_shared_tag_set_reloads_with_the_manifest_in_development()
+    {
+        var path = _root.Write("wwwroot/build/.vite/manifest.json", Sample);
+        var vite = Create(v => v.AssetBaseUrl = "https://cdn.example/build", environment: "Development");
+        Assert.Contains("app-1.js", vite.RenderTags(Ctx("/a"), "src/app.tsx"), StringComparison.Ordinal);
+
+        File.WriteAllText(path, """{ "src/app.tsx": { "file": "assets/app-9.js", "isEntry": true } }""");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(1));
+        _time.Advance(TimeSpan.FromSeconds(2));
+
+        Assert.Contains("https://cdn.example/build/assets/app-9.js", vite.RenderTags(Ctx("/b"), "src/app.tsx"), StringComparison.Ordinal);
+        Assert.Contains("https://cdn.example/build/assets/app-9.js", vite.RenderTags(Ctx("/a"), "src/app.tsx"), StringComparison.Ordinal);
+    }
+
+    private static int CountOf(string text, string value) =>
+        (text.Length - text.Replace(value, "", StringComparison.Ordinal).Length) / value.Length;
+
+    [Fact]
     public void Production_never_rereads_the_manifest()
     {
         var path = _root.Write("wwwroot/build/.vite/manifest.json", Sample);

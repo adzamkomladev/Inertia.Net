@@ -93,7 +93,8 @@ public sealed class ViteAssets
         var manifest = LoadManifest();
         var pageModule = component is null ? null : _options.PageModule?.Invoke(component);
         if (pageModule is not null && !manifest.Chunks.ContainsKey(pageModule)) pageModule = null;
-        var pathBase = context.Request.PathBase.ToUriComponent();
+        // A fixed AssetBaseUrl makes the tags independent of the request path base, so every path base shares one cached set.
+        var pathBase = _options.AssetBaseUrl is null ? context.Request.PathBase.ToUriComponent() : "";
         if (!manifest.Rendered.TryGetValue((key, pathBase, pageModule), out var tags))
         {
             var prefix = _options.AssetBaseUrl?.TrimEnd('/') ?? $"{pathBase}/{_options.BuildDirectory.Trim('/')}";
