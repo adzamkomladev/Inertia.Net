@@ -86,6 +86,12 @@ public static class InertiaHeaders
             return;
         }
 
+        AppendMissingPageVary(headers, vary);
+    }
+
+    // Separate from AppendPageVary so the lambda's captured state is only allocated when Vary already has values.
+    private static void AppendMissingPageVary(IHeaderDictionary headers, StringValues vary)
+    {
         var missing = PageVaryHeaders.Where(header => !Lists(vary, header)).ToList();
         if (missing.Count > 0)
         {

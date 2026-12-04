@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Net.Http.Headers;
 
 namespace Inertia.Net.Tests;
 
@@ -98,6 +99,17 @@ public class ResultTests
         wildcard.Response.Headers.Vary = "*";
         await Harness.ExecuteAsync(wildcard, Inertia.Render("Home"));
         Assert.Equal("*", wildcard.Response.Headers.Vary);
+    }
+
+    [Fact]
+    public void Page_vary_appends_only_the_missing_headers_once()
+    {
+        IHeaderDictionary headers = new HeaderDictionary { [HeaderNames.Vary] = "Accept-Encoding, X-Inertia" };
+        InertiaHeaders.AppendPageVary(headers);
+        InertiaHeaders.AppendPageVary(headers);
+        var tokens = headers.Vary.ToString().Split(',').Select(value => value.Trim()).ToArray();
+        Assert.Equal(tokens.Length, tokens.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(["Accept-Encoding", .. InertiaHeaders.PageVary.Split(", ")], tokens);
     }
 
     [Theory]

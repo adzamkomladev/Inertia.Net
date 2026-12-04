@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Net.Http.Headers;
 using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
 namespace Inertia.Net.Tests;
@@ -59,6 +61,24 @@ public sealed class SmallAllocationTests
         var partial = await harness.PageAsync(new ConverterShapePage(), context => context.AsPartial("converted.0,numbers.0", "converted.1,numbers.1"));
         Assert.Equal("converted array", (string?)partial["props"]!["converted"]);
         JsonAssert.Missing(partial["props"], "numbers");
+    }
+
+    [Fact]
+    public void Adding_page_vary_to_a_response_without_vary_allocates_nothing()
+    {
+        IHeaderDictionary headers = new HeaderDictionary { ["X-Other"] = "1" };
+        InertiaHeaders.AppendPageVary(headers);
+        headers.Remove(HeaderNames.Vary);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++)
+        {
+            InertiaHeaders.AppendPageVary(headers);
+            headers.Remove(HeaderNames.Vary);
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        InertiaHeaders.AppendPageVary(headers);
+        Assert.Equal(InertiaHeaders.PageVary, headers.Vary);
     }
 
     private static Harness Create(bool generated) => new(configureServices: services => services.PostConfigure<HttpJsonOptions>(options =>

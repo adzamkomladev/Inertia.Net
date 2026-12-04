@@ -10,6 +10,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 ### Performance
 
 - Render Vite tags once for every path base when `Vite.AssetBaseUrl` points at a fixed CDN, instead of once per path base.
+- Allocate nothing when adding `Vary` to a response that has none.
 
 ## [1.11.0] - 2026-12-04
 
