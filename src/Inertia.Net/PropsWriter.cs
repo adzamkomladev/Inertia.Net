@@ -324,7 +324,8 @@ internal sealed partial class PropsWriter
                 catch (AggregateException) { /* A store's cancellation callback must not hide a render failure. */ }
             }
 
-            await ((Task)hits).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            Task lookup = hits; // Task<T> does not support SuppressThrowing.
+            await lookup.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             _ = hits.Exception;
         }
     }

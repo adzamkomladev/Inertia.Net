@@ -411,8 +411,8 @@ public sealed class ViteAssets
         private Dictionary<string, string> InitializeHashes()
         {
             var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var chunk in Chunks.Values)
-                if (chunk.Integrity is { Length: > 0 } hash) hashes.TryAdd(chunk.File, hash);
+            foreach (var chunk in Chunks.Values.Where(static chunk => !string.IsNullOrEmpty(chunk.Integrity)))
+                hashes.TryAdd(chunk.File, chunk.Integrity!);
             return Interlocked.CompareExchange(ref _hashes, hashes, null) ?? hashes;
         }
 

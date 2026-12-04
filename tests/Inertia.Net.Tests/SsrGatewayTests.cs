@@ -552,17 +552,13 @@ public sealed class SsrGatewayTests
     {
         var expected = new string('x', PooledBufferWriter.MaxPooledLength) + "tail";
         var json = "{\"body\":\"" + expected + "\"}";
-        var handler = new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        using var response = new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StreamContent(new NonSeekableBody(Encoding.UTF8.GetBytes(json))),
-        }));
+            Content = new StreamContent(new NonSeekableStream(Encoding.UTF8.GetBytes(json))),
+        };
+        var handler = new FakeHandler((_, _) => Task.FromResult(response));
         var html = await GetAsync(Create(handler));
         Assert.Contains(expected, html, StringComparison.Ordinal);
-    }
-
-    private sealed class NonSeekableBody(byte[] value) : MemoryStream(value, writable: false)
-    {
-        public override bool CanSeek => false;
     }
 
     [Fact]
