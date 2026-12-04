@@ -700,7 +700,7 @@ internal sealed partial class DevToolsRecorder
             WriteHeaders(writer, "requestHeaders", request.Headers);
             WriteHeaders(writer, "responseHeaders", response.Headers);
             WriteBody(writer, "requestBody", requestBody);
-            WriteBody(writer, "responseBody", page is not null ? Body.Json(page.DeepClone())
+            WriteBody(writer, "responseBody", page is not null ? Body.Json(page)
                 : capture.PageBytes > capture.MaxPageBytes ? Body.Omitted("too-large")
                 : ReadResponseBody(response, capture));
             writer.WriteEndObject();
@@ -931,7 +931,8 @@ internal sealed partial class DevToolsRecorder
         foreach (var (key, value) in props ?? [])
         {
             writer.WritePropertyName(key);
-            WriteNode(writer, IsSensitive(key) ? JsonValue.Create(Redacted) : Redact(value?.DeepClone()));
+            if (IsSensitive(key)) writer.WriteStringValue(Redacted);
+            else WriteRedacted(writer, value);
         }
 
         writer.WriteEndObject();
@@ -1027,41 +1028,41 @@ internal sealed partial class DevToolsRecorder
         if (body.Status == "present")
         {
             writer.WritePropertyName("value");
-            WriteNode(writer, Redact(body.Node));
+            WriteRedacted(writer, body.Node);
         }
 
         writer.WriteEndObject();
     }
 
-    // Replaces the values of sensitive keys anywhere in the tree, in place.
-    private JsonNode? Redact(JsonNode? node)
+    // Writes the tree with the values of sensitive keys replaced anywhere in it, without copying or changing the nodes.
+    private void WriteRedacted(Utf8JsonWriter writer, JsonNode? node)
     {
         switch (node)
         {
             case JsonObject obj:
-                foreach (var key in obj.Select(p => p.Key).ToList())
+                writer.WriteStartObject();
+                foreach (var (key, value) in obj)
                 {
-                    if (IsSensitive(key))
-                    {
-                        obj[key] = Redacted;
-                    }
-                    else
-                    {
-                        Redact(obj[key]);
-                    }
+                    writer.WritePropertyName(key);
+                    if (IsSensitive(key)) writer.WriteStringValue(Redacted);
+                    else WriteRedacted(writer, value);
                 }
 
+                writer.WriteEndObject();
                 break;
             case JsonArray array:
+                writer.WriteStartArray();
                 foreach (var item in array)
                 {
-                    Redact(item);
+                    WriteRedacted(writer, item);
                 }
 
+                writer.WriteEndArray();
+                break;
+            default:
+                WriteNode(writer, node);
                 break;
         }
-
-        return node;
     }
 
     private static void WriteNode(Utf8JsonWriter writer, JsonNode? node)
