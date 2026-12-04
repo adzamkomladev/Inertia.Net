@@ -12,6 +12,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - Render Vite tags once for every path base when `Vite.AssetBaseUrl` points at a fixed CDN, instead of once per path base.
 - Allocate nothing when adding `Vary` to a response that has none.
 - Parse broadcast props once into an owned `JsonElement` instead of parsing a document and cloning its root.
+- Skip parsing request cookies when no `Cookie` header can hold the Inertia state or session cookie name.
 
 ## [1.11.0] - 2026-12-04
 

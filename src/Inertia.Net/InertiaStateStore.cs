@@ -52,7 +52,8 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
 
     public ValueTask<byte[]?> LoadAsync(HttpContext httpContext)
     {
-        if (!httpContext.Request.Cookies.TryGetValue(_cookieName, out var value) || string.IsNullOrEmpty(value))
+        if (!InertiaCookies.MayHave(httpContext.Request, _cookieName)
+            || !httpContext.Request.Cookies.TryGetValue(_cookieName, out var value) || string.IsNullOrEmpty(value))
         {
             return ValueTask.FromResult<byte[]?>(null);
         }
@@ -114,7 +115,7 @@ internal sealed class SessionInertiaStateStore(IOptions<InertiaOptions> options,
 
         // Without the session cookie the session is new and holds no state: skip the store round trip (a distributed cache read),
         // which UseInertia() would otherwise pay on every request, including API calls and first visits.
-        if (_sessionCookie is not null && !httpContext.Request.Cookies.ContainsKey(_sessionCookie))
+        if (_sessionCookie is not null && (!InertiaCookies.MayHave(httpContext.Request, _sessionCookie) || !httpContext.Request.Cookies.ContainsKey(_sessionCookie)))
         {
             return null;
         }

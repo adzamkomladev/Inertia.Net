@@ -234,4 +234,23 @@ internal static class InertiaCookies
         CookieSecurePolicy.None => false,
         _ => request.IsHttps,
     };
+
+    // Request.Cookies parses every cookie of the request, and most requests carry none of ours. The parser matches names
+    // case-insensitively, and any '%' is left to it, so only a Cookie header that cannot hold the name skips the parse. A cookie
+    // collection supplied by other middleware (a custom IRequestCookiesFeature) is not read from the header, so it is always consulted.
+    public static bool MayHave(HttpRequest request, string name)
+    {
+        if (request.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IRequestCookiesFeature>() is { } cookies
+            && cookies.GetType() != typeof(Microsoft.AspNetCore.Http.Features.RequestCookiesFeature))
+        {
+            return true;
+        }
+
+        foreach (var header in request.Headers.Cookie)
+        {
+            if (header is not null && (header.Contains(name, StringComparison.OrdinalIgnoreCase) || header.Contains('%'))) return true;
+        }
+
+        return false;
+    }
 }
