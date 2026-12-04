@@ -27,6 +27,18 @@ public sealed class AssertableInertia : AssertableJsonBase<AssertableInertia>
         return this;
     }
 
+    /// <summary>Asserts that the original JSON value of a literal top-level prop fits in <paramref name="maxBytes"/> UTF-8 bytes.</summary>
+    public AssertableInertia PropJsonAtMost(string name, int maxBytes)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+        var bytes = _page.PropJsonBytes(name)
+            ?? throw new InertiaAssertionException($"Inertia page [{_page.Component}] has no prop [{name}].");
+        if (bytes > maxBytes)
+            Fail($"Inertia page [{_page.Component}] prop [{name}] JSON is [{bytes}] bytes, exceeding the [{maxBytes}]-byte budget.");
+        return this;
+    }
+
     /// <summary>Asserts the HTTP response status code.</summary>
     public AssertableInertia Status(int expected)
     {

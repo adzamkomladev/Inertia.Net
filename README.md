@@ -9,15 +9,9 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.10.4** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.11.0** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
-### Highlights in 1.10.4
-
-- **Partial reloads:** use `group.WithInertiaLazyShare("sidebar", ctx => ...)` for a pure endpoint factory that should only run when the selected props can include `sidebar`. `WithInertiaShare` retains eager behavior.
-- **Database paging:** capped totals can skip a redundant query. See [EF Core](src/Inertia.Net.EntityFrameworkCore/README.md) for provider-specific composite seeks and [MongoDB](src/Inertia.Net.MongoDB/README.md) for cursor-page projection.
-- **Performance feedback:** set a [page JSON budget in tests](src/Inertia.Net.Testing/README.md), read per-prop value bytes in DevTools, and subscribe to `inertia.output_cache.bypasses` on the `Inertia.Net` meter to explain adapter cache vetoes.
-- **Type contracts:** `dotnet run -- --inertia-types --check` checks generated files in CI without writing them. **Head tags:** `head.Alternate("fr", "/fr")` gives each language its own replacement key.
-- **Cache operations:** the default mount's `Ssr.Cache.RefreshMaxPendingBytes` caps pending SSR inputs at 32 MiB across mounts. The [PostgreSQL cache](src/Inertia.Net.Postgres/README.md) no longer sweeps expired rows on the write path.
+See the [changelog](CHANGELOG.md) for release history.
 
 <a id="implementation-tasks"></a>
 
@@ -53,7 +47,7 @@ Inertia.Net **1.10.4** is a server adapter for the **Inertia.js v3** protocol. I
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.10.4
+dotnet new install Inertia.Net.Templates@1.11.0
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -267,7 +261,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.10.4
+dotnet new install Inertia.Net.Templates@1.11.0
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -451,20 +445,20 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.10.4
-dotnet add package Inertia.Net.Mvc --version 1.10.4 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.10.4 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.4 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.10.4 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.10.4 # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.10.4 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.10.4 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.10.4 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.10.4 # MongoDB pagination
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.10.4 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.11.0
+dotnet add package Inertia.Net.Mvc --version 1.11.0 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.11.0 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.11.0 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.11.0 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.11.0 # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.11.0 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.11.0 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.11.0 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.11.0 # MongoDB pagination
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.11.0 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.10.4` for all Inertia.Net packages. Inertia.Net 1.10.4 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.11.0` for all Inertia.Net packages. Inertia.Net 1.11.0 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 
@@ -1213,8 +1207,11 @@ or clear them on deploy.
 
 `Inertia.Net.Postgres` has a cache store too, for apps that already run PostgreSQL and do not want Redis only for the cache:
 `services.AddInertiaPostgresCache(o => o.ConnectionString = pg)`. Entries live in one `UNLOGGED` table (default `inertia_cache`) with
-their expiry and tags, each operation is one statement, and expired rows are swept as new ones are written. See the
+their expiry and tags. Eligible reads for several keys on one page use a single query, and expired rows are swept in the background. See the
 [package README](src/Inertia.Net.Postgres/README.md#cache-store).
+
+To see whether prop caching saves work, collect `inertia.cache.prop.lookups` and `inertia.cache.prop.lookup.duration`
+from the `Inertia.Net` meter. The outcome is `fresh`, `stale`, `miss` or `error`, with a mount tag for named mounts.
 
 ### Redis
 
@@ -1688,6 +1685,9 @@ by their UTF-8 bytes. The driver does not support trimming, so this package does
 ### Pagination under Native AOT
 
 Register each closed page type, such as `[JsonSerializable(typeof(Page<PostDto>))]` and `[JsonSerializable(typeof(CursorPage<PostDto>))]`, in your app's `JsonSerializerContext` along with the item types. See [Native AOT](#native-aot).
+
+With your own SQL or another data source, use `Pagination.PaginateCappedAsync(request, fetch, countUpTo, countLimit: 1000, ct: ct)`.
+The count delegate must limit its work at the data source to the number it receives (the cap plus one).
 
 ---
 
@@ -3339,6 +3339,8 @@ resolver, even on case-insensitive file systems. `o.Pages.Extensions` lists the 
 ## Testing
 
 The `Inertia.Net.Testing` package has Laravel-style fluent assertions over Inertia responses and `HttpClient` helpers. It parses both kinds of Inertia response: JSON responses (`X-Inertia: true`) and the first-visit HTML `<script data-page>`. It also decodes `$bigint` values. A failed assertion throws `InertiaAssertionException` with a readable message, so the package works with any test framework. The example test below sends an Inertia request and asserts on the page that comes back.
+
+Use `PageJsonAtMost(32 * 1024)` for a page budget and `PropJsonAtMost("navigation", 8 * 1024)` for one top-level prop's original UTF-8 JSON value.
 
 ```csharp
 using System.Net;

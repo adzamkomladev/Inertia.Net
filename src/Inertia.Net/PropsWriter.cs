@@ -22,6 +22,7 @@ internal readonly record struct PropEntry(string Key, object? Value, Type Type, 
 internal sealed partial class PropsWriter
 {
     private const int MaxRetainedPath = 1024;
+    private const int MaxBulkCandidates = 64; // one bit per candidate in BulkTaken
 
     // Fixed metadata keys, encoded once: ASCII letters, which every encoder writes the same.
     private static readonly JsonEncodedText SharedPropsName = JsonEncodedText.Encode("sharedProps"), MergePropsName = JsonEncodedText.Encode("mergeProps"),
@@ -123,7 +124,8 @@ internal sealed partial class PropsWriter
 
         if (_planner is null)
         {
-            await WriteEntriesAsync(props);
+            try { await WriteEntriesAsync(props); }
+            finally { await FinishBulkLookupAsync(); }
             return;
         }
 
@@ -146,7 +148,8 @@ internal sealed partial class PropsWriter
         }
         finally
         {
-            _planner.Dispose();
+            try { await FinishBulkLookupAsync(); }
+            finally { _planner.Dispose(); }
         }
     }
 
@@ -178,6 +181,7 @@ internal sealed partial class PropsWriter
             throw;
         }
 
+        StartBulkLookup();
         _planner?.Start();
     }
 
@@ -257,7 +261,7 @@ internal sealed partial class PropsWriter
     {
         if (prop.Caching is { } caching)
         {
-            var lookup = _owner.Caching.GetPropAsync(caching, _cancellationToken);
+            var lookup = ReadPropAsync(caching);
             if (!lookup.IsCompletedSuccessfully)
             {
                 Prefetch(prop, key, lookup.AsTask());
@@ -277,7 +281,17 @@ internal sealed partial class PropsWriter
     // instead of one round trip after another. Its loader still runs in turn, on a miss.
     private void PlanLookup(InertiaProp prop)
     {
-        var lookup = _owner.Caching.GetPropAsync(prop.Caching!, _cancellationToken);
+        if (_owner.Caching.Store is IInertiaBulkPropStore)
+        {
+            var candidates = (_uncommon ??= new()).BulkCandidates ??= [];
+            if (candidates.Count < MaxBulkCandidates)
+            {
+                candidates.Add(prop);
+            }
+            return; // Reads beyond the limit run when the writer reaches them.
+        }
+
+        var lookup = ReadPropAsync(prop.Caching!);
         if (lookup.IsCompleted)
         {
             _localStore = true; // nothing to gain: the walk asks again when it gets there
@@ -288,9 +302,51 @@ internal sealed partial class PropsWriter
         ((_uncommon ??= new()).Lookups ??= []).Add((prop, lookup.AsTask()));
     }
 
+    private void StartBulkLookup()
+    {
+        if (_uncommon?.BulkCandidates is not { Count: > 1 } candidates) return;
+
+        SawParallel = true;
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_planner?.Token ?? _cancellationToken);
+        _uncommon.BulkCancellation = cancellation;
+        _uncommon.BulkHits = _owner.Caching.GetPropsAsync((IInertiaBulkPropStore)_owner.Caching.Store, candidates,
+            _owner.Metrics, _owner.Options.Mount, cancellation.Token);
+    }
+
+    private async ValueTask FinishBulkLookupAsync()
+    {
+        if (_uncommon is not { BulkCancellation: { } cancellation, BulkHits: { } hits }) return;
+        using (cancellation)
+        {
+            if (!hits.IsCompleted)
+            {
+                try { await cancellation.CancelAsync(); }
+                catch (AggregateException) { /* A store's cancellation callback must not hide a render failure. */ }
+            }
+
+            Task lookup = hits; // Task<T> does not support SuppressThrowing.
+            await lookup.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            _ = hits.Exception;
+        }
+    }
+
+    private ValueTask<CachedProp?> ReadPropAsync(PropCaching caching) =>
+        _owner.Caching.GetPropAsync(caching, _cancellationToken, _owner.Metrics, _owner.Options.Mount);
+
     // The read the plan started for this prop, or one made now.
     private ValueTask<CachedProp?> LookupAsync(InertiaProp prop)
     {
+        if (_uncommon is { BulkHits: { } hits, BulkCandidates: { } candidates })
+        {
+            for (var index = 0; index < candidates.Count; index++)
+            {
+                var bit = 1UL << index;
+                if ((_uncommon.BulkTaken & bit) != 0 || !ReferenceEquals(candidates[index], prop)) continue;
+                // A prop instance can appear at several paths; use a planned lookup only as many times as it was selected.
+                _uncommon.BulkTaken |= bit;
+                return AtAsync(hits, index);
+            }
+        }
         if (_uncommon?.Lookups is { } lookups)
         {
             for (var i = 0; i < lookups.Count; i++)
@@ -304,13 +360,15 @@ internal sealed partial class PropsWriter
             }
         }
 
-        var lookup = _owner.Caching.GetPropAsync(prop.Caching!, _cancellationToken);
+        var lookup = ReadPropAsync(prop.Caching!);
         if (!lookup.IsCompleted)
         {
             SawParallel = _owner.Caching.SawPendingRead = true;
         }
 
         return lookup;
+
+        static async ValueTask<CachedProp?> AtAsync(Task<CachedProp?[]> task, int index) => (await task)[index];
     }
 
     private void Prefetch(InertiaProp prop, string key, Task<CachedProp?>? lookup) =>
@@ -731,6 +789,10 @@ internal sealed partial class PropsWriter
         public PropRefreshes? Refreshes;
 
         public List<(InertiaProp Prop, Task<CachedProp?> Lookup)>? Lookups; // store reads the plan started, until the walk takes them
+        public List<InertiaProp>? BulkCandidates;
+        public Task<CachedProp?[]>? BulkHits;
+        public ulong BulkTaken;
+        public CancellationTokenSource? BulkCancellation;
     }
 
     private async ValueTask WriteValueAsync(object? value, Type declaredType, bool parentWasResolved)
@@ -799,7 +861,7 @@ internal sealed partial class PropsWriter
         if (lazy.Source.Caching is { } caching)
         {
             var hit = _planner is not null && _planner.IsPlanned(lazy.Source)
-                ? null : await _owner.Caching.GetPropAsync(caching, _cancellationToken);
+                ? null : await ReadPropAsync(caching);
             if (hit is null)
             {
                 var (_, loaded) = await ResolveAsync(lazy.Source, cached: true);
@@ -812,13 +874,21 @@ internal sealed partial class PropsWriter
             }
 
             using var document = JsonDocument.Parse(hit.Value.Json);
-            await WriteObjectAsync(lazy.ApplyCached(document.RootElement), parentWasResolved);
+            var filter = _isPartial && !parentWasResolved && !_broadcast && _arrayPathLength == 0;
+            await WriteObjectAsync(lazy.ApplyCached(document.RootElement, filter ? IncludeCachedChild : null), parentWasResolved);
         }
         else
         {
             var (_, source) = await ResolveAsync(lazy.Source);
             await WriteObjectAsync(lazy.Apply(source), parentWasResolved);
         }
+    }
+
+    private bool IncludeCachedChild(string key)
+    {
+        var mark = Push(key);
+        try { return PathMatchesPartialRequest(); }
+        finally { _pathLength = mark; }
     }
 
     private async ValueTask WriteObjectAsync(IEnumerable<KeyValuePair<string, object?>> entries, bool parentWasResolved)
@@ -1348,7 +1418,7 @@ internal sealed class PropRefreshes(InertiaPageWriter owner)
             {
                 // The response read the value stale, but another refresh (this instance's, between that read and this response's
                 // claim, or another instance's in a shared store) may have stored a fresh one since: then there is nothing to do.
-                if (await owner.Caching.GetPropAsync(caching, cancellationToken) is not { IsStale: true, Stamp: var current } || current != stamp)
+                if (await owner.Caching.GetPropAsync(caching, cancellationToken, owner.Metrics, owner.Options.Mount) is not { IsStale: true, Stamp: var current } || current != stamp)
                 {
                     continue;
                 }

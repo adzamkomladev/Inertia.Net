@@ -62,6 +62,22 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Bulk_reads_return_only_present_unexpired_keys()
+    {
+        var store = Store();
+        await store.SetAsync(Prop("a"), [1], Entry(), Ct);
+        await store.SetAsync(Prop("b"), [2], Entry(), Ct);
+        await using var source = NpgsqlDataSource.Create(Url!);
+        await using var expired = source.CreateCommand($"UPDATE {_table} SET expires_at = now() - interval '1 minute' WHERE key = $1");
+        expired.Parameters.Add(new NpgsqlParameter<string> { TypedValue = Prop("b").ToString() });
+        await expired.ExecuteNonQueryAsync(Ct);
+
+        var rows = await ((PostgresInertiaCacheStore)store).GetManyAsync([Prop("b"), Prop("missing"), Prop("a")], Ct);
+        Assert.Equal([1], Assert.Single(rows).Value);
+        Assert.Equal(Prop("a"), Assert.Single(rows).Key);
+    }
+
+    [Fact]
     public async Task Instances_creating_the_table_at_once_do_not_fail()
     {
         Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");

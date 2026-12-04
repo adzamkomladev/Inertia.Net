@@ -14,7 +14,7 @@ public class NewAssertionTests
     [Fact]
     public async Task Payload_budget_measures_original_utf8_json_on_initial_and_json_visits()
     {
-        const string json = """{"component":"A", "url":"/", "props":{"text":"é\u0026"}}""";
+        const string json = """{"component":"A", "url":"/", "props":{"text":"é\u0026","literal.key":null}}""";
         using var visit = ParsingTests.JsonResponse(json);
         using var first = new HttpResponseMessage(HttpStatusCode.OK)
         {
@@ -24,9 +24,14 @@ public class NewAssertionTests
         var bytes = System.Text.Encoding.UTF8.GetByteCount(json);
         foreach (var response in new[] { first, visit })
         {
-            var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(bytes), TestContext.Current.CancellationToken);
+            var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(bytes)
+                .PropJsonAtMost("text", 10).PropJsonAtMost("literal.key", 4), TestContext.Current.CancellationToken);
             Assert.Equal(bytes, page.PageJsonBytes);
             Assert.Contains("[A]", Assert.Throws<InertiaAssertionException>(() => new AssertableInertia(page).PageJsonAtMost(bytes - 1)).Message,
+                StringComparison.Ordinal);
+            Assert.Contains("[10]", Assert.Throws<InertiaAssertionException>(() => new AssertableInertia(page).PropJsonAtMost("text", 9)).Message,
+                StringComparison.Ordinal);
+            Assert.Contains("has no prop", Assert.Throws<InertiaAssertionException>(() => new AssertableInertia(page).PropJsonAtMost("missing", 4)).Message,
                 StringComparison.Ordinal);
         }
     }

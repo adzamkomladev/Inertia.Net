@@ -136,15 +136,7 @@ public sealed class ViteAssets
         var marker = NonceMarker.ToString();
         var loaded = new List<ViteManifestChunk>();
         // With Integrity, a file's hash from the chunk that emits it (a CSS file only has one when it is its own manifest entry).
-        Dictionary<string, string>? hashes = null;
-        if (_options.Integrity)
-        {
-            hashes = new(StringComparer.Ordinal);
-            foreach (var chunk in manifest.Chunks.Values)
-            {
-                if (chunk.Integrity is { Length: > 0 } hash) hashes.TryAdd(chunk.File, hash);
-            }
-        }
+        var hashes = _options.Integrity ? manifest.Hashes : null;
 
         // An integrity check needs a CORS fetch, which a stylesheet link only makes with crossorigin (for a CDN AssetBaseUrl).
         string Url(string file, bool stylesheet = false) => hashes is not null && hashes.TryGetValue(file, out var hash)
@@ -413,6 +405,17 @@ public sealed class ViteAssets
 
     private sealed class ManifestState
     {
+        private Dictionary<string, string>? _hashes;
+        public IReadOnlyDictionary<string, string> Hashes => Volatile.Read(ref _hashes) ?? InitializeHashes();
+
+        private Dictionary<string, string> InitializeHashes()
+        {
+            var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var chunk in Chunks.Values.Where(static chunk => !string.IsNullOrEmpty(chunk.Integrity)))
+                hashes.TryAdd(chunk.File, chunk.Integrity!);
+            return Interlocked.CompareExchange(ref _hashes, hashes, null) ?? hashes;
+        }
+
         public required string Path { get; init; }
 
         public required Dictionary<string, ViteManifestChunk> Chunks { get; init; }

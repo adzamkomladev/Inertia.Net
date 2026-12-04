@@ -34,6 +34,8 @@ internal sealed class InertiaMetrics
     private readonly Counter<long> _rescued;
     private readonly Counter<long> _droppedRefreshes;
     private readonly Counter<long> _outputCacheBypasses;
+    private readonly Counter<long> _propLookups;
+    private readonly Histogram<double> _propLookupDuration;
     private readonly Counter<long>[] _backplane;
     private Func<IEnumerable<Measurement<int>>>[] _circuitStates = [];
 
@@ -53,6 +55,8 @@ internal sealed class InertiaMetrics
         _droppedRefreshes = meter.CreateCounter<long>("inertia.cache.refresh.dropped", "{refresh}", "Cache refreshes dropped because the background queue is full or stopping.");
         _outputCacheBypasses = meter.CreateCounter<long>("inertia.output_cache.bypasses", "{response}",
             "Requests for which the Inertia output-cache policy vetoed lookup or storage.");
+        _propLookups = meter.CreateCounter<long>("inertia.cache.prop.lookups", "{lookup}", "Prop cache key lookups by outcome.");
+        _propLookupDuration = meter.CreateHistogram<double>("inertia.cache.prop.lookup.duration", "s", "Time until the prop cache store answers.");
         _backplane =
         [
             meter.CreateCounter<long>("inertia.live.backplane.published", "{message}", "Live messages sent to the backplane."),
@@ -171,6 +175,16 @@ internal sealed class InertiaMetrics
         var tags = Tags(mount, new("inertia.cache.stage", stage));
         tags.Add("inertia.cache.reason", reason);
         _outputCacheBypasses.Add(1, tags);
+    }
+
+    public bool PropLookupDurationEnabled => _propLookupDuration.Enabled;
+
+    public void RecordPropLookup(string outcome, long started, string? mount)
+    {
+        if (!_propLookups.Enabled && started == 0) return;
+        var tags = Tags(mount, new("outcome", outcome));
+        if (_propLookups.Enabled) _propLookups.Add(1, tags);
+        if (started != 0) _propLookupDuration.Record(Stopwatch.GetElapsedTime(started).TotalSeconds, tags);
     }
 
     internal const int BackplanePublished = 0, BackplaneReceived = 1, BackplaneResyncs = 2, BackplaneOversize = 3, BackplaneErrors = 4;

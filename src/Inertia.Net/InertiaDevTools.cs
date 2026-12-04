@@ -202,7 +202,7 @@ internal sealed partial class DevToolsRecorder
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Stored> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LinkedList<Stored>> _byTab = new(StringComparer.Ordinal);
-    private long _bytes; // full entry and summary lengths in _byId
+    private long _bytes; // full entry lengths in _byId; summaries share the same bytes
     private long _sequence;
 
     public DevToolsRecorder(IOptions<InertiaDevToolsOptions> options, IHostEnvironment environment, TimeProvider time, PageComponentCheck pages, ILogger<DevToolsRecorder> logger)
@@ -292,8 +292,8 @@ internal sealed partial class DevToolsRecorder
             var now = _time.GetUtcNow();
             var tab = Header(httpContext.Request, "X-Inertia-Devtools-Tab");
             var requestType = RequestType(httpContext.Request, capture.PageBytes > 0);
-            var json = Write(httpContext, capture, requestBody, requestType, tab, now, failed);
-            Add(new Stored(capture.Id, tab ?? "", capture.Component, requestType, now, json, Interlocked.Increment(ref _sequence)));
+            var (json, summary) = Write(httpContext, capture, requestBody, requestType, tab, now, failed);
+            Add(new Stored(capture.Id, tab ?? "", capture.Component, requestType, now, json, summary, Interlocked.Increment(ref _sequence)));
         }
         catch (Exception ex)
         {
@@ -336,7 +336,7 @@ internal sealed partial class DevToolsRecorder
         var excluded = Split(query["exclude"]);
         var offset = int.TryParse(query["offset"], NumberStyles.None, CultureInfo.InvariantCulture, out var o) ? o : 0;
         var limit = int.TryParse(query["limit"], NumberStyles.None, CultureInfo.InvariantCulture, out var l) ? l : int.MaxValue;
-        List<byte[]> selected;
+        List<ReadOnlyMemory<byte>> selected;
         lock (_lock)
         {
             Prune();
@@ -383,7 +383,7 @@ internal sealed partial class DevToolsRecorder
     }
 
     // Writes the stored entries one by one: no second copy of them all is buffered for the response.
-    private static async Task WriteListAsync(HttpContext httpContext, List<byte[]> entries)
+    private static async Task WriteListAsync(HttpContext httpContext, List<ReadOnlyMemory<byte>> entries)
     {
         httpContext.Response.ContentType = "application/json; charset=utf-8";
         httpContext.Response.Headers.CacheControl = "no-store";
@@ -643,7 +643,8 @@ internal sealed partial class DevToolsRecorder
         return true;
     }
 
-    private byte[] Write(HttpContext httpContext, DevToolsCapture capture, Body requestBody, string requestType, string? tab, DateTimeOffset now, bool failed)
+    private (byte[] Json, Range Summary) Write(HttpContext httpContext, DevToolsCapture capture, Body requestBody, string requestType, string? tab,
+        DateTimeOffset now, bool failed)
     {
         var request = httpContext.Request;
         var response = httpContext.Response;
@@ -655,11 +656,14 @@ internal sealed partial class DevToolsRecorder
         var status = failed && !response.HasStarted ? StatusCodes.Status500InternalServerError : response.StatusCode;
 
         var buffer = new ArrayBufferWriter<byte>(4096);
+        int summaryStart, summaryEnd;
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
 
-            writer.WriteStartObject("__meta");
+            writer.WritePropertyName("__meta");
+            summaryStart = checked((int)(writer.BytesCommitted + writer.BytesPending));
+            writer.WriteStartObject();
             writer.WriteString("id", capture.Id);
             writer.WriteString("method", request.Method);
             writer.WriteString("url", RedactUrl(Microsoft.AspNetCore.Http.Extensions.UriHelper.GetEncodedUrl(request)));
@@ -690,6 +694,7 @@ internal sealed partial class DevToolsRecorder
             }
 
             writer.WriteEndObject();
+            summaryEnd = checked((int)(writer.BytesCommitted + writer.BytesPending));
 
             writer.WriteStartObject("http");
             WriteHeaders(writer, "requestHeaders", request.Headers);
@@ -724,7 +729,7 @@ internal sealed partial class DevToolsRecorder
             writer.WriteEndObject();
         }
 
-        return buffer.WrittenSpan.ToArray();
+        return (buffer.WrittenSpan.ToArray(), summaryStart..summaryEnd);
     }
 
     private static string? HeaderValue(StringValues value) => value.ToString() is { Length: > 0 } text ? text : null;
@@ -1089,10 +1094,10 @@ internal sealed partial class DevToolsRecorder
     [LoggerMessage(Level = LogLevel.Warning, Message = "Inertia DevTools could not record the request to {Path}.")]
     private static partial void LogRecordingFailed(ILogger logger, Exception exception, PathString path);
 
-    private sealed record Stored(string Id, string Tab, string? Component, string RequestType, DateTimeOffset At, byte[] Json, long Sequence)
+    private sealed record Stored(string Id, string Tab, string? Component, string RequestType, DateTimeOffset At, byte[] Json, Range SummaryRange, long Sequence)
     {
-        internal byte[] Summary { get; } = Encoding.UTF8.GetBytes(JsonNode.Parse(Json)!["__meta"]!.ToJsonString());
-        internal long Size => Json.LongLength + Summary.LongLength;
+        internal ReadOnlyMemory<byte> Summary => Json.AsMemory(SummaryRange);
+        internal long Size => Json.LongLength;
     }
 
     private readonly record struct Body(string Status, string? Reason = null, JsonNode? Node = null)

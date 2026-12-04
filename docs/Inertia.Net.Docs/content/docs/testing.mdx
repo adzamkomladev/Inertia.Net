@@ -202,8 +202,11 @@ Import `System.Net` and `System.Net.Http.Json`. For a named error bag, use `HasE
 ## Enforce a page payload budget
 
 ```csharp
-var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(32 * 1024));
+var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(32 * 1024)
+    .PropJsonAtMost("navigation", 8 * 1024));
 ```
+
+`PropJsonAtMost` checks a literal top-level prop name. It counts just the value's original UTF-8 bytes, including quotes and escapes for a string. A missing prop fails the assertion; JSON `null` is four bytes.
 
 The budget measures the original UTF-8 page JSON on both initial HTML and JSON visits. The HTML shell, SSR markup and HTTP compression do not count.
 

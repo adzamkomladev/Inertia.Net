@@ -596,15 +596,22 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
                 // The bounded body goes into a pooled buffer and head/body are unescaped once into a pooled UTF-8 array that the root view
                 // writes as-is: no UTF-16 strings (twice the size), no per-render allocation of the body and no re-encoding on the way out.
                 using var buffer = new PooledBufferWriter(InitialBufferSize(length));
-                var known = length is not null;
+                byte[]? extra = null;
                 while (true)
                 {
-                    var read = await stream.ReadAsync(buffer.GetMemory(known ? 1 : 4096), deadline.Token);
-                    if (read == 0)
+                    // A zero-byte read into an empty buffer cannot distinguish EOF from a full buffer.
+                    var remaining = buffer.FreeMemory;
+                    if (remaining.IsEmpty)
                     {
-                        break;
+                        extra ??= new byte[1];
+                        if (await stream.ReadAsync(extra, deadline.Token) == 0) break;
+                        buffer.GetSpan(1)[0] = extra[0];
+                        buffer.Advance(1);
+                        continue;
                     }
 
+                    var read = await stream.ReadAsync(remaining, deadline.Token);
+                    if (read == 0) break;
                     buffer.Advance(read);
                 }
 

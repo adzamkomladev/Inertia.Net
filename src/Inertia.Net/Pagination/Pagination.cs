@@ -75,11 +75,12 @@ public static class Pagination
     }
 
     /// <summary>
-    /// Pages like <see cref="PaginateAsync{T}(PageRequest, Func{int, int, CancellationToken, Task{IReadOnlyList{T}}}, Func{CancellationToken, Task{long}}?, string?, CancellationToken)"/>,
-    /// with a count that stops after <paramref name="countLimit"/> rows: <paramref name="countUpTo"/> gets the most rows to count.
+    /// Pages data fetched by a delegate with a capped total. <paramref name="countUpTo"/> must count at most the number of rows
+    /// it is passed (<paramref name="countLimit"/> plus one), limiting the work at the data source.
+    /// The page can prove a lower bound or exact total without calling the count delegate.
     /// </summary>
-    internal static Task<Page<T>> PaginateCappedAsync<T>(PageRequest request, Func<int, int, CancellationToken, Task<IReadOnlyList<T>>> fetch,
-        Func<long, CancellationToken, Task<long>> countUpTo, long countLimit, string? pageName, CancellationToken ct)
+    public static Task<Page<T>> PaginateCappedAsync<T>(PageRequest request, Func<int, int, CancellationToken, Task<IReadOnlyList<T>>> fetch,
+        Func<long, CancellationToken, Task<long>> countUpTo, long countLimit, string? pageName = null, CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(countLimit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(countLimit, int.MaxValue); // providers take an int row limit, and the count asks for one more

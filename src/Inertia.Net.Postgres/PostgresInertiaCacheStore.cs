@@ -82,14 +82,14 @@ public static class InertiaPostgresCacheExtensions
 /// (<see cref="InertiaCacheTags.Props"/>, <see cref="InertiaCacheTags.Ssr"/>) are implied by the key, so clearing a kind matches the key prefix.
 /// Large values are compressed by PostgreSQL itself (TOAST).
 /// </summary>
-internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, IDisposable, IAsyncDisposable
+internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IDisposable, IAsyncDisposable
 {
     private const int SweepEvery = 1024;
     private const int SweepBatch = 4 * SweepEvery; // more than one cadence of writes, so a backlog of expired rows shrinks
     private readonly NpgsqlDataSource _source;
     private readonly bool _ownsSource;
     private readonly InertiaPostgresCacheOptions _options;
-    private readonly string _get, _set, _remove, _removeTag, _clearKind, _sweep;
+    private readonly string _get, _getMany, _set, _remove, _removeTag, _clearKind, _sweep;
     private readonly SemaphoreSlim _tableGate = new(1, 1);
     private volatile bool _tableReady;
     private int _writes;
@@ -116,6 +116,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, ID
         }
 
         _get = $"SELECT value FROM {table} WHERE key = $1 AND expires_at > now()";
+        _getMany = $"SELECT key, value FROM {table} WHERE key = ANY($1) AND expires_at > now()";
         _set = $"""
             INSERT INTO {table} (key, value, expires_at, tags) VALUES ($1, $2, now() + $3 * interval '1 millisecond', $4)
             ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, tags = excluded.tags
@@ -159,6 +160,19 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, ID
         await using var command = _source.CreateCommand(_get);
         command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = key.ToString() });
         return await command.ExecuteScalarAsync(cancellationToken) as byte[];
+    }
+
+    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+    {
+        await EnsureTableAsync(cancellationToken);
+        var names = keys.ToDictionary(static key => key.ToString(), StringComparer.Ordinal);
+        await using var command = _source.CreateCommand(_getMany);
+        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. names.Keys] });
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var values = new Dictionary<InertiaCacheKey, byte[]>();
+        while (await reader.ReadAsync(cancellationToken))
+            values.Add(names[reader.GetString(0)], reader.GetFieldValue<byte[]>(1));
+        return values;
     }
 
     public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
