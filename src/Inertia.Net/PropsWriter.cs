@@ -648,6 +648,7 @@ internal sealed partial class PropsWriter
     }
 
     // resolveProps loop body for one key (or array index).
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteEntryCoreAsync(string? key, int index, object? prop, Type declaredType, bool parentWasResolved)
     {
         var mark = key is null ? Push(index) : Push(key);
@@ -827,6 +828,7 @@ internal sealed partial class PropsWriter
         public CancellationTokenSource? BulkCancellation;
     }
 
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteValueAsync(object? value, Type declaredType, bool parentWasResolved)
     {
         switch (value)
@@ -1057,6 +1059,7 @@ internal sealed partial class PropsWriter
         }
     }
 
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<(bool Resolved, object? Value)> ResolveUntimedAsync(InertiaProp prop, bool cached)
     {
         _cancellationToken.ThrowIfCancellationRequested();

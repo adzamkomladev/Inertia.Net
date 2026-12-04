@@ -22,6 +22,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - DevTools writes redacted response bodies and prop values straight from the parsed page instead of cloning and redacting a copy.
 - Write string, integer and boolean props straight to the JSON writer when the built-in converters would write them (5–9% fewer instructions per render on flat pages).
 - Skip the shared-key scan for page props whose key cannot match a shared key (13–22% fewer instructions per render with 10–64 shared props).
+- Pool the async state machines of props that complete asynchronously (36–43% less allocation per render with yielding props).
 
 ## [1.11.0] - 2026-12-04
 
