@@ -145,7 +145,8 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
         }
         catch (TimeoutException)
         {
-            abort();
+            // WaitAsync's continuation can lose to the timer even though Ended has already completed.
+            if (!ended.IsCompleted) abort();
         }
     }
 
