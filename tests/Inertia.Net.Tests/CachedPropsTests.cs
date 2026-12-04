@@ -1005,6 +1005,7 @@ public sealed class CachedPropsTests
         public List<InertiaCacheKey[]> Batches { get; } = [];
         public bool WaitForCancellation { get; init; }
         public bool BatchCancelled { get; private set; }
+        public int IndividualReads { get; private set; }
 
         public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
         {
@@ -1019,28 +1020,39 @@ public sealed class CachedPropsTests
             return keys.Where(_inner.Values.ContainsKey).ToDictionary(key => key, key => _inner.Values[key]);
         }
 
-        public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken) => _inner.GetAsync(key, cancellationToken);
+        public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+        {
+            IndividualReads++;
+            return _inner.GetAsync(key, cancellationToken);
+        }
         public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
             _inner.SetAsync(key, value, options, cancellationToken);
         public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken) => _inner.RemoveAsync(key, cancellationToken);
         public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken) => _inner.RemoveByTagAsync(tag, cancellationToken);
     }
 
-    [Fact]
-    public async Task Earlier_prop_failure_cancels_and_observes_the_speculative_batch()
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    [InlineData(65, true)]
+    public async Task Earlier_prop_failure_cancels_the_batch_and_does_not_start_individual_reads(int count, bool batch)
     {
         var store = new BulkRecordingStore { WaitForCancellation = true };
         var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
         var props = new InertiaProps
         {
             ["failure"] = Prop<int>(static () => throw new InvalidOperationException("prop failed")),
-            ["a"] = Stats("a"),
-            ["b"] = Stats("b"),
         };
+        for (var i = 0; i < count; i++)
+        {
+            var name = $"prop{i}";
+            props[name] = Stats(name);
+        }
         var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await harness.PageAsync(props).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         Assert.Equal("prop failed", error.Message);
-        Assert.True(store.BatchCancelled);
+        Assert.Equal(batch, store.BatchCancelled);
+        Assert.Equal(0, store.IndividualReads);
     }
 
     [Fact]

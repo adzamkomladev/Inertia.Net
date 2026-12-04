@@ -117,7 +117,7 @@ public static class InertiaLiveSseExtensions
             channels.Add(channel.Key);
         }
 
-        var connection = new SseConnection(id, channels, options.MaxQueuedEvents) { Abort = http.Abort };
+        var connection = new SseConnection(id, channels, options.MaxQueuedEvents, clock) { Abort = http.Abort };
         // Set by UseAuthentication(); without it (or without a sign-in) the stream has no expiry.
         var expires = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.ExpiresUtc;
         using var aborted = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted, stopping);

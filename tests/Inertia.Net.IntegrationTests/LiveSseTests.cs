@@ -142,17 +142,20 @@ public sealed class LiveSseTests
     [Fact]
     public async Task A_closed_stream_that_does_not_end_is_aborted_and_one_that_ends_is_not()
     {
-        var stalled = new SseConnection("stalled", ["public:stats"], 1) { AbortAfter = TimeSpan.FromMilliseconds(50) };
+        var clock = new FakeTimeProvider();
+        var stalled = new SseConnection("stalled", ["public:stats"], 1, clock) { AbortAfter = TimeSpan.FromMilliseconds(50) };
         var aborted = new TaskCompletionSource();
         stalled.Abort = () => aborted.TrySetResult();
         stalled.Close();
+        clock.Advance(stalled.AbortAfter);
         await aborted.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
-        var finished = new SseConnection("finished", ["public:stats"], 1) { AbortAfter = TimeSpan.FromMilliseconds(50) };
+        var finished = new SseConnection("finished", ["public:stats"], 1, clock) { AbortAfter = TimeSpan.FromMilliseconds(50) };
         var abortedToo = false;
         finished.Abort = () => abortedToo = true;
         finished.Close();
         finished.Ended();
+        clock.Advance(finished.AbortAfter);
         await Task.Delay(200, Ct);
         Assert.False(abortedToo);
     }

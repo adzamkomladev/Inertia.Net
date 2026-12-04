@@ -100,7 +100,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     }
 }
 
-internal sealed class SseConnection(string id, HashSet<string> channels, int capacity)
+internal sealed class SseConnection(string id, HashSet<string> channels, int capacity, TimeProvider? clock = null)
 {
     public string Id { get; } = id;
 
@@ -134,14 +134,14 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
     {
         Queue.Writer.TryComplete();
         if (Interlocked.Exchange(ref _closed, 1) != 0 || Abort is not { } abort) return;
-        _ = AbortUnlessEndedAsync(_ended.Task, AbortAfter, abort);
+        _ = AbortUnlessEndedAsync(_ended.Task, AbortAfter, clock ?? TimeProvider.System, abort);
     }
 
-    private static async Task AbortUnlessEndedAsync(Task ended, TimeSpan after, Action abort)
+    private static async Task AbortUnlessEndedAsync(Task ended, TimeSpan after, TimeProvider clock, Action abort)
     {
         try
         {
-            await ended.WaitAsync(after);
+            await ended.WaitAsync(after, clock);
         }
         catch (TimeoutException)
         {

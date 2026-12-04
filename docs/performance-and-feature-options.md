@@ -6,9 +6,9 @@ In 1.11.0, the adapter right-sizes reusable page buffers, skips unrequested cach
 
 The original decision notes and controlled measurements follow. They compare 1.10.4 with isolated prototypes; treat the numbers as evidence for those workloads rather than blanket speedup claims.
 
-**My first pick is P4: fix buffer sizing for pages just under 1 MiB.** A 955,308-byte JSON response made the server allocate about 1.08 MB on *every warm render*. A small change to its size estimate brought that down to **264 bytes per render**, with identical output. It needs no new API and benefits ordinary JSON visits in that size range. If your pages are much smaller, pick **P1** for partial reloads or **P3** for dashboards that read many cached values from PostgreSQL.
+**The largest observed page-render saving was P4:** a 955,308-byte JSON response made the server allocate about 1.08 MB on *every warm render*. The sizing prototype brought that down to **264 bytes per render**, with identical output. P1 targets partial reloads, and P3 targets dashboards that read several cached values from PostgreSQL.
 
-## The short list
+## Performance changes at a glance
 
 | Pick | Where it pays off | Strongest evidence | Effort¹ |
 |---|---|---|---|
@@ -18,13 +18,9 @@ The original decision notes and controlled measurements follow. They compare 1.1
 | **P5 · Reuse the Vite integrity index** | HTML visits that need new asset tags from a large manifest | 104,848 → 2,696 B allocated per tag-cache miss | ½–1 day |
 | **P6 · Stop growing the SSR buffer at end of stream** | The renderer sends a response of unknown length near 1 MiB | ~2.10 MB → 1,696 B allocated per gateway call | 1–2 days |
 | **P2 · Read DevTools summaries cheaply** | Developers recording large pages | ~600,542 → 96 B to extract one summary | ½–1 day |
-| **P7 · Cheaper heartbeats for idle live tabs** | Thousands of idle Server-Sent Events connections | 977–980 → 315–329 B allocated per idle ping in an iterator probe | 1-day trial |
+| **P7 · Cheaper heartbeats for idle live tabs** | Thousands of idle Server-Sent Events connections | 977–980 → 253–259 B allocated per idle ping in an iterator probe | 1-day trial |
 
 ¹ Original effort estimates include focused tests. **B allocated** means new managed memory during the operation, not response size or permanent memory use. No HTTP speedup is implied. P3 measures elapsed database-read time.
-
-**What changed in this review:** P4, P5, P6 and P7 are new. P3 now has a comparison on real PostgreSQL. The IDs from the first review still refer to the same choices.
-
-**Feature picks:** **F1** puts a byte budget on individual props in CI; **F2** gives custom database pagers capped totals; **F3** reports whether prop caching is paying off. For a small release, pick **P4 + F1**. For a database-heavy release, pick **P3 + F3**.
 
 ## Production pages and database reads
 
@@ -72,7 +68,7 @@ The recorder [writes the summary first](https://github.com/adzamkomladev/Inertia
 
 The [SSE stream](https://github.com/adzamkomladev/Inertia.Net/blob/efe3916/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs#L172-L223) turns an idle timeout into a caught cancellation exception, then replaces its timer source. At the [15-second default](https://github.com/adzamkomladev/Inertia.Net/blob/efe3916/src/Inertia.Net.Live.Sse/InertiaLiveSseOptions.cs#L20-L28), 10,000 continuously idle tabs imply roughly **667 timeout cycles per second**. That is arithmetic, not measured CPU cost.
 
-**Implementation:** signal the heartbeat from a timer and keep the channel read pending between pings. With 128 idle iterators collecting 60 pings each at 5 ms intervals, an allocation probe observed 977–980 B/ping for the timeout approach and 315–329 B/ping with the timer. The CPU timings were noisy; this does not measure live HTTP traffic or event-delivery p99.
+**Implementation:** signal the heartbeat from a timer and keep the channel read pending between pings. With 128 idle iterators collecting 60 pings each at 5 ms intervals, an allocation probe observed 977–980 B/ping for the timeout approach and 253–259 B/ping with the final timer implementation. The CPU timings were noisy; this does not measure live HTTP traffic or event-delivery p99.
 
 ## Three features worth choosing
 

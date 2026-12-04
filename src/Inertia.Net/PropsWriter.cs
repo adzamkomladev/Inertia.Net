@@ -287,8 +287,8 @@ internal sealed partial class PropsWriter
             if (candidates.Count < MaxBulkCandidates)
             {
                 candidates.Add(prop);
-                return;
             }
+            return; // Reads beyond the limit run when the writer reaches them.
         }
 
         var lookup = ReadPropAsync(prop.Caching!);
@@ -304,12 +304,7 @@ internal sealed partial class PropsWriter
 
     private void StartBulkLookup()
     {
-        if (_uncommon?.BulkCandidates is not { Count: > 0 } candidates) return;
-        if (candidates.Count == 1)
-        {
-            (_uncommon.Lookups ??= []).Add((candidates[0], ReadPropAsync(candidates[0].Caching!).AsTask()));
-            return;
-        }
+        if (_uncommon?.BulkCandidates is not { Count: > 1 } candidates) return;
 
         SawParallel = true;
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_planner?.Token ?? _cancellationToken);
