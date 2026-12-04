@@ -415,6 +415,97 @@ public class PageWriterTests
     }
 
     [Fact]
+    public async Task An_oversized_hint_is_allocated_only_when_the_page_needs_it_and_bytes_are_unchanged()
+    {
+        const string component = "Sequence";
+        var harness = new Harness();
+        var writer = harness.Services.GetRequiredService<InertiaPageWriter>();
+        var large = new InertiaProps { ["data"] = Enumerable.Repeat(new string('x', 1024), 2048).ToArray() };
+        var small = new InertiaProps { ["text"] = "</script> Zoë 日本語 🚀 \"q\" \\", ["many"] = Enumerable.Range(0, 50).Select(i => $"<{i}>").ToArray() };
+        var huge = new InertiaProps { ["one"] = string.Concat(Enumerable.Repeat("é<🚀", 300_000)) };
+        async Task<string> Json(Harness on, InertiaProps props) => Harness.Body(await Run(on, props, c => c.AsInertia()));
+        async Task<string> Html(Harness on, InertiaProps props) => Harness.Body(await Run(on, props, null));
+        async Task<HttpContext> Run(Harness on, InertiaProps props, Action<HttpContext>? arrange)
+        {
+            var context = on.Context("/seq");
+            arrange?.Invoke(context);
+            await Inertia.Render(component, props).ExecuteAsync(context);
+            return context;
+        }
+
+        var fresh = new Harness();
+        var expected = new[] { await Json(fresh, small), await Html(fresh, small), await Json(fresh, huge), await Html(fresh, huge) };
+        foreach (var props in new[] { large, small, large, huge, small })
+            await Json(harness, props);
+        Assert.True(writer.InitialCapacity(component) > PooledBufferWriter.MaxPooledLength);
+
+        // A small page after a large one starts in a pooled block instead of allocating the large hint.
+        var context = harness.Context("/seq").AsInertia();
+        var request = new InertiaRequest(context.Request.Headers);
+        (await writer.WritePageAsync(context, component, small, request, htmlSafe: false)).Dispose(); // warm the pooled block
+        await Json(harness, large);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var task = writer.WritePageAsync(context, component, small, request, htmlSafe: false);
+        Assert.True(task.IsCompletedSuccessfully);
+        (await task).Dispose();
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 64 * 1024);
+
+        await Json(harness, large);
+        Assert.Equal(expected[0], await Json(harness, small));
+        await Json(harness, large);
+        Assert.Equal(expected[1], await Html(harness, small));
+        await Json(harness, large);
+        Assert.Equal(expected[2], await Json(harness, huge));
+        Assert.Equal(expected[3], await Html(harness, huge));
+    }
+
+    [Fact]
+    public async Task A_converter_failure_or_cancellation_with_an_oversized_hint_leaves_no_partial_page()
+    {
+        const string component = "Failing";
+        var harness = new Harness();
+        var writer = harness.Services.GetRequiredService<InertiaPageWriter>();
+        var large = new InertiaProps { ["data"] = new string('x', 2 * 1024 * 1024) };
+        await harness.PageAsync(large, c => c.AsInertia(), component);
+        Assert.True(writer.InitialCapacity(component) > PooledBufferWriter.MaxPooledLength);
+
+        var failing = harness.Context().AsInertia();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Inertia.Render(component, new InertiaProps { ["fill"] = new string('y', 20_000), ["bad"] = new ThrowingValue() }).ExecuteAsync(failing));
+        Assert.Equal(0, ((MemoryStream)failing.Response.Body).Length);
+
+        using var cancel = new CancellationTokenSource();
+        var cancelled = harness.Context().AsInertia();
+        cancelled.RequestAborted = cancel.Token;
+        var render = Inertia.Render(component, new InertiaProps
+        {
+            ["fill"] = new string('y', 20_000),
+            ["slow"] = Inertia.Prop(async ct => { await Task.Delay(Timeout.Infinite, ct); return 1; }),
+        }).ExecuteAsync(cancelled);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => render);
+        Assert.Equal(0, ((MemoryStream)cancelled.Response.Body).Length);
+
+        var page = await harness.PageAsync(new InertiaProps { ["ok"] = 1 }, c => c.AsInertia(), component);
+        Assert.Equal(1, (int)page["props"]!["ok"]!);
+    }
+
+    [System.Text.Json.Serialization.JsonConverter(typeof(ThrowingConverter))]
+    private sealed record ThrowingValue;
+
+    private sealed class ThrowingConverter : System.Text.Json.Serialization.JsonConverter<ThrowingValue>
+    {
+        public override ThrowingValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, ThrowingValue value, JsonSerializerOptions options)
+        {
+            writer.WriteStringValue(new string('z', 10_000));
+            throw new InvalidOperationException("converter failed");
+        }
+    }
+
+    [Fact]
     public async Task Json_responses_keep_the_app_encoder()
     {
         var page = await new Harness().PageAsync(new InertiaProps { ["path"] = "a/b" }, c => c.AsInertia());

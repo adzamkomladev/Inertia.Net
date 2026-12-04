@@ -200,7 +200,7 @@ internal sealed class InertiaPageWriter
     {
         _hints.TryGetValue(component, out var hints);
         var partial = request.IsInertia && string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
-        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity);
+        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity, deferOversized: true);
         var pooledEntries = EntryLists.Get();
         var propsWriter = _propsWriters.Get();
         try

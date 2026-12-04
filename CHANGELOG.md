@@ -18,6 +18,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - Pooled props writers reuse their merge, deferred and once metadata lists, and top-level prop paths reuse the key string.
 - The SSE stream loop waits on its event queue alone; the idle ping goes through the queue, so delivering an event allocates nothing per subscriber.
 - Compute SSR render-cache keys with a per-thread hash and one string allocation.
+- A page whose size hint was learned from an earlier page above 1 MiB starts in a pooled 4 KiB buffer and allocates the large size only if it outgrows it.
 
 ## [1.11.0] - 2026-12-04
 
