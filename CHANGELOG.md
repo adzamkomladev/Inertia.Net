@@ -17,6 +17,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - `UseInertia` skips the response-body and DevTools feature lookups for requests that are neither Inertia requests nor recorded.
 - Pooled props writers reuse their merge, deferred and once metadata lists, and top-level prop paths reuse the key string.
 - The SSE stream loop waits on its event queue alone; the idle ping goes through the queue, so delivering an event allocates nothing per subscriber.
+- Compute SSR render-cache keys with a per-thread hash and one string allocation.
 
 ## [1.11.0] - 2026-12-04
 

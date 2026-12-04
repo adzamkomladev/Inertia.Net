@@ -62,6 +62,24 @@ public sealed class SsrCacheTests
         return Harness.ExecuteAsync(context, Render("Home", new InertiaProps { ["value"] = 1 }));
     }
 
+    [Theory]
+    [InlineData(null, "{}", "2.6262329C487129091AE9B39B24084D7CA6EC17007B1061099531363EA4370EE2")]
+    [InlineData("docs", "{\"a\":1}", "2.A3D245EE557C9F1310F181053FDA25C6CF859BD70AF01B8FD0A55D026AE3626B")]
+    [InlineData("ü", "{}", "2.15190182C0A76AC6F7B8862BAC75A06BE1CBE97B5FBB9C16B3D2E04BA57B4B51")]
+    public async Task Ssr_keys_match_known_vectors_on_every_thread(string? mount, string json, string expected)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+        Assert.Equal(new InertiaCacheKey(InertiaCacheEntryKind.Ssr, expected), InertiaCaching.SsrKey(mount, bytes));
+        Assert.Equal(expected, InertiaCaching.SsrKey(mount, bytes).Value); // the per-thread hash is reset between keys
+        var keys = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+        {
+            var key = "";
+            for (var i = 0; i < 100; i++) key = InertiaCaching.SsrKey(mount, bytes).Value;
+            return key;
+        })));
+        Assert.All(keys, key => Assert.Equal(expected, key));
+    }
+
     [Fact]
     public async Task Without_a_duration_every_page_is_rendered()
     {
