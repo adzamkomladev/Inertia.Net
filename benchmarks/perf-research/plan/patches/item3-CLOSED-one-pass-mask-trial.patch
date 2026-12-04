@@ -1,0 +1,52 @@
+diff --git a/src/Inertia.Net/InertiaRequest.cs b/src/Inertia.Net/InertiaRequest.cs
+index 4b58420..2a63b3f 100644
+--- a/src/Inertia.Net/InertiaRequest.cs
++++ b/src/Inertia.Net/InertiaRequest.cs
+@@ -81,16 +81,43 @@ public static class InertiaHeaders
+             return;
+         }
+ 
+-        if (Lists(vary, "*"))
++        // Already the canonical value (a re-executed result): nothing to add.
++        if (vary.Count == 1 && string.Equals(vary[0], PageVary, StringComparison.OrdinalIgnoreCase))
+         {
+             return;
+         }
+ 
+-        var missing = PageVaryHeaders.Where(header => !Lists(vary, header)).ToList();
+-        if (missing.Count > 0)
++        // One pass over the existing tokens: a bit per required header still missing.
++        const int all = (1 << 10) - 1;
++        var missing = all;
++        foreach (var value in vary)
+         {
+-            headers.Vary = StringValues.Concat(vary, missing.Count == PageVaryHeaders.Length ? PageVary : string.Join(", ", missing));
++            var span = value.AsSpan();
++            foreach (var range in span.Split(','))
++            {
++                var token = span[range].Trim();
++                if (token is "*") return;
++                for (var i = 0; i < PageVaryHeaders.Length; i++)
++                {
++                    if (token.Equals(PageVaryHeaders[i], StringComparison.OrdinalIgnoreCase)) missing &= ~(1 << i);
++                }
++            }
+         }
++
++        if (missing == 0) return;
++        if (missing == all)
++        {
++            headers.Vary = StringValues.Concat(vary, PageVary);
++            return;
++        }
++
++        var names = new List<string>(PageVaryHeaders.Length);
++        for (var i = 0; i < PageVaryHeaders.Length; i++)
++        {
++            if ((missing & (1 << i)) != 0) names.Add(PageVaryHeaders[i]);
++        }
++
++        headers.Vary = StringValues.Concat(vary, string.Join(", ", names));
+     }
+ 
+     private static StringValues CleanVary(IHeaderDictionary headers)

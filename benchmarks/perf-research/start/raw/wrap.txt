@@ -1,0 +1,12 @@
+/min/json json         alloc/req     6441 B  cpu/req  458.9 us [368.8-880.0]  instr/req     141k [140-1180k]  body 2657 B
+/mvc/json json         alloc/req     8457 B  cpu/req  461.6 us [369.0-506.8]  instr/req     152k [151-186k]  body 2657 B
+/fe/json json          alloc/req     6913 B  cpu/req  499.9 us [414.6-593.7]  instr/req     147k [146-160k]  body 2657 B
+/min/inertia json      alloc/req     6161 B  cpu/req  400.4 us [377.1-476.5]  instr/req     161k [160-290k]  body 2782 B
+/min/inertia html      alloc/req     6049 B  cpu/req  443.7 us [345.1-453.5]  instr/req     177k [163-178k]  body 2999 B
+/mvc/inertia json      alloc/req     8177 B  cpu/req  432.1 us [392.0-456.1]  instr/req     172k [171-173k]  body 2782 B
+/mvc/inertia html      alloc/req     8065 B  cpu/req  477.1 us [425.5-564.8]  instr/req     177k [176-178k]  body 2999 B
+/mvc/view json         alloc/req     8225 B  cpu/req  492.3 us [366.5-582.3]  instr/req     173k [172-183k]  body 2779 B
+/mvc/view html         alloc/req     8112 B  cpu/req  401.2 us [381.0-429.9]  instr/req     175k [175-177k]  body 2996 B
+/fe/inertia json       alloc/req     6657 B  cpu/req  385.8 us [333.7-408.4]  instr/req     166k [165-175k]  body 2781 B
+/fe/inertia html       alloc/req     6544 B  cpu/req  354.3 us [323.7-408.2]  instr/req     169k [168-172k]  body 2998 B
+RAZOR

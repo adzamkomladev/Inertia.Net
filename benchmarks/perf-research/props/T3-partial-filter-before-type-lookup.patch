@@ -1,0 +1,20 @@
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index 0b5789d..0d903a9 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -591,6 +591,15 @@ internal sealed partial class PropsWriter
+             return WriteEntryCoreAsync(key, index, prop, declaredType, parentWasResolved);
+         }
+ 
++        // An "only" partial reload filters most plain values out: decide that before looking up the value's type (Decide's first check).
++        if (_isPartial && !parentWasResolved && !_broadcast && _request.Only is not null)
++        {
++            var filterMark = key is null ? Push(index) : Push(key);
++            var requested = PathMatchesPartialRequest();
++            _pathLength = filterMark;
++            if (!requested) return default;
++        }
++
+         var (info, containsProps) = _owner.TypeEntry(declaredType == typeof(object) ? prop.GetType() : declaredType);
+         // An object whose prop-capable members hold plain values is serialized whole, unless its children still filter (partial reload).
+         if (containsProps && !(info.Kind == JsonTypeInfoKind.Object && (!_isPartial || parentWasResolved) && _owner.HoldsNoProps(prop, info)))

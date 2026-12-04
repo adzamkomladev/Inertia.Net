@@ -1,0 +1,184 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index 820a6be..36f02ed 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -201,7 +201,7 @@ internal sealed class InertiaPageWriter
+     {
+         _hints.TryGetValue(component, out var hints);
+         var partial = request.IsInertia && string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
+-        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity);
++        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity, deferOversized: true);
+         var pooledEntries = EntryLists.Get();
+         var propsWriter = _propsWriters.Get();
+         try
+diff --git a/src/Inertia.Net/PooledBufferWriter.cs b/src/Inertia.Net/PooledBufferWriter.cs
+index b412b34..71cd444 100644
+--- a/src/Inertia.Net/PooledBufferWriter.cs
++++ b/src/Inertia.Net/PooledBufferWriter.cs
+@@ -7,12 +7,27 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+ {
+     private byte[] _buffer;
+     private int _written;
++    // Sign bit: RequestedSpaceBeyondPool. Low bits: an oversized starting capacity deferred to the first growth (0 when none).
++    // One int, so the writer is no larger than without the deferral.
++    private int _state;
+ 
+     // ArrayPool.Shared keeps arrays up to 1 GiB per core, so one very large page would pin its buffers for the life of the process.
+     // Above this size buffers are allocated exactly and left to the GC: memory goes back after a large page, at the cost of more gen2 GCs.
+     internal const int MaxPooledLength = 1024 * 1024;
+ 
+-    public PooledBufferWriter(int initialCapacity = 4096) => _buffer = Rent(initialCapacity);
++    /// <param name="initialCapacity">The starting size.</param>
++    /// <param name="deferOversized">Above <see cref="MaxPooledLength"/>, start with a pooled 4 KiB array and allocate the size only if
++    /// the content outgrows it: a page hint learned from an earlier large page then costs nothing when this page is small.</param>
++    public PooledBufferWriter(int initialCapacity = 4096, bool deferOversized = false)
++    {
++        if (deferOversized && initialCapacity > MaxPooledLength)
++        {
++            _state = initialCapacity;
++            initialCapacity = 4096;
++        }
++
++        _buffer = Rent(initialCapacity);
++    }
+ 
+     /// <summary>A pooled array of at least <paramref name="length"/> bytes, or an unpooled one above <see cref="MaxPooledLength"/>.</summary>
+     internal static byte[] Rent(int length) =>
+@@ -29,7 +44,7 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+ 
+     public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
+     internal Memory<byte> FreeMemory => _buffer.AsMemory(_written);
+-    internal bool RequestedSpaceBeyondPool { get; private set; }
++    internal bool RequestedSpaceBeyondPool => _state < 0;
+ 
+     // A converter can write pre-serialized JSON directly, bypassing the JSON writer's encoder.
+     // In valid JSON, a literal '<' can only occur inside a string. Escaping it preserves the value.
+@@ -59,7 +74,7 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+     public void Reset()
+     {
+         _written = 0;
+-        RequestedSpaceBeyondPool = false;
++        _state &= int.MaxValue;
+     }
+ 
+     public void Advance(int count) => _written += count;
+@@ -87,13 +102,15 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+     private void EnsureCapacity(int sizeHint)
+     {
+         sizeHint = Math.Max(sizeHint, 1);
+-        if (sizeHint > MaxPooledLength - _written) RequestedSpaceBeyondPool = true;
++        if (sizeHint > MaxPooledLength - _written) _state |= int.MinValue;
+         if (_buffer.Length - _written >= sizeHint)
+         {
+             return;
+         }
+ 
+-        var bigger = Rent((int)Math.Min(Math.Max(_buffer.Length * 2L, (long)_written + sizeHint), Array.MaxLength));
++        var deferred = _state & int.MaxValue;
++        _state &= int.MinValue;
++        var bigger = Rent((int)Math.Min(Math.Max(Math.Max(_buffer.Length * 2L, (long)_written + sizeHint), deferred), Array.MaxLength));
+         _buffer.AsSpan(0, _written).CopyTo(bigger);
+         Return(_buffer);
+         _buffer = bigger;
+diff --git a/tests/Inertia.Net.Tests/PageWriterTests.cs b/tests/Inertia.Net.Tests/PageWriterTests.cs
+index ef96653..c0a73ba 100644
+--- a/tests/Inertia.Net.Tests/PageWriterTests.cs
++++ b/tests/Inertia.Net.Tests/PageWriterTests.cs
+@@ -414,6 +414,97 @@ public class PageWriterTests
+         Assert.True(writer.InitialCapacity(component, partial: true) > 2 * 1024 * 1024);
+     }
+ 
++    [Fact]
++    public async Task An_oversized_hint_is_allocated_only_when_the_page_needs_it_and_bytes_are_unchanged()
++    {
++        const string component = "Sequence";
++        var harness = new Harness();
++        var writer = harness.Services.GetRequiredService<InertiaPageWriter>();
++        var large = new InertiaProps { ["data"] = Enumerable.Repeat(new string('x', 1024), 2048).ToArray() };
++        var small = new InertiaProps { ["text"] = "</script> Zoë 日本語 🚀 \"q\" \\", ["many"] = Enumerable.Range(0, 50).Select(i => $"<{i}>").ToArray() };
++        var huge = new InertiaProps { ["one"] = string.Concat(Enumerable.Repeat("é<🚀", 300_000)) };
++        async Task<string> Json(Harness on, InertiaProps props) => Harness.Body(await Run(on, props, c => c.AsInertia()));
++        async Task<string> Html(Harness on, InertiaProps props) => Harness.Body(await Run(on, props, null));
++        async Task<HttpContext> Run(Harness on, InertiaProps props, Action<HttpContext>? arrange)
++        {
++            var context = on.Context("/seq");
++            arrange?.Invoke(context);
++            await Inertia.Render(component, props).ExecuteAsync(context);
++            return context;
++        }
++
++        var fresh = new Harness();
++        var expected = new[] { await Json(fresh, small), await Html(fresh, small), await Json(fresh, huge), await Html(fresh, huge) };
++        foreach (var props in new[] { large, small, large, huge, small })
++            await Json(harness, props);
++        Assert.True(writer.InitialCapacity(component) > PooledBufferWriter.MaxPooledLength);
++
++        // A small page after a large one starts in a pooled block instead of allocating the large hint.
++        var context = harness.Context("/seq").AsInertia();
++        var request = new InertiaRequest(context.Request.Headers);
++        (await writer.WritePageAsync(context, component, small, request, htmlSafe: false)).Dispose(); // warm the pooled block
++        await Json(harness, large);
++        var before = GC.GetAllocatedBytesForCurrentThread();
++        var task = writer.WritePageAsync(context, component, small, request, htmlSafe: false);
++        Assert.True(task.IsCompletedSuccessfully);
++        (await task).Dispose();
++        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 64 * 1024);
++
++        await Json(harness, large);
++        Assert.Equal(expected[0], await Json(harness, small));
++        await Json(harness, large);
++        Assert.Equal(expected[1], await Html(harness, small));
++        await Json(harness, large);
++        Assert.Equal(expected[2], await Json(harness, huge));
++        Assert.Equal(expected[3], await Html(harness, huge));
++    }
++
++    [Fact]
++    public async Task A_converter_failure_or_cancellation_with_an_oversized_hint_leaves_no_partial_page()
++    {
++        const string component = "Failing";
++        var harness = new Harness();
++        var writer = harness.Services.GetRequiredService<InertiaPageWriter>();
++        var large = new InertiaProps { ["data"] = new string('x', 2 * 1024 * 1024) };
++        await harness.PageAsync(large, c => c.AsInertia(), component);
++        Assert.True(writer.InitialCapacity(component) > PooledBufferWriter.MaxPooledLength);
++
++        var failing = harness.Context().AsInertia();
++        await Assert.ThrowsAsync<InvalidOperationException>(() =>
++            Inertia.Render(component, new InertiaProps { ["fill"] = new string('y', 20_000), ["bad"] = new ThrowingValue() }).ExecuteAsync(failing));
++        Assert.Equal(0, ((MemoryStream)failing.Response.Body).Length);
++
++        using var cancel = new CancellationTokenSource();
++        var cancelled = harness.Context().AsInertia();
++        cancelled.RequestAborted = cancel.Token;
++        var render = Inertia.Render(component, new InertiaProps
++        {
++            ["fill"] = new string('y', 20_000),
++            ["slow"] = Inertia.Prop(async ct => { await Task.Delay(Timeout.Infinite, ct); return 1; }),
++        }).ExecuteAsync(cancelled);
++        await cancel.CancelAsync();
++        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => render);
++        Assert.Equal(0, ((MemoryStream)cancelled.Response.Body).Length);
++
++        var page = await harness.PageAsync(new InertiaProps { ["ok"] = 1 }, c => c.AsInertia(), component);
++        Assert.Equal(1, (int)page["props"]!["ok"]!);
++    }
++
++    [System.Text.Json.Serialization.JsonConverter(typeof(ThrowingConverter))]
++    private sealed record ThrowingValue;
++
++    private sealed class ThrowingConverter : System.Text.Json.Serialization.JsonConverter<ThrowingValue>
++    {
++        public override ThrowingValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
++            throw new NotSupportedException();
++
++        public override void Write(Utf8JsonWriter writer, ThrowingValue value, JsonSerializerOptions options)
++        {
++            writer.WriteStringValue(new string('z', 10_000));
++            throw new InvalidOperationException("converter failed");
++        }
++    }
++
+     [Fact]
+     public async Task Json_responses_keep_the_app_encoder()
+     {

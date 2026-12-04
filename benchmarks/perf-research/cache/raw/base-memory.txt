@@ -1,0 +1,5 @@
+memory prop untagged 64B: 405 B retained per entry beyond key string and value array (82 B value)
+memory prop tagged(2) 64B: 518 B retained per entry beyond key string and value array (82 B value)
+memory prop untagged 1KiB: 405 B retained per entry beyond key string and value array (1042 B value)
+memory ssr 1KiB: 255 B retained per entry beyond key string and value array (1042 B value)
+maxbytes 4MiB/64KiB entries (fits 63): 2000 writes, 1320 refused right after write; 60/200 present after; 245.7 ms total

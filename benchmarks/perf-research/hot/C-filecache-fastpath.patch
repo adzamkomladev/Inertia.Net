@@ -1,0 +1,50 @@
+diff --git a/src/Inertia.Net/FileCache.cs b/src/Inertia.Net/FileCache.cs
+index 19d25c3..42d28b6 100644
+--- a/src/Inertia.Net/FileCache.cs
++++ b/src/Inertia.Net/FileCache.cs
+@@ -16,10 +16,15 @@ internal sealed class FileCache<T>(Func<string, T?> load, bool reload, TimeProvi
+     /// <summary>Returns the loaded value, or null when the file does not exist. Load failures are not cached.</summary>
+     public T? Get(string path)
+     {
++        if (_entries.TryGetValue(path, out var entry) && !reload && entry.Value is not null)
++        {
++            return entry.Value; // a loaded file is never re-checked without reload: no clock read
++        }
++
+         var now = time.GetTimestamp();
+-        if (_entries.TryGetValue(path, out var entry))
++        if (entry is not null)
+         {
+-            if ((!reload && entry.Value is not null) || time.GetElapsedTime(entry.Checked, now) < Interval)
++            if (time.GetElapsedTime(entry.Checked, now) < Interval)
+             {
+                 return entry.Value;
+             }
+diff --git a/src/Inertia.Net/ViteAssets.cs b/src/Inertia.Net/ViteAssets.cs
+index 32adb9a..665eeab 100644
+--- a/src/Inertia.Net/ViteAssets.cs
++++ b/src/Inertia.Net/ViteAssets.cs
+@@ -32,6 +32,7 @@ public sealed class ViteAssets
+     private readonly FileCache<string> _hotFiles;
+     private readonly FileCache<string> _manifestHashes;
+     private readonly string[] _manifestCandidates;
++    private string? _hash;
+     private readonly HashSet<string>? _prefetchEntries;
+ 
+     /// <summary>Creates the service; registered as a singleton by <c>AddInertia</c>.</summary>
+@@ -301,10 +302,13 @@ public sealed class ViteAssets
+     /// <summary>The asset version derived from the manifest: the first 16 bytes (hex) of its SHA-256, or <c>""</c> when there is no manifest.</summary>
+     internal string ManifestHash()
+     {
+-        foreach (var path in _manifestCandidates)
++        if (_hash is { } known) return known;
++        for (var i = 0; i < _manifestCandidates.Length; i++)
+         {
+-            if (_manifestHashes.Get(path) is { } hash)
++            if (_manifestHashes.Get(_manifestCandidates[i]) is { } hash)
+             {
++                // Outside Development a loaded manifest is never re-read. Only the first candidate is final: a missing earlier one is re-checked.
++                if (!_development && i == 0) _hash = hash;
+                 return hash;
+             }
+         }

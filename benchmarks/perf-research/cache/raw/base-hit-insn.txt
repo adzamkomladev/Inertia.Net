@@ -1,0 +1,13 @@
+json-plain insn/op median=35513 range=34625..37230 alloc=537 B/op
+prop-cached insn/op median=40389 range=39105..56427 alloc=768 B/op
+prop-tagged insn/op median=56058 range=54798..56365 alloc=897 B/op
+prop-stale insn/op median=49632 range=43270..62651 alloc=784 B/op
+multi-cached:16 insn/op median=80930 range=80911..81663 alloc=5952 B/op
+html-nossr:1500 insn/op median=47645 range=46442..49325 alloc=632 B/op
+ssr-cached:1500 insn/op median=61374 range=59783..65346 alloc=1141 B/op
+ssr-stale:1500 insn/op median=61719 range=61563..65226 alloc=1143 B/op
+html-nossr:22000 insn/op median=75824 range=74358..75972 alloc=632 B/op
+ssr-cached:22000 insn/op median=141079 range=140973..141145 alloc=1156 B/op
+html-nossr:87000 insn/op median=123790 range=115218..127226 alloc=632 B/op
+ssr-cached:87000 insn/op median=374621 range=372933..384890 alloc=1139 B/op
+ssr-render:1500 insn/op median=1128540 range=922909..1183351 alloc=2424 B/op

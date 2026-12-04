@@ -1,0 +1,12 @@
+main page LLLLLLLL: 13501427 instr/call
+i2b page LLLLLLLL: 13789536 instr/call
+i2b page LLLLLLLL: 17455473 instr/call
+main page LLLLLLLL: 14503971 instr/call
+main page LSLSLSLS: 8146581 instr/call
+i2b page LSLSLSLS: 7174834 instr/call
+i2b page LSLSLSLS: 7261248 instr/call
+main page LSLSLSLS: 7201987 instr/call
+main page stable1m+: 348838 instr/call
+i2b page stable1m+: 328607 instr/call
+i2b page stable1m+: 339152 instr/call
+main page stable1m+: 339104 instr/call

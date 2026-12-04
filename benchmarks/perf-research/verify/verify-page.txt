@@ -1,0 +1,48 @@
+== base burst
+burst large: 2103456 B page; 8390656 B allocated
+burst small 1: hint 2366388; 160 B page; 2366472 B allocated
+burst small 2: hint 1775815; 160 B page; 1775896 B allocated
+burst small 3: hint 1332886; 160 B page; 1332968 B allocated
+burst small 4: hint 1000689; 160 B page; 56 B allocated
+burst small 5: hint 751541; 160 B page; 56 B allocated
+burst small 6: hint 564680; 160 B page; 56 B allocated
+page LSLSLSLS block 2: 3849033 B/render; output 33657856 B; 3886.8 us/render page LSLSLSLS block 3: 3848423 B/render; output 33657856 B; 2795.8 us/render page LSLSLSLS: gen2 collections 33 
+page LSSSSSSL block 2: 1768189 B/render; output 16831488 B; 2500.8 us/render page LSSSSSSL block 3: 1768187 B/render; output 16831488 B; 2385.1 us/render page LSSSSSSL: gen2 collections 22 
+page SSSSSSSS block 2: 56 B/render; output 5120 B; 28.5 us/render page SSSSSSSS block 3: 56 B/render; output 5120 B; 50.2 us/render page SSSSSSSS: gen2 collections 0 
+page LLLLLLLL block 2: 2368254 B/render; output 67310592 B; 2734.1 us/render page LLLLLLLL block 3: 2367996 B/render; output 67310592 B; 3392.9 us/render page LLLLLLLL: gen2 collections 28 
+== all burst
+burst large: 2103456 B page; 8390656 B allocated
+burst small 1: hint 2366388; 160 B page; 56 B allocated
+burst small 2: hint 1775815; 160 B page; 56 B allocated
+burst small 3: hint 1332886; 160 B page; 56 B allocated
+burst small 4: hint 1000689; 160 B page; 56 B allocated
+burst small 5: hint 751541; 160 B page; 56 B allocated
+burst small 6: hint 564680; 160 B page; 56 B allocated
+page LSLSLSLS block 2: 2664284 B/render; output 33657856 B; 2918.0 us/render page LSLSLSLS block 3: 2663804 B/render; output 33657856 B; 4493.2 us/render page LSLSLSLS: gen2 collections 28 
+page LSSSSSSL block 2: 1082539 B/render; output 16831488 B; 1108.1 us/render page LSSSSSSL block 3: 1082542 B/render; output 16831488 B; 1021.1 us/render page LSSSSSSL: gen2 collections 9 
+page SSSSSSSS block 2: 56 B/render; output 5120 B; 12.0 us/render page SSSSSSSS block 3: 56 B/render; output 5120 B; 12.9 us/render page SSSSSSSS: gen2 collections 0 
+page LLLLLLLL block 2: 2366958 B/render; output 67310592 B; 2520.3 us/render page LLLLLLLL block 3: 2366652 B/render; output 67310592 B; 2659.1 us/render page LLLLLLLL: gen2 collections 27 
+== all burst
+burst large: 2103456 B page; 8390656 B allocated
+burst small 1: hint 2366388; 160 B page; 56 B allocated
+burst small 2: hint 1775815; 160 B page; 56 B allocated
+burst small 3: hint 1332886; 160 B page; 56 B allocated
+burst small 4: hint 1000689; 160 B page; 56 B allocated
+burst small 5: hint 751541; 160 B page; 56 B allocated
+burst small 6: hint 564680; 160 B page; 56 B allocated
+page LSLSLSLS block 2: 2664547 B/render; output 33657856 B; 2131.9 us/render page LSLSLSLS block 3: 2665054 B/render; output 33657856 B; 2090.5 us/render page LSLSLSLS: gen2 collections 20 
+page LSSSSSSL block 2: 1082526 B/render; output 16831488 B; 2018.7 us/render page LSSSSSSL block 3: 1082296 B/render; output 16831488 B; 2339.4 us/render page LSSSSSSL: gen2 collections 11 
+page SSSSSSSS block 2: 56 B/render; output 5120 B; 9.0 us/render page SSSSSSSS block 3: 56 B/render; output 5120 B; 7.0 us/render page SSSSSSSS: gen2 collections 0 
+page LLLLLLLL block 2: 2366472 B/render; output 67310592 B; 2468.5 us/render page LLLLLLLL block 3: 2366969 B/render; output 67310592 B; 3614.9 us/render page LLLLLLLL: gen2 collections 30 
+== base burst
+burst large: 2103456 B page; 8390656 B allocated
+burst small 1: hint 2366388; 160 B page; 2366472 B allocated
+burst small 2: hint 1775815; 160 B page; 1775896 B allocated
+burst small 3: hint 1332886; 160 B page; 1332968 B allocated
+burst small 4: hint 1000689; 160 B page; 56 B allocated
+burst small 5: hint 751541; 160 B page; 56 B allocated
+burst small 6: hint 564680; 160 B page; 56 B allocated
+page LSLSLSLS block 2: 3849744 B/render; output 33657856 B; 3571.9 us/render page LSLSLSLS block 3: 3848962 B/render; output 33657856 B; 4187.3 us/render page LSLSLSLS: gen2 collections 41 
+page LSSSSSSL block 2: 1767342 B/render; output 16831488 B; 1076.1 us/render page LSSSSSSL block 3: 1767640 B/render; output 16831488 B; 1108.0 us/render page LSSSSSSL: gen2 collections 20 
+page SSSSSSSS block 2: 56 B/render; output 5120 B; 16.0 us/render page SSSSSSSS block 3: 56 B/render; output 5120 B; 6.3 us/render page SSSSSSSS: gen2 collections 0 
+page LLLLLLLL block 2: 2367243 B/render; output 67310592 B; 3319.9 us/render page LLLLLLLL block 3: 2366989 B/render; output 67310592 B; 3177.7 us/render page LLLLLLLL: gen2 collections 26 

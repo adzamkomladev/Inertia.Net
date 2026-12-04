@@ -1,0 +1,121 @@
+# JSON encoder: DefaultJavaScriptEncoder
+# .NET 10.0.14, load 5.34
+row | adapter us | adapter B | floor us | floor B | ratio
+empty | 7.77 | 232 | 0.92 | 0 | 8.48x
+list 1KB | 18.64 | 184 | 6.38 | 0 | 2.92x
+typed page 1KB | 6.73 | 184 | 1.85 | 0 | 3.63x
+lazy list 1KB | 7.03 | 184 | 2.82 | 0 | 2.49x
+List<T> 1KB | 6.53 | 400 | 2.26 | 0 | 2.89x
+list 1KB nonascii | 4.67 | 184 | 2.55 | 0 | 1.83x
+list 30KB | 37.70 | 184 | 35.85 | 0 | 1.05x
+typed page 30KB | 40.69 | 184 | 34.10 | 0 | 1.19x
+lazy list 30KB | 31.17 | 184 | 28.19 | 0 | 1.11x
+List<T> 30KB | 38.19 | 400 | 32.73 | 0 | 1.17x
+list 30KB nonascii | 59.55 | 184 | 43.39 | 0 | 1.37x
+list 300KB | 314.92 | 192 | 330.71 | 0 | 0.95x
+typed page 300KB | 305.76 | 192 | 304.23 | 0 | 1.01x
+lazy list 300KB | 305.24 | 192 | 303.94 | 0 | 1.00x
+List<T> 300KB | 344.47 | 408 | 327.61 | 0 | 1.05x
+list 300KB nonascii | 460.98 | 192 | 435.24 | 0 | 1.06x
+list 3MB | 4374.02 | 3335700 | 3710.22 | 0 | 1.18x
+typed page 3MB | 4101.24 | 3335424 | 2983.10 | 0 | 1.37x
+lazy list 3MB | 4578.25 | 3335696 | 3236.78 | 0 | 1.41x
+List<T> 3MB | 4540.20 | 3335640 | 3406.63 | 0 | 1.33x
+list 3MB nonascii | 5054.38 | 3785418 | 4627.43 | 0 | 1.09x
+unregistered list 30KB | 85.16 | 496 | | |
+unregistered list 300KB | 370.85 | 504 | | |
+dict rows 30KB | 96.07 | 216 | 104.49 | 31200 | 0.92x
+dict rows 300KB | 916.24 | 224 | 893.29 | 312000 | 1.03x
+1MB string | 482.08 | 4326085 | 63.00 | 0 | 7.65x
+1MB string nonascii | 2096.50 | 5696542 | 1199.53 | 0 | 1.75x
+flat 5 props | 2.14 | 152 | 0.34 | 0 | 6.32x
+flat 5 props, STJ dictionary floor | 2.21 | 152 | 0.95 | 312 | 2.33x
+flat 5 props, built per request | 2.63 | 840 | | |
+lazy 5 props | 3.20 | 2000 | | |
+async done 5 props | 3.55 | 2000 | | |
+async yield 5 props | 18.02 | 6250 | | |
+always 5 props | 2.99 | 1560 | | |
+defer 5 props | 2.83 | 2552 | | |
+optional 5 props | 2.26 | 2000 | | |
+merge 5 props | 3.91 | 2216 | | |
+deepmerge 5 props | 3.65 | 2976 | | |
+prepend 5 props | 3.11 | 2216 | | |
+once 5 props | 5.09 | 2816 | | |
+scroll 5 props | 7.74 | 3632 | | |
+dotted 5 props | 4.76 | 3056 | | |
+flat 20 props | 3.18 | 184 | 0.71 | 0 | 4.46x
+flat 20 props, STJ dictionary floor | 3.39 | 184 | 2.35 | 312 | 1.44x
+flat 20 props, built per request | 4.09 | 2480 | | |
+lazy 20 props | 8.92 | 7120 | | |
+async done 20 props | 8.14 | 7120 | | |
+async yield 20 props | 40.80 | 21395 | | |
+always 20 props | 6.64 | 5360 | | |
+defer 20 props | 5.81 | 8600 | | |
+optional 20 props | 5.00 | 7088 | | |
+merge 20 props | 10.37 | 7888 | | |
+deepmerge 20 props | 11.86 | 10928 | | |
+prepend 20 props | 11.23 | 7888 | | |
+once 20 props | 13.24 | 10864 | | |
+scroll 20 props | 19.03 | 13840 | | |
+dotted 20 props | 12.66 | 8520 | | |
+flat 100 props | 11.78 | 184 | 3.59 | 0 | 3.28x
+flat 100 props, STJ dictionary floor | 9.08 | 184 | 5.93 | 312 | 1.53x
+flat 100 props, built per request | 14.81 | 11024 | | |
+lazy 100 props | 32.06 | 34224 | | |
+async done 100 props | 29.11 | 34224 | | |
+async yield 100 props | 335.94 | 102211 | | |
+always 100 props | 35.43 | 25424 | | |
+defer 100 props | 16.05 | 39928 | | |
+optional 100 props | 14.39 | 34192 | | |
+merge 100 props | 43.82 | 37216 | | |
+deepmerge 100 props | 46.70 | 52416 | | |
+prepend 100 props | 44.65 | 37216 | | |
+once 100 props | 53.91 | 53216 | | |
+scroll 100 props | 85.73 | 67008 | | |
+dotted 100 props | 28.45 | 36664 | | |
+flat 1000 props | 86.82 | 184 | 30.83 | 0 | 2.82x
+flat 1000 props, STJ dictionary floor | 82.33 | 184 | 73.74 | 312 | 1.12x
+flat 1000 props, built per request | 158.06 | 145824 | | |
+lazy 1000 props | 380.65 | 377824 | | |
+async done 1000 props | 287.35 | 377824 | | |
+async yield 1000 props | 1292.89 | 1056404 | | |
+always 1000 props | 367.78 | 289824 | | |
+defer 1000 props | 240.08 | 426808 | | |
+optional 1000 props | 165.34 | 377792 | | |
+merge 1000 props | 598.90 | 402424 | | |
+deepmerge 1000 props | 505.91 | 554424 | | |
+prepend 1000 props | 466.32 | 402424 | | |
+once 1000 props | 555.77 | 570136 | | |
+scroll 1000 props | 898.40 | 701696 | | |
+dotted 1000 props | 415.25 | 379824 | | |
+typed 5 members | 2.63 | 200 | 0.60 | 136 | 4.40x
+typed 20 members | 5.28 | 352 | 1.20 | 136 | 4.39x
+typed 100 members | 17.02 | 1000 | 2.46 | 136 | 6.91x
+anonymous 20 members | 4.18 | 696 | | |
+shared 20 static | 8.55 | 264 | | |
+shared 20 factory | 5.17 | 264 | | |
+shared 20 per request | 9.42 | 1784 | | |
+shared 20 + 1000 page props | 232.35 | 145824 | | |
+shared 64 + 100 page props | 76.06 | 11024 | | |
+shared 64 + 1000 page props | 188.53 | 182080 | | |
+partial only 1 of 100 | 10.94 | 184 | | |
+partial except 1 of 100 | 9.30 | 216 | | |
+partial only 3 of 100 | 4.56 | 296 | | |
+partial except 3 of 100 | 11.65 | 328 | | |
+partial only 50 of 100 | 15.87 | 2208 | | |
+partial except 50 of 100 | 20.77 | 2208 | | |
+partial only 1 of 1000 | 30.19 | 184 | | |
+partial except 1 of 1000 | 78.86 | 216 | | |
+partial only 3 of 1000 | 34.11 | 296 | | |
+partial except 3 of 1000 | 92.18 | 328 | | |
+partial only 50 of 1000 | 190.92 | 2208 | | |
+partial except 50 of 1000 | 254.03 | 2208 | | |
+partial nested only 1 | 4.54 | 184 | | |
+partial nested only 3 | 8.25 | 296 | | |
+partial nested only 50 | 187.47 | 2528 | | |
+page20 no errors | 3.57 | 184 | | |
+page20 + 20 errors | 7.53 | 3616 | | |
+page20 + 3 bags x 20 errors | 16.12 | 9576 | | |
+page20 + 5 flash | 4.89 | 1088 | | |
+scroll Page<T> 20 rows | 11.91 | 1358 | | |
+plain 20 rows | 8.90 | 584 | | |

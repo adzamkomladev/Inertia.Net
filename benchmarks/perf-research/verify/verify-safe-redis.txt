@@ -1,0 +1,28 @@
+== all-minus-write-behind redis
+redis props=4 hit: p50=955us p90=3848us; 7472 B/page; per page: mget=1.00
+redis props=4 miss: p50=11724us p90=26483us; 23870 B/page; per page: get=4.00, mget=1.00, smembers=4.00, unlink=4.00, set=4.00, evalsha=4.00
+redis props=4 half: p50=6033us p90=13587us; 15801 B/page; per page: get=2.00, mget=1.00, smembers=2.00, unlink=2.00, set=2.00, evalsha=2.00
+redis props=16 hit: p50=574us p90=1443us; 19931 B/page; per page: mget=1.00
+redis props=16 miss: p50=54656us p90=90268us; 86287 B/page; per page: get=16.00, mget=1.00, smembers=16.00, unlink=16.00, set=16.00, evalsha=16.00
+redis props=16 half: p50=26428us p90=52461us; 53246 B/page; per page: get=8.00, mget=1.00, smembers=8.00, unlink=8.00, set=8.00, evalsha=8.00
+== all-minus-write-behind pg
+pg props=4 hit: p50=1661us p90=4115us; 9862 B/page; per page: statements=1.00
+pg props=4 miss: p50=16737us p90=38413us; 43623 B/page; per page: statements=9.01
+pg props=4 half: p50=7818us p90=12934us; 26706 B/page; per page: statements=5.00
+pg props=16 hit: p50=1290us p90=2573us; 20617 B/page; per page: statements=1.00
+pg props=16 miss: p50=50440us p90=82582us; 156607 B/page; per page: statements=33.03
+pg props=16 half: p50=26555us p90=44029us; 89416 B/page; per page: statements=17.02
+== all-minus-write-behind redis
+redis props=4 hit: p50=1504us p90=3837us; 7511 B/page; per page: mget=1.00
+redis props=4 miss: p50=15465us p90=32616us; 23997 B/page; per page: get=4.00, mget=1.00, smembers=4.00, unlink=4.00, set=4.00, evalsha=4.00
+redis props=4 half: p50=6278us p90=12373us; 15878 B/page; per page: get=2.00, mget=1.00, smembers=2.00, unlink=2.00, set=2.00, evalsha=2.00
+redis props=16 hit: p50=876us p90=2250us; 20110 B/page; per page: mget=1.00
+redis props=16 miss: p50=59656us p90=98338us; 86820 B/page; per page: get=16.00, mget=1.00, smembers=16.00, unlink=16.00, set=16.00, evalsha=16.00
+redis props=16 half: p50=26982us p90=55490us; 53596 B/page; per page: get=8.00, mget=1.00, ping=0.00, smembers=8.00, unlink=8.00, set=8.00, evalsha=8.00
+== all-minus-write-behind pg
+pg props=4 hit: p50=1276us p90=4762us; 9853 B/page; per page: statements=1.00
+pg props=4 miss: p50=15116us p90=26513us; 43633 B/page; per page: statements=9.01
+pg props=4 half: p50=8313us p90=15675us; 26724 B/page; per page: statements=5.00
+pg props=16 hit: p50=1385us p90=3195us; 20628 B/page; per page: statements=1.00
+pg props=16 miss: p50=65724us p90=127099us; 156652 B/page; per page: statements=33.03
+pg props=16 half: p50=35720us p90=91533us; 89438 B/page; per page: statements=17.02

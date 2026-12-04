@@ -1,0 +1,31 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index 820a6be..757b2d8 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -607,15 +607,17 @@ internal sealed class InertiaPageWriter
+         Dictionary<string, int>? sharedPositions = sharedCapacity >= 32 && propCount >= 200 ? new(sharedCapacity, StringComparer.Ordinal) : null;
+         var sharedCount = 0;
+         var hasDotKey = false;
++        var sharedMask = 0UL; // one bit per shared key's length and end characters: most page keys skip the scan below
+ 
+         void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null)
+         {
+             var position = -1;
++            var bit = 1UL << ((key.Length * 31 + (key.Length == 0 ? 0 : key[0] + key[^1] * 7)) & 63);
+             if (sharedPositions is not null)
+             {
+                 if (!sharedPositions.TryGetValue(key, out position)) position = -1;
+             }
+-            else
++            else if ((sharedMask & bit) != 0)
+             {
+                 for (var i = 0; i < sharedCount; i++)
+                 {
+@@ -638,6 +640,7 @@ internal sealed class InertiaPageWriter
+                 {
+                     sharedPositions?.Add(key, entries.Count - 1);
+                     sharedCount++;
++                    sharedMask |= bit;
+                 }
+             }
+ 

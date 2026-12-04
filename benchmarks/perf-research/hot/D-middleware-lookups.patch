@@ -1,0 +1,24 @@
+diff --git a/src/Inertia.Net/InertiaMiddleware.cs b/src/Inertia.Net/InertiaMiddleware.cs
+index 48fd3f3..ee24e07 100644
+--- a/src/Inertia.Net/InertiaMiddleware.cs
++++ b/src/Inertia.Net/InertiaMiddleware.cs
+@@ -87,13 +87,14 @@ internal sealed class InertiaMiddleware
+ 
+         response.OnStarting(_onStarting, httpContext);
+ 
+-        var originalBody = httpContext.Features.Get<IHttpResponseBodyFeature>();
+-        var capture = httpContext.Features.Get<DevToolsCapture>();
+-        var tracker = (isInertia || capture is not null) && originalBody is not null
+-            ? new ResponseWriteTracker(originalBody, capture) : null;
+-        var previousTracker = httpContext.Features.Get<ResponseWriteTracker>();
++        // A request that is neither Inertia nor recorded gets no tracker: skip its feature lookups.
++        var capture = DevToolsRecorder.Recording ? httpContext.Features.Get<DevToolsCapture>() : null;
++        var originalBody = isInertia || capture is not null ? httpContext.Features.Get<IHttpResponseBodyFeature>() : null;
++        var tracker = originalBody is not null ? new ResponseWriteTracker(originalBody, capture) : null;
++        ResponseWriteTracker? previousTracker = null;
+         if (tracker is not null)
+         {
++            previousTracker = httpContext.Features.Get<ResponseWriteTracker>();
+             httpContext.Features.Set<IHttpResponseBodyFeature>(tracker);
+             httpContext.Features.Set(tracker);
+         }

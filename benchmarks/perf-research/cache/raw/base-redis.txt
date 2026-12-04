@@ -1,0 +1,18 @@
+redis props=1 hit: p50=1735us p90=5080us; 3464 B/page; per page: get=1.00
+redis props=1 miss: p50=5179us p90=17626us; 7718 B/page; per page: evalsha=1.00, get=2.00, set=1.00, unlink=1.00, smembers=1.00
+redis props=1 half: p50=406us p90=901us; 3424 B/page; per page: get=1.00
+redis props=4 hit: p50=519us p90=1862us; 9042 B/page; per page: get=4.00
+redis props=4 miss: p50=8004us p90=31586us; 25246 B/page; per page: evalsha=4.00, get=8.01, set=4.00, unlink=4.00, smembers=4.00
+redis props=4 half: p50=2911us p90=18084us; 16940 B/page; per page: evalsha=2.00, get=6.00, set=2.00, unlink=2.00, smembers=2.00
+redis props=16 hit: p50=1256us p90=5792us; 31184 B/page; per page: get=16.00
+redis props=16 miss: p50=34261us p90=105239us; 96274 B/page; per page: evalsha=16.00, get=32.01, set=16.00, unlink=16.00, smembers=16.00
+redis props=16 half: p50=20173us p90=55518us; 61059 B/page; per page: evalsha=8.00, get=24.04, set=8.00, unlink=8.00, smembers=8.00
+redis props=64 hit: p50=1051us p90=3522us; 116951 B/page; per page: get=64.03
+redis props=64 miss: p50=190344us p90=388138us; 382999 B/page; per page: ping=0.01, evalsha=64.00, get=128.04, set=64.00, unlink=64.00, smembers=64.00
+redis props=64 half: p50=106453us p90=268800us; 240657 B/page; per page: evalsha=32.00, get=96.07, set=32.00, unlink=32.00, smembers=32.00
+redis tag removal of 10 keys (3 tags each): 19.8 ms; commands: srem=20, sismember=10, spop=1, eval=1, script|load=1, unlink=10, smembers=10; k0 left=False; fill 28 ms (2848.7 us/set pipelined)
+redis tag removal of 1000 keys (3 tags each): 18.7 ms; commands: srem=2000, sismember=1000, evalsha=3, spop=4, eval=1, script|load=1, unlink=1000, smembers=1000; k0 left=False; fill 72 ms (72.4 us/set pipelined)
+redis tag removal of 100000 keys (3 tags each): 2713.8 ms; commands: srem=200000, sismember=100000, evalsha=390, spop=391, eval=1, script|load=1, unlink=100000, smembers=100000; k0 left=False; fill 7041 ms (70.4 us/set pipelined)
+redis codec 1024 B HTML-like: stored 135 B; encode 37.5 us 160 B; decode 5.9 us 1048 B
+redis codec 16384 B HTML-like: stored 739 B; encode 122.9 us 768 B; decode 55.7 us 16408 B
+redis codec 65536 B HTML-like: stored 1962 B; encode 582.2 us 1992 B; decode 84.3 us 65560 B

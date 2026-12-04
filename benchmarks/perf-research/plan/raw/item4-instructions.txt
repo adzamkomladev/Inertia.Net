@@ -1,0 +1,12 @@
+main broadcast small: 23677 instr/call
+i4 broadcast small: 22140 instr/call
+i4 broadcast small: 23365 instr/call
+main broadcast small: 22603 instr/call
+main broadcast medium: 27339 instr/call
+i4 broadcast medium: 24064 instr/call
+i4 broadcast medium: 23370 instr/call
+main broadcast medium: 26826 instr/call
+main broadcast large: 195969 instr/call
+i4 broadcast large: 187463 instr/call
+i4 broadcast large: 191414 instr/call
+main broadcast large: 201109 instr/call

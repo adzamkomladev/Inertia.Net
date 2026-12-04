@@ -1,0 +1,36 @@
+[none]
+  3x before-middleware:
+  2x at-result:
+  200 inertia final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+  500 html final Vary=""
+  409 inertia-stale final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+[compression-before]
+  3x before-middleware:
+  2x at-result:
+  200 inertia final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose, Accept-Encoding"
+  500 html final Vary=""
+  409 inertia-stale final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+[compression-after]
+  3x before-middleware:
+  2x at-result:
+  200 inertia final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose, Accept-Encoding"
+  500 html final Vary=""
+  409 inertia-stale final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+[output-cache]
+  1x before-middleware:
+  1x at-result:
+  200 inertia final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+  200 html final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+  200 inertia-stale final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+[cors]
+  3x before-middleware:
+  2x at-result:
+  200 inertia final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose, Origin"
+  500 html final Vary=""
+  409 inertia-stale final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose, Origin"
+[response-cache-attr]
+  3x before-middleware:
+  2x at-result:Accept-Language
+  200 inertia final Vary="Accept-Language, X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+  500 html final Vary=""
+  409 inertia-stale final Vary="X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"

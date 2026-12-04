@@ -1,0 +1,10 @@
+list 3MB faults/op=219 instr_u/op=58869136 instr_k/op=1592185 cpu_ms/op=6.326
+list 3MB faults/op=-1162 instr_u/op=40219926 instr_k/op=-7054512 cpu_ms/op=2.415
+list 3MB_floor faults/op=-1 instr_u/op=51849332 instr_k/op=-284755 cpu_ms/op=2.246
+list 3MB_floor faults/op=-0 instr_u/op=52385385 instr_k/op=56436 cpu_ms/op=1.695
+list 300KB faults/op=-0 instr_u/op=5213138 instr_k/op=2101 cpu_ms/op=0.428
+list 300KB faults/op=-0 instr_u/op=5217713 instr_k/op=2013 cpu_ms/op=0.308
+list 300KB_floor faults/op=0 instr_u/op=5171427 instr_k/op=1683 cpu_ms/op=0.366
+list 300KB_floor faults/op=0 instr_u/op=5145947 instr_k/op=4349 cpu_ms/op=0.383
+
+[exited with code 0]

@@ -1,0 +1,73 @@
+ 19:10:18 up 2 days, 20:58,  7 users,  load average: 16.55, 19.99, 13.50
+== main cdn
+vite cdn: target sha=EA0DC4922A3366A0 first sha=EA0DC4922A3366A0 len=168
+vite cdn warm: 4072.0 B/call; elapsed 14.630 us/call; cpu 14.875 us/call
+vite cdn block 1: 4072.0 B/call; elapsed 5.037 us/call; cpu 5.285 us/call
+vite cdn block 2: 4072.0 B/call; elapsed 4.022 us/call; cpu 3.579 us/call
+vite cdn block 3: 4072.0 B/call; elapsed 4.281 us/call; cpu 4.092 us/call
+== i1 cdn
+vite cdn: target sha=EA0DC4922A3366A0 first sha=EA0DC4922A3366A0 len=168
+vite cdn warm: 0.0 B/call; elapsed 0.660 us/call; cpu 0.551 us/call
+vite cdn block 1: 0.0 B/call; elapsed 0.228 us/call; cpu 0.218 us/call
+vite cdn block 2: 0.0 B/call; elapsed 0.193 us/call; cpu 0.187 us/call
+vite cdn block 3: 0.0 B/call; elapsed 0.175 us/call; cpu 0.174 us/call
+== i1 cdn
+vite cdn: target sha=EA0DC4922A3366A0 first sha=EA0DC4922A3366A0 len=168
+vite cdn warm: 0.0 B/call; elapsed 0.392 us/call; cpu 0.385 us/call
+vite cdn block 1: 0.0 B/call; elapsed 0.211 us/call; cpu 0.205 us/call
+vite cdn block 2: 0.0 B/call; elapsed 0.197 us/call; cpu 0.194 us/call
+vite cdn block 3: 0.0 B/call; elapsed 0.192 us/call; cpu 0.192 us/call
+== main cdn
+vite cdn: target sha=EA0DC4922A3366A0 first sha=EA0DC4922A3366A0 len=168
+vite cdn warm: 4072.0 B/call; elapsed 11.957 us/call; cpu 13.941 us/call
+vite cdn block 1: 4072.0 B/call; elapsed 5.134 us/call; cpu 5.879 us/call
+vite cdn block 2: 4072.0 B/call; elapsed 4.357 us/call; cpu 4.229 us/call
+vite cdn block 3: 4072.0 B/call; elapsed 4.651 us/call; cpu 4.272 us/call
+== main nocdn
+vite nocdn: target sha=6AC490ACAF6E062B first sha=73665D419D620CA9 len=140
+vite nocdn warm: 3728.0 B/call; elapsed 12.105 us/call; cpu 14.245 us/call
+vite nocdn block 1: 3728.0 B/call; elapsed 5.214 us/call; cpu 6.168 us/call
+vite nocdn block 2: 3728.0 B/call; elapsed 4.938 us/call; cpu 4.169 us/call
+vite nocdn block 3: 3728.0 B/call; elapsed 4.303 us/call; cpu 4.243 us/call
+== i1 nocdn
+vite nocdn: target sha=6AC490ACAF6E062B first sha=73665D419D620CA9 len=140
+vite nocdn warm: 3728.0 B/call; elapsed 13.376 us/call; cpu 14.586 us/call
+vite nocdn block 1: 3728.0 B/call; elapsed 4.907 us/call; cpu 6.105 us/call
+vite nocdn block 2: 3728.0 B/call; elapsed 4.076 us/call; cpu 4.075 us/call
+vite nocdn block 3: 3728.0 B/call; elapsed 3.503 us/call; cpu 3.506 us/call
+== i1 nocdn
+vite nocdn: target sha=6AC490ACAF6E062B first sha=73665D419D620CA9 len=140
+vite nocdn warm: 3728.0 B/call; elapsed 12.858 us/call; cpu 15.336 us/call
+vite nocdn block 1: 3728.0 B/call; elapsed 5.234 us/call; cpu 6.127 us/call
+vite nocdn block 2: 3728.0 B/call; elapsed 3.965 us/call; cpu 3.916 us/call
+vite nocdn block 3: 3728.0 B/call; elapsed 4.541 us/call; cpu 3.747 us/call
+== main nocdn
+vite nocdn: target sha=6AC490ACAF6E062B first sha=73665D419D620CA9 len=140
+vite nocdn warm: 3728.0 B/call; elapsed 10.655 us/call; cpu 12.264 us/call
+vite nocdn block 1: 3728.0 B/call; elapsed 5.142 us/call; cpu 6.044 us/call
+vite nocdn block 2: 3728.0 B/call; elapsed 3.815 us/call; cpu 3.786 us/call
+vite nocdn block 3: 3728.0 B/call; elapsed 4.171 us/call; cpu 3.879 us/call
+== main single
+vite single: target sha=B0500D18234284ED first sha=B0500D18234284ED len=130
+vite single warm: 0.0 B/call; elapsed 0.432 us/call; cpu 0.418 us/call
+vite single block 1: 0.0 B/call; elapsed 0.185 us/call; cpu 0.184 us/call
+vite single block 2: 0.0 B/call; elapsed 0.217 us/call; cpu 0.217 us/call
+vite single block 3: 0.0 B/call; elapsed 0.211 us/call; cpu 0.208 us/call
+== i1 single
+vite single: target sha=B0500D18234284ED first sha=B0500D18234284ED len=130
+vite single warm: 0.0 B/call; elapsed 0.483 us/call; cpu 0.472 us/call
+vite single block 1: 0.0 B/call; elapsed 0.251 us/call; cpu 0.231 us/call
+vite single block 2: 0.0 B/call; elapsed 0.201 us/call; cpu 0.200 us/call
+vite single block 3: 0.0 B/call; elapsed 0.326 us/call; cpu 0.491 us/call
+== i1 single
+vite single: target sha=B0500D18234284ED first sha=B0500D18234284ED len=130
+vite single warm: 0.0 B/call; elapsed 0.509 us/call; cpu 0.508 us/call
+vite single block 1: 0.0 B/call; elapsed 0.301 us/call; cpu 0.247 us/call
+vite single block 2: 0.0 B/call; elapsed 0.255 us/call; cpu 0.234 us/call
+vite single block 3: 0.0 B/call; elapsed 0.312 us/call; cpu 0.390 us/call
+== main single
+vite single: target sha=B0500D18234284ED first sha=B0500D18234284ED len=130
+vite single warm: 0.0 B/call; elapsed 0.719 us/call; cpu 0.497 us/call
+vite single block 1: 0.0 B/call; elapsed 0.236 us/call; cpu 0.236 us/call
+vite single block 2: 0.0 B/call; elapsed 0.211 us/call; cpu 0.211 us/call
+vite single block 3: 0.0 B/call; elapsed 0.386 us/call; cpu 0.608 us/call

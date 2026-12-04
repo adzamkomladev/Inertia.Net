@@ -1,0 +1,9 @@
+row | instr/op | B/op | us/op (min-max of 7)
+hand-written rows + COUNT | 641516 | 58663 | 258.4-396.6
+hand-written rows only (Take 21) | 572162 | 54436 | 230.3-601.3
+ToPageAsync (count) | 666880 | 61199 | 336.9-968.9
+ToPageAsync (no count) | 574565 | 54916 | 319.9-1206.2
+compiled pager (count) | 533855 | 48231 | 263.4-1259.7
+compiled pager (no count) | 478672 | 45604 | 218.2-527.9
+hand-written keyset (Id > x, Take 21) | 574412 | 54952 | 278.8-613.0
+ToCursorPageAsync (Id, with cursor) | 598852 | 56992 | 233.9-724.5

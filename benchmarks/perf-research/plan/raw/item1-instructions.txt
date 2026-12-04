@@ -1,0 +1,12 @@
+main vite single: 2150 instr/call
+i1 vite single: 2298 instr/call
+i1 vite single: 2165 instr/call
+main vite single: 2150 instr/call
+main vite cdn: 32908 instr/call
+i1 vite cdn: 1930 instr/call
+i1 vite cdn: 1930 instr/call
+main vite cdn: 24717 instr/call
+main vite nocdn: 46816 instr/call
+i1 vite nocdn: 32962 instr/call
+i1 vite nocdn: 33347 instr/call
+main vite nocdn: 32421 instr/call

@@ -1,0 +1,284 @@
+diff --git a/src/Inertia.Net/FileCache.cs b/src/Inertia.Net/FileCache.cs
+index 19d25c3..42d28b6 100644
+--- a/src/Inertia.Net/FileCache.cs
++++ b/src/Inertia.Net/FileCache.cs
+@@ -16,10 +16,15 @@ internal sealed class FileCache<T>(Func<string, T?> load, bool reload, TimeProvi
+     /// <summary>Returns the loaded value, or null when the file does not exist. Load failures are not cached.</summary>
+     public T? Get(string path)
+     {
++        if (_entries.TryGetValue(path, out var entry) && !reload && entry.Value is not null)
++        {
++            return entry.Value; // a loaded file is never re-checked without reload: no clock read
++        }
++
+         var now = time.GetTimestamp();
+-        if (_entries.TryGetValue(path, out var entry))
++        if (entry is not null)
+         {
+-            if ((!reload && entry.Value is not null) || time.GetElapsedTime(entry.Checked, now) < Interval)
++            if (time.GetElapsedTime(entry.Checked, now) < Interval)
+             {
+                 return entry.Value;
+             }
+diff --git a/src/Inertia.Net/InertiaAntiforgery.cs b/src/Inertia.Net/InertiaAntiforgery.cs
+index a5cd7f3..8fc03fd 100644
+--- a/src/Inertia.Net/InertiaAntiforgery.cs
++++ b/src/Inertia.Net/InertiaAntiforgery.cs
+@@ -234,4 +234,16 @@ internal static class InertiaCookies
+         CookieSecurePolicy.None => false,
+         _ => request.IsHttps,
+     };
++
++    // Request.Cookies parses every cookie of the request, and most requests carry none of ours. The parser matches names
++    // case-insensitively and percent-decodes them, so only a Cookie header that cannot hold the name skips the parse.
++    public static bool MayHave(HttpRequest request, string name)
++    {
++        foreach (var header in request.Headers.Cookie)
++        {
++            if (header is not null && (header.Contains(name, StringComparison.OrdinalIgnoreCase) || header.Contains('%'))) return true;
++        }
++
++        return false;
++    }
+ }
+diff --git a/src/Inertia.Net/InertiaMiddleware.cs b/src/Inertia.Net/InertiaMiddleware.cs
+index 48fd3f3..ee24e07 100644
+--- a/src/Inertia.Net/InertiaMiddleware.cs
++++ b/src/Inertia.Net/InertiaMiddleware.cs
+@@ -87,13 +87,14 @@ internal sealed class InertiaMiddleware
+ 
+         response.OnStarting(_onStarting, httpContext);
+ 
+-        var originalBody = httpContext.Features.Get<IHttpResponseBodyFeature>();
+-        var capture = httpContext.Features.Get<DevToolsCapture>();
+-        var tracker = (isInertia || capture is not null) && originalBody is not null
+-            ? new ResponseWriteTracker(originalBody, capture) : null;
+-        var previousTracker = httpContext.Features.Get<ResponseWriteTracker>();
++        // A request that is neither Inertia nor recorded gets no tracker: skip its feature lookups.
++        var capture = DevToolsRecorder.Recording ? httpContext.Features.Get<DevToolsCapture>() : null;
++        var originalBody = isInertia || capture is not null ? httpContext.Features.Get<IHttpResponseBodyFeature>() : null;
++        var tracker = originalBody is not null ? new ResponseWriteTracker(originalBody, capture) : null;
++        ResponseWriteTracker? previousTracker = null;
+         if (tracker is not null)
+         {
++            previousTracker = httpContext.Features.Get<ResponseWriteTracker>();
+             httpContext.Features.Set<IHttpResponseBodyFeature>(tracker);
+             httpContext.Features.Set(tracker);
+         }
+diff --git a/src/Inertia.Net/InertiaStateStore.cs b/src/Inertia.Net/InertiaStateStore.cs
+index ac5c103..04b1b93 100644
+--- a/src/Inertia.Net/InertiaStateStore.cs
++++ b/src/Inertia.Net/InertiaStateStore.cs
+@@ -52,7 +52,8 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+ 
+     public ValueTask<byte[]?> LoadAsync(HttpContext httpContext)
+     {
+-        if (!httpContext.Request.Cookies.TryGetValue(_cookieName, out var value) || string.IsNullOrEmpty(value))
++        if (!InertiaCookies.MayHave(httpContext.Request, _cookieName)
++            || !httpContext.Request.Cookies.TryGetValue(_cookieName, out var value) || string.IsNullOrEmpty(value))
+         {
+             return ValueTask.FromResult<byte[]?>(null);
+         }
+@@ -114,7 +115,7 @@ internal sealed class SessionInertiaStateStore(IOptions<InertiaOptions> options,
+ 
+         // Without the session cookie the session is new and holds no state: skip the store round trip (a distributed cache read),
+         // which UseInertia() would otherwise pay on every request, including API calls and first visits.
+-        if (_sessionCookie is not null && !httpContext.Request.Cookies.ContainsKey(_sessionCookie))
++        if (_sessionCookie is not null && (!InertiaCookies.MayHave(httpContext.Request, _sessionCookie) || !httpContext.Request.Cookies.ContainsKey(_sessionCookie)))
+         {
+             return null;
+         }
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index 0b5789d..82416c9 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -45,13 +45,14 @@ internal sealed partial class PropsWriter
+     private char[] _path = ArrayPool<char>.Shared.Rent(128);
+     private int _pathLength;
+     private int _arrayPathLength;
++    private string? _rootKey; // the top-level key of the current path
+ 
+     private List<string>? _mergeProps;
+     private List<string>? _prependProps;
+     private List<string>? _deepMergeProps;
+     private List<string>? _matchPropsOn;
+     private Uncommon? _uncommon;
+-    private Dictionary<string, List<string>>? _deferredProps;
++    private List<(string Group, string Path)>? _deferredProps; // flat: few groups, written grouped in first-seen order
+     private Dictionary<string, (ScrollMetadata Metadata, bool Reset)>? _scrollProps;
+     private Dictionary<string, (string Prop, long? ExpiresAt)>? _onceProps;
+     private List<(string Path, LiveSpec Spec)>? _liveProps; // kept across renders: cleared, not dropped
+@@ -100,11 +101,18 @@ internal sealed partial class PropsWriter
+         _capture = null;
+         _services = null;
+         _cancellationToken = default;
+-        _mergeProps = _prependProps = _deepMergeProps = _matchPropsOn = null;
++        // Kept for the next render of this pooled writer: cleared, and dropped only when large.
++        Reset(ref _mergeProps);
++        Reset(ref _prependProps);
++        Reset(ref _deepMergeProps);
++        Reset(ref _matchPropsOn);
+         _uncommon = null;
+-        _deferredProps = null;
++        if (_deferredProps is { Capacity: > 64 }) _deferredProps = null;
++        else _deferredProps?.Clear();
+         _scrollProps = null;
+-        _onceProps = null;
++        if (_onceProps is { Count: > 64 }) _onceProps = null;
++        else _onceProps?.Clear();
++        _rootKey = null;
+         if (_liveProps is { Capacity: > 64 }) _liveProps = null;
+         else _liveProps?.Clear();
+         _planner = null;
+@@ -115,6 +123,15 @@ internal sealed partial class PropsWriter
+         }
+     }
+ 
++    private static void Reset(ref List<string>? list)
++    {
++        if (list is { Capacity: > 64 }) list = null;
++        else list?.Clear();
++    }
++
++    // The current path as a string: the top-level key itself when the path is just that key.
++    private string PathString() => _rootKey is { } key && _pathLength == key.Length ? key : new string(Path);
++
+     public async ValueTask WritePropsAsync(List<PropEntry> props)
+     {
+         if (_plan)
+@@ -386,13 +403,22 @@ internal sealed partial class PropsWriter
+         WriteList(DeepMergePropsName, _deepMergeProps);
+         WriteList(MatchPropsOnName, _matchPropsOn);
+ 
+-        if (_deferredProps is not null)
++        if (_deferredProps is { Count: > 0 } deferred)
+         {
+             _writer.WriteStartObject(DeferredPropsName);
+-            foreach (var (group, paths) in _deferredProps)
++            for (var i = 0; i < deferred.Count; i++)
+             {
++                var group = deferred[i].Group;
++                var seen = false;
++                for (var j = 0; j < i && !seen; j++) seen = string.Equals(deferred[j].Group, group, StringComparison.Ordinal);
++                if (seen) continue;
+                 _writer.WriteStartArray(group);
+-                WriteValues(paths);
++                for (var j = i; j < deferred.Count; j++)
++                {
++                    if (string.Equals(deferred[j].Group, group, StringComparison.Ordinal)) _writer.WriteStringValue(deferred[j].Path);
++                }
++
++                _writer.WriteEndArray();
+             }
+ 
+             _writer.WriteEndObject();
+@@ -417,7 +443,7 @@ internal sealed partial class PropsWriter
+             _writer.WriteEndObject();
+         }
+ 
+-        if (_onceProps is not null)
++        if (_onceProps is { Count: > 0 })
+         {
+             _writer.WriteStartObject(OncePropsName);
+             foreach (var (key, (prop, expiresAt)) in _onceProps)
+@@ -1085,13 +1111,7 @@ internal sealed partial class PropsWriter
+ 
+         if (prop.Load == PropLoad.Deferred && !WasAlreadyLoadedByClient(prop))
+         {
+-            _deferredProps ??= new(StringComparer.Ordinal);
+-            if (!_deferredProps.TryGetValue(prop.Group, out var paths))
+-            {
+-                _deferredProps[prop.Group] = paths = [];
+-            }
+-
+-            paths.Add(new string(Path));
++            (_deferredProps ??= []).Add((prop.Group, PathString()));
+         }
+ 
+         if (prop.IsMerge)
+@@ -1122,7 +1142,7 @@ internal sealed partial class PropsWriter
+ 
+         if (prop.ScrollWrapper is not null)
+         {
+-            var path = new string(Path);
++            var path = PathString();
+             var metadata = prop.ScrollMetadata
+                 ?? (value as IProvidesScrollMetadata)?.GetScrollMetadata()
+                 ?? value as ScrollMetadata // a cached prop passes its stored metadata
+@@ -1140,7 +1160,7 @@ internal sealed partial class PropsWriter
+             return;
+         }
+ 
+-        var path = new string(Path);
++        var path = PathString();
+         var appendPaths = prop.AppendPaths;
+         var prependPaths = prop.PrependPaths;
+ 
+@@ -1189,7 +1209,7 @@ internal sealed partial class PropsWriter
+             return;
+         }
+ 
+-        var path = new string(Path);
++        var path = PathString();
+         var expiresAt = prop.OnceExpiryMilliseconds;
+         if (expiresAt is not null && !prop.OnceExpiryIsAbsolute)
+         {
+@@ -1218,7 +1238,7 @@ internal sealed partial class PropsWriter
+             }
+         }
+ 
+-        live.Add((new string(path), prop.LiveSpec!));
++        live.Add((PathString(), prop.LiveSpec!));
+     }
+ 
+     private bool PathMatchesPartialRequest()
+@@ -1300,6 +1320,10 @@ internal sealed partial class PropsWriter
+         {
+             _path[_pathLength++] = '.';
+         }
++        else
++        {
++            _rootKey = key;
++        }
+ 
+         key.CopyTo(_path.AsSpan(_pathLength));
+         _pathLength += key.Length;
+@@ -1314,6 +1338,10 @@ internal sealed partial class PropsWriter
+         {
+             _path[_pathLength++] = '.';
+         }
++        else
++        {
++            _rootKey = null;
++        }
+ 
+         index.TryFormat(_path.AsSpan(_pathLength), out var written, default, CultureInfo.InvariantCulture);
+         _pathLength += written;
+diff --git a/src/Inertia.Net/ViteAssets.cs b/src/Inertia.Net/ViteAssets.cs
+index 32adb9a..665eeab 100644
+--- a/src/Inertia.Net/ViteAssets.cs
++++ b/src/Inertia.Net/ViteAssets.cs
+@@ -32,6 +32,7 @@ public sealed class ViteAssets
+     private readonly FileCache<string> _hotFiles;
+     private readonly FileCache<string> _manifestHashes;
+     private readonly string[] _manifestCandidates;
++    private string? _hash;
+     private readonly HashSet<string>? _prefetchEntries;
+ 
+     /// <summary>Creates the service; registered as a singleton by <c>AddInertia</c>.</summary>
+@@ -301,10 +302,13 @@ public sealed class ViteAssets
+     /// <summary>The asset version derived from the manifest: the first 16 bytes (hex) of its SHA-256, or <c>""</c> when there is no manifest.</summary>
+     internal string ManifestHash()
+     {
+-        foreach (var path in _manifestCandidates)
++        if (_hash is { } known) return known;
++        for (var i = 0; i < _manifestCandidates.Length; i++)
+         {
+-            if (_manifestHashes.Get(path) is { } hash)
++            if (_manifestHashes.Get(_manifestCandidates[i]) is { } hash)
+             {
++                // Outside Development a loaded manifest is never re-read. Only the first candidate is final: a missing earlier one is re-checked.
++                if (!_development && i == 0) _hash = hash;
+                 return hash;
+             }
+         }

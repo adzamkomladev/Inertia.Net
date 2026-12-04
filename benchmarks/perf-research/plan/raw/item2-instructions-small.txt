@@ -1,0 +1,6 @@
+main page SSSSSSSS: 62179 instr/call
+i2b page SSSSSSSS: 60445 instr/call
+i2b page SSSSSSSS: 57184 instr/call
+main page SSSSSSSS: 62594 instr/call
+main page SSSSSSSS: 65213 instr/call
+i2b page SSSSSSSS: 64621 instr/call

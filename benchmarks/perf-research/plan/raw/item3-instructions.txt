@@ -1,0 +1,12 @@
+main vary empty: 1584 instr/call
+i3 vary empty: 1161 instr/call
+i3 vary empty: 1660 instr/call
+main vary empty: 1773 instr/call
+main vary accept-encoding: 6140 instr/call
+i3 vary accept-encoding: 3031 instr/call
+i3 vary accept-encoding: 2862 instr/call
+main vary accept-encoding: 6183 instr/call
+main vary complete: 16788 instr/call
+i3 vary complete: 3112 instr/call
+i3 vary complete: 3218 instr/call
+main vary complete: 16693 instr/call

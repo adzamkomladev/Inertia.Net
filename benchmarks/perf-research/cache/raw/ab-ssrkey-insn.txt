@@ -1,0 +1,8 @@
+base ssr-cached:1500 insn/op median=85281 range=85262..85344 alloc=1139 B/op
+trial-sha ssr-cached:1500 insn/op median=81474 range=81392..81574 alloc=848 B/op
+trial-sha ssr-cached:1500 insn/op median=81495 range=81439..81549 alloc=851 B/op
+base ssr-cached:1500 insn/op median=85119 range=85108..85217 alloc=1139 B/op
+base ssr-cached:22000 insn/op median=172980 range=172890..173098 alloc=1156 B/op
+trial-sha ssr-cached:22000 insn/op median=169115 range=169110..169143 alloc=868 B/op
+trial-sha ssr-cached:22000 insn/op median=169213 range=169124..169269 alloc=865 B/op
+base ssr-cached:22000 insn/op median=172941 range=172735..172955 alloc=1136 B/op

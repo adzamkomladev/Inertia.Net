@@ -1,0 +1,1162 @@
+diff --git a/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs b/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
+index c8e05db..3226077 100644
+--- a/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
++++ b/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
+@@ -169,6 +169,10 @@ public static class InertiaLiveSseExtensions
+         }
+     }
+ 
++    // The idle ping travels through the queue, so the loop waits on the queue alone: no Task.WhenAny, AsTask or per-wait
++    // cancellation registration per delivered event.
++    private static readonly byte[] Ping = [];
++
+     internal static async IAsyncEnumerable<SseItem<ReadOnlyMemory<byte>>> StreamAsync(SseConnection connection, byte[] connected, TimeSpan heartbeat,
+         DateTimeOffset? expires, TimeProvider clock, [EnumeratorCancellation] CancellationToken cancellationToken)
+     {
+@@ -176,64 +180,70 @@ public static class InertiaLiveSseExtensions
+         var reader = connection.Queue.Reader;
+         var minimumPeriod = TimeSpan.FromMilliseconds(1);
+         if (heartbeat < minimumPeriod) heartbeat = minimumPeriod;
+-        using var timer = new PeriodicTimer(heartbeat, clock);
+-        using var pending = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+-        Task<bool>? read = null, tick = null;
+-        var lastActivity = clock.GetTimestamp();
+-        try
++        var idle = new IdlePing(connection.Queue.Writer, heartbeat, minimumPeriod, clock);
++        using var timer = clock.CreateTimer(static state => ((IdlePing)state!).Tick(), idle, heartbeat, Timeout.InfiniteTimeSpan);
++        idle.Timer = timer;
++        // Ending the queue wakes the wait; the cancellation is rethrown below.
++        using var cancelled = cancellationToken.UnsafeRegister(static state => ((ChannelWriter<byte[]>)state!).TryComplete(), connection.Queue.Writer);
++        while (expires is null || expires > clock.GetUtcNow())
+         {
+-            while (expires is null || expires > clock.GetUtcNow())
++            if (!await reader.WaitToReadAsync(CancellationToken.None))
+             {
+-                // Keep the channel read pending across idle pings; a timeout is a normal timer signal.
+-                read ??= reader.WaitToReadAsync(pending.Token).AsTask();
+-                if (!read.IsCompleted)
+-                {
+-                    tick ??= timer.WaitForNextTickAsync(pending.Token).AsTask();
+-                    await Task.WhenAny(read, tick);
+-                }
++                cancellationToken.ThrowIfCancellationRequested();
++                if (connection.RetryAfter is { } retry) yield return new(ReadOnlyMemory<byte>.Empty, "ping") { ReconnectionInterval = retry };
++                yield break;
++            }
+ 
++            while (reader.TryRead(out var data))
++            {
+                 if (expires <= clock.GetUtcNow()) yield break;
+-                if (tick?.IsCompleted == true)
++                if (ReferenceEquals(data, Ping))
+                 {
+-                    if (!await tick) yield break;
+-                    tick = null;
+-                    // The queue may already contain data while the pending read's completion is being scheduled.
+-                    if (!read.IsCompleted && !reader.Completion.IsCompleted && !reader.TryPeek(out _))
++                    if (idle.PingDue())
+                     {
+-                        var remaining = heartbeat - clock.GetElapsedTime(lastActivity);
+-                        if (remaining > TimeSpan.Zero)
+-                        {
+-                            timer.Period = remaining < minimumPeriod ? minimumPeriod : remaining;
+-                            continue;
+-                        }
+-
+-                        lastActivity = clock.GetTimestamp();
+                         // Rearm from the actual ping; variations in continuation scheduling must not skip the next tick.
+-                        timer.Period = heartbeat;
++                        idle.Touch();
++                        timer.Change(heartbeat, Timeout.InfiniteTimeSpan);
+                         yield return new(ReadOnlyMemory<byte>.Empty, "ping");
+                     }
+-                }
+ 
+-                if (!read.IsCompleted) continue;
+-                if (!await read)
+-                {
+-                    if (connection.RetryAfter is { } retry) yield return new(ReadOnlyMemory<byte>.Empty, "ping") { ReconnectionInterval = retry };
+-                    yield break;
++                    continue;
+                 }
+-                read = null;
+ 
+-                while (reader.TryRead(out var data))
+-                {
+-                    if (expires <= clock.GetUtcNow()) yield break;
+-                    yield return new(data, "inertia");
+-                }
+-                lastActivity = clock.GetTimestamp();
+-                timer.Period = heartbeat;
++                yield return new(data, "inertia");
+             }
++
++            idle.Touch();
+         }
+-        finally
++    }
++
++    private sealed class IdlePing(ChannelWriter<byte[]> writer, TimeSpan heartbeat, TimeSpan minimumPeriod, TimeProvider clock)
++    {
++        private long _lastActivity = clock.GetTimestamp();
++        private int _pending;
++
++        public ITimer? Timer { get; set; }
++
++        public void Touch() => Volatile.Write(ref _lastActivity, clock.GetTimestamp());
++
++        // The ping was queued for an idle stream; an event that arrived since then makes it unnecessary.
++        public bool PingDue()
+         {
+-            await pending.CancelAsync();
++            Volatile.Write(ref _pending, 0);
++            return clock.GetElapsedTime(Volatile.Read(ref _lastActivity)) >= heartbeat;
++        }
++
++        public void Tick()
++        {
++            var remaining = heartbeat - clock.GetElapsedTime(Volatile.Read(ref _lastActivity));
++            if (remaining > TimeSpan.Zero)
++            {
++                Timer?.Change(remaining < minimumPeriod ? minimumPeriod : remaining, Timeout.InfiniteTimeSpan);
++                return;
++            }
++
++            // At most one ping in the queue; a full queue means the stream is busy anyway.
++            if (Interlocked.Exchange(ref _pending, 1) == 0 && !writer.TryWrite(Ping)) Volatile.Write(ref _pending, 0);
+         }
+     }
+ 
+diff --git a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+index 2c89e1c..3e654c0 100644
+--- a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
++++ b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+@@ -41,7 +41,7 @@ public sealed class InertiaRedisCacheOptions
+ /// Errors are not swallowed: while a page renders, Inertia.Net logs a failing store and renders without the cache, and
+ /// <see cref="IInertiaCache"/> reports a failed removal to its caller.
+ /// </summary>
+-internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IDisposable
++internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IDisposable
+ {
+     private const int RemoveBatch = 256;
+     private const string Version = "v2:";
+@@ -146,18 +146,38 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IDisposable
+     public async ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+     {
+         cancellationToken.ThrowIfCancellationRequested();
+-        return Decode((byte[]?)await Database.StringGetAsync(Prefix + key));
++        // A lease: the reply is read into a pooled buffer and copied once, into the exact array the caller keeps.
++        using var lease = await Database.StringGetLeaseAsync(Prefix + key);
++        return lease is null ? null : Decode(lease.Span);
+     }
+ 
+-    internal static byte[]? Decode(byte[]? stored)
++    // One MGET for a page's cached props instead of a GET each (they share a slot on Redis Cluster through the KeyPrefix hash tag).
++    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+     {
+-        if (stored is not { Length: > 0 }) return null;
+-        if (stored[0] == Raw) return stored.AsSpan(1).ToArray();
++        cancellationToken.ThrowIfCancellationRequested();
++        var names = new RedisKey[keys.Length];
++        for (var i = 0; i < keys.Length; i++) names[i] = Prefix + keys[i];
++        var stored = await Database.StringGetAsync(names);
++        var values = new Dictionary<InertiaCacheKey, byte[]>(keys.Length);
++        for (var i = 0; i < keys.Length; i++)
++        {
++            if (Decode((byte[]?)stored[i]) is { } value) values[keys[i]] = value;
++        }
++
++        return values;
++    }
++
++    internal static byte[]? Decode(byte[]? stored) => stored is null ? null : Decode(stored.AsSpan());
++
++    internal static byte[]? Decode(ReadOnlySpan<byte> stored)
++    {
++        if (stored.Length == 0) return null;
++        if (stored[0] == Raw) return stored[1..].ToArray();
+         if (stored[0] != Brotli || stored.Length < 5) return null; // not a format this version wrote: a miss
+-        var length = BinaryPrimitives.ReadInt32LittleEndian(stored.AsSpan(1));
++        var length = BinaryPrimitives.ReadInt32LittleEndian(stored[1..]);
+         if (length is < 0 or > MaxDecodedLength) return null;
+         var value = new byte[length];
+-        return BrotliDecoder.TryDecompress(stored.AsSpan(5), value, out var written) && written == value.Length ? value : null;
++        return BrotliDecoder.TryDecompress(stored[5..], value, out var written) && written == value.Length ? value : null;
+     }
+ 
+     internal static byte[] Encode(byte[] value, int? threshold)
+diff --git a/src/Inertia.Net/FileCache.cs b/src/Inertia.Net/FileCache.cs
+index 19d25c3..42d28b6 100644
+--- a/src/Inertia.Net/FileCache.cs
++++ b/src/Inertia.Net/FileCache.cs
+@@ -16,10 +16,15 @@ internal sealed class FileCache<T>(Func<string, T?> load, bool reload, TimeProvi
+     /// <summary>Returns the loaded value, or null when the file does not exist. Load failures are not cached.</summary>
+     public T? Get(string path)
+     {
++        if (_entries.TryGetValue(path, out var entry) && !reload && entry.Value is not null)
++        {
++            return entry.Value; // a loaded file is never re-checked without reload: no clock read
++        }
++
+         var now = time.GetTimestamp();
+-        if (_entries.TryGetValue(path, out var entry))
++        if (entry is not null)
+         {
+-            if ((!reload && entry.Value is not null) || time.GetElapsedTime(entry.Checked, now) < Interval)
++            if (time.GetElapsedTime(entry.Checked, now) < Interval)
+             {
+                 return entry.Value;
+             }
+diff --git a/src/Inertia.Net/InertiaAntiforgery.cs b/src/Inertia.Net/InertiaAntiforgery.cs
+index a5cd7f3..8fc03fd 100644
+--- a/src/Inertia.Net/InertiaAntiforgery.cs
++++ b/src/Inertia.Net/InertiaAntiforgery.cs
+@@ -234,4 +234,16 @@ internal static class InertiaCookies
+         CookieSecurePolicy.None => false,
+         _ => request.IsHttps,
+     };
++
++    // Request.Cookies parses every cookie of the request, and most requests carry none of ours. The parser matches names
++    // case-insensitively and percent-decodes them, so only a Cookie header that cannot hold the name skips the parse.
++    public static bool MayHave(HttpRequest request, string name)
++    {
++        foreach (var header in request.Headers.Cookie)
++        {
++            if (header is not null && (header.Contains(name, StringComparison.OrdinalIgnoreCase) || header.Contains('%'))) return true;
++        }
++
++        return false;
++    }
+ }
+diff --git a/src/Inertia.Net/InertiaCache.cs b/src/Inertia.Net/InertiaCache.cs
+index 747e111..015b712 100644
+--- a/src/Inertia.Net/InertiaCache.cs
++++ b/src/Inertia.Net/InertiaCache.cs
+@@ -224,7 +224,8 @@ internal sealed partial class InertiaCaching
+     /// </summary>
+     internal static InertiaCacheKey SsrKey(string? mount, ReadOnlySpan<byte> pageJson)
+     {
+-        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
++        // One hash object per thread: GetHashAndReset leaves it ready for the next key.
++        var sha = t_sha ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+         // The mount's UTF-8 length (-1 for the default mount) prefixes its bytes, so no mount name and page JSON pair can collide.
+         Span<byte> length = stackalloc byte[sizeof(int)];
+         BinaryPrimitives.WriteInt32LittleEndian(length, mount is null ? -1 : System.Text.Encoding.UTF8.GetByteCount(mount));
+@@ -233,9 +234,17 @@ internal sealed partial class InertiaCaching
+         sha.AppendData(pageJson);
+         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+         sha.GetHashAndReset(hash);
+-        return new(InertiaCacheEntryKind.Ssr, "2." + Convert.ToHexString(hash));
++        return new(InertiaCacheEntryKind.Ssr, string.Create(2 + 2 * SHA256.HashSizeInBytes, hash, static (chars, bytes) =>
++        {
++            chars[0] = '2';
++            chars[1] = '.';
++            Convert.TryToHexString(bytes, chars[2..], out _);
++        }));
+     }
+ 
++    [ThreadStatic]
++    private static IncrementalHash? t_sha;
++
+     /// <summary>The tags followed by <paramref name="tag"/>, in one array.</summary>
+     internal static string[] WithTag(IEnumerable<string> tags, string tag)
+     {
+diff --git a/src/Inertia.Net/InertiaDevTools.cs b/src/Inertia.Net/InertiaDevTools.cs
+index 78fa0ac..7254d6a 100644
+--- a/src/Inertia.Net/InertiaDevTools.cs
++++ b/src/Inertia.Net/InertiaDevTools.cs
+@@ -700,7 +700,7 @@ internal sealed partial class DevToolsRecorder
+             WriteHeaders(writer, "requestHeaders", request.Headers);
+             WriteHeaders(writer, "responseHeaders", response.Headers);
+             WriteBody(writer, "requestBody", requestBody);
+-            WriteBody(writer, "responseBody", page is not null ? Body.Json(page.DeepClone())
++            WriteBody(writer, "responseBody", page is not null ? Body.Json(page)
+                 : capture.PageBytes > capture.MaxPageBytes ? Body.Omitted("too-large")
+                 : ReadResponseBody(response, capture));
+             writer.WriteEndObject();
+@@ -931,7 +931,8 @@ internal sealed partial class DevToolsRecorder
+         foreach (var (key, value) in props ?? [])
+         {
+             writer.WritePropertyName(key);
+-            WriteNode(writer, IsSensitive(key) ? JsonValue.Create(Redacted) : Redact(value?.DeepClone()));
++            if (IsSensitive(key)) writer.WriteStringValue(Redacted);
++            else WriteRedacted(writer, value);
+         }
+ 
+         writer.WriteEndObject();
+@@ -1027,41 +1028,41 @@ internal sealed partial class DevToolsRecorder
+         if (body.Status == "present")
+         {
+             writer.WritePropertyName("value");
+-            WriteNode(writer, Redact(body.Node));
++            WriteRedacted(writer, body.Node);
+         }
+ 
+         writer.WriteEndObject();
+     }
+ 
+-    // Replaces the values of sensitive keys anywhere in the tree, in place.
+-    private JsonNode? Redact(JsonNode? node)
++    // Writes the tree with the values of sensitive keys replaced anywhere in it, without copying or changing the nodes.
++    private void WriteRedacted(Utf8JsonWriter writer, JsonNode? node)
+     {
+         switch (node)
+         {
+             case JsonObject obj:
+-                foreach (var key in obj.Select(p => p.Key).ToList())
++                writer.WriteStartObject();
++                foreach (var (key, value) in obj)
+                 {
+-                    if (IsSensitive(key))
+-                    {
+-                        obj[key] = Redacted;
+-                    }
+-                    else
+-                    {
+-                        Redact(obj[key]);
+-                    }
++                    writer.WritePropertyName(key);
++                    if (IsSensitive(key)) writer.WriteStringValue(Redacted);
++                    else WriteRedacted(writer, value);
+                 }
+ 
++                writer.WriteEndObject();
+                 break;
+             case JsonArray array:
++                writer.WriteStartArray();
+                 foreach (var item in array)
+                 {
+-                    Redact(item);
++                    WriteRedacted(writer, item);
+                 }
+ 
++                writer.WriteEndArray();
++                break;
++            default:
++                WriteNode(writer, node);
+                 break;
+         }
+-
+-        return node;
+     }
+ 
+     private static void WriteNode(Utf8JsonWriter writer, JsonNode? node)
+diff --git a/src/Inertia.Net/InertiaMiddleware.cs b/src/Inertia.Net/InertiaMiddleware.cs
+index 48fd3f3..ee24e07 100644
+--- a/src/Inertia.Net/InertiaMiddleware.cs
++++ b/src/Inertia.Net/InertiaMiddleware.cs
+@@ -87,13 +87,14 @@ internal sealed class InertiaMiddleware
+ 
+         response.OnStarting(_onStarting, httpContext);
+ 
+-        var originalBody = httpContext.Features.Get<IHttpResponseBodyFeature>();
+-        var capture = httpContext.Features.Get<DevToolsCapture>();
+-        var tracker = (isInertia || capture is not null) && originalBody is not null
+-            ? new ResponseWriteTracker(originalBody, capture) : null;
+-        var previousTracker = httpContext.Features.Get<ResponseWriteTracker>();
++        // A request that is neither Inertia nor recorded gets no tracker: skip its feature lookups.
++        var capture = DevToolsRecorder.Recording ? httpContext.Features.Get<DevToolsCapture>() : null;
++        var originalBody = isInertia || capture is not null ? httpContext.Features.Get<IHttpResponseBodyFeature>() : null;
++        var tracker = originalBody is not null ? new ResponseWriteTracker(originalBody, capture) : null;
++        ResponseWriteTracker? previousTracker = null;
+         if (tracker is not null)
+         {
++            previousTracker = httpContext.Features.Get<ResponseWriteTracker>();
+             httpContext.Features.Set<IHttpResponseBodyFeature>(tracker);
+             httpContext.Features.Set(tracker);
+         }
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index 820a6be..db17cf9 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -183,8 +183,7 @@ internal sealed class InertiaPageWriter
+             if (props is not IEnumerable<KeyValuePair<string, object?>>)
+                 SerializerOptions.GetTypeInfo(props.GetType()).OnSerialized?.Invoke(props);
+             writer.Flush();
+-            using var document = JsonDocument.Parse(buffer.WrittenMemory);
+-            return document.RootElement.Clone();
++            return JsonElement.Parse(buffer.WrittenMemory.Span); // owns its data: the pooled buffer is reused after this returns
+         }
+         finally
+         {
+@@ -201,7 +200,7 @@ internal sealed class InertiaPageWriter
+     {
+         _hints.TryGetValue(component, out var hints);
+         var partial = request.IsInertia && string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
+-        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity);
++        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity, deferOversized: true);
+         var pooledEntries = EntryLists.Get();
+         var propsWriter = _propsWriters.Get();
+         try
+@@ -607,15 +606,21 @@ internal sealed class InertiaPageWriter
+         Dictionary<string, int>? sharedPositions = sharedCapacity >= 32 && propCount >= 200 ? new(sharedCapacity, StringComparer.Ordinal) : null;
+         var sharedCount = 0;
+         var hasDotKey = false;
++        // An "only" partial reload writes few page props: a plain value whose top-level key is not requested is never written (only
++        // InertiaProps can be Always), so it is not listed at all. Shared props stay: sharedProps names them either way.
++        var onlyRequested = partial && request.Only is not null;
++        var sharedMask = 0UL; // one bit per shared key's length and end characters: most page keys skip the scan below
+ 
+         void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null)
+         {
++            if (onlyRequested && !shared && value is not InertiaProp && !OnlyRequests(request.Only!, key)) return;
+             var position = -1;
++            var bit = 1UL << ((key.Length * 31 + (key.Length == 0 ? 0 : key[0] + key[^1] * 7)) & 63);
+             if (sharedPositions is not null)
+             {
+                 if (!sharedPositions.TryGetValue(key, out position)) position = -1;
+             }
+-            else
++            else if ((sharedMask & bit) != 0)
+             {
+                 for (var i = 0; i < sharedCount; i++)
+                 {
+@@ -638,6 +643,7 @@ internal sealed class InertiaPageWriter
+                 {
+                     sharedPositions?.Add(key, entries.Count - 1);
+                     sharedCount++;
++                    sharedMask |= bit;
+                 }
+             }
+ 
+@@ -735,6 +741,14 @@ internal sealed class InertiaPageWriter
+         return entries;
+     }
+ 
++    // Whether an "only" list names the key's top-level segment or a path below it: the props writer's own test at that segment.
++    private static bool OnlyRequests(string[] only, string key)
++    {
++        var dot = key.IndexOf('.');
++        var top = dot < 0 ? key.AsSpan() : key.AsSpan(0, dot);
++        return PropsWriter.MatchesAny(only, top) || PropsWriter.LeadsToAny(only, top);
++    }
++
+     // Whether a partial reload can include the top-level key: conservative, so a factory that might be needed still runs.
+     private static bool Requested(string key, InertiaRequest request)
+     {
+diff --git a/src/Inertia.Net/InertiaProp.cs b/src/Inertia.Net/InertiaProp.cs
+index 7713591..722e70b 100644
+--- a/src/Inertia.Net/InertiaProp.cs
++++ b/src/Inertia.Net/InertiaProp.cs
+@@ -404,6 +404,7 @@ internal sealed class InertiaProp<T> : InertiaProp
+ 
+     internal override bool UsesServices => _loader is Func<IServiceProvider?, CancellationToken, ValueTask<T>>;
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+     private protected override async ValueTask<object?> ResolveCoreAsync(IServiceProvider? services, CancellationToken cancellationToken) => _loader switch
+     {
+         null => _value,
+diff --git a/src/Inertia.Net/InertiaRequest.cs b/src/Inertia.Net/InertiaRequest.cs
+index 4b58420..7c80fa5 100644
+--- a/src/Inertia.Net/InertiaRequest.cs
++++ b/src/Inertia.Net/InertiaRequest.cs
+@@ -86,6 +86,12 @@ public static class InertiaHeaders
+             return;
+         }
+ 
++        AppendMissingPageVary(headers, vary);
++    }
++
++    // Separate from AppendPageVary so the lambda's captured state is only allocated when Vary already has values.
++    private static void AppendMissingPageVary(IHeaderDictionary headers, StringValues vary)
++    {
+         var missing = PageVaryHeaders.Where(header => !Lists(vary, header)).ToList();
+         if (missing.Count > 0)
+         {
+diff --git a/src/Inertia.Net/InertiaServiceCollectionExtensions.cs b/src/Inertia.Net/InertiaServiceCollectionExtensions.cs
+index 220d122..6ec3279 100644
+--- a/src/Inertia.Net/InertiaServiceCollectionExtensions.cs
++++ b/src/Inertia.Net/InertiaServiceCollectionExtensions.cs
+@@ -95,7 +95,19 @@ public static class InertiaServiceCollectionExtensions
+             services.AddSingleton<Microsoft.AspNetCore.Hosting.Server.IServer, GenerateOnlyServer>();
+         }
+         services.TryAddSingleton<VersionProvider>();
+-        services.AddDataProtection();
++        if (!services.Any(static d => d.ServiceType == typeof(Microsoft.AspNetCore.DataProtection.IDataProtectionProvider)))
++        {
++            services.AddDataProtection();
++            // Only the state cookie needs data protection, and only once a flash or errors cookie is written or read: drop the hosted
++            // service that loads (or creates) the key ring at startup. An app that calls AddDataProtection() itself, directly or through
++            // cookie authentication, antiforgery or session, adds it back.
++            for (var i = services.Count - 1; i >= 0; i--)
++            {
++                if (services[i].ServiceType == typeof(IHostedService)
++                    && services[i].ImplementationType?.FullName == "Microsoft.AspNetCore.DataProtection.Internal.DataProtectionHostedService")
++                    services.RemoveAt(i);
++            }
++        }
+         services.TryAddSingleton<IInertiaStateStore>(sp => sp.GetRequiredService<IOptions<InertiaOptions>>().Value.State.UsesSession
+             ? ActivatorUtilities.CreateInstance<SessionInertiaStateStore>(sp)
+             : ActivatorUtilities.CreateInstance<CookieInertiaStateStore>(sp));
+diff --git a/src/Inertia.Net/InertiaStateStore.cs b/src/Inertia.Net/InertiaStateStore.cs
+index ac5c103..04b1b93 100644
+--- a/src/Inertia.Net/InertiaStateStore.cs
++++ b/src/Inertia.Net/InertiaStateStore.cs
+@@ -52,7 +52,8 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+ 
+     public ValueTask<byte[]?> LoadAsync(HttpContext httpContext)
+     {
+-        if (!httpContext.Request.Cookies.TryGetValue(_cookieName, out var value) || string.IsNullOrEmpty(value))
++        if (!InertiaCookies.MayHave(httpContext.Request, _cookieName)
++            || !httpContext.Request.Cookies.TryGetValue(_cookieName, out var value) || string.IsNullOrEmpty(value))
+         {
+             return ValueTask.FromResult<byte[]?>(null);
+         }
+@@ -114,7 +115,7 @@ internal sealed class SessionInertiaStateStore(IOptions<InertiaOptions> options,
+ 
+         // Without the session cookie the session is new and holds no state: skip the store round trip (a distributed cache read),
+         // which UseInertia() would otherwise pay on every request, including API calls and first visits.
+-        if (_sessionCookie is not null && !httpContext.Request.Cookies.ContainsKey(_sessionCookie))
++        if (_sessionCookie is not null && (!InertiaCookies.MayHave(httpContext.Request, _sessionCookie) || !httpContext.Request.Cookies.ContainsKey(_sessionCookie)))
+         {
+             return null;
+         }
+diff --git a/src/Inertia.Net/MemoryInertiaCacheStore.cs b/src/Inertia.Net/MemoryInertiaCacheStore.cs
+index bcaefb4..b1a9b51 100644
+--- a/src/Inertia.Net/MemoryInertiaCacheStore.cs
++++ b/src/Inertia.Net/MemoryInertiaCacheStore.cs
+@@ -47,8 +47,24 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
+             return RemoveAsync(key, cancellationToken);
+         }
+ 
+-        // Publish the entry and its tags together; invalidation must not consume an index before publication.
++        // A MemoryCache lists its keys, so clearing a kind walks it and the kind's own tag needs no index entry. An entry with no other
++        // tag then takes no lock, no index entry and no eviction callback (which MemoryCache runs as a thread-pool task).
+         var tags = options.Tags;
++        var implied = ImpliedTag(key);
++        if (tags.Count == 1 && tags[0] == implied && Cache(key) is MemoryCache walkable)
++        {
++            using var plain = walkable.CreateEntry(CacheKey(key));
++            plain.Value = value;
++            plain.Size = value.Length;
++            if (options.Expiration < MaxExpiration)
++            {
++                plain.AbsoluteExpirationRelativeToNow = options.Expiration;
++            }
++
++            return default;
++        }
++
++        // Publish the entry and its tags together; invalidation must not consume an index before publication.
+         lock (_lock)
+         {
+             var cache = Cache(key);
+@@ -70,6 +86,7 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
+             {
+                 foreach (var tag in tags)
+                 {
++                    if (tag == implied && cache is MemoryCache) continue; // cleared by walking the cache
+                     if (!_tags.TryGetValue(tag, out var entries))
+                     {
+                         _tags[tag] = entries = [];
+@@ -95,6 +112,20 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
+ 
+     public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
+     {
++        // A kind's own tag: every entry of the kind, found by walking its cache (the renders' and bounded props' caches hold nothing else).
++        if (tag == InertiaCacheTags.Ssr) _renders.Clear();
++        else if (tag == InertiaCacheTags.Props && _props is MemoryCache props)
++        {
++            if (ReferenceEquals(props, _boundedProps)) props.Clear();
++            else
++            {
++                foreach (var key in props.Keys)
++                {
++                    if (key is PropKey) props.Remove(key);
++                }
++            }
++        }
++
+         lock (_lock)
+         {
+             if (!_tags.Remove(tag, out var tagged))
+@@ -123,6 +154,8 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
+         _boundedProps?.Dispose();
+     }
+ 
++    private static string ImpliedTag(InertiaCacheKey key) => key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
++
+     private IMemoryCache Cache(InertiaCacheKey key) => key.Kind == InertiaCacheEntryKind.Ssr ? _renders : _props;
+ 
+     // Renders are keyed by their hash in the private cache; props by a key no app entry can equal.
+diff --git a/src/Inertia.Net/PooledBufferWriter.cs b/src/Inertia.Net/PooledBufferWriter.cs
+index b412b34..71cd444 100644
+--- a/src/Inertia.Net/PooledBufferWriter.cs
++++ b/src/Inertia.Net/PooledBufferWriter.cs
+@@ -7,12 +7,27 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+ {
+     private byte[] _buffer;
+     private int _written;
++    // Sign bit: RequestedSpaceBeyondPool. Low bits: an oversized starting capacity deferred to the first growth (0 when none).
++    // One int, so the writer is no larger than without the deferral.
++    private int _state;
+ 
+     // ArrayPool.Shared keeps arrays up to 1 GiB per core, so one very large page would pin its buffers for the life of the process.
+     // Above this size buffers are allocated exactly and left to the GC: memory goes back after a large page, at the cost of more gen2 GCs.
+     internal const int MaxPooledLength = 1024 * 1024;
+ 
+-    public PooledBufferWriter(int initialCapacity = 4096) => _buffer = Rent(initialCapacity);
++    /// <param name="initialCapacity">The starting size.</param>
++    /// <param name="deferOversized">Above <see cref="MaxPooledLength"/>, start with a pooled 4 KiB array and allocate the size only if
++    /// the content outgrows it: a page hint learned from an earlier large page then costs nothing when this page is small.</param>
++    public PooledBufferWriter(int initialCapacity = 4096, bool deferOversized = false)
++    {
++        if (deferOversized && initialCapacity > MaxPooledLength)
++        {
++            _state = initialCapacity;
++            initialCapacity = 4096;
++        }
++
++        _buffer = Rent(initialCapacity);
++    }
+ 
+     /// <summary>A pooled array of at least <paramref name="length"/> bytes, or an unpooled one above <see cref="MaxPooledLength"/>.</summary>
+     internal static byte[] Rent(int length) =>
+@@ -29,7 +44,7 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+ 
+     public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
+     internal Memory<byte> FreeMemory => _buffer.AsMemory(_written);
+-    internal bool RequestedSpaceBeyondPool { get; private set; }
++    internal bool RequestedSpaceBeyondPool => _state < 0;
+ 
+     // A converter can write pre-serialized JSON directly, bypassing the JSON writer's encoder.
+     // In valid JSON, a literal '<' can only occur inside a string. Escaping it preserves the value.
+@@ -59,7 +74,7 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+     public void Reset()
+     {
+         _written = 0;
+-        RequestedSpaceBeyondPool = false;
++        _state &= int.MaxValue;
+     }
+ 
+     public void Advance(int count) => _written += count;
+@@ -87,13 +102,15 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+     private void EnsureCapacity(int sizeHint)
+     {
+         sizeHint = Math.Max(sizeHint, 1);
+-        if (sizeHint > MaxPooledLength - _written) RequestedSpaceBeyondPool = true;
++        if (sizeHint > MaxPooledLength - _written) _state |= int.MinValue;
+         if (_buffer.Length - _written >= sizeHint)
+         {
+             return;
+         }
+ 
+-        var bigger = Rent((int)Math.Min(Math.Max(_buffer.Length * 2L, (long)_written + sizeHint), Array.MaxLength));
++        var deferred = _state & int.MaxValue;
++        _state &= int.MinValue;
++        var bigger = Rent((int)Math.Min(Math.Max(Math.Max(_buffer.Length * 2L, (long)_written + sizeHint), deferred), Array.MaxLength));
+         _buffer.AsSpan(0, _written).CopyTo(bigger);
+         Return(_buffer);
+         _buffer = bigger;
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index 0b5789d..bfe434a 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -45,13 +45,14 @@ internal sealed partial class PropsWriter
+     private char[] _path = ArrayPool<char>.Shared.Rent(128);
+     private int _pathLength;
+     private int _arrayPathLength;
++    private string? _rootKey; // the top-level key of the current path
+ 
+     private List<string>? _mergeProps;
+     private List<string>? _prependProps;
+     private List<string>? _deepMergeProps;
+     private List<string>? _matchPropsOn;
+     private Uncommon? _uncommon;
+-    private Dictionary<string, List<string>>? _deferredProps;
++    private List<(string Group, string Path)>? _deferredProps; // flat: few groups, written grouped in first-seen order
+     private Dictionary<string, (ScrollMetadata Metadata, bool Reset)>? _scrollProps;
+     private Dictionary<string, (string Prop, long? ExpiresAt)>? _onceProps;
+     private List<(string Path, LiveSpec Spec)>? _liveProps; // kept across renders: cleared, not dropped
+@@ -100,11 +101,18 @@ internal sealed partial class PropsWriter
+         _capture = null;
+         _services = null;
+         _cancellationToken = default;
+-        _mergeProps = _prependProps = _deepMergeProps = _matchPropsOn = null;
++        // Kept for the next render of this pooled writer: cleared, and dropped only when large.
++        Reset(ref _mergeProps);
++        Reset(ref _prependProps);
++        Reset(ref _deepMergeProps);
++        Reset(ref _matchPropsOn);
+         _uncommon = null;
+-        _deferredProps = null;
++        if (_deferredProps is { Capacity: > 64 }) _deferredProps = null;
++        else _deferredProps?.Clear();
+         _scrollProps = null;
+-        _onceProps = null;
++        if (_onceProps is { Count: > 64 }) _onceProps = null;
++        else _onceProps?.Clear();
++        _rootKey = null;
+         if (_liveProps is { Capacity: > 64 }) _liveProps = null;
+         else _liveProps?.Clear();
+         _planner = null;
+@@ -115,6 +123,15 @@ internal sealed partial class PropsWriter
+         }
+     }
+ 
++    private static void Reset(ref List<string>? list)
++    {
++        if (list is { Capacity: > 64 }) list = null;
++        else list?.Clear();
++    }
++
++    // The current path as a string: the top-level key itself when the path is just that key.
++    private string PathString() => _rootKey is { } key && _pathLength == key.Length ? key : new string(Path);
++
+     public async ValueTask WritePropsAsync(List<PropEntry> props)
+     {
+         if (_plan)
+@@ -386,13 +403,22 @@ internal sealed partial class PropsWriter
+         WriteList(DeepMergePropsName, _deepMergeProps);
+         WriteList(MatchPropsOnName, _matchPropsOn);
+ 
+-        if (_deferredProps is not null)
++        if (_deferredProps is { Count: > 0 } deferred)
+         {
+             _writer.WriteStartObject(DeferredPropsName);
+-            foreach (var (group, paths) in _deferredProps)
++            for (var i = 0; i < deferred.Count; i++)
+             {
++                var group = deferred[i].Group;
++                var seen = false;
++                for (var j = 0; j < i && !seen; j++) seen = string.Equals(deferred[j].Group, group, StringComparison.Ordinal);
++                if (seen) continue;
+                 _writer.WriteStartArray(group);
+-                WriteValues(paths);
++                for (var j = i; j < deferred.Count; j++)
++                {
++                    if (string.Equals(deferred[j].Group, group, StringComparison.Ordinal)) _writer.WriteStringValue(deferred[j].Path);
++                }
++
++                _writer.WriteEndArray();
+             }
+ 
+             _writer.WriteEndObject();
+@@ -417,7 +443,7 @@ internal sealed partial class PropsWriter
+             _writer.WriteEndObject();
+         }
+ 
+-        if (_onceProps is not null)
++        if (_onceProps is { Count: > 0 })
+         {
+             _writer.WriteStartObject(OncePropsName);
+             foreach (var (key, (prop, expiresAt)) in _onceProps)
+@@ -606,7 +632,7 @@ internal sealed partial class PropsWriter
+             if (Decide(null, prop, declaredType, parentWasResolved) == Inclusion.Filtered) return default;
+             _capture?.RecordProp(new string(Path), null, _request);
+             if (key is not null) _writer.WritePropertyName(key);
+-            JsonSerializer.Serialize(_writer, prop, info);
++            WritePlain(prop, info);
+             return default;
+         }
+         finally
+@@ -616,6 +642,7 @@ internal sealed partial class PropsWriter
+     }
+ 
+     // resolveProps loop body for one key (or array index).
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteEntryCoreAsync(string? key, int index, object? prop, Type declaredType, bool parentWasResolved)
+     {
+         var mark = key is null ? Push(index) : Push(key);
+@@ -795,6 +822,7 @@ internal sealed partial class PropsWriter
+         public CancellationTokenSource? BulkCancellation;
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteValueAsync(object? value, Type declaredType, bool parentWasResolved)
+     {
+         switch (value)
+@@ -851,9 +879,52 @@ internal sealed partial class PropsWriter
+             }
+         }
+ 
++        WritePlain(value, info);
++    }
++
++    // Strings, integers and booleans that the built-in converters write (no custom converter, numbers not written as strings) go to the
++    // writer directly: the same bytes, without Serialize's object dispatch and the flush it ends with.
++    private void WritePlain(object value, JsonTypeInfo info)
++    {
++        switch (value)
++        {
++            // A long string is written in segments: the writer reserves the worst-case escaped length of what it is given in one span,
++            // which for a long string is a large unpooled page buffer on every render. Shorter ones fit a pooled buffer anyway.
++            case string { Length: > PooledBufferWriter.MaxPooledLength / 6 } text when ReferenceEquals(info.Converter, JsonMetadataServices.StringConverter):
++                WriteLongString(text);
++                return;
++            case string text when ReferenceEquals(info.Converter, JsonMetadataServices.StringConverter):
++                _writer.WriteStringValue(text);
++                return;
++            case int number when ReferenceEquals(info.Converter, JsonMetadataServices.Int32Converter) && NumbersAsNumbers(info):
++                _writer.WriteNumberValue(number);
++                return;
++            case long number when ReferenceEquals(info.Converter, JsonMetadataServices.Int64Converter) && NumbersAsNumbers(info):
++                _writer.WriteNumberValue(number);
++                return;
++            case bool flag when ReferenceEquals(info.Converter, JsonMetadataServices.BooleanConverter):
++                _writer.WriteBooleanValue(flag);
++                return;
++        }
++
+         JsonSerializer.Serialize(_writer, value, info);
+     }
+ 
++    private void WriteLongString(ReadOnlySpan<char> rest)
++    {
++        const int segment = 16 * 1024;
++        while (rest.Length > segment)
++        {
++            _writer.WriteStringValueSegment(rest[..segment], isFinalSegment: false);
++            rest = rest[segment..];
++        }
++
++        _writer.WriteStringValueSegment(rest, isFinalSegment: true);
++    }
++
++    private static bool NumbersAsNumbers(JsonTypeInfo info) =>
++        ((info.NumberHandling ?? info.Options.NumberHandling) & System.Text.Json.Serialization.JsonNumberHandling.WriteAsString) == 0;
++
+     private async ValueTask WriteLazyDotAsync(InertiaPageWriter.LazyDotObject lazy, bool parentWasResolved)
+     {
+         // Deviation 7: resolve only after inclusion, keeping cache ownership and live listeners on the parent.
+@@ -992,6 +1063,7 @@ internal sealed partial class PropsWriter
+         }
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+     private async ValueTask<(bool Resolved, object? Value)> ResolveUntimedAsync(InertiaProp prop, bool cached)
+     {
+         _cancellationToken.ThrowIfCancellationRequested();
+@@ -1085,13 +1157,7 @@ internal sealed partial class PropsWriter
+ 
+         if (prop.Load == PropLoad.Deferred && !WasAlreadyLoadedByClient(prop))
+         {
+-            _deferredProps ??= new(StringComparer.Ordinal);
+-            if (!_deferredProps.TryGetValue(prop.Group, out var paths))
+-            {
+-                _deferredProps[prop.Group] = paths = [];
+-            }
+-
+-            paths.Add(new string(Path));
++            (_deferredProps ??= []).Add((prop.Group, PathString()));
+         }
+ 
+         if (prop.IsMerge)
+@@ -1122,7 +1188,7 @@ internal sealed partial class PropsWriter
+ 
+         if (prop.ScrollWrapper is not null)
+         {
+-            var path = new string(Path);
++            var path = PathString();
+             var metadata = prop.ScrollMetadata
+                 ?? (value as IProvidesScrollMetadata)?.GetScrollMetadata()
+                 ?? value as ScrollMetadata // a cached prop passes its stored metadata
+@@ -1140,7 +1206,7 @@ internal sealed partial class PropsWriter
+             return;
+         }
+ 
+-        var path = new string(Path);
++        var path = PathString();
+         var appendPaths = prop.AppendPaths;
+         var prependPaths = prop.PrependPaths;
+ 
+@@ -1189,7 +1255,7 @@ internal sealed partial class PropsWriter
+             return;
+         }
+ 
+-        var path = new string(Path);
++        var path = PathString();
+         var expiresAt = prop.OnceExpiryMilliseconds;
+         if (expiresAt is not null && !prop.OnceExpiryIsAbsolute)
+         {
+@@ -1218,7 +1284,7 @@ internal sealed partial class PropsWriter
+             }
+         }
+ 
+-        live.Add((new string(path), prop.LiveSpec!));
++        live.Add((PathString(), prop.LiveSpec!));
+     }
+ 
+     private bool PathMatchesPartialRequest()
+@@ -1300,6 +1366,10 @@ internal sealed partial class PropsWriter
+         {
+             _path[_pathLength++] = '.';
+         }
++        else
++        {
++            _rootKey = key;
++        }
+ 
+         key.CopyTo(_path.AsSpan(_pathLength));
+         _pathLength += key.Length;
+@@ -1314,6 +1384,10 @@ internal sealed partial class PropsWriter
+         {
+             _path[_pathLength++] = '.';
+         }
++        else
++        {
++            _rootKey = null;
++        }
+ 
+         index.TryFormat(_path.AsSpan(_pathLength), out var written, default, CultureInfo.InvariantCulture);
+         _pathLength += written;
+diff --git a/src/Inertia.Net/ViteAssets.cs b/src/Inertia.Net/ViteAssets.cs
+index 32adb9a..4283ded 100644
+--- a/src/Inertia.Net/ViteAssets.cs
++++ b/src/Inertia.Net/ViteAssets.cs
+@@ -32,6 +32,7 @@ public sealed class ViteAssets
+     private readonly FileCache<string> _hotFiles;
+     private readonly FileCache<string> _manifestHashes;
+     private readonly string[] _manifestCandidates;
++    private string? _hash;
+     private readonly HashSet<string>? _prefetchEntries;
+ 
+     /// <summary>Creates the service; registered as a singleton by <c>AddInertia</c>.</summary>
+@@ -93,7 +94,8 @@ public sealed class ViteAssets
+         var manifest = LoadManifest();
+         var pageModule = component is null ? null : _options.PageModule?.Invoke(component);
+         if (pageModule is not null && !manifest.Chunks.ContainsKey(pageModule)) pageModule = null;
+-        var pathBase = context.Request.PathBase.ToUriComponent();
++        // A fixed AssetBaseUrl makes the tags independent of the request path base, so every path base shares one cached set.
++        var pathBase = _options.AssetBaseUrl is null ? context.Request.PathBase.ToUriComponent() : "";
+         if (!manifest.Rendered.TryGetValue((key, pathBase, pageModule), out var tags))
+         {
+             var prefix = _options.AssetBaseUrl?.TrimEnd('/') ?? $"{pathBase}/{_options.BuildDirectory.Trim('/')}";
+@@ -301,10 +303,13 @@ public sealed class ViteAssets
+     /// <summary>The asset version derived from the manifest: the first 16 bytes (hex) of its SHA-256, or <c>""</c> when there is no manifest.</summary>
+     internal string ManifestHash()
+     {
+-        foreach (var path in _manifestCandidates)
++        if (_hash is { } known) return known;
++        for (var i = 0; i < _manifestCandidates.Length; i++)
+         {
+-            if (_manifestHashes.Get(path) is { } hash)
++            if (_manifestHashes.Get(_manifestCandidates[i]) is { } hash)
+             {
++                // Outside Development a loaded manifest is never re-read. Only the first candidate is final: a missing earlier one is re-checked.
++                if (!_development && i == 0) _hash = hash;
+                 return hash;
+             }
+         }
+diff --git a/tests/Inertia.Net.Tests/AdapterParityTests.cs b/tests/Inertia.Net.Tests/AdapterParityTests.cs
+index f9fedfe..8fa388f 100644
+--- a/tests/Inertia.Net.Tests/AdapterParityTests.cs
++++ b/tests/Inertia.Net.Tests/AdapterParityTests.cs
+@@ -290,6 +290,9 @@ public sealed class AdapterParityTests
+             ["items"] = Inertia.Scroll(new[] { 1, 2 }),
+         });
+         Assert.Equal("""{"items":[1,2]}""", scroll.GetRawText());
++        // Each result owns its data: a later broadcast reusing the pooled buffer does not change an earlier one.
++        Assert.Equal("""{"count":2}""", values.GetRawText());
++        Assert.Equal(2, values.GetProperty("count").GetInt32());
+     }
+ 
+     [Fact]
+diff --git a/tests/Inertia.Net.Tests/PageWriterTests.cs b/tests/Inertia.Net.Tests/PageWriterTests.cs
+index ef96653..c0a73ba 100644
+--- a/tests/Inertia.Net.Tests/PageWriterTests.cs
++++ b/tests/Inertia.Net.Tests/PageWriterTests.cs
+@@ -414,6 +414,97 @@ public class PageWriterTests
+         Assert.True(writer.InitialCapacity(component, partial: true) > 2 * 1024 * 1024);
+     }
+ 
++    [Fact]
++    public async Task An_oversized_hint_is_allocated_only_when_the_page_needs_it_and_bytes_are_unchanged()
++    {
++        const string component = "Sequence";
++        var harness = new Harness();
++        var writer = harness.Services.GetRequiredService<InertiaPageWriter>();
++        var large = new InertiaProps { ["data"] = Enumerable.Repeat(new string('x', 1024), 2048).ToArray() };
++        var small = new InertiaProps { ["text"] = "</script> Zoë 日本語 🚀 \"q\" \\", ["many"] = Enumerable.Range(0, 50).Select(i => $"<{i}>").ToArray() };
++        var huge = new InertiaProps { ["one"] = string.Concat(Enumerable.Repeat("é<🚀", 300_000)) };
++        async Task<string> Json(Harness on, InertiaProps props) => Harness.Body(await Run(on, props, c => c.AsInertia()));
++        async Task<string> Html(Harness on, InertiaProps props) => Harness.Body(await Run(on, props, null));
++        async Task<HttpContext> Run(Harness on, InertiaProps props, Action<HttpContext>? arrange)
++        {
++            var context = on.Context("/seq");
++            arrange?.Invoke(context);
++            await Inertia.Render(component, props).ExecuteAsync(context);
++            return context;
++        }
++
++        var fresh = new Harness();
++        var expected = new[] { await Json(fresh, small), await Html(fresh, small), await Json(fresh, huge), await Html(fresh, huge) };
++        foreach (var props in new[] { large, small, large, huge, small })
++            await Json(harness, props);
++        Assert.True(writer.InitialCapacity(component) > PooledBufferWriter.MaxPooledLength);
++
++        // A small page after a large one starts in a pooled block instead of allocating the large hint.
++        var context = harness.Context("/seq").AsInertia();
++        var request = new InertiaRequest(context.Request.Headers);
++        (await writer.WritePageAsync(context, component, small, request, htmlSafe: false)).Dispose(); // warm the pooled block
++        await Json(harness, large);
++        var before = GC.GetAllocatedBytesForCurrentThread();
++        var task = writer.WritePageAsync(context, component, small, request, htmlSafe: false);
++        Assert.True(task.IsCompletedSuccessfully);
++        (await task).Dispose();
++        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 64 * 1024);
++
++        await Json(harness, large);
++        Assert.Equal(expected[0], await Json(harness, small));
++        await Json(harness, large);
++        Assert.Equal(expected[1], await Html(harness, small));
++        await Json(harness, large);
++        Assert.Equal(expected[2], await Json(harness, huge));
++        Assert.Equal(expected[3], await Html(harness, huge));
++    }
++
++    [Fact]
++    public async Task A_converter_failure_or_cancellation_with_an_oversized_hint_leaves_no_partial_page()
++    {
++        const string component = "Failing";
++        var harness = new Harness();
++        var writer = harness.Services.GetRequiredService<InertiaPageWriter>();
++        var large = new InertiaProps { ["data"] = new string('x', 2 * 1024 * 1024) };
++        await harness.PageAsync(large, c => c.AsInertia(), component);
++        Assert.True(writer.InitialCapacity(component) > PooledBufferWriter.MaxPooledLength);
++
++        var failing = harness.Context().AsInertia();
++        await Assert.ThrowsAsync<InvalidOperationException>(() =>
++            Inertia.Render(component, new InertiaProps { ["fill"] = new string('y', 20_000), ["bad"] = new ThrowingValue() }).ExecuteAsync(failing));
++        Assert.Equal(0, ((MemoryStream)failing.Response.Body).Length);
++
++        using var cancel = new CancellationTokenSource();
++        var cancelled = harness.Context().AsInertia();
++        cancelled.RequestAborted = cancel.Token;
++        var render = Inertia.Render(component, new InertiaProps
++        {
++            ["fill"] = new string('y', 20_000),
++            ["slow"] = Inertia.Prop(async ct => { await Task.Delay(Timeout.Infinite, ct); return 1; }),
++        }).ExecuteAsync(cancelled);
++        await cancel.CancelAsync();
++        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => render);
++        Assert.Equal(0, ((MemoryStream)cancelled.Response.Body).Length);
++
++        var page = await harness.PageAsync(new InertiaProps { ["ok"] = 1 }, c => c.AsInertia(), component);
++        Assert.Equal(1, (int)page["props"]!["ok"]!);
++    }
++
++    [System.Text.Json.Serialization.JsonConverter(typeof(ThrowingConverter))]
++    private sealed record ThrowingValue;
++
++    private sealed class ThrowingConverter : System.Text.Json.Serialization.JsonConverter<ThrowingValue>
++    {
++        public override ThrowingValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
++            throw new NotSupportedException();
++
++        public override void Write(Utf8JsonWriter writer, ThrowingValue value, JsonSerializerOptions options)
++        {
++            writer.WriteStringValue(new string('z', 10_000));
++            throw new InvalidOperationException("converter failed");
++        }
++    }
++
+     [Fact]
+     public async Task Json_responses_keep_the_app_encoder()
+     {
+diff --git a/tests/Inertia.Net.Tests/ViteAssetsTests.cs b/tests/Inertia.Net.Tests/ViteAssetsTests.cs
+index 693846a..1ce6744 100644
+--- a/tests/Inertia.Net.Tests/ViteAssetsTests.cs
++++ b/tests/Inertia.Net.Tests/ViteAssetsTests.cs
+@@ -233,6 +233,101 @@ public sealed class ViteAssetsTests : IDisposable
+         Assert.NotSame(vite.RenderTagsUtf8(Ctx(), ["src/app.tsx"]), vite.RenderTagsUtf8(Ctx("/x"), ["src/app.tsx"]));
+     }
+ 
++    [Fact]
++    public void A_fixed_asset_base_url_shares_one_tag_set_across_path_bases()
++    {
++        Manifest(Sample);
++        var cdn = Create(v => v.AssetBaseUrl = "https://cdn.example/build");
++        var first = cdn.RenderTagsUtf8(Ctx("/t0"), ["src/app.tsx"]);
++        for (var i = 1; i < 320; i++)
++            Assert.Same(first, cdn.RenderTagsUtf8(Ctx($"/t{i}"), ["src/app.tsx"]));
++        Assert.Contains("""src="https://cdn.example/build/assets/app-1.js""", System.Text.Encoding.UTF8.GetString(first), StringComparison.Ordinal);
++        Assert.DoesNotContain("/t0", System.Text.Encoding.UTF8.GetString(first), StringComparison.Ordinal);
++
++        // Without a CDN every path base keeps its own URLs, past the cache limit too.
++        var local = Create();
++        for (var i = 0; i < 320; i++)
++        {
++            var tags = local.RenderTags(Ctx($"/t{i}"), "src/app.tsx");
++            Assert.Contains($"""src="/t{i}/build/assets/app-1.js""", tags, StringComparison.Ordinal);
++            Assert.Contains($"""href="/t{i}/build/assets/app-1.css""", tags, StringComparison.Ordinal);
++        }
++    }
++
++    [Fact]
++    public void A_fixed_asset_base_url_keeps_page_modules_integrity_and_prefetch_apart()
++    {
++        Manifest("""
++            {
++              "app": {"file":"app.js","isEntry":true,"css":["app.css"],"dynamicImports":["pages/Home","pages/Other"],"integrity":"sha384-app"},
++              "style": {"file":"app.css","integrity":"sha384-css"},
++              "pages/Home": {"file":"home.js","isDynamicEntry":true,"integrity":"sha384-home"},
++              "pages/Other": {"file":"other.js","isDynamicEntry":true}
++            }
++            """);
++        var assets = Create(o =>
++        {
++            o.AssetBaseUrl = "https://cdn.example/b";
++            o.Integrity = true;
++            o.PageModule = component => "pages/" + component;
++            o.Prefetch = VitePrefetch.Waterfall;
++        });
++        string Tags(string pathBase, string page) => System.Text.Encoding.UTF8.GetString(assets.RenderTagsUtf8(Ctx(pathBase), ["app"], "app", page));
++
++        var home = Tags("/a", "Home");
++        Assert.Equal(home, Tags("/b", "Home"));
++        Assert.Contains("""<link rel="stylesheet" href="https://cdn.example/b/app.css" integrity="sha384-css" crossorigin="anonymous">""", home, StringComparison.Ordinal);
++        Assert.Contains("""<link rel="modulepreload" href="https://cdn.example/b/home.js" integrity="sha384-home">""", home, StringComparison.Ordinal);
++        Assert.Contains("\"https://cdn.example/b/other.js\"", home, StringComparison.Ordinal); // prefetched
++        var other = Tags("/b", "Other");
++        Assert.NotEqual(home, other);
++        Assert.Contains("""<link rel="modulepreload" href="https://cdn.example/b/other.js">""", other, StringComparison.Ordinal);
++        Assert.Equal(other, Tags("/a", "Other"));
++    }
++
++    [Fact]
++    public void A_shared_tag_set_never_keeps_a_request_nonce()
++    {
++        Manifest(Sample);
++        var options = new InertiaOptions { CspNonce = context => context.Items["nonce"] as string };
++        options.Vite.AssetBaseUrl = "https://cdn.example/build";
++        var assets = new ViteAssets(Options.Create(options), new TestHostEnvironment(_root.Path, "Production"), _time);
++        HttpContext WithNonce(string pathBase, string? nonce)
++        {
++            var context = Ctx(pathBase);
++            context.Items["nonce"] = nonce;
++            return context;
++        }
++
++        var one = assets.RenderTags(WithNonce("/a", "n0nce1"), "src/app.tsx");
++        var two = assets.RenderTags(WithNonce("/b", "n0nce2"), "src/app.tsx");
++        var none = assets.RenderTags(WithNonce("/c", null), "src/app.tsx");
++        Assert.Equal(Lines(one).Length, CountOf(one, "nonce=\"n0nce1\""));
++        Assert.DoesNotContain("n0nce2", one, StringComparison.Ordinal);
++        Assert.Equal(Lines(two).Length, CountOf(two, "nonce=\"n0nce2\""));
++        Assert.DoesNotContain("n0nce1", two, StringComparison.Ordinal);
++        Assert.DoesNotContain("nonce", none, StringComparison.Ordinal);
++        Assert.Equal(none, one.Replace(" nonce=\"n0nce1\"", "", StringComparison.Ordinal));
++    }
++
++    [Fact]
++    public void A_shared_tag_set_reloads_with_the_manifest_in_development()
++    {
++        var path = _root.Write("wwwroot/build/.vite/manifest.json", Sample);
++        var vite = Create(v => v.AssetBaseUrl = "https://cdn.example/build", environment: "Development");
++        Assert.Contains("app-1.js", vite.RenderTags(Ctx("/a"), "src/app.tsx"), StringComparison.Ordinal);
++
++        File.WriteAllText(path, """{ "src/app.tsx": { "file": "assets/app-9.js", "isEntry": true } }""");
++        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(1));
++        _time.Advance(TimeSpan.FromSeconds(2));
++
++        Assert.Contains("https://cdn.example/build/assets/app-9.js", vite.RenderTags(Ctx("/b"), "src/app.tsx"), StringComparison.Ordinal);
++        Assert.Contains("https://cdn.example/build/assets/app-9.js", vite.RenderTags(Ctx("/a"), "src/app.tsx"), StringComparison.Ordinal);
++    }
++
++    private static int CountOf(string text, string value) =>
++        (text.Length - text.Replace(value, "", StringComparison.Ordinal).Length) / value.Length;
++
+     [Fact]
+     public void Production_never_rereads_the_manifest()
+     {

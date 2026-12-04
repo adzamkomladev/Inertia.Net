@@ -1,0 +1,5 @@
+plain insn/req=128216 11090 B/op
+state-read insn/req=239405 14447 B/op
+prev-url insn/req=136762 11661 B/op
+xsrf-always insn/req=343808 16722 B/op
+xsrf-lazy insn/req=325391 15482 B/op

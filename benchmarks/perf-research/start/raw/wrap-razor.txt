@@ -1,0 +1,4 @@
+/min/inertia json      alloc/req     6161 B  cpu/req  377.8 us [299.1-1071.2]  instr/req     159k [154-1174k]  body 2782 B
+/min/inertia html      alloc/req    12481 B  cpu/req  453.6 us [428.8-721.6]  instr/req     205k [205-686k]  body 2999 B
+/mvc/inertia json      alloc/req     8177 B  cpu/req  393.7 us [391.0-422.7]  instr/req     167k [167-267k]  body 2782 B
+/mvc/inertia html      alloc/req    14433 B  cpu/req  513.0 us [423.0-516.3]  instr/req     221k [215-225k]  body 2999 B

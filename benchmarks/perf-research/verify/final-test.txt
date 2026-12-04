@@ -1,0 +1,6 @@
+Test run summary: Passed!
+  total: 4479
+  failed: 0
+  succeeded: 4429
+  skipped: 50
+  duration: 1m 37s 900ms

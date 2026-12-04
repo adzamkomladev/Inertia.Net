@@ -1,0 +1,14 @@
+== base
+redis props=1 hit: p50=1124us p90=5093us; 3545 B/page; per page: get=1.00
+redis props=4 hit: p50=701us p90=2334us; 9486 B/page; per page: get=4.01
+redis props=16 hit: p50=2678us p90=6422us; 33279 B/page; per page: get=16.03
+redis props=64 hit: p50=3232us p90=12724us; 127931 B/page; per page: get=64.06
+== trial-redis
+redis props=1 hit: p50=3066us p90=6891us; 3445 B/page; per page: get=1.00
+redis props=4 hit: p50=2820us p90=6216us; 7894 B/page; per page: mget=1.00
+redis props=16 hit: p50=1210us p90=5287us; 20552 B/page; per page: mget=1.00
+redis props=64 hit: p50=2222us p90=6713us; 75492 B/page; per page: mget=1.00
+== trial-redis
+redis props=1 hit: p50=3425us p90=7664us; 3460 B/page; per page: get=1.00
+redis props=4 hit: p50=1135us p90=6392us; 7768 B/page; per page: mget=1.00
+redis props=16 hit: p50=1921us p90=6670us; 20552 B/page; per page: mget=1.00

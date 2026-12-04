@@ -1,0 +1,28 @@
+     6.26%  [JIT] tid 3071734                                            instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ObjectDefaultConverter`1[System.__Canon]::
+     5.44%  [JIT] tid 3071734                                            instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteEntriesAsync>d__46::MoveNext()[OptimizedTier1]             
+     4.84%  [JIT] tid 3071734                                            instance int32 [System.Text.Encodings.Web] System.Text.Encodings.Web.OptimizedInboxTextEncoder::GetIndexOfFirstCharTo
+     3.82%  [JIT] tid 3071734                                            valuetype System.Buffers.OperationStatus [System.Private.CoreLib] System.Text.Unicode.Utf8Utility::TranscodeToUtf8(ch
+     3.76%  [JIT] tid 3071734                                            instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteEntryCoreAsync>d__61::MoveNext()[OptimizedTier1]           
+     3.13%  [JIT] tid 3071734                                            instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ArrayConverter`2[System.__Canon,System.__C
+     2.62%  [JIT] tid 3071734                                            instance void [System.Text.Json] System.Text.Json.Utf8JsonWriter::WriteStringMinimized(valuetype [System.Runtime]Syst
+     2.56%  [JIT] tid 3071734                                            instance class [System.Collections]System.Collections.Generic.List`1<valuetype Inertia.Net.PropEntry> [Inertia.Net] I
+     2.52%  [JIT] tid 3071734                                            instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteObjectAsync>d__71::MoveNext()[OptimizedTier1]              
+     2.31%  [JIT] tid 3071734                                            instance bool [System.Text.Json] System.Text.Json.Serialization.JsonCollectionConverter`2[System.__Canon,System.__Can
+     1.88%  [JIT] tid 3071734                                            instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.Int32]::GetMemberA
+     1.81%  [JIT] tid 3071734                                            instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteValueAsync>d__67::MoveNext()[OptimizedTier1]               
+     1.77%  [JIT] tid 3071734                                            void [System.Private.CoreLib] System.SpanHelpers::Memmove(uint8&,uint8&,native uint)[OptimizedTier1]                 
+     1.68%  [JIT] tid 3071734                                            instance void [System.Text.Json] System.Text.Json.Utf8JsonWriter::WriteStringMinimizedPropertyName(valuetype [System.
+     1.67%  [JIT] tid 3071734                                            object [System.Private.CoreLib] System.Runtime.CompilerServices.CastHelpers::IsInstanceOfClass(void*,object)[Optimize
+     1.66%  [JIT] tid 3071734                                            instance void [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonTypeInfo`1[System.__Canon]::SerializeAsO
+     1.64%  [JIT] tid 3071734                                            instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.Boolean]::GetMembe
+     1.48%  [JIT] tid 3071734                                            instance void [Inertia.Net] Inertia.Net.PropsWriter+<ResolveUntimedAsync>d__77::MoveNext()[OptimizedTier1]           
+     1.37%  [JIT] tid 3071734                                            instance void [System.Text.Json] System.Text.Json.Utf8JsonWriter::ValidateEnd(uint8)[OptimizedTier1]                 
+     1.33%  [JIT] tid 3071734                                            instance valuetype [Microsoft.Extensions.Primitives]Microsoft.Extensions.Primitives.StringValues [Microsoft.AspNetCor
+     1.32%  [JIT] tid 3071734                                            instance void [Inertia.Net] Inertia.Net.InertiaPageWriter+<WritePageAsync>d__65::MoveNext()[OptimizedTier1]          
+     1.27%  [JIT] tid 3071734                                            instance bool [System.Text.Json] System.Text.Json.Serialization.JsonConverter`1[System.__Canon]::WriteCore(class Syst
+     1.26%  [JIT] tid 3071734                                            stub InitThreadManagerPerfMapData<JIT_CopiedWriteBarriers>                                                           
+     1.20%  [JIT] tid 3071734                                            instance void [Inertia.Net] Inertia.Net.InertiaResult+<ExecuteAsync>d__29::MoveNext()[OptimizedTier1]                
+     1.17%  [JIT] tid 3071734                                            instance void [Inertia.Net] Inertia.Net.PropsWriter::WriteMetadata(class [System.Collections]System.Collections.Gener
+     1.11%  ld-linux-x86-64.so.2                                         __tls_get_addr                                                                                                       
+     1.09%  [JIT] tid 3071734                                            instance int32 [System.Private.CoreLib] System.String::GetNonRandomizedHashCodeOrdinalIgnoreCase()[OptimizedTier1]   
+     0.88%  [JIT] tid 3071734                                            instance bool [System.Text.Json] System.Text.Json.Serialization.JsonCollectionConverter`2[System.__Canon,System.Int32

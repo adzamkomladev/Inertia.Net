@@ -1,0 +1,289 @@
+ 19:01:36 up 2 days, 20:49,  7 users,  load average: 7.01, 8.75, 7.82
+== main burst
+burst large: 2103456 B page; 8390656 B allocated
+burst small 1: hint 2366388; 160 B page; 2366472 B allocated
+burst small 2: hint 1775815; 160 B page; 1775896 B allocated
+burst small 3: hint 1332886; 160 B page; 1332968 B allocated
+burst small 4: hint 1000689; 160 B page; 1048656 B allocated
+burst small 5: hint 751541; 160 B page; 56 B allocated
+burst small 6: hint 564680; 160 B page; 56 B allocated
+== i2b burst
+burst large: 2103456 B page; 8390656 B allocated
+burst small 1: hint 2366388; 160 B page; 4176 B allocated
+burst small 2: hint 1775815; 160 B page; 56 B allocated
+burst small 3: hint 1332886; 160 B page; 56 B allocated
+burst small 4: hint 1000689; 160 B page; 1048656 B allocated
+burst small 5: hint 751541; 160 B page; 56 B allocated
+burst small 6: hint 564680; 160 B page; 56 B allocated
+== i2a burst
+burst large: 2103456 B page; 8390664 B allocated
+burst small 1: hint 2366388; 160 B page; 4184 B allocated
+burst small 2: hint 1775815; 160 B page; 64 B allocated
+burst small 3: hint 1332886; 160 B page; 64 B allocated
+burst small 4: hint 1000689; 160 B page; 1048664 B allocated
+burst small 5: hint 751541; 160 B page; 64 B allocated
+burst small 6: hint 564680; 160 B page; 64 B allocated
+== i2b burst
+burst large: 2103456 B page; 8390656 B allocated
+burst small 1: hint 2366388; 160 B page; 4176 B allocated
+burst small 2: hint 1775815; 160 B page; 56 B allocated
+burst small 3: hint 1332886; 160 B page; 56 B allocated
+burst small 4: hint 1000689; 160 B page; 1048656 B allocated
+burst small 5: hint 751541; 160 B page; 56 B allocated
+burst small 6: hint 564680; 160 B page; 56 B allocated
+== i2a burst
+burst large: 2103456 B page; 8390664 B allocated
+burst small 1: hint 2366388; 160 B page; 4184 B allocated
+burst small 2: hint 1775815; 160 B page; 64 B allocated
+burst small 3: hint 1332886; 160 B page; 64 B allocated
+burst small 4: hint 1000689; 160 B page; 1048664 B allocated
+burst small 5: hint 751541; 160 B page; 64 B allocated
+burst small 6: hint 564680; 160 B page; 64 B allocated
+== main burst
+burst large: 2103456 B page; 8390656 B allocated
+burst small 1: hint 2366388; 160 B page; 2366472 B allocated
+burst small 2: hint 1775815; 160 B page; 1775896 B allocated
+burst small 3: hint 1332886; 160 B page; 1332968 B allocated
+burst small 4: hint 1000689; 160 B page; 56 B allocated
+burst small 5: hint 751541; 160 B page; 56 B allocated
+burst small 6: hint 564680; 160 B page; 56 B allocated
+== main LLLLLLLL
+page LLLLLLLL block 1: 2368259 B/render; output 67310592 B; 2668.1 us/render
+page LLLLLLLL block 2: 2367486 B/render; output 67310592 B; 2922.0 us/render
+page LLLLLLLL block 3: 2367542 B/render; output 67310592 B; 3139.3 us/render
+page LLLLLLLL: gen2 collections 24
+== i2b LLLLLLLL
+page LLLLLLLL block 1: 2368734 B/render; output 67310592 B; 2389.0 us/render
+page LLLLLLLL block 2: 2368382 B/render; output 67310592 B; 4544.0 us/render
+page LLLLLLLL block 3: 2367771 B/render; output 67310592 B; 3624.3 us/render
+page LLLLLLLL: gen2 collections 26
+== i2a LLLLLLLL
+page LLLLLLLL block 1: 2367759 B/render; output 67310592 B; 3527.7 us/render
+page LLLLLLLL block 2: 2368233 B/render; output 67310592 B; 12059.5 us/render
+page LLLLLLLL block 3: 2367743 B/render; output 67310592 B; 3527.2 us/render
+page LLLLLLLL: gen2 collections 21
+== i2b LLLLLLLL
+page LLLLLLLL block 1: 2368006 B/render; output 67310592 B; 2718.3 us/render
+page LLLLLLLL block 2: 2368137 B/render; output 67310592 B; 3554.2 us/render
+page LLLLLLLL block 3: 2368130 B/render; output 67310592 B; 3151.5 us/render
+page LLLLLLLL: gen2 collections 27
+== i2a LLLLLLLL
+page LLLLLLLL block 1: 2368383 B/render; output 67310592 B; 2557.6 us/render
+page LLLLLLLL block 2: 2367629 B/render; output 67310592 B; 3117.6 us/render
+page LLLLLLLL block 3: 2367655 B/render; output 67310592 B; 4655.3 us/render
+page LLLLLLLL: gen2 collections 21
+== main LLLLLLLL
+page LLLLLLLL block 1: 2369035 B/render; output 67310592 B; 2781.5 us/render
+page LLLLLLLL block 2: 2368012 B/render; output 67310592 B; 3138.5 us/render
+page LLLLLLLL block 3: 2367775 B/render; output 67310592 B; 3712.5 us/render
+page LLLLLLLL: gen2 collections 30
+== main LSLSLSLS
+page LSLSLSLS block 1: 3851031 B/render; output 33657856 B; 3281.7 us/render
+page LSLSLSLS block 2: 3850291 B/render; output 33657856 B; 3377.5 us/render
+page LSLSLSLS block 3: 3848351 B/render; output 33657856 B; 2754.9 us/render
+page LSLSLSLS: gen2 collections 45
+== i2b LSLSLSLS
+page LSLSLSLS block 1: 2665864 B/render; output 33657856 B; 2389.5 us/render
+page LSLSLSLS block 2: 2665722 B/render; output 33657856 B; 2505.8 us/render
+page LSLSLSLS block 3: 2665605 B/render; output 33657856 B; 3634.7 us/render
+page LSLSLSLS: gen2 collections 40
+== i2a LSLSLSLS
+page LSLSLSLS block 1: 2665743 B/render; output 33657856 B; 2315.2 us/render
+page LSLSLSLS block 2: 2665743 B/render; output 33657856 B; 2547.1 us/render
+page LSLSLSLS block 3: 2665465 B/render; output 33657856 B; 2350.5 us/render
+page LSLSLSLS: gen2 collections 39
+== i2b LSLSLSLS
+page LSLSLSLS block 1: 2665349 B/render; output 33657856 B; 2167.2 us/render
+page LSLSLSLS block 2: 2665864 B/render; output 33657856 B; 1865.8 us/render
+page LSLSLSLS block 3: 2665210 B/render; output 33657856 B; 2334.1 us/render
+page LSLSLSLS: gen2 collections 37
+== i2a LSLSLSLS
+page LSLSLSLS block 1: 2665465 B/render; output 33657856 B; 3408.6 us/render
+page LSLSLSLS block 2: 2665872 B/render; output 33657856 B; 2033.6 us/render
+page LSLSLSLS block 3: 2665980 B/render; output 33657856 B; 2696.3 us/render
+page LSLSLSLS: gen2 collections 38
+== main LSLSLSLS
+page LSLSLSLS block 1: 3850012 B/render; output 33657856 B; 2830.5 us/render
+page LSLSLSLS block 2: 3848223 B/render; output 33657856 B; 7251.2 us/render
+page LSLSLSLS block 3: 3848219 B/render; output 33657856 B; 2334.0 us/render
+page LSLSLSLS: gen2 collections 29
+== main LSSSSSSL
+page LSSSSSSL block 1: 1947692 B/render; output 16831488 B; 1240.3 us/render
+page LSSSSSSL block 2: 1947910 B/render; output 16831488 B; 1178.7 us/render
+page LSSSSSSL block 3: 1915185 B/render; output 16831488 B; 1591.4 us/render
+page LSSSSSSL: gen2 collections 16
+== i2b LSSSSSSL
+page LSSSSSSL block 1: 1230271 B/render; output 16831488 B; 1438.5 us/render
+page LSSSSSSL block 2: 1279579 B/render; output 16831488 B; 1009.8 us/render
+page LSSSSSSL block 3: 1180889 B/render; output 16831488 B; 1018.6 us/render
+page LSSSSSSL: gen2 collections 12
+== i2a LSSSSSSL
+page LSSSSSSL block 1: 1197382 B/render; output 16831488 B; 1123.3 us/render
+page LSSSSSSL block 2: 1230217 B/render; output 16831488 B; 739.3 us/render
+page LSSSSSSL block 3: 1180997 B/render; output 16831488 B; 962.9 us/render
+page LSSSSSSL: gen2 collections 9
+== i2b LSSSSSSL
+page LSSSSSSL block 1: 1263089 B/render; output 16831488 B; 1774.3 us/render
+page LSSSSSSL block 2: 1230394 B/render; output 16831488 B; 883.5 us/render
+page LSSSSSSL block 3: 1082296 B/render; output 16831488 B; 1461.3 us/render
+page LSSSSSSL: gen2 collections 9
+== i2a LSSSSSSL
+page LSSSSSSL block 1: 1214277 B/render; output 16831488 B; 1526.1 us/render
+page LSSSSSSL block 2: 1279684 B/render; output 16831488 B; 1260.9 us/render
+page LSSSSSSL block 3: 1180997 B/render; output 16831488 B; 1916.2 us/render
+page LSSSSSSL: gen2 collections 10
+== main LSSSSSSL
+page LSSSSSSL block 1: 1947909 B/render; output 16831488 B; 1609.1 us/render
+page LSSSSSSL block 2: 1980391 B/render; output 16831488 B; 2030.3 us/render
+page LSSSSSSL block 3: 1946929 B/render; output 16831488 B; 942.6 us/render
+page LSSSSSSL: gen2 collections 16
+== main SSSSSSSS
+page SSSSSSSS block 1: 56 B/render; output 5120 B; 17.6 us/render
+page SSSSSSSS block 2: 56 B/render; output 5120 B; 37.3 us/render
+page SSSSSSSS block 3: 56 B/render; output 5120 B; 12.9 us/render
+page SSSSSSSS: gen2 collections 0
+== i2b SSSSSSSS
+page SSSSSSSS block 1: 56 B/render; output 5120 B; 23.5 us/render
+page SSSSSSSS block 2: 56 B/render; output 5120 B; 22.8 us/render
+page SSSSSSSS block 3: 56 B/render; output 5120 B; 4.9 us/render
+page SSSSSSSS: gen2 collections 0
+== i2a SSSSSSSS
+page SSSSSSSS block 1: 64 B/render; output 5120 B; 17.0 us/render
+page SSSSSSSS block 2: 64 B/render; output 5120 B; 10.9 us/render
+page SSSSSSSS block 3: 64 B/render; output 5120 B; 5.0 us/render
+page SSSSSSSS: gen2 collections 0
+== i2b SSSSSSSS
+page SSSSSSSS block 1: 56 B/render; output 5120 B; 5.5 us/render
+page SSSSSSSS block 2: 56 B/render; output 5120 B; 9.4 us/render
+page SSSSSSSS block 3: 56 B/render; output 5120 B; 5.3 us/render
+page SSSSSSSS: gen2 collections 0
+== i2a SSSSSSSS
+page SSSSSSSS block 1: 64 B/render; output 5120 B; 17.8 us/render
+page SSSSSSSS block 2: 64 B/render; output 5120 B; 11.3 us/render
+page SSSSSSSS block 3: 64 B/render; output 5120 B; 8.7 us/render
+page SSSSSSSS: gen2 collections 0
+== main SSSSSSSS
+page SSSSSSSS block 1: 56 B/render; output 5120 B; 7.3 us/render
+page SSSSSSSS block 2: 56 B/render; output 5120 B; 9.1 us/render
+page SSSSSSSS block 3: 56 B/render; output 5120 B; 4.3 us/render
+page SSSSSSSS: gen2 collections 0
+== main stable4k
+page stable4k block 1: 2110 B/render; output 17028 B; 33.1 us/render
+page stable4k block 2: 56 B/render; output 17028 B; 59.3 us/render
+page stable4k block 3: 56 B/render; output 17028 B; 24.4 us/render
+page stable4k: gen2 collections 0
+== i2b stable4k
+page stable4k block 1: 2110 B/render; output 17028 B; 28.2 us/render
+page stable4k block 2: 56 B/render; output 17028 B; 39.0 us/render
+page stable4k block 3: 56 B/render; output 17028 B; 21.1 us/render
+page stable4k: gen2 collections 0
+== i2a stable4k
+page stable4k block 1: 2118 B/render; output 17028 B; 24.0 us/render
+page stable4k block 2: 64 B/render; output 17028 B; 32.7 us/render
+page stable4k block 3: 64 B/render; output 17028 B; 7.8 us/render
+page stable4k: gen2 collections 0
+== i2b stable4k
+page stable4k block 1: 2110 B/render; output 17028 B; 24.0 us/render
+page stable4k block 2: 56 B/render; output 17028 B; 53.7 us/render
+page stable4k block 3: 56 B/render; output 17028 B; 20.6 us/render
+page stable4k: gen2 collections 0
+== i2a stable4k
+page stable4k block 1: 2118 B/render; output 17028 B; 37.4 us/render
+page stable4k block 2: 64 B/render; output 17028 B; 46.8 us/render
+page stable4k block 3: 64 B/render; output 17028 B; 14.8 us/render
+page stable4k: gen2 collections 0
+== main stable4k
+page stable4k block 1: 2110 B/render; output 17028 B; 24.9 us/render
+page stable4k block 2: 56 B/render; output 17028 B; 42.1 us/render
+page stable4k block 3: 56 B/render; output 17028 B; 5.7 us/render
+page stable4k: gen2 collections 0
+== main stable64k
+page stable64k block 1: 32830 B/render; output 262788 B; 517.9 us/render
+page stable64k block 2: 56 B/render; output 262788 B; 80.9 us/render
+page stable64k block 3: 56 B/render; output 262788 B; 32.0 us/render
+page stable64k: gen2 collections 0
+== i2b stable64k
+page stable64k block 1: 32830 B/render; output 262788 B; 599.4 us/render
+page stable64k block 2: 56 B/render; output 262788 B; 84.2 us/render
+page stable64k block 3: 56 B/render; output 262788 B; 67.8 us/render
+page stable64k: gen2 collections 0
+== i2a stable64k
+page stable64k block 1: 32838 B/render; output 262788 B; 555.8 us/render
+page stable64k block 2: 64 B/render; output 262788 B; 108.8 us/render
+page stable64k block 3: 64 B/render; output 262788 B; 40.5 us/render
+page stable64k: gen2 collections 0
+== i2b stable64k
+page stable64k block 1: 32830 B/render; output 262788 B; 516.6 us/render
+page stable64k block 2: 56 B/render; output 262788 B; 94.0 us/render
+page stable64k block 3: 56 B/render; output 262788 B; 58.3 us/render
+page stable64k: gen2 collections 0
+== i2a stable64k
+page stable64k block 1: 32838 B/render; output 262788 B; 726.3 us/render
+page stable64k block 2: 64 B/render; output 262788 B; 135.2 us/render
+page stable64k block 3: 64 B/render; output 262788 B; 213.4 us/render
+page stable64k: gen2 collections 0
+== main stable64k
+page stable64k block 1: 32830 B/render; output 262788 B; 793.5 us/render
+page stable64k block 2: 56 B/render; output 262788 B; 74.5 us/render
+page stable64k block 3: 56 B/render; output 262788 B; 63.3 us/render
+page stable64k: gen2 collections 0
+== main stable1m-
+page stable1m- block 1: 4293156 B/render; output 4162180 B; 2356.6 us/render
+page stable1m- block 2: 4292104 B/render; output 4162180 B; 2021.0 us/render
+page stable1m- block 3: 4291990 B/render; output 4162180 B; 711.2 us/render
+page stable1m-: gen2 collections 6
+== i2b stable1m-
+page stable1m- block 1: 3122358 B/render; output 4162180 B; 1702.9 us/render
+page stable1m- block 2: 3123388 B/render; output 4162180 B; 1552.0 us/render
+page stable1m- block 3: 3122358 B/render; output 4162180 B; 1357.7 us/render
+page stable1m-: gen2 collections 4
+== i2a stable1m-
+page stable1m- block 1: 3122366 B/render; output 4162180 B; 1430.1 us/render
+page stable1m- block 2: 3122366 B/render; output 4162180 B; 1022.0 us/render
+page stable1m- block 3: 3123064 B/render; output 4162180 B; 1051.7 us/render
+page stable1m-: gen2 collections 3
+== i2b stable1m-
+page stable1m- block 1: 3123344 B/render; output 4162180 B; 3531.4 us/render
+page stable1m- block 2: 3122358 B/render; output 4162180 B; 768.7 us/render
+page stable1m- block 3: 3123098 B/render; output 4162180 B; 2582.0 us/render
+page stable1m-: gen2 collections 4
+== i2a stable1m-
+page stable1m- block 1: 3121336 B/render; output 4162180 B; 1650.7 us/render
+page stable1m- block 2: 3122406 B/render; output 4162180 B; 620.1 us/render
+page stable1m- block 3: 3124382 B/render; output 4162180 B; 529.8 us/render
+page stable1m-: gen2 collections 4
+== main stable1m-
+page stable1m- block 1: 4293156 B/render; output 4162180 B; 8324.1 us/render
+page stable1m- block 2: 4292104 B/render; output 4162180 B; 1695.0 us/render
+page stable1m- block 3: 4292376 B/render; output 4162180 B; 1187.0 us/render
+page stable1m-: gen2 collections 5
+== main stable1m+
+page stable1m+ block 1: 4597284 B/render; output 4457092 B; 4078.1 us/render
+page stable1m+ block 2: 4596096 B/render; output 4457092 B; 1639.7 us/render
+page stable1m+ block 3: 4596202 B/render; output 4457092 B; 1675.3 us/render
+page stable1m+: gen2 collections 4
+== i2b stable1m+
+page stable1m+ block 1: 3343542 B/render; output 4457092 B; 1539.9 us/render
+page stable1m+ block 2: 3344568 B/render; output 4457092 B; 988.0 us/render
+page stable1m+ block 3: 3343470 B/render; output 4457092 B; 781.6 us/render
+page stable1m+: gen2 collections 5
+== i2a stable1m+
+page stable1m+ block 1: 3343622 B/render; output 4457092 B; 2653.7 us/render
+page stable1m+ block 2: 3343550 B/render; output 4457092 B; 1168.2 us/render
+page stable1m+ block 3: 3343564 B/render; output 4457092 B; 716.7 us/render
+page stable1m+: gen2 collections 5
+== i2b stable1m+
+page stable1m+ block 1: 3343542 B/render; output 4457092 B; 1713.5 us/render
+page stable1m+ block 2: 3343542 B/render; output 4457092 B; 939.8 us/render
+page stable1m+ block 3: 3344528 B/render; output 4457092 B; 534.6 us/render
+page stable1m+: gen2 collections 5
+== i2a stable1m+
+page stable1m+ block 1: 3343550 B/render; output 4457092 B; 1522.4 us/render
+page stable1m+ block 2: 3344580 B/render; output 4457092 B; 1182.8 us/render
+page stable1m+ block 3: 3343550 B/render; output 4457092 B; 909.0 us/render
+page stable1m+: gen2 collections 5
+== main stable1m+
+page stable1m+ block 1: 4597284 B/render; output 4457092 B; 2492.3 us/render
+page stable1m+ block 2: 4596232 B/render; output 4457092 B; 1532.5 us/render
+page stable1m+ block 3: 4596574 B/render; output 4457092 B; 1085.6 us/render
+page stable1m+: gen2 collections 5

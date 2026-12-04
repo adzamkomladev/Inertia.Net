@@ -1,0 +1,84 @@
+== main
+broadcast small: len=66 sha=A7F05A3766C97B4A prefix={"auth.user":"Ada","orders.count":3,"text":"x","async":7,"sy other=5012
+broadcast cancellation: thrown
+broadcast small warm: 480.0 B/call; elapsed 7.214 us/call; cpu 6.929 us/call
+broadcast small block 1: 470.3 B/call; elapsed 5.998 us/call; cpu 7.930 us/call
+broadcast small block 2: 424.0 B/call; elapsed 1.903 us/call; cpu 1.869 us/call
+broadcast small block 3: 424.0 B/call; elapsed 1.353 us/call; cpu 1.402 us/call
+== i4
+broadcast small: len=66 sha=A7F05A3766C97B4A prefix={"auth.user":"Ada","orders.count":3,"text":"x","async":7,"sy other=5012
+broadcast cancellation: thrown
+broadcast small warm: 408.0 B/call; elapsed 6.608 us/call; cpu 6.633 us/call
+broadcast small block 1: 396.8 B/call; elapsed 6.155 us/call; cpu 8.141 us/call
+broadcast small block 2: 352.0 B/call; elapsed 1.515 us/call; cpu 1.614 us/call
+broadcast small block 3: 352.0 B/call; elapsed 1.495 us/call; cpu 1.752 us/call
+== i4
+broadcast small: len=66 sha=A7F05A3766C97B4A prefix={"auth.user":"Ada","orders.count":3,"text":"x","async":7,"sy other=5012
+broadcast cancellation: thrown
+broadcast small warm: 408.0 B/call; elapsed 7.911 us/call; cpu 7.849 us/call
+broadcast small block 1: 393.5 B/call; elapsed 6.518 us/call; cpu 8.646 us/call
+broadcast small block 2: 352.0 B/call; elapsed 1.247 us/call; cpu 1.296 us/call
+broadcast small block 3: 352.0 B/call; elapsed 1.330 us/call; cpu 1.276 us/call
+== main
+broadcast small: len=66 sha=A7F05A3766C97B4A prefix={"auth.user":"Ada","orders.count":3,"text":"x","async":7,"sy other=5012
+broadcast cancellation: thrown
+broadcast small warm: 480.0 B/call; elapsed 8.866 us/call; cpu 8.799 us/call
+broadcast small block 1: 478.4 B/call; elapsed 9.260 us/call; cpu 9.833 us/call
+broadcast small block 2: 424.0 B/call; elapsed 1.907 us/call; cpu 2.045 us/call
+broadcast small block 3: 424.0 B/call; elapsed 1.599 us/call; cpu 1.551 us/call
+== main
+broadcast medium: len=2965 sha=E89EE72576EF9F39 prefix={"auth.user":"Ada","orders.count":3,"text":"mmmmmmmmmmmmmmmm other=5012
+broadcast cancellation: thrown
+broadcast medium warm: 3386.1 B/call; elapsed 22.935 us/call; cpu 19.330 us/call
+broadcast medium block 1: 3353.7 B/call; elapsed 12.413 us/call; cpu 8.742 us/call
+broadcast medium block 2: 3328.0 B/call; elapsed 7.905 us/call; cpu 3.451 us/call
+broadcast medium block 3: 3328.0 B/call; elapsed 4.290 us/call; cpu 2.205 us/call
+== i4
+broadcast medium: len=2965 sha=E89EE72576EF9F39 prefix={"auth.user":"Ada","orders.count":3,"text":"mmmmmmmmmmmmmmmm other=5012
+broadcast cancellation: thrown
+broadcast medium warm: 3313.3 B/call; elapsed 15.483 us/call; cpu 13.497 us/call
+broadcast medium block 1: 3291.4 B/call; elapsed 13.260 us/call; cpu 10.171 us/call
+broadcast medium block 2: 3256.0 B/call; elapsed 2.516 us/call; cpu 2.316 us/call
+broadcast medium block 3: 3256.0 B/call; elapsed 2.873 us/call; cpu 2.358 us/call
+== i4
+broadcast medium: len=2965 sha=E89EE72576EF9F39 prefix={"auth.user":"Ada","orders.count":3,"text":"mmmmmmmmmmmmmmmm other=5012
+broadcast cancellation: thrown
+broadcast medium warm: 3313.3 B/call; elapsed 18.646 us/call; cpu 12.344 us/call
+broadcast medium block 1: 3296.0 B/call; elapsed 11.848 us/call; cpu 8.587 us/call
+broadcast medium block 2: 3256.0 B/call; elapsed 2.678 us/call; cpu 2.423 us/call
+broadcast medium block 3: 3256.0 B/call; elapsed 2.180 us/call; cpu 2.029 us/call
+== main
+broadcast medium: len=2965 sha=E89EE72576EF9F39 prefix={"auth.user":"Ada","orders.count":3,"text":"mmmmmmmmmmmmmmmm other=5012
+broadcast cancellation: thrown
+broadcast medium warm: 3386.1 B/call; elapsed 15.472 us/call; cpu 15.701 us/call
+broadcast medium block 1: 3352.5 B/call; elapsed 6.250 us/call; cpu 7.959 us/call
+broadcast medium block 2: 3328.0 B/call; elapsed 2.222 us/call; cpu 2.258 us/call
+broadcast medium block 3: 3328.0 B/call; elapsed 2.343 us/call; cpu 2.341 us/call
+== main
+broadcast large: len=100065 sha=5EBBADE20B2F12E6 prefix={"auth.user":"Ada","orders.count":3,"text":"llllllllllllllll other=5012
+broadcast cancellation: thrown
+broadcast large warm: 104154.1 B/call; elapsed 142.392 us/call; cpu 178.035 us/call
+broadcast large block 1: 104210.6 B/call; elapsed 95.867 us/call; cpu 120.481 us/call
+broadcast large block 2: 102311.1 B/call; elapsed 150.859 us/call; cpu 178.337 us/call
+broadcast large block 3: 101887.1 B/call; elapsed 125.972 us/call; cpu 98.677 us/call
+== i4
+broadcast large: len=100065 sha=5EBBADE20B2F12E6 prefix={"auth.user":"Ada","orders.count":3,"text":"llllllllllllllll other=5012
+broadcast cancellation: thrown
+broadcast large warm: 102704.9 B/call; elapsed 145.129 us/call; cpu 122.826 us/call
+broadcast large block 1: 101942.6 B/call; elapsed 121.924 us/call; cpu 78.953 us/call
+broadcast large block 2: 101399.9 B/call; elapsed 109.478 us/call; cpu 75.596 us/call
+broadcast large block 3: 101730.8 B/call; elapsed 141.048 us/call; cpu 64.137 us/call
+== i4
+broadcast large: len=100065 sha=5EBBADE20B2F12E6 prefix={"auth.user":"Ada","orders.count":3,"text":"llllllllllllllll other=5012
+broadcast cancellation: thrown
+broadcast large warm: 102733.5 B/call; elapsed 205.566 us/call; cpu 130.407 us/call
+broadcast large block 1: 102043.7 B/call; elapsed 105.983 us/call; cpu 63.522 us/call
+broadcast large block 2: 102073.7 B/call; elapsed 141.690 us/call; cpu 69.627 us/call
+broadcast large block 3: 102200.4 B/call; elapsed 138.731 us/call; cpu 79.045 us/call
+== main
+broadcast large: len=100065 sha=5EBBADE20B2F12E6 prefix={"auth.user":"Ada","orders.count":3,"text":"llllllllllllllll other=5012
+broadcast cancellation: thrown
+broadcast large warm: 102386.1 B/call; elapsed 159.149 us/call; cpu 131.371 us/call
+broadcast large block 1: 102037.8 B/call; elapsed 86.294 us/call; cpu 60.970 us/call
+broadcast large block 2: 101933.3 B/call; elapsed 89.531 us/call; cpu 63.340 us/call
+broadcast large block 3: 102687.2 B/call; elapsed 101.963 us/call; cpu 66.551 us/call

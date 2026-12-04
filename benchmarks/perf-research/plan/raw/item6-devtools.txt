@@ -1,0 +1,217 @@
+ 19:16:43 up 2 days, 21:04,  7 users,  load average: 25.52, 20.44, 15.39
+== main
+devtools recording=False kib=1 redacted=False: entries=0 retained=0
+devtools recording=False kib=1 redacted=False block 1: 241.3 B/call; elapsed 79.014 us/call; cpu 70.664 us/call
+devtools recording=False kib=1 redacted=False block 2: 240.1 B/call; elapsed 25.791 us/call; cpu 20.048 us/call
+== i6
+devtools recording=False kib=1 redacted=False: entries=0 retained=0
+devtools recording=False kib=1 redacted=False block 1: 240.1 B/call; elapsed 78.767 us/call; cpu 76.567 us/call
+devtools recording=False kib=1 redacted=False block 2: 240.1 B/call; elapsed 22.015 us/call; cpu 17.615 us/call
+== i6
+devtools recording=False kib=1 redacted=False: entries=0 retained=0
+devtools recording=False kib=1 redacted=False block 1: 240.1 B/call; elapsed 64.463 us/call; cpu 69.351 us/call
+devtools recording=False kib=1 redacted=False block 2: 240.1 B/call; elapsed 31.660 us/call; cpu 32.766 us/call
+== main
+devtools recording=False kib=1 redacted=False: entries=0 retained=0
+devtools recording=False kib=1 redacted=False block 1: 240.1 B/call; elapsed 84.855 us/call; cpu 83.328 us/call
+devtools recording=False kib=1 redacted=False block 2: 241.3 B/call; elapsed 20.763 us/call; cpu 25.747 us/call
+== main
+devtools recording=True kib=1 redacted=False: entries=1 retained=16264
+devtools page=992 B entry=16262 B entry-sha(stable)=BB30E03C55525D3C leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":598,"nested":178}
+devtools recording=True kib=1 redacted=False block 1: 314061.9 B/call; elapsed 629.654 us/call; cpu 587.461 us/call
+devtools recording=True kib=1 redacted=False block 2: 314049.9 B/call; elapsed 366.899 us/call; cpu 327.055 us/call
+== i6
+devtools recording=True kib=1 redacted=False: entries=1 retained=16263
+devtools page=992 B entry=16262 B entry-sha(stable)=BB30E03C55525D3C leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":598,"nested":178}
+devtools recording=True kib=1 redacted=False block 1: 293183.0 B/call; elapsed 535.817 us/call; cpu 492.241 us/call
+devtools recording=True kib=1 redacted=False block 2: 293163.4 B/call; elapsed 339.647 us/call; cpu 268.857 us/call
+== i6
+devtools recording=True kib=1 redacted=False: entries=1 retained=16264
+devtools page=992 B entry=16262 B entry-sha(stable)=BB30E03C55525D3C leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":598,"nested":178}
+devtools recording=True kib=1 redacted=False block 1: 293182.6 B/call; elapsed 357.322 us/call; cpu 412.839 us/call
+devtools recording=True kib=1 redacted=False block 2: 293166.0 B/call; elapsed 297.729 us/call; cpu 294.992 us/call
+== main
+devtools recording=True kib=1 redacted=False: entries=1 retained=16264
+devtools page=992 B entry=16262 B entry-sha(stable)=BB30E03C55525D3C leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":598,"nested":178}
+devtools recording=True kib=1 redacted=False block 1: 314068.8 B/call; elapsed 481.233 us/call; cpu 457.564 us/call
+devtools recording=True kib=1 redacted=False block 2: 314042.1 B/call; elapsed 424.810 us/call; cpu 279.163 us/call
+== main
+devtools recording=False kib=1 redacted=True: entries=0 retained=0
+devtools recording=False kib=1 redacted=True block 1: 240.1 B/call; elapsed 64.441 us/call; cpu 70.393 us/call
+devtools recording=False kib=1 redacted=True block 2: 240.1 B/call; elapsed 19.972 us/call; cpu 24.514 us/call
+== i6
+devtools recording=False kib=1 redacted=True: entries=0 retained=0
+devtools recording=False kib=1 redacted=True block 1: 241.3 B/call; elapsed 82.681 us/call; cpu 69.100 us/call
+devtools recording=False kib=1 redacted=True block 2: 240.1 B/call; elapsed 30.708 us/call; cpu 24.129 us/call
+== i6
+devtools recording=False kib=1 redacted=True: entries=0 retained=0
+devtools recording=False kib=1 redacted=True block 1: 240.1 B/call; elapsed 65.697 us/call; cpu 68.532 us/call
+devtools recording=False kib=1 redacted=True block 2: 240.1 B/call; elapsed 16.627 us/call; cpu 19.331 us/call
+== main
+devtools recording=False kib=1 redacted=True: entries=0 retained=0
+devtools recording=False kib=1 redacted=True block 1: 240.3 B/call; elapsed 68.362 us/call; cpu 72.048 us/call
+devtools recording=False kib=1 redacted=True block 2: 240.1 B/call; elapsed 18.379 us/call; cpu 18.818 us/call
+== main
+devtools recording=True kib=1 redacted=True: entries=1 retained=13752
+devtools page=948 B entry=13748 B entry-sha(stable)=E0E685B51ED5E87E leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=1 redacted=True block 1: 238170.0 B/call; elapsed 349.356 us/call; cpu 370.230 us/call
+devtools recording=True kib=1 redacted=True block 2: 238161.6 B/call; elapsed 293.050 us/call; cpu 244.507 us/call
+== i6
+devtools recording=True kib=1 redacted=True: entries=1 retained=13752
+devtools page=948 B entry=13750 B entry-sha(stable)=E0E685B51ED5E87E leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=1 redacted=True block 1: 219603.3 B/call; elapsed 493.525 us/call; cpu 376.600 us/call
+devtools recording=True kib=1 redacted=True block 2: 219583.9 B/call; elapsed 271.108 us/call; cpu 221.406 us/call
+== i6
+devtools recording=True kib=1 redacted=True: entries=1 retained=13752
+devtools page=948 B entry=13750 B entry-sha(stable)=E0E685B51ED5E87E leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=1 redacted=True block 1: 219587.1 B/call; elapsed 351.924 us/call; cpu 358.958 us/call
+devtools recording=True kib=1 redacted=True block 2: 219581.9 B/call; elapsed 421.274 us/call; cpu 220.521 us/call
+== main
+devtools recording=True kib=1 redacted=True: entries=1 retained=13752
+devtools page=948 B entry=13750 B entry-sha(stable)=E0E685B51ED5E87E leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=1 redacted=True block 1: 238178.7 B/call; elapsed 329.833 us/call; cpu 383.519 us/call
+devtools recording=True kib=1 redacted=True block 2: 238153.3 B/call; elapsed 232.820 us/call; cpu 226.286 us/call
+== main
+devtools recording=False kib=32 redacted=False: entries=0 retained=0
+devtools recording=False kib=32 redacted=False block 1: 240.0 B/call; elapsed 562.354 us/call; cpu 783.555 us/call
+devtools recording=False kib=32 redacted=False block 2: 240.0 B/call; elapsed 167.089 us/call; cpu 197.414 us/call
+== i6
+devtools recording=False kib=32 redacted=False: entries=0 retained=0
+devtools recording=False kib=32 redacted=False block 1: 240.0 B/call; elapsed 791.403 us/call; cpu 1099.774 us/call
+devtools recording=False kib=32 redacted=False block 2: 240.0 B/call; elapsed 186.751 us/call; cpu 211.211 us/call
+== i6
+devtools recording=False kib=32 redacted=False: entries=0 retained=0
+devtools recording=False kib=32 redacted=False block 1: 256.4 B/call; elapsed 719.222 us/call; cpu 810.577 us/call
+devtools recording=False kib=32 redacted=False block 2: 240.0 B/call; elapsed 172.597 us/call; cpu 174.689 us/call
+== main
+devtools recording=False kib=32 redacted=False: entries=0 retained=0
+devtools recording=False kib=32 redacted=False block 1: 240.0 B/call; elapsed 822.967 us/call; cpu 877.722 us/call
+devtools recording=False kib=32 redacted=False block 2: 256.4 B/call; elapsed 527.090 us/call; cpu 260.579 us/call
+== main
+devtools recording=True kib=32 redacted=False: entries=1 retained=348171
+devtools page=21905 B entry=348169 B entry-sha(stable)=49935773617382C7 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":21511,"nested":178}
+devtools recording=True kib=32 redacted=False block 1: 6697408.8 B/call; elapsed 9641.558 us/call; cpu 8181.303 us/call
+devtools recording=True kib=32 redacted=False block 2: 6689770.3 B/call; elapsed 10047.005 us/call; cpu 8747.441 us/call
+== i6
+devtools recording=True kib=32 redacted=False: entries=1 retained=348170
+devtools page=21905 B entry=348168 B entry-sha(stable)=49935773617382C7 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":21511,"nested":178}
+devtools recording=True kib=32 redacted=False block 1: 6238353.8 B/call; elapsed 8168.371 us/call; cpu 8123.627 us/call
+devtools recording=True kib=32 redacted=False block 2: 6237511.1 B/call; elapsed 7014.930 us/call; cpu 6168.935 us/call
+== i6
+devtools recording=True kib=32 redacted=False: entries=1 retained=348169
+devtools page=21905 B entry=348167 B entry-sha(stable)=49935773617382C7 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":21511,"nested":178}
+devtools recording=True kib=32 redacted=False block 1: 6250060.4 B/call; elapsed 12027.197 us/call; cpu 8213.038 us/call
+devtools recording=True kib=32 redacted=False block 2: 6251493.8 B/call; elapsed 17090.961 us/call; cpu 7070.612 us/call
+== main
+devtools recording=True kib=32 redacted=False: entries=1 retained=348170
+devtools page=21905 B entry=348168 B entry-sha(stable)=49935773617382C7 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":21511,"nested":178}
+devtools recording=True kib=32 redacted=False block 1: 6693791.7 B/call; elapsed 11351.148 us/call; cpu 8667.778 us/call
+devtools recording=True kib=32 redacted=False block 2: 6698301.4 B/call; elapsed 14709.834 us/call; cpu 8127.185 us/call
+== main
+devtools recording=False kib=32 redacted=True: entries=0 retained=0
+devtools recording=False kib=32 redacted=True block 1: 240.0 B/call; elapsed 1101.041 us/call; cpu 778.072 us/call
+devtools recording=False kib=32 redacted=True block 2: 240.0 B/call; elapsed 409.100 us/call; cpu 282.611 us/call
+== i6
+devtools recording=False kib=32 redacted=True: entries=0 retained=0
+devtools recording=False kib=32 redacted=True block 1: 256.4 B/call; elapsed 755.749 us/call; cpu 624.863 us/call
+devtools recording=False kib=32 redacted=True block 2: 240.0 B/call; elapsed 472.125 us/call; cpu 281.284 us/call
+== i6
+devtools recording=False kib=32 redacted=True: entries=0 retained=0
+devtools recording=False kib=32 redacted=True block 1: 256.4 B/call; elapsed 1632.420 us/call; cpu 777.119 us/call
+devtools recording=False kib=32 redacted=True block 2: 240.0 B/call; elapsed 361.293 us/call; cpu 203.895 us/call
+== main
+devtools recording=False kib=32 redacted=True: entries=0 retained=0
+devtools recording=False kib=32 redacted=True block 1: 240.0 B/call; elapsed 2386.819 us/call; cpu 931.660 us/call
+devtools recording=False kib=32 redacted=True block 2: 256.4 B/call; elapsed 647.091 us/call; cpu 258.448 us/call
+== main
+devtools recording=True kib=32 redacted=True: entries=1 retained=268634
+devtools page=19481 B entry=268633 B entry-sha(stable)=F354B5A7F839AFD3 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=32 redacted=True block 1: 5374067.1 B/call; elapsed 19612.664 us/call; cpu 6677.951 us/call
+devtools recording=True kib=32 redacted=True block 2: 5372636.7 B/call; elapsed 7063.109 us/call; cpu 4827.211 us/call
+== i6
+devtools recording=True kib=32 redacted=True: entries=1 retained=268634
+devtools page=19481 B entry=268632 B entry-sha(stable)=F354B5A7F839AFD3 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=32 redacted=True block 1: 5002057.2 B/call; elapsed 10972.154 us/call; cpu 6319.441 us/call
+devtools recording=True kib=32 redacted=True block 2: 5001936.9 B/call; elapsed 8374.696 us/call; cpu 4819.270 us/call
+== i6
+devtools recording=True kib=32 redacted=True: entries=1 retained=268635
+devtools page=19481 B entry=268633 B entry-sha(stable)=F354B5A7F839AFD3 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=32 redacted=True block 1: 5001104.8 B/call; elapsed 8289.322 us/call; cpu 6747.197 us/call
+devtools recording=True kib=32 redacted=True block 2: 4998785.6 B/call; elapsed 5044.969 us/call; cpu 4564.877 us/call
+== main
+devtools recording=True kib=32 redacted=True: entries=1 retained=268635
+devtools page=19481 B entry=268633 B entry-sha(stable)=F354B5A7F839AFD3 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=32 redacted=True block 1: 5371745.7 B/call; elapsed 6486.772 us/call; cpu 6540.591 us/call
+devtools recording=True kib=32 redacted=True block 2: 5372139.7 B/call; elapsed 6507.475 us/call; cpu 4999.878 us/call
+== main
+devtools recording=False kib=128 redacted=False: entries=0 retained=0
+devtools recording=False kib=128 redacted=False block 1: 240.1 B/call; elapsed 2075.104 us/call; cpu 3062.648 us/call
+devtools recording=False kib=128 redacted=False block 2: 240.0 B/call; elapsed 699.083 us/call; cpu 707.260 us/call
+== i6
+devtools recording=False kib=128 redacted=False: entries=0 retained=0
+devtools recording=False kib=128 redacted=False block 1: 301.6 B/call; elapsed 2300.888 us/call; cpu 3231.323 us/call
+devtools recording=False kib=128 redacted=False block 2: 240.0 B/call; elapsed 621.287 us/call; cpu 671.495 us/call
+== i6
+devtools recording=False kib=128 redacted=False: entries=0 retained=0
+devtools recording=False kib=128 redacted=False block 1: 240.1 B/call; elapsed 2377.693 us/call; cpu 3343.793 us/call
+devtools recording=False kib=128 redacted=False block 2: 240.0 B/call; elapsed 626.808 us/call; cpu 721.230 us/call
+== main
+devtools recording=False kib=128 redacted=False: entries=0 retained=0
+devtools recording=False kib=128 redacted=False block 1: 240.1 B/call; elapsed 2059.380 us/call; cpu 2858.258 us/call
+devtools recording=False kib=128 redacted=False block 2: 240.0 B/call; elapsed 674.131 us/call; cpu 765.938 us/call
+== main
+devtools recording=True kib=128 redacted=False: entries=1 retained=1382942
+devtools page=88793 B entry=1382941 B entry-sha(stable)=BB11745FDBA85BDA leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":88399,"nested":178}
+devtools recording=True kib=128 redacted=False block 1: 26882173.1 B/call; elapsed 88993.791 us/call; cpu 67714.140 us/call
+devtools recording=True kib=128 redacted=False block 2: 26884245.0 B/call; elapsed 83665.529 us/call; cpu 61422.493 us/call
+== i6
+devtools recording=True kib=128 redacted=False: entries=1 retained=1382942
+devtools page=88793 B entry=1382941 B entry-sha(stable)=51EC0A2AC0A6CA06 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":88399,"nested":178}
+devtools recording=True kib=128 redacted=False block 1: 25087248.6 B/call; elapsed 80189.655 us/call; cpu 59852.298 us/call
+devtools recording=True kib=128 redacted=False block 2: 25087509.8 B/call; elapsed 78979.861 us/call; cpu 57238.128 us/call
+== i6
+devtools recording=True kib=128 redacted=False: entries=1 retained=1382942
+devtools page=88793 B entry=1382941 B entry-sha(stable)=51EC0A2AC0A6CA06 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":88399,"nested":178}
+devtools recording=True kib=128 redacted=False block 1: 25083310.1 B/call; elapsed 93892.991 us/call; cpu 58504.243 us/call
+devtools recording=True kib=128 redacted=False block 2: 25084107.7 B/call; elapsed 100955.940 us/call; cpu 58365.435 us/call
+== main
+devtools recording=True kib=128 redacted=False: entries=1 retained=1382942
+devtools page=88793 B entry=1382940 B entry-sha(stable)=409C6A97434936C8 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10,"rows":88399,"nested":178}
+devtools recording=True kib=128 redacted=False block 1: 26866958.7 B/call; elapsed 84970.352 us/call; cpu 62795.535 us/call
+devtools recording=True kib=128 redacted=False block 2: 26871968.8 B/call; elapsed 92803.100 us/call; cpu 57005.543 us/call
+== main
+devtools recording=False kib=128 redacted=True: entries=0 retained=0
+devtools recording=False kib=128 redacted=True block 1: 240.1 B/call; elapsed 2335.328 us/call; cpu 2878.235 us/call
+devtools recording=False kib=128 redacted=True block 2: 240.0 B/call; elapsed 606.070 us/call; cpu 573.122 us/call
+== i6
+devtools recording=False kib=128 redacted=True: entries=0 retained=0
+devtools recording=False kib=128 redacted=True block 1: 301.6 B/call; elapsed 2789.608 us/call; cpu 3024.872 us/call
+devtools recording=False kib=128 redacted=True block 2: 240.0 B/call; elapsed 506.947 us/call; cpu 471.108 us/call
+== i6
+devtools recording=False kib=128 redacted=True: entries=0 retained=0
+devtools recording=False kib=128 redacted=True block 1: 240.1 B/call; elapsed 2432.435 us/call; cpu 2812.105 us/call
+devtools recording=False kib=128 redacted=True block 2: 240.0 B/call; elapsed 687.037 us/call; cpu 588.492 us/call
+== main
+devtools recording=False kib=128 redacted=True: entries=0 retained=0
+devtools recording=False kib=128 redacted=True block 1: 240.1 B/call; elapsed 3726.334 us/call; cpu 2829.910 us/call
+devtools recording=False kib=128 redacted=True block 2: 240.0 B/call; elapsed 1341.237 us/call; cpu 766.045 us/call
+== main
+devtools recording=True kib=128 redacted=True: entries=1 retained=1059798
+devtools page=77906 B entry=1059797 B entry-sha(stable)=233B7B6C26029B3C leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=128 redacted=True block 1: 21514270.2 B/call; elapsed 73754.667 us/call; cpu 51385.555 us/call
+devtools recording=True kib=128 redacted=True block 2: 21518631.3 B/call; elapsed 91220.461 us/call; cpu 50294.240 us/call
+== i6
+devtools recording=True kib=128 redacted=True: entries=1 retained=1059795
+devtools page=77906 B entry=1059794 B entry-sha(stable)=443F896A8A948261 leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=128 redacted=True block 1: 20030939.7 B/call; elapsed 52575.673 us/call; cpu 48592.643 us/call
+devtools recording=True kib=128 redacted=True block 2: 20026294.8 B/call; elapsed 44851.588 us/call; cpu 44238.105 us/call
+== i6
+devtools recording=True kib=128 redacted=True: entries=1 retained=1059797
+devtools page=77906 B entry=1059797 B entry-sha(stable)=233B7B6C26029B3C leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=128 redacted=True block 1: 20023962.4 B/call; elapsed 47605.469 us/call; cpu 52815.868 us/call
+devtools recording=True kib=128 redacted=True block 2: 20025004.0 B/call; elapsed 46046.561 us/call; cpu 39753.037 us/call
+== main
+devtools recording=True kib=128 redacted=True: entries=1 retained=1059798
+devtools page=77906 B entry=1059796 B entry-sha(stable)=233B7B6C26029B3C leaks=False propValueBytes={"errors":2,"appName":7,"auth":13,"title":10}
+devtools recording=True kib=128 redacted=True block 1: 21505478.6 B/call; elapsed 42476.263 us/call; cpu 46011.217 us/call
+devtools recording=True kib=128 redacted=True block 2: 21506243.9 B/call; elapsed 45321.392 us/call; cpu 45963.360 us/call

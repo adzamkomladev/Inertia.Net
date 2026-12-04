@@ -1,0 +1,39 @@
+diff --git a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+index fdc2c1a..919a8c9 100644
+--- a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
++++ b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+@@ -5,6 +5,7 @@
+     <OutputType>Exe</OutputType>
+     <RootNamespace>Inertia.Net.Benchmarks</RootNamespace>
+     <Optimize>true</Optimize>
++    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+   </PropertyGroup>
+   <ItemGroup>
+     <PackageReference Include="BenchmarkDotNet" />
+diff --git a/tests/Inertia.Net.Benchmarks/Program.cs b/tests/Inertia.Net.Benchmarks/Program.cs
+index b0e840e..41c650e 100644
+--- a/tests/Inertia.Net.Benchmarks/Program.cs
++++ b/tests/Inertia.Net.Benchmarks/Program.cs
+@@ -4,7 +4,8 @@ using Inertia.Net.Benchmarks;
+ 
+ if (args is ["--load-server"]) { await LoadProbe.ServerAsync(); return; }
+ if (args is ["--process-memory", var processMode, var processOutput]) { await ProcessMemoryProbe.RunAsync(processMode, processOutput); return; }
+-if (args is ["--render-probe"]) { await RenderProbe.RunAsync(); return; }
++if (args is [var hot, ..] && hot.StartsWith("--hot-", StringComparison.Ordinal)) { await HotProbe.RunAsync(args); return; }
++if (args is ["--render-probe"]){ await RenderProbe.RunAsync(); return; }
+ if (args is ["--mvc-probe"]) { MvcProbe.Run(); return; }
+ if (args is ["--payload-probe"]) { await PayloadProbe.RunAsync(); return; }
+ if (args is ["--feature-probe"]) { await FeatureProbe.RunAsync(check: false); return; }
+diff --git a/tests/Inertia.Net.HostingProbe/Program.cs b/tests/Inertia.Net.HostingProbe/Program.cs
+index 1fb6172..65e8481 100644
+--- a/tests/Inertia.Net.HostingProbe/Program.cs
++++ b/tests/Inertia.Net.HostingProbe/Program.cs
+@@ -78,6 +78,8 @@ if (todo)
+ 
+ var app = builder.Build();
+ app.MapGet("/healthz", () => "ok");
++// Research: process-wide allocated bytes, read before and after a load run to get bytes per request.
++app.MapGet("/__alloc", () => GC.GetTotalAllocatedBytes(true).ToString(System.Globalization.CultureInfo.InvariantCulture));
+ if (todo)
+ {
+     app.UseInertia();

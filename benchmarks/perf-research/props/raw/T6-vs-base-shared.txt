@@ -1,0 +1,13 @@
+row | base instr | t6 instr | instr delta | base B | t6 B | base us (min-max) | t6 us (min-max)
+shared 20 static | 54613 | 48070 | -12.0% | 264 | 264 | 5.38-5.60 | 4.75-6.98
+shared 20 factory | 54466 | 47929 | -12.0% | 264 | 264 | 4.90-5.22 | 4.08-4.19
+shared 20 per request | 62512 | 56454 | -9.7% | 1784 | 1784 | 4.36-5.04 | 6.45-6.84
+shared 20 + 1000 page props | 2296756 | 2141755 | -6.7% | 145824 | 145824 | 113.94-152.81 | 192.06-198.87
+shared 3 static + 20 page props, prebuilt | 46034 | 44374 | -3.6% | 184 | 184 | 2.95-3.55 | 2.90-22.96
+shared 3 static + 100 page props, prebuilt | 151564 | 144653 | -4.6% | 184 | 184 | 6.91-12.19 | 6.56-29.72
+shared 10 static + 20 page props, prebuilt | 62015 | 54904 | -11.5% | 184 | 184 | 3.92-5.48 | 3.00-3.84
+shared 10 static + 100 page props, prebuilt | 179946 | 156503 | -13.0% | 184 | 184 | 13.49-13.62 | 7.25-13.10
+shared 30 static + 20 page props, prebuilt | 112813 | 93294 | -17.3% | 184 | 184 | 7.44-9.70 | 5.06-6.71
+shared 30 static + 100 page props, prebuilt | 265851 | 198533 | -25.3% | 184 | 184 | 13.14-34.50 | 10.70-17.80
+shared 64 + 100 page props | 612186 | 505932 | -17.4% | 11024 | 11024 | 67.13-86.56 | 42.74-106.73
+shared 64 + 1000 page props | 1947195 | 1950855 | +0.2% | 182080 | 182080 | 140.72-222.02 | 134.87-161.70

@@ -1,0 +1,120 @@
+== base vite cdn
+vite cdn: target sha=EA0DC4922A3366A0 first sha=EA0DC4922A3366A0 len=168
+vite cdn block 1: 4072.0 B/call; elapsed 4.555 us/call; cpu 5.585 us/call
+vite cdn block 2: 4072.0 B/call; elapsed 3.929 us/call; cpu 3.931 us/call
+vite cdn block 3: 4072.0 B/call; elapsed 3.697 us/call; cpu 3.705 us/call
+== base burst
+Unhandled exception. System.ArgumentException: Unknown perf-review mode: page burst
+   at Inertia.Net.Benchmarks.PerfReviewProbe.RunAsync(String[] args) in /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/verify-base/tests/Inertia.Net.Benchmarks/PerfReviewProbe.cs:line 37
+   at Program.<Main>$(String[] args) in /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/verify-base/tests/Inertia.Net.Benchmarks/Program.cs:line 7
+   at Program.<Main>(String[] args)
+timeout: the monitored command dumped core
+== base redis
+redis props=4 hit: p50=1245us p90=2575us; 9204 B/page; per page: get=4.00
+redis props=4 miss: p50=12199us p90=21040us; 25959 B/page; per page: get=8.00, smembers=4.00, unlink=4.00, set=4.00, evalsha=4.00
+redis props=4 half: p50=6772us p90=11617us; 17291 B/page; per page: get=6.00, smembers=2.00, unlink=2.00, set=2.00, evalsha=2.00
+redis props=16 hit: p50=1258us p90=2691us; 31168 B/page; per page: get=16.00
+redis props=16 miss: p50=54868us p90=103399us; 99181 B/page; per page: get=32.00, smembers=16.00, unlink=16.00, set=16.00, evalsha=16.00
+redis props=16 half: p50=23497us p90=38854us; 63195 B/page; per page: get=24.00, smembers=8.00, unlink=8.00, set=8.00, evalsha=8.00
+== base pg
+pg props=4 hit: p50=1850us p90=4743us; 10037 B/page; per page: statements=1.00
+pg props=4 miss: p50=14080us p90=26025us; 44968 B/page; per page: statements=9.01
+pg props=4 half: p50=6918us p90=12480us; 27565 B/page; per page: statements=5.00
+pg props=16 hit: p50=1533us p90=3578us; 20717 B/page; per page: statements=1.00
+pg props=16 miss: p50=55846us p90=93745us; 162085 B/page; per page: statements=33.03
+pg props=16 half: p50=27590us p90=46851us; 92208 B/page; per page: statements=17.02
+== base ssr-cached
+ssr-cached:1500 n=200000: 11.65 us/op; 1136 B/op
+ssr-cached:22000 n=200000: 24.35 us/op; 1136 B/op
+prop-cached n=200000: 7.65 us/op; 768 B/op
+multi-cached:16 n=200000: 13.09 us/op; 5952 B/op
+== all vite cdn
+vite cdn: target sha=EA0DC4922A3366A0 first sha=EA0DC4922A3366A0 len=168
+vite cdn block 1: 0.0 B/call; elapsed 0.142 us/call; cpu 0.144 us/call
+vite cdn block 2: 0.0 B/call; elapsed 0.146 us/call; cpu 0.146 us/call
+vite cdn block 3: 0.0 B/call; elapsed 0.126 us/call; cpu 0.126 us/call
+== all burst
+Unhandled exception. System.ArgumentException: Unknown perf-review mode: page burst
+   at Inertia.Net.Benchmarks.PerfReviewProbe.RunAsync(String[] args) in /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/verify/tests/Inertia.Net.Benchmarks/PerfReviewProbe.cs:line 37
+   at Program.<Main>$(String[] args) in /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/verify/tests/Inertia.Net.Benchmarks/Program.cs:line 7
+   at Program.<Main>(String[] args)
+timeout: the monitored command dumped core
+== all redis
+redis props=4 hit: p50=1464us p90=2854us; 7583 B/page; per page: mget=1.00
+redis props=4 miss: p50=1866us p90=3672us; 18803 B/page; per page: mget=1.00, smembers=4.00, unlink=4.00, set=4.00, evalsha=4.00
+redis props=4 half: p50=1609us p90=3307us; 13133 B/page; per page: mget=1.00, smembers=2.00, unlink=2.00, set=2.00, evalsha=2.00
+redis props=16 hit: p50=1347us p90=3019us; 19928 B/page; per page: mget=1.00
+redis props=16 miss: p50=2651us p90=5341us; 65243 B/page; per page: mget=1.00, smembers=16.04, unlink=16.04, set=16.04, evalsha=16.04
+redis props=16 half: p50=1967us p90=4237us; 42580 B/page; per page: mget=1.00, smembers=8.00, unlink=8.00, set=8.00, evalsha=8.00
+== all pg
+pg props=4 hit: p50=1692us p90=3105us; 10378 B/page; per page: statements=1.00
+pg props=4 miss: p50=2330us p90=4918us; 31589 B/page; per page: statements=5.00
+pg props=4 half: p50=1951us p90=4421us; 20443 B/page; per page: statements=3.00
+pg props=16 hit: p50=1403us p90=2837us; 20524 B/page; per page: statements=1.00
+pg props=16 miss: p50=3315us p90=8924us; 106278 B/page; per page: statements=16.99
+pg props=16 half: p50=2783us p90=6827us; 63397 B/page; per page: statements=9.02
+== all ssr-cached
+ssr-cached:1500 n=200000: 9.32 us/op; 848 B/op
+ssr-cached:22000 n=200000: 23.78 us/op; 848 B/op
+prop-cached n=200000: 7.66 us/op; 768 B/op
+multi-cached:16 n=200000: 12.73 us/op; 5952 B/op
+== all vite cdn
+vite cdn: target sha=EA0DC4922A3366A0 first sha=EA0DC4922A3366A0 len=168
+vite cdn block 1: 0.0 B/call; elapsed 0.176 us/call; cpu 0.176 us/call
+vite cdn block 2: 0.0 B/call; elapsed 0.168 us/call; cpu 0.168 us/call
+vite cdn block 3: 0.0 B/call; elapsed 0.171 us/call; cpu 0.171 us/call
+== all burst
+Unhandled exception. System.ArgumentException: Unknown perf-review mode: page burst
+   at Inertia.Net.Benchmarks.PerfReviewProbe.RunAsync(String[] args) in /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/verify/tests/Inertia.Net.Benchmarks/PerfReviewProbe.cs:line 37
+   at Program.<Main>$(String[] args) in /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/verify/tests/Inertia.Net.Benchmarks/Program.cs:line 7
+   at Program.<Main>(String[] args)
+timeout: the monitored command dumped core
+== all redis
+redis props=4 hit: p50=1540us p90=3270us; 7601 B/page; per page: mget=1.00
+redis props=4 miss: p50=1648us p90=3524us; 18790 B/page; per page: mget=1.00, smembers=4.00, unlink=4.00, set=4.00, evalsha=4.00
+redis props=4 half: p50=1629us p90=3768us; 13137 B/page; per page: mget=1.00, smembers=2.00, unlink=2.00, set=2.00, evalsha=2.00
+redis props=16 hit: p50=1517us p90=3578us; 19940 B/page; per page: mget=1.00
+redis props=16 miss: p50=2573us p90=5525us; 65258 B/page; per page: mget=1.00, smembers=16.04, unlink=16.04, set=16.04, evalsha=16.04
+redis props=16 half: p50=1926us p90=4462us; 42592 B/page; per page: mget=1.00, smembers=8.00, unlink=8.00, set=8.00, evalsha=8.00
+== all pg
+pg props=4 hit: p50=2172us p90=6375us; 10007 B/page; per page: statements=1.00
+pg props=4 miss: p50=2409us p90=6347us; 31022 B/page; per page: statements=5.00
+pg props=4 half: p50=4777us p90=11314us; 20307 B/page; per page: statements=3.00
+pg props=16 hit: p50=2002us p90=5550us; 20530 B/page; per page: statements=1.00
+pg props=16 miss: p50=3788us p90=10087us; 107123 B/page; per page: statements=17.06
+pg props=16 half: p50=2874us p90=6522us; 64088 B/page; per page: statements=8.99
+== all ssr-cached
+ssr-cached:1500 n=200000: 8.27 us/op; 848 B/op
+ssr-cached:22000 n=200000: 22.15 us/op; 848 B/op
+prop-cached n=200000: 7.06 us/op; 768 B/op
+multi-cached:16 n=200000: 13.22 us/op; 5952 B/op
+== base vite cdn
+vite cdn: target sha=EA0DC4922A3366A0 first sha=EA0DC4922A3366A0 len=168
+vite cdn block 1: 4072.0 B/call; elapsed 4.674 us/call; cpu 5.667 us/call
+vite cdn block 2: 4072.0 B/call; elapsed 3.420 us/call; cpu 3.420 us/call
+vite cdn block 3: 4072.0 B/call; elapsed 3.660 us/call; cpu 3.623 us/call
+== base burst
+Unhandled exception. System.ArgumentException: Unknown perf-review mode: page burst
+   at Inertia.Net.Benchmarks.PerfReviewProbe.RunAsync(String[] args) in /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/verify-base/tests/Inertia.Net.Benchmarks/PerfReviewProbe.cs:line 37
+   at Program.<Main>$(String[] args) in /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/verify-base/tests/Inertia.Net.Benchmarks/Program.cs:line 7
+   at Program.<Main>(String[] args)
+timeout: the monitored command dumped core
+== base redis
+redis props=4 hit: p50=1272us p90=2483us; 9203 B/page; per page: get=4.00
+redis props=4 miss: p50=12850us p90=26354us; 25957 B/page; per page: get=8.00, smembers=4.00, unlink=4.00, set=4.00, evalsha=4.00
+redis props=4 half: p50=6667us p90=12494us; 17291 B/page; per page: get=6.00, smembers=2.00, unlink=2.00, set=2.00, evalsha=2.00
+redis props=16 hit: p50=1423us p90=2791us; 30937 B/page; per page: get=16.00
+redis props=16 miss: p50=52546us p90=85250us; 99173 B/page; per page: get=32.00, smembers=16.00, unlink=16.00, set=16.00, evalsha=16.00
+redis props=16 half: p50=26266us p90=47886us; 63189 B/page; per page: get=24.00, smembers=8.00, unlink=8.00, set=8.00, evalsha=8.00
+== base pg
+pg props=4 hit: p50=1576us p90=5068us; 10216 B/page; per page: statements=1.00
+pg props=4 miss: p50=12971us p90=25771us; 44942 B/page; per page: statements=9.01
+pg props=4 half: p50=8068us p90=15003us; 27583 B/page; per page: statements=5.00
+pg props=16 hit: p50=1357us p90=2586us; 20720 B/page; per page: statements=1.00
+pg props=16 miss: p50=56740us p90=100705us; 161973 B/page; per page: statements=33.03
+pg props=16 half: p50=30736us p90=53530us; 92247 B/page; per page: statements=17.02
+== base ssr-cached
+ssr-cached:1500 n=200000: 11.54 us/op; 1136 B/op
+ssr-cached:22000 n=200000: 24.59 us/op; 1136 B/op
+prop-cached n=200000: 9.73 us/op; 768 B/op
+multi-cached:16 n=200000: 17.69 us/op; 5952 B/op

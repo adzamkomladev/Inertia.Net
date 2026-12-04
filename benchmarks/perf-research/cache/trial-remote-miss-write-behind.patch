@@ -1,0 +1,76 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index 820a6be..a082bda 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -982,19 +982,39 @@ internal sealed class InertiaPageWriter
+             return await LoadAndStoreAsync(prop, services, null, cancellationToken);
+         }
+ 
++        Task? storing = null;
+         try
+         {
+-            // Another fill may have finished between the caller's lookup and this claim.
+-            if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } hit) return hit;
+-            return await LoadAndStoreAsync(prop, services, completion, cancellationToken);
++            // Another fill may have finished between the caller's lookup and this claim. A remote store's read is a round trip on every
++            // miss, so it is skipped there (a fill of this key that ended on this instance in that window costs a second load).
++            if (IsLocalStore && await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } hit) return hit;
++            object? value;
++            (value, storing) = await LoadAsync(prop, services, completion, cancellationToken);
++            return value;
+         }
+         finally
+         {
+-            Caching.EndFill(caching.StoreKey, completion);
++            // A store still under way keeps the claim (its waiters get the value when it is stored) without holding up this render.
++            if (storing is null || storing.IsCompleted) Caching.EndFill(caching.StoreKey, completion);
++            else _ = storing.ContinueWith(static (_, state) =>
++            {
++                var (owner, key, fill) = ((InertiaCaching, InertiaCacheKey, TaskCompletionSource<byte[]?>))state!;
++                owner.EndFill(key, fill);
++            }, (Caching, caching.StoreKey, completion), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+         }
+     }
+ 
++    private bool IsLocalStore => !Caching.SawPendingRead && Caching.Store is not IInertiaBulkPropStore;
++
+     private async ValueTask<object?> LoadAndStoreAsync(InertiaProp prop, IServiceProvider? services, TaskCompletionSource<byte[]?>? completion, CancellationToken cancellationToken)
++    {
++        var (value, storing) = await LoadAsync(prop, services, completion, cancellationToken);
++        if (storing is not null) await storing;
++        return value;
++    }
++
++    // Loads the value and starts its store; the store's task is returned unless it completed (a local store) or is awaited here.
++    private async ValueTask<(object? Value, Task? Storing)> LoadAsync(InertiaProp prop, IServiceProvider? services, TaskCompletionSource<byte[]?>? completion, CancellationToken cancellationToken)
+     {
+         var caching = prop.Caching!;
+         cancellationToken.ThrowIfCancellationRequested();
+@@ -1006,15 +1026,23 @@ internal sealed class InertiaPageWriter
+         }
+         catch (Exception ex) when (prop.ShouldRescue && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
+         {
+-            return new RescuedCachedProp(ex);
++            return (new RescuedCachedProp(ex), null);
+         }
+ 
+         var entry = CreateCacheEntry(prop.ValueType, value, PropsWriter.ScrollOf(prop, value), caching, caching.Key, out var stored);
+-        if (await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp))
++        var storing = Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
++        if (storing.IsCompletedSuccessfully)
++        {
++            if (storing.Result) completion?.SetResult(entry); // a value loaded before a removal or replacement is this request's only
++            return (stored, null);
++        }
++
++        return (stored, StoreAsync(storing, completion, entry));
++
++        static async Task StoreAsync(ValueTask<bool> storing, TaskCompletionSource<byte[]?>? completion, byte[] entry)
+         {
+-            completion?.SetResult(entry); // a value loaded before a removal or replacement is this request's only
++            if (await storing) completion?.SetResult(entry);
+         }
+-        return stored;
+     }
+ 
+     internal void WritePlainValue(Utf8JsonWriter writer, object? value)

@@ -1,0 +1,80 @@
+== main
+vary empty: result "X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary empty block 1: 24.0 B/call; elapsed 0.260 us/call; cpu 0.261 us/call
+vary empty block 2: 24.0 B/call; elapsed 0.358 us/call; cpu 0.470 us/call
+vary empty block 3: 24.0 B/call; elapsed 0.061 us/call; cpu 0.070 us/call
+== i3
+vary empty: result "X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary empty block 1: 0.0 B/call; elapsed 0.369 us/call; cpu 0.294 us/call
+vary empty block 2: 0.0 B/call; elapsed 0.131 us/call; cpu 0.216 us/call
+vary empty block 3: 0.0 B/call; elapsed 0.037 us/call; cpu 0.036 us/call
+== i3
+vary empty: result "X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary empty block 1: 0.0 B/call; elapsed 0.269 us/call; cpu 0.249 us/call
+vary empty block 2: 0.0 B/call; elapsed 0.073 us/call; cpu 0.123 us/call
+vary empty block 3: 0.0 B/call; elapsed 0.027 us/call; cpu 0.027 us/call
+== main
+vary empty: result "X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary empty block 1: 24.0 B/call; elapsed 0.249 us/call; cpu 0.252 us/call
+vary empty block 2: 24.0 B/call; elapsed 0.224 us/call; cpu 0.223 us/call
+vary empty block 3: 24.0 B/call; elapsed 0.224 us/call; cpu 0.302 us/call
+== main
+vary accept-encoding: result "Accept-Encoding,X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary accept-encoding block 1: 312.0 B/call; elapsed 1.041 us/call; cpu 1.249 us/call
+vary accept-encoding block 2: 312.0 B/call; elapsed 0.379 us/call; cpu 0.353 us/call
+vary accept-encoding block 3: 312.0 B/call; elapsed 0.445 us/call; cpu 0.403 us/call
+== i3
+vary accept-encoding: result "Accept-Encoding,X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary accept-encoding block 1: 40.0 B/call; elapsed 0.537 us/call; cpu 0.701 us/call
+vary accept-encoding block 2: 40.0 B/call; elapsed 0.069 us/call; cpu 0.072 us/call
+vary accept-encoding block 3: 40.0 B/call; elapsed 0.092 us/call; cpu 0.089 us/call
+== i3
+vary accept-encoding: result "Accept-Encoding,X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary accept-encoding block 1: 40.0 B/call; elapsed 0.518 us/call; cpu 0.643 us/call
+vary accept-encoding block 2: 40.0 B/call; elapsed 0.099 us/call; cpu 0.099 us/call
+vary accept-encoding block 3: 40.0 B/call; elapsed 0.120 us/call; cpu 0.111 us/call
+== main
+vary accept-encoding: result "Accept-Encoding,X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary accept-encoding block 1: 312.0 B/call; elapsed 1.076 us/call; cpu 1.559 us/call
+vary accept-encoding block 2: 312.0 B/call; elapsed 0.346 us/call; cpu 0.346 us/call
+vary accept-encoding block 3: 312.0 B/call; elapsed 0.365 us/call; cpu 0.370 us/call
+== main
+vary complete: result "X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary complete block 1: 168.0 B/call; elapsed 1.665 us/call; cpu 1.846 us/call
+vary complete block 2: 168.0 B/call; elapsed 1.042 us/call; cpu 0.962 us/call
+vary complete block 3: 168.0 B/call; elapsed 1.032 us/call; cpu 0.990 us/call
+== i3
+vary complete: result "X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary complete block 1: 0.0 B/call; elapsed 0.597 us/call; cpu 0.464 us/call
+vary complete block 2: 0.0 B/call; elapsed 0.103 us/call; cpu 0.102 us/call
+vary complete block 3: 0.0 B/call; elapsed 0.113 us/call; cpu 0.111 us/call
+== i3
+vary complete: result "X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary complete block 1: 0.0 B/call; elapsed 0.562 us/call; cpu 0.591 us/call
+vary complete block 2: 0.0 B/call; elapsed 0.135 us/call; cpu 0.118 us/call
+vary complete block 3: 0.0 B/call; elapsed 0.133 us/call; cpu 0.122 us/call
+== main
+vary complete: result "X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary complete block 1: 168.0 B/call; elapsed 3.031 us/call; cpu 2.280 us/call
+vary complete block 2: 168.0 B/call; elapsed 1.650 us/call; cpu 1.020 us/call
+vary complete block 3: 168.0 B/call; elapsed 1.012 us/call; cpu 0.941 us/call
+== main
+vary origin: result "Origin,X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary origin block 1: 312.0 B/call; elapsed 1.254 us/call; cpu 1.304 us/call
+vary origin block 2: 312.0 B/call; elapsed 0.400 us/call; cpu 0.352 us/call
+vary origin block 3: 312.0 B/call; elapsed 0.548 us/call; cpu 0.417 us/call
+== i3
+vary origin: result "Origin,X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary origin block 1: 40.0 B/call; elapsed 0.617 us/call; cpu 0.693 us/call
+vary origin block 2: 40.0 B/call; elapsed 0.091 us/call; cpu 0.090 us/call
+vary origin block 3: 40.0 B/call; elapsed 0.101 us/call; cpu 0.099 us/call
+== i3
+vary origin: result "Origin,X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary origin block 1: 40.0 B/call; elapsed 0.584 us/call; cpu 0.682 us/call
+vary origin block 2: 40.0 B/call; elapsed 0.110 us/call; cpu 0.107 us/call
+vary origin block 3: 40.0 B/call; elapsed 0.102 us/call; cpu 0.093 us/call
+== main
+vary origin: result "Origin,X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose"
+vary origin block 1: 312.0 B/call; elapsed 1.142 us/call; cpu 1.285 us/call
+vary origin block 2: 312.0 B/call; elapsed 0.372 us/call; cpu 0.365 us/call
+vary origin block 3: 312.0 B/call; elapsed 0.427 us/call; cpu 0.423 us/call

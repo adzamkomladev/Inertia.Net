@@ -1,0 +1,44 @@
+diff --git a/src/Inertia.Net/InertiaAntiforgery.cs b/src/Inertia.Net/InertiaAntiforgery.cs
+index a5cd7f3..8fc03fd 100644
+--- a/src/Inertia.Net/InertiaAntiforgery.cs
++++ b/src/Inertia.Net/InertiaAntiforgery.cs
+@@ -234,4 +234,16 @@ internal static class InertiaCookies
+         CookieSecurePolicy.None => false,
+         _ => request.IsHttps,
+     };
++
++    // Request.Cookies parses every cookie of the request, and most requests carry none of ours. The parser matches names
++    // case-insensitively and percent-decodes them, so only a Cookie header that cannot hold the name skips the parse.
++    public static bool MayHave(HttpRequest request, string name)
++    {
++        foreach (var header in request.Headers.Cookie)
++        {
++            if (header is not null && (header.Contains(name, StringComparison.OrdinalIgnoreCase) || header.Contains('%'))) return true;
++        }
++
++        return false;
++    }
+ }
+diff --git a/src/Inertia.Net/InertiaStateStore.cs b/src/Inertia.Net/InertiaStateStore.cs
+index ac5c103..04b1b93 100644
+--- a/src/Inertia.Net/InertiaStateStore.cs
++++ b/src/Inertia.Net/InertiaStateStore.cs
+@@ -52,7 +52,8 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+ 
+     public ValueTask<byte[]?> LoadAsync(HttpContext httpContext)
+     {
+-        if (!httpContext.Request.Cookies.TryGetValue(_cookieName, out var value) || string.IsNullOrEmpty(value))
++        if (!InertiaCookies.MayHave(httpContext.Request, _cookieName)
++            || !httpContext.Request.Cookies.TryGetValue(_cookieName, out var value) || string.IsNullOrEmpty(value))
+         {
+             return ValueTask.FromResult<byte[]?>(null);
+         }
+@@ -114,7 +115,7 @@ internal sealed class SessionInertiaStateStore(IOptions<InertiaOptions> options,
+ 
+         // Without the session cookie the session is new and holds no state: skip the store round trip (a distributed cache read),
+         // which UseInertia() would otherwise pay on every request, including API calls and first visits.
+-        if (_sessionCookie is not null && !httpContext.Request.Cookies.ContainsKey(_sessionCookie))
++        if (_sessionCookie is not null && (!InertiaCookies.MayHave(httpContext.Request, _sessionCookie) || !httpContext.Request.Cookies.ContainsKey(_sessionCookie)))
+         {
+             return null;
+         }

@@ -1,0 +1,104 @@
+== base
+redis props=1 hit: p50=1248us p90=5337us; 3594 B/page; per page: get=1.00
+redis props=1 miss: p50=9131us p90=17742us; 8124 B/page; per page: evalsha=1.00, get=2.00, set=1.00, unlink=1.00, smembers=1.00
+redis props=1 half: p50=3056us p90=6589us; 3772 B/page; per page: get=1.00
+redis props=4 hit: p50=2162us p90=6020us; 9521 B/page; per page: get=4.04
+redis props=4 miss: p50=28022us p90=52226us; 26360 B/page; per page: evalsha=4.00, get=8.03, set=4.00, unlink=4.00, smembers=4.00
+redis props=4 half: p50=14134us p90=29408us; 17754 B/page; per page: evalsha=2.00, get=6.01, set=2.00, unlink=2.00, smembers=2.00
+redis props=16 hit: p50=3501us p90=7607us; 33094 B/page; per page: get=16.02
+redis props=16 miss: p50=91903us p90=143645us; 100893 B/page; per page: ping=0.00, evalsha=16.00, get=32.07, set=16.00, unlink=16.00, smembers=16.00
+redis props=16 half: p50=25682us p90=69794us; 64239 B/page; per page: evalsha=8.00, get=24.06, set=8.00, unlink=8.00, smembers=8.00
+redis props=64 hit: p50=676us p90=3680us; 131043 B/page; per page: get=64.01
+redis props=64 miss: p50=257786us p90=457855us; 402277 B/page; per page: ping=0.01, evalsha=64.00, get=128.05, set=64.00, unlink=64.00, smembers=64.00
+redis props=64 half: p50=93527us p90=173952us; 253980 B/page; per page: evalsha=32.00, get=96.03, set=32.00, unlink=32.00, smembers=32.00
+== trial-miss
+redis props=1 hit: p50=1469us p90=3979us; 3540 B/page; per page: get=1.00
+redis props=1 miss: p50=1099us p90=4111us; 6691 B/page; per page: evalsha=1.00, get=1.00, set=1.00, unlink=1.00, smembers=1.00
+redis props=1 half: p50=950us p90=3886us; 3598 B/page; per page: get=1.00
+redis props=4 hit: p50=816us p90=4508us; 9838 B/page; per page: get=4.03
+redis props=4 miss: p50=1539us p90=4771us; 20732 B/page; per page: evalsha=4.00, get=4.00, set=4.00, unlink=4.00, smembers=4.00
+redis props=4 half: p50=1714us p90=5650us; 14972 B/page; per page: evalsha=2.00, get=4.00, set=2.00, unlink=2.00, smembers=2.00
+redis props=16 hit: p50=943us p90=2742us; 32727 B/page; per page: get=16.00
+redis props=16 miss: p50=1370us p90=3568us; 77220 B/page; per page: evalsha=15.96, get=16.00, set=15.96, unlink=15.96, smembers=15.96
+redis props=16 half: p50=1263us p90=4443us; 54685 B/page; per page: evalsha=7.98, get=16.00, set=7.98, unlink=7.98, smembers=7.98
+redis props=64 hit: p50=1112us p90=2928us; 126103 B/page; per page: get=64.01
+redis props=64 miss: p50=2646us p90=6795us; 304816 B/page; per page: evalsha=64.00, get=64.00, set=64.00, unlink=64.00, smembers=64.00
+redis props=64 half: p50=2278us p90=5044us; 212400 B/page; per page: evalsha=32.21, get=64.01, set=32.21, unlink=32.21, smembers=32.21
+== trial-miss
+redis props=1 hit: p50=1340us p90=5648us; 3545 B/page; per page: get=1.00
+redis props=1 miss: p50=1302us p90=3866us; 6707 B/page; per page: evalsha=1.00, get=1.00, set=1.00, unlink=1.00, smembers=1.00
+redis props=1 half: p50=927us p90=3019us; 3601 B/page; per page: get=1.00
+redis props=4 hit: p50=976us p90=2669us; 9827 B/page; per page: get=4.00
+redis props=4 miss: p50=1136us p90=4842us; 20725 B/page; per page: evalsha=4.00, get=4.00, set=4.00, unlink=4.00, smembers=4.00
+redis props=4 half: p50=1188us p90=4414us; 15244 B/page; per page: evalsha=2.00, get=4.00, set=2.00, unlink=2.00, smembers=2.00
+redis props=16 hit: p50=876us p90=4080us; 32965 B/page; per page: get=16.02
+redis props=16 miss: p50=1819us p90=4929us; 77120 B/page; per page: evalsha=16.04, get=16.00, set=16.04, unlink=16.04, smembers=16.04
+redis props=16 half: p50=1506us p90=4686us; 54578 B/page; per page: evalsha=7.98, get=16.00, set=7.98, unlink=7.98, smembers=7.98
+redis props=64 hit: p50=1038us p90=3616us; 127410 B/page; per page: get=64.01
+redis props=64 miss: p50=3903us p90=9960us; 305323 B/page; per page: evalsha=64.10, get=64.00, set=64.10, unlink=64.10, smembers=64.10
+redis props=64 half: p50=3886us p90=10072us; 216320 B/page; per page: evalsha=31.94, get=64.01, set=31.94, unlink=31.94, smembers=31.94
+== base
+redis props=1 hit: p50=1336us p90=5901us; 3580 B/page; per page: get=1.00
+redis props=1 miss: p50=3607us p90=10956us; 8003 B/page; per page: evalsha=1.00, get=2.00, set=1.00, unlink=1.00, smembers=1.00
+redis props=1 half: p50=1273us p90=5341us; 3797 B/page; per page: get=1.00
+redis props=4 hit: p50=1089us p90=5490us; 9541 B/page; per page: get=4.02
+redis props=4 miss: p50=14590us p90=36722us; 26312 B/page; per page: evalsha=4.00, get=8.02, set=4.00, unlink=4.00, smembers=4.00
+redis props=4 half: p50=5115us p90=18832us; 17726 B/page; per page: evalsha=2.00, get=6.01, set=2.00, unlink=2.00, smembers=2.00
+redis props=16 hit: p50=3024us p90=7591us; 33212 B/page; per page: get=16.02
+redis props=16 miss: p50=45027us p90=123090us; 100869 B/page; per page: evalsha=16.00, get=32.02, set=16.00, unlink=16.00, smembers=16.00
+redis props=16 half: p50=30271us p90=61658us; 64221 B/page; per page: ping=0.00, evalsha=8.00, get=24.02, set=8.00, unlink=8.00, smembers=8.00
+redis props=64 hit: p50=1708us p90=5980us; 127918 B/page; per page: get=64.01
+redis props=64 miss: p50=199334us p90=416110us; 401671 B/page; per page: evalsha=64.00, get=128.01, set=64.00, unlink=64.00, smembers=64.00
+redis props=64 half: p50=123041us p90=248930us; 254617 B/page; per page: ping=0.01, evalsha=32.00, get=96.03, set=32.00, unlink=32.00, smembers=32.00
+== trial-miss WRITE_BEHIND=0 (skip re-check only)
+redis props=1 hit: p50=870us p90=5389us; 3579 B/page; per page: get=1.00
+redis props=1 miss: p50=2960us p90=10092us; 7238 B/page; per page: evalsha=1.00, get=1.00, set=1.00, unlink=1.00, smembers=1.00
+redis props=1 half: p50=804us p90=3536us; 3606 B/page; per page: get=1.00
+redis props=4 hit: p50=1053us p90=4505us; 9588 B/page; per page: get=4.01
+redis props=4 miss: p50=7825us p90=20197us; 23461 B/page; per page: evalsha=4.00, get=4.03, set=4.00, unlink=4.00, smembers=4.00
+redis props=4 half: p50=7680us p90=14471us; 16274 B/page; per page: evalsha=2.00, get=4.01, set=2.00, unlink=2.00, smembers=2.00
+redis props=16 hit: p50=818us p90=3779us; 32890 B/page; per page: get=16.01
+redis props=16 miss: p50=23518us p90=68286us; 88628 B/page; per page: evalsha=16.00, get=16.04, set=16.00, unlink=16.00, smembers=16.00
+redis props=16 half: p50=20249us p90=37392us; 58164 B/page; per page: evalsha=8.00, get=16.01, set=8.00, unlink=8.00, smembers=8.00
+redis props=64 hit: p50=2210us p90=5612us; 127104 B/page; per page: get=64.01
+redis props=64 miss: p50=167936us p90=305626us; 353846 B/page; per page: ping=0.01, evalsha=64.00, get=64.03, set=64.00, unlink=64.00, smembers=64.00
+redis props=64 half: p50=55331us p90=160598us; 229598 B/page; per page: evalsha=32.00, get=64.02, set=32.00, unlink=32.00, smembers=32.00
+== trial-miss SKIP_RECHECK=0 (write-behind only)
+redis props=1 hit: p50=818us p90=3260us; 3567 B/page; per page: get=1.00
+redis props=1 miss: p50=1840us p90=5356us; 8092 B/page; per page: evalsha=1.00, get=2.00, set=1.00, unlink=1.00, smembers=1.00
+redis props=1 half: p50=1201us p90=3924us; 3668 B/page; per page: get=1.00
+redis props=4 hit: p50=1271us p90=4544us; 9614 B/page; per page: get=4.01
+redis props=4 miss: p50=5801us p90=15122us; 26855 B/page; per page: evalsha=4.00, get=8.01, set=4.00, unlink=4.00, smembers=4.00
+redis props=4 half: p50=2904us p90=9178us; 17783 B/page; per page: evalsha=2.00, get=6.00, set=2.00, unlink=2.00, smembers=2.00
+redis props=16 hit: p50=786us p90=4080us; 32817 B/page; per page: get=16.01
+redis props=16 miss: p50=24178us p90=61143us; 102795 B/page; per page: evalsha=16.00, get=32.03, set=16.00, unlink=16.00, smembers=16.00
+redis props=16 half: p50=20324us p90=37832us; 65251 B/page; per page: evalsha=8.00, get=24.02, set=8.00, unlink=8.00, smembers=8.00
+redis props=64 hit: p50=1393us p90=6010us; 128241 B/page; per page: get=64.02
+redis props=64 miss: p50=142789us p90=223946us; 410041 B/page; per page: evalsha=63.99, get=128.02, set=63.99, unlink=63.99, smembers=63.99
+redis props=64 half: p50=45959us p90=108459us; 258675 B/page; per page: evalsha=31.99, get=96.02, set=31.99, unlink=31.99, smembers=31.99
+== pg base
+pg props=1 hit: p50=1807us p90=5046us; 5928 B/page; per page: statements=1.00
+pg props=1 miss: p50=4406us p90=11064us; 15903 B/page; per page: statements=3.00
+pg props=1 half: p50=1467us p90=3763us; 6216 B/page; per page: statements=1.00
+pg props=4 hit: p50=1250us p90=4369us; 10159 B/page; per page: statements=1.00
+pg props=4 miss: p50=16759us p90=31926us; 43646 B/page; per page: statements=9.01
+pg props=4 half: p50=11119us p90=25647us; 25473 B/page; per page: statements=5.00
+pg props=16 hit: p50=2958us p90=5566us; 21082 B/page; per page: statements=1.00
+pg props=16 miss: p50=75047us p90=156537us; 154213 B/page; per page: statements=33.03
+pg props=16 half: p50=45453us p90=87880us; 86495 B/page; per page: statements=17.02
+pg props=64 hit: p50=5058us p90=10654us; 70231 B/page; per page: statements=1.00
+pg props=64 miss: p50=236118us p90=384336us; 632057 B/page; per page: statements=129.13
+pg props=64 half: p50=107283us p90=214038us; 351374 B/page; per page: statements=65.07
+== pg trial-miss
+pg props=1 hit: p50=1572us p90=3380us; 6292 B/page; per page: statements=1.00
+pg props=1 miss: p50=1826us p90=4711us; 12472 B/page; per page: statements=2.00
+pg props=1 half: p50=1214us p90=2878us; 6376 B/page; per page: statements=1.00
+pg props=4 hit: p50=1482us p90=4119us; 11096 B/page; per page: statements=1.00
+pg props=4 miss: p50=2682us p90=5172us; 32928 B/page; per page: statements=5.00
+pg props=4 half: p50=2246us p90=5381us; 20586 B/page; per page: statements=3.00
+pg props=16 hit: p50=1466us p90=3793us; 20998 B/page; per page: statements=1.00
+pg props=16 miss: p50=4766us p90=9543us; 109349 B/page; per page: statements=17.03
+pg props=16 half: p50=3428us p90=7284us; 64523 B/page; per page: statements=9.02
+pg props=64 hit: p50=1975us p90=4551us; 70343 B/page; per page: statements=1.00
+pg props=64 miss: p50=16042us p90=29768us; 410334 B/page; per page: statements=64.94
+pg props=64 half: p50=8981us p90=16356us; 241588 B/page; per page: statements=33.06

@@ -1,0 +1,240 @@
+== r-stj
+  0.0%  Inertia.Net
+ 56.5%  STJ writer/converters
+  9.0%  text encode/transcode (STJ)
+  0.0%  ASP.NET Core / headers / DI
+  0.0%  async/Task machinery
+  0.3%  casts/type checks
+ 18.3%  GC + allocation (coreclr)
+  5.0%  other runtime/native
+ 10.9%  collections/other BCL
+     9.4% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.DictionaryOfTKeyTValueConverter`3[System.__Ca
+     6.9% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ObjectDefaultConverter`1[System.__Canon]::OnT
+     6.4% [STJ writer/converters] instance class System.Text.Json.Serialization.JsonConverter [System.Text.Json] System.Text.Json.Serialization.JsonConver
+     4.9% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.__Canon]::GetMemberAn
+     4.9% [text encode/transcode (STJ)] instance int32 [System.Text.Encodings.Web] System.Text.Encodings.Web.OptimizedInboxTextEncoder::GetIndexOfFirstCharToEnc
+     4.2% [text encode/transcode (STJ)] valuetype System.Buffers.OperationStatus [System.Private.CoreLib] System.Text.Unicode.Utf8Utility::TranscodeToUtf8(char*
+     3.7% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ArrayConverter`2[System.__Canon,System.__Cano
+     3.1% [STJ writer/converters] instance void [System.Text.Json] System.Text.Json.Utf8JsonWriter::WriteStringMinimized(valuetype [System.Runtime]System.
+     2.9% [STJ writer/converters] instance void [System.Text.Json] System.Text.Json.Utf8JsonWriter::WriteStringByOptions(valuetype [System.Runtime]System.
+     2.8% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.Int32]::GetMemberAndW
+     2.7% [STJ writer/converters] instance void [System.Text.Json] System.Text.Json.WriteStack::Push()[OptimizedTier1]                                    
+     2.5% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.JsonConverter`1[System.__Canon]::TryWriteAsObject(class 
+     2.4% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.JsonCollectionConverter`2[System.__Canon,System.__Canon]
+     1.6% [collections/other BCL] void [System.Private.CoreLib] System.SpanHelpers::Memmove(uint8&,uint8&,native uint)[OptimizedTier1]                    
+== r-html
+ 27.9%  Inertia.Net
+ 24.7%  STJ writer/converters
+  7.9%  text encode/transcode (STJ)
+  3.3%  ASP.NET Core / headers / DI
+  0.2%  async/Task machinery
+  2.9%  casts/type checks
+ 16.5%  GC + allocation (coreclr)
+  6.6%  other runtime/native
+ 10.0%  collections/other BCL
+     5.3% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ObjectDefaultConverter`1[System.__Canon]::OnT
+     4.8% [text encode/transcode (STJ)] instance int32 [System.Text.Encodings.Web] System.Text.Encodings.Web.OptimizedInboxTextEncoder::GetIndexOfFirstCharToEnc
+     4.5% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteEntriesAsync>d__46::MoveNext()[OptimizedTier1]                
+     3.3% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteEntryCoreAsync>d__61::MoveNext()[OptimizedTier1]              
+     3.2% [text encode/transcode (STJ)] valuetype System.Buffers.OperationStatus [System.Private.CoreLib] System.Text.Unicode.Utf8Utility::TranscodeToUtf8(char*
+     2.6% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ArrayConverter`2[System.__Canon,System.__Cano
+     2.4% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteObjectAsync>d__71::MoveNext()[OptimizedTier1]                 
+     2.3% [STJ writer/converters] instance void [System.Text.Json] System.Text.Json.Utf8JsonWriter::WriteStringMinimized(valuetype [System.Runtime]System.
+     2.1% [Inertia.Net] instance class [System.Collections]System.Collections.Generic.List`1<valuetype Inertia.Net.PropEntry> [Inertia.Net] Iner
+     2.0% [collections/other BCL] void [System.Private.CoreLib] System.SpanHelpers::Memmove(uint8&,uint8&,native uint)[OptimizedTier1]                    
+     2.0% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.Int32]::GetMemberAndW
+     1.7% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.JsonCollectionConverter`2[System.__Canon,System.__Canon]
+     1.6% [GC + allocation (coreclr)] 0x00000000004aeaea                                                                                                      
+     1.6% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteValueAsync>d__67::MoveNext()[OptimizedTier1]                  
+== r-partial
+ 31.3%  Inertia.Net
+ 19.6%  STJ writer/converters
+  5.0%  text encode/transcode (STJ)
+  6.7%  ASP.NET Core / headers / DI
+  0.6%  async/Task machinery
+  2.7%  casts/type checks
+ 17.5%  GC + allocation (coreclr)
+  5.2%  other runtime/native
+ 11.5%  collections/other BCL
+     6.3% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteEntriesAsync>d__46::MoveNext()[OptimizedTier1]                
+     5.9% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ObjectDefaultConverter`1[System.__Canon]::OnT
+     4.0% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteEntryCoreAsync>d__61::MoveNext()[OptimizedTier1]              
+     3.8% [Inertia.Net] instance class [System.Collections]System.Collections.Generic.List`1<valuetype Inertia.Net.PropEntry> [Inertia.Net] Iner
+     3.1% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.JsonMetadataServicesConverter`1[System.__Cano
+     2.6% [text encode/transcode (STJ)] instance int32 [System.Text.Encodings.Web] System.Text.Encodings.Web.OptimizedInboxTextEncoder::GetIndexOfFirstCharToEnc
+     2.5% [GC + allocation (coreclr)] 0x00000000004aeaea                                                                                                      
+     2.4% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.InertiaPageWriter+<WritePageAsync>d__65::MoveNext()[OptimizedTier1]             
+     2.4% [STJ writer/converters] instance void [System.Text.Json] System.Text.Json.Utf8JsonWriter::WriteStringMinimized(valuetype [System.Runtime]System.
+     2.3% [text encode/transcode (STJ)] valuetype System.Buffers.OperationStatus [System.Private.CoreLib] System.Text.Unicode.Utf8Utility::TranscodeToUtf8(char*
+     2.2% [ASP.NET Core / headers / DI] instance valuetype [Microsoft.Extensions.Primitives]Microsoft.Extensions.Primitives.StringValues [Microsoft.AspNetCore.H
+     2.0% [casts/type checks] object [System.Private.CoreLib] System.Runtime.CompilerServices.CastHelpers::IsInstanceOfClass(void*,object)[OptimizedTi
+     1.8% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.InertiaResult+<ExecuteAsync>d__29::MoveNext()[OptimizedTier1]                   
+     1.7% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.Int32]::GetMemberAndW
+== r-poco
+ 20.5%  Inertia.Net
+ 27.7%  STJ writer/converters
+  7.1%  text encode/transcode (STJ)
+  4.6%  ASP.NET Core / headers / DI
+  0.6%  async/Task machinery
+  1.8%  casts/type checks
+ 19.3%  GC + allocation (coreclr)
+  7.6%  other runtime/native
+ 10.7%  collections/other BCL
+     8.4% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ObjectDefaultConverter`1[System.__Canon]::OnT
+     4.1% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.JsonCollectionConverter`2[System.__Canon,System.__Canon]
+     4.0% [text encode/transcode (STJ)] instance int32 [System.Text.Encodings.Web] System.Text.Encodings.Web.OptimizedInboxTextEncoder::GetIndexOfFirstCharToEnc
+     3.6% [STJ writer/converters] instance void [System.Text.Json] System.Text.Json.Utf8JsonWriter::WriteStringMinimized(valuetype [System.Runtime]System.
+     3.1% [text encode/transcode (STJ)] valuetype System.Buffers.OperationStatus [System.Private.CoreLib] System.Text.Unicode.Utf8Utility::TranscodeToUtf8(char*
+     2.9% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteEntriesAsync>d__46::MoveNext()[OptimizedTier1]                
+     2.4% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.Int32]::GetMemberAndW
+     2.4% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.Boolean]::GetMemberAn
+     2.2% [GC + allocation (coreclr)] 0x00000000004aeaea                                                                                                      
+     1.9% [Inertia.Net] instance class [System.Collections]System.Collections.Generic.List`1<valuetype Inertia.Net.PropEntry> [Inertia.Net] Iner
+     1.7% [GC + allocation (coreclr)] stub InitThreadManagerPerfMapData<JIT_CopiedWriteBarriers>                                                              
+     1.7% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.InertiaPageWriter+<WritePageAsync>d__65::MoveNext()[OptimizedTier1]             
+     1.6% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteEntryCoreAsync>d__61::MoveNext()[OptimizedTier1]              
+     1.5% [other runtime/native] __tls_get_addr                                                                                                          
+== p-inertia-json
+ 23.7%  Inertia.Net
+ 21.0%  STJ writer/converters
+  6.3%  text encode/transcode (STJ)
+  7.0%  ASP.NET Core / headers / DI
+  0.5%  async/Task machinery
+  3.3%  casts/type checks
+ 15.6%  GC + allocation (coreclr)
+  6.6%  other runtime/native
+ 16.0%  collections/other BCL
+     3.9% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteEntriesAsync>d__46::MoveNext()[OptimizedTier1]                
+     3.7% [text encode/transcode (STJ)] instance int32 [System.Text.Encodings.Web] System.Text.Encodings.Web.OptimizedInboxTextEncoder::GetIndexOfFirstCharToEnc
+     3.1% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ArrayConverter`2[System.__Canon,System.__Cano
+     3.1% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ObjectDefaultConverter`1[System.__Canon]::OnT
+     2.7% [text encode/transcode (STJ)] valuetype System.Buffers.OperationStatus [System.Private.CoreLib] System.Text.Unicode.Utf8Utility::TranscodeToUtf8(char*
+     2.7% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteEntryCoreAsync>d__61::MoveNext()[OptimizedTier1]              
+     2.3% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.__Canon]::GetMemberAn
+     2.1% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.PropsWriter+<WriteObjectAsync>d__71::MoveNext()[OptimizedTier1]                 
+     2.1% [STJ writer/converters] instance void [System.Text.Json] System.Text.Json.Utf8JsonWriter::WriteStringMinimized(valuetype [System.Runtime]System.
+     2.0% [collections/other BCL] instance bool [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,System.__Canon]::TryGetVal
+     1.7% [collections/other BCL] native int [System.Private.CoreLib] System.Runtime.CompilerServices.VirtualDispatchHelpers::VirtualFunctionPointer(objec
+     1.6% [Inertia.Net] instance class [System.Collections]System.Collections.Generic.List`1<valuetype Inertia.Net.PropEntry> [Inertia.Net] Iner
+     1.6% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.Int32]::GetMemberAndW
+     1.6% [STJ writer/converters] instance void [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonTypeInfo`1[System.__Canon]::SerializeAsObje
+== p-plain-json
+  1.4%  Inertia.Net
+ 39.2%  STJ writer/converters
+  7.0%  text encode/transcode (STJ)
+  5.9%  ASP.NET Core / headers / DI
+  0.3%  async/Task machinery
+  1.3%  casts/type checks
+ 18.8%  GC + allocation (coreclr)
+  9.9%  other runtime/native
+ 16.2%  collections/other BCL
+     6.7% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ObjectDefaultConverter`1[System.__Canon]::OnT
+     6.2% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.DictionaryOfTKeyTValueConverter`3[System.__Ca
+     5.0% [STJ writer/converters] instance class System.Text.Json.Serialization.JsonConverter [System.Text.Json] System.Text.Json.Serialization.JsonConver
+     3.6% [text encode/transcode (STJ)] valuetype System.Buffers.OperationStatus [System.Private.CoreLib] System.Text.Unicode.Utf8Utility::TranscodeToUtf8(char*
+     3.3% [text encode/transcode (STJ)] instance int32 [System.Text.Encodings.Web] System.Text.Encodings.Web.OptimizedInboxTextEncoder::GetIndexOfFirstCharToEnc
+     2.9% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Converters.ArrayConverter`2[System.__Canon,System.__Cano
+     2.9% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.JsonCollectionConverter`2[System.__Canon,System.__Canon]
+     2.3% [STJ writer/converters] instance void [System.Text.Json] System.Text.Json.Utf8JsonWriter::WriteStringMinimized(valuetype [System.Runtime]System.
+     2.0% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.Int32]::GetMemberAndW
+     1.8% [collections/other BCL] instance bool [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,System.__Canon]::TryGetVal
+     1.8% [collections/other BCL] native int [System.Private.CoreLib] System.Runtime.CompilerServices.VirtualDispatchHelpers::VirtualFunctionPointer(objec
+     1.7% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.JsonConverter`1[System.__Canon]::TryWriteAsObject(class 
+     1.5% [STJ writer/converters] instance bool [System.Text.Json] System.Text.Json.Serialization.Metadata.JsonPropertyInfo`1[System.Boolean]::GetMemberAn
+     1.5% [collections/other BCL] instance class System.Type [System.Private.CoreLib] System.Object::GetType()[OptimizedTier1]                            
+== p-health
+  4.4%  Inertia.Net
+  0.0%  STJ writer/converters
+  0.1%  text encode/transcode (STJ)
+ 15.2%  ASP.NET Core / headers / DI
+  0.7%  async/Task machinery
+  2.0%  casts/type checks
+ 31.6%  GC + allocation (coreclr)
+ 17.4%  other runtime/native
+ 28.6%  collections/other BCL
+     5.7% [collections/other BCL] instance !1& [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,System.__Canon]::FindValue(
+     5.2% [collections/other BCL] native int [System.Private.CoreLib] System.Runtime.CompilerServices.VirtualDispatchHelpers::VirtualFunctionPointer(objec
+     2.5% [collections/other BCL] instance void [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,System.__Canon]::set_Item(
+     2.4% [GC + allocation (coreclr)] stub InitThreadManagerPerfMapData<JIT_CopiedWriteBarriers>                                                              
+     2.2% [ASP.NET Core / headers / DI] instance !!0 [Microsoft.Extensions.Features] Microsoft.AspNetCore.Http.Features.FeatureCollection::Get()[OptimizedTier1]
+     2.1% [GC + allocation (coreclr)] 0x00000000004aeaea                                                                                                      
+     2.0% [collections/other BCL] instance void [Inertia.Net.Benchmarks] Inertia.Net.Benchmarks.HotProbe+<Run>d__12::MoveNext()[OptimizedTier1]           
+     1.8% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.InertiaMiddleware+<InvokeAsync>d__8::MoveNext()[OptimizedTier1]                 
+     1.8% [casts/type checks] object [System.Private.CoreLib] System.Runtime.CompilerServices.CastHelpers::ChkCastAny(void*,object)[OptimizedTier1]   
+     1.6% [ASP.NET Core / headers / DI] instance !1& [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,Microsoft.Extensions.Primit
+     1.4% [ASP.NET Core / headers / DI] instance class [System.Runtime]System.Threading.Tasks.Task [Microsoft.AspNetCore.Routing] Microsoft.AspNetCore.Routing.M
+     1.4% [collections/other BCL] class System.RuntimeType [System.Private.CoreLib] System.RuntimeTypeHandle::GetRuntimeTypeFromHandle(native int)[Optimiz
+     1.3% [collections/other BCL] instance void [System.IO.Pipelines] System.IO.Pipelines.StreamPipeWriter+<FlushAsyncInternal>d__39::MoveNext()[Optimized
+     1.3% [ASP.NET Core / headers / DI] instance class [System.Runtime]System.Threading.Tasks.Task [Microsoft.AspNetCore.Routing] Microsoft.AspNetCore.Routing.E
+== p-health-noinertia
+  0.0%  Inertia.Net
+  0.0%  STJ writer/converters
+  0.1%  text encode/transcode (STJ)
+ 10.6%  ASP.NET Core / headers / DI
+  0.9%  async/Task machinery
+  1.5%  casts/type checks
+ 35.7%  GC + allocation (coreclr)
+ 24.2%  other runtime/native
+ 27.0%  collections/other BCL
+     3.9% [collections/other BCL] instance !1& [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,System.__Canon]::FindValue(
+     3.8% [other runtime/native] __tls_get_addr                                                                                                          
+     3.3% [collections/other BCL] native int [System.Private.CoreLib] System.Runtime.CompilerServices.VirtualDispatchHelpers::VirtualFunctionPointer(objec
+     2.5% [GC + allocation (coreclr)] 0x00000000004aeaea                                                                                                      
+     2.3% [collections/other BCL] instance void [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,System.__Canon]::set_Item(
+     2.2% [collections/other BCL] instance void [Inertia.Net.Benchmarks] Inertia.Net.Benchmarks.HotProbe+<Run>d__12::MoveNext()[OptimizedTier1]           
+     1.9% [GC + allocation (coreclr)] stub InitThreadManagerPerfMapData<JIT_CopiedWriteBarriers>                                                              
+     1.7% [other runtime/native] [k] mutex_spin_on_owner                                                                                                 
+     1.3% [GC + allocation (coreclr)] 0x00000000002e48bc                                                                                                      
+     1.2% [collections/other BCL] stub ReportStubBlock<VSD_DispatchStub>                                                                                  
+     1.1% [casts/type checks] object [System.Private.CoreLib] System.Runtime.CompilerServices.CastHelpers::ChkCastAny(void*,object)[OptimizedTier1]   
+     1.0% [other runtime/native] [k] asm_sysvec_apic_timer_interrupt                                                                                     
+     1.0% [collections/other BCL] instance void [System.IO.Pipelines] System.IO.Pipelines.StreamPipeWriter+<FlushAsyncInternal>d__39::MoveNext()[Optimized
+     1.0% [ASP.NET Core / headers / DI] instance class [System.Runtime]System.Threading.Tasks.Task [Microsoft.AspNetCore.Routing] Microsoft.AspNetCore.Routing.E
+== p-409
+  4.9%  Inertia.Net
+  0.0%  STJ writer/converters
+  0.0%  text encode/transcode (STJ)
+ 11.2%  ASP.NET Core / headers / DI
+  0.5%  async/Task machinery
+  2.0%  casts/type checks
+ 30.2%  GC + allocation (coreclr)
+ 24.1%  other runtime/native
+ 27.1%  collections/other BCL
+     4.3% [collections/other BCL] instance bool [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,System.__Canon]::TryGetVal
+     3.6% [collections/other BCL] native int [System.Private.CoreLib] System.Runtime.CompilerServices.VirtualDispatchHelpers::VirtualFunctionPointer(objec
+     3.2% [other runtime/native] __tls_get_addr                                                                                                          
+     2.7% [GC + allocation (coreclr)] 0x00000000004aeaea                                                                                                      
+     2.4% [collections/other BCL] instance void [Inertia.Net.Benchmarks] Inertia.Net.Benchmarks.HotProbe+<Run>d__12::MoveNext()[OptimizedTier1]           
+     2.0% [ASP.NET Core / headers / DI] instance bool [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,Microsoft.Extensions.Primi
+     2.0% [collections/other BCL] instance void [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,System.__Canon]::set_Item(
+     1.8% [GC + allocation (coreclr)] stub InitThreadManagerPerfMapData<JIT_CopiedWriteBarriers>                                                              
+     1.7% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.InertiaMiddleware+<InvokeAsync>d__8::MoveNext()[OptimizedTier1]                 
+     1.7% [casts/type checks] object [System.Private.CoreLib] System.Runtime.CompilerServices.CastHelpers::ChkCastAny(void*,object)[OptimizedTier1]   
+     1.5% [ASP.NET Core / headers / DI] instance !!0 [Microsoft.Extensions.Features] Microsoft.AspNetCore.Http.Features.FeatureCollection::Get()[OptimizedTier1]
+     1.5% [collections/other BCL] instance int32 [System.Private.CoreLib] System.Collections.Generic.NonRandomizedStringEqualityComparer+OrdinalComparer::
+     1.1% [ASP.NET Core / headers / DI] instance !1& [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,Microsoft.Extensions.Primit
+     1.1% [collections/other BCL] instance int32 [System.Private.CoreLib] System.Collections.Generic.ObjectEqualityComparer`1[System.__Canon]::GetHashCode
+== p-redirect
+  6.0%  Inertia.Net
+  0.0%  STJ writer/converters
+  0.0%  text encode/transcode (STJ)
+ 18.1%  ASP.NET Core / headers / DI
+  0.6%  async/Task machinery
+  3.4%  casts/type checks
+ 27.8%  GC + allocation (coreclr)
+ 18.7%  other runtime/native
+ 25.3%  collections/other BCL
+     6.2% [collections/other BCL] native int [System.Private.CoreLib] System.Runtime.CompilerServices.VirtualDispatchHelpers::VirtualFunctionPointer(objec
+     5.6% [collections/other BCL] instance bool [System.Private.CoreLib] System.Collections.Generic.Dictionary`2[System.__Canon,System.__Canon]::TryGetVal
+     3.2% [casts/type checks] object [System.Private.CoreLib] System.Runtime.CompilerServices.CastHelpers::ChkCastAny(void*,object)[OptimizedTier1]   
+     3.0% [ASP.NET Core / headers / DI] instance void [Microsoft.Extensions.Features] Microsoft.AspNetCore.Http.Features.FeatureCollection::Set(!!0)[OptimizedTi
+     2.9% [GC + allocation (coreclr)] 0x00000000004aeaea                                                                                                      
+     2.8% [ASP.NET Core / headers / DI] instance !!0 [Microsoft.Extensions.Features] Microsoft.AspNetCore.Http.Features.FeatureCollection::Get()[OptimizedTier1]
+     2.7% [other runtime/native] __tls_get_addr                                                                                                          
+     2.4% [Inertia.Net] instance void [Inertia.Net] Inertia.Net.InertiaMiddleware+<InvokeAsync>d__8::MoveNext()[OptimizedTier1]                 
+     2.3% [collections/other BCL] instance void [Inertia.Net.Benchmarks] Inertia.Net.Benchmarks.HotProbe+<Run>d__12::MoveNext()[OptimizedTier1]           
+     2.0% [GC + allocation (coreclr)] stub InitThreadManagerPerfMapData<JIT_CopiedWriteBarriers>                                                              
+     1.7% [ASP.NET Core / headers / DI] instance class [System.Runtime]System.Threading.Tasks.Task [Microsoft.AspNetCore.Http.Results] Microsoft.AspNetCore.Http
+     1.6% [ASP.NET Core / headers / DI] instance valuetype [Microsoft.Extensions.Primitives]Microsoft.Extensions.Primitives.StringValues [Microsoft.AspNetCore.H
+     1.4% [collections/other BCL] class System.RuntimeType [System.Private.CoreLib] System.RuntimeTypeHandle::GetRuntimeTypeFromHandle(native int)[Optimiz
+     1.1% [ASP.NET Core / headers / DI] instance int32 [System.Private.CoreLib] System.String::GetNonRandomizedHashCodeOrdinalIgnoreCase()[OptimizedTier1]      

@@ -1,0 +1,68 @@
+diff --git a/src/Inertia.Net/MemoryInertiaCacheStore.cs b/src/Inertia.Net/MemoryInertiaCacheStore.cs
+index bcaefb4..b1a9b51 100644
+--- a/src/Inertia.Net/MemoryInertiaCacheStore.cs
++++ b/src/Inertia.Net/MemoryInertiaCacheStore.cs
+@@ -47,8 +47,24 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
+             return RemoveAsync(key, cancellationToken);
+         }
+ 
+-        // Publish the entry and its tags together; invalidation must not consume an index before publication.
++        // A MemoryCache lists its keys, so clearing a kind walks it and the kind's own tag needs no index entry. An entry with no other
++        // tag then takes no lock, no index entry and no eviction callback (which MemoryCache runs as a thread-pool task).
+         var tags = options.Tags;
++        var implied = ImpliedTag(key);
++        if (tags.Count == 1 && tags[0] == implied && Cache(key) is MemoryCache walkable)
++        {
++            using var plain = walkable.CreateEntry(CacheKey(key));
++            plain.Value = value;
++            plain.Size = value.Length;
++            if (options.Expiration < MaxExpiration)
++            {
++                plain.AbsoluteExpirationRelativeToNow = options.Expiration;
++            }
++
++            return default;
++        }
++
++        // Publish the entry and its tags together; invalidation must not consume an index before publication.
+         lock (_lock)
+         {
+             var cache = Cache(key);
+@@ -70,6 +86,7 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
+             {
+                 foreach (var tag in tags)
+                 {
++                    if (tag == implied && cache is MemoryCache) continue; // cleared by walking the cache
+                     if (!_tags.TryGetValue(tag, out var entries))
+                     {
+                         _tags[tag] = entries = [];
+@@ -95,6 +112,20 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
+ 
+     public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
+     {
++        // A kind's own tag: every entry of the kind, found by walking its cache (the renders' and bounded props' caches hold nothing else).
++        if (tag == InertiaCacheTags.Ssr) _renders.Clear();
++        else if (tag == InertiaCacheTags.Props && _props is MemoryCache props)
++        {
++            if (ReferenceEquals(props, _boundedProps)) props.Clear();
++            else
++            {
++                foreach (var key in props.Keys)
++                {
++                    if (key is PropKey) props.Remove(key);
++                }
++            }
++        }
++
+         lock (_lock)
+         {
+             if (!_tags.Remove(tag, out var tagged))
+@@ -123,6 +154,8 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
+         _boundedProps?.Dispose();
+     }
+ 
++    private static string ImpliedTag(InertiaCacheKey key) => key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
++
+     private IMemoryCache Cache(InertiaCacheKey key) => key.Kind == InertiaCacheEntryKind.Ssr ? _renders : _props;
+ 
+     // Renders are keyed by their hash in the private cache; props by a key no app entry can equal.

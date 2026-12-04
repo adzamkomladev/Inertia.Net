@@ -1,0 +1,40 @@
+diff --git a/src/Inertia.Net/InertiaProp.cs b/src/Inertia.Net/InertiaProp.cs
+index 7713591..722e70b 100644
+--- a/src/Inertia.Net/InertiaProp.cs
++++ b/src/Inertia.Net/InertiaProp.cs
+@@ -404,6 +404,7 @@ internal sealed class InertiaProp<T> : InertiaProp
+ 
+     internal override bool UsesServices => _loader is Func<IServiceProvider?, CancellationToken, ValueTask<T>>;
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+     private protected override async ValueTask<object?> ResolveCoreAsync(IServiceProvider? services, CancellationToken cancellationToken) => _loader switch
+     {
+         null => _value,
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index 0b5789d..6041cf5 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -616,6 +616,7 @@ internal sealed partial class PropsWriter
+     }
+ 
+     // resolveProps loop body for one key (or array index).
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteEntryCoreAsync(string? key, int index, object? prop, Type declaredType, bool parentWasResolved)
+     {
+         var mark = key is null ? Push(index) : Push(key);
+@@ -795,6 +796,7 @@ internal sealed partial class PropsWriter
+         public CancellationTokenSource? BulkCancellation;
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteValueAsync(object? value, Type declaredType, bool parentWasResolved)
+     {
+         switch (value)
+@@ -992,6 +994,7 @@ internal sealed partial class PropsWriter
+         }
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+     private async ValueTask<(bool Resolved, object? Value)> ResolveUntimedAsync(InertiaProp prop, bool cached)
+     {
+         _cancellationToken.ThrowIfCancellationRequested();

@@ -1,0 +1,76 @@
+  Determining projects to restore...
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.HostingProbe/Inertia.Net.HostingProbe.csproj (in 1.71 sec).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Postgres/Inertia.Net.Postgres.csproj (in 1.68 sec).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/docs/Inertia.Net.Docs/Inertia.Net.Docs.csproj (in 1.66 sec).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Live.Sse/Inertia.Net.Live.Sse.csproj (in 1.67 sec).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/samples/MinimalApi.React/MinimalApi.React.csproj (in 1.87 sec).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/samples/FastEndpoints.Svelte/FastEndpoints.Svelte.csproj (in 1.87 sec).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Testing.Tests/Inertia.Net.Testing.Tests.csproj (in 1.45 sec).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.IntegrationTests/Inertia.Net.IntegrationTests.csproj (in 277 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Redis.Tests/Inertia.Net.Redis.Tests.csproj (in 310 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Templates/Inertia.Net.Templates.csproj (in 9 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.MongoDB.Tests/Inertia.Net.MongoDB.Tests.csproj (in 390 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/samples/Mvc.Vue/Mvc.Vue.csproj (in 42 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.MongoDB/Inertia.Net.MongoDB.csproj (in 12 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Redis/Inertia.Net.Redis.csproj (in 28 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.AotSmoke/Inertia.Net.AotSmoke.csproj (in 423 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Postgres.Tests/Inertia.Net.Postgres.Tests.csproj (in 630 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.FastEndpoints/Inertia.Net.FastEndpoints.csproj (in 140 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.EntityFrameworkCore/Inertia.Net.EntityFrameworkCore.csproj (in 142 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.EntityFrameworkCore.Tests/Inertia.Net.EntityFrameworkCore.Tests.csproj (in 707 ms).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Aspire.Hosting.Tests/Inertia.Net.Aspire.Hosting.Tests.csproj (in 3.25 sec).
+  Restored /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Aspire.Hosting/Inertia.Net.Aspire.Hosting.csproj (in 1.17 sec).
+  7 of 28 projects are up-to-date for restore.
+  Inertia.Net.Analyzers -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Analyzers/bin/Release/netstandard2.0/Inertia.Net.Analyzers.dll
+  Inertia.Net.Templates -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Templates/bin/Release/net10.0/Inertia.Net.Templates.dll
+  Inertia.Net.Aspire.Hosting -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Aspire.Hosting/bin/Release/net10.0/Inertia.Net.Aspire.Hosting.dll
+  Inertia.Net.Aspire.Hosting -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Aspire.Hosting/bin/Release/net11.0/Inertia.Net.Aspire.Hosting.dll
+  Inertia.Net -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net/bin/Release/net10.0/Inertia.Net.dll
+  Inertia.Net -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net/bin/Release/net11.0/Inertia.Net.dll
+  Inertia.Net.EntityFrameworkCore -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.EntityFrameworkCore/bin/Release/net10.0/Inertia.Net.EntityFrameworkCore.dll
+  Inertia.Net.FastEndpoints -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.FastEndpoints/bin/Release/net10.0/Inertia.Net.FastEndpoints.dll
+  Inertia.Net.MongoDB -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.MongoDB/bin/Release/net10.0/Inertia.Net.MongoDB.dll
+  Inertia.Net.Redis -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Redis/bin/Release/net10.0/Inertia.Net.Redis.dll
+  Inertia.Net.Testing -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Testing/bin/Release/net10.0/Inertia.Net.Testing.dll
+  Inertia.Net.EntityFrameworkCore.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.EntityFrameworkCore.Tests/bin/Release/net10.0/Inertia.Net.EntityFrameworkCore.Tests.dll
+  Inertia.Net.Docs -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/docs/Inertia.Net.Docs/bin/Release/net10.0/Inertia.Net.Docs.dll
+  Inertia.Net.Aspire.Hosting.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Aspire.Hosting.Tests/bin/Release/net10.0/Inertia.Net.Aspire.Hosting.Tests.dll
+  Inertia.Net.Postgres -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Postgres/bin/Release/net10.0/Inertia.Net.Postgres.dll
+  Inertia.Net.Live.SignalR -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Live.SignalR/bin/Release/net11.0/Inertia.Net.Live.SignalR.dll
+  Inertia.Net.Mvc -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Mvc/bin/Release/net10.0/Inertia.Net.Mvc.dll
+  Inertia.Net.Postgres -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Postgres/bin/Release/net11.0/Inertia.Net.Postgres.dll
+  Inertia.Net.HostingProbe -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.HostingProbe/bin/Release/net10.0/Inertia.Net.HostingProbe.dll
+  Inertia.Net.Testing -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Testing/bin/Release/net11.0/Inertia.Net.Testing.dll
+  Inertia.Net.FastEndpoints -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.FastEndpoints/bin/Release/net11.0/Inertia.Net.FastEndpoints.dll
+  Inertia.Net.Aspire.Hosting.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Aspire.Hosting.Tests/bin/Release/net11.0/Inertia.Net.Aspire.Hosting.Tests.dll
+  Inertia.Net.Redis -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Redis/bin/Release/net11.0/Inertia.Net.Redis.dll
+  Inertia.Net.Live.SignalR -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Live.SignalR/bin/Release/net10.0/Inertia.Net.Live.SignalR.dll
+  Inertia.Net.EntityFrameworkCore -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.EntityFrameworkCore/bin/Release/net11.0/Inertia.Net.EntityFrameworkCore.dll
+  Inertia.Net.MongoDB -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.MongoDB/bin/Release/net11.0/Inertia.Net.MongoDB.dll
+  Inertia.Net.Testing.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Testing.Tests/bin/Release/net10.0/Inertia.Net.Testing.Tests.dll
+  Inertia.Net.Postgres.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Postgres.Tests/bin/Release/net10.0/Inertia.Net.Postgres.Tests.dll
+  Inertia.Net.Redis.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Redis.Tests/bin/Release/net10.0/Inertia.Net.Redis.Tests.dll
+  Inertia.Net.Testing.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Testing.Tests/bin/Release/net11.0/Inertia.Net.Testing.Tests.dll
+  Inertia.Net.MongoDB.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.MongoDB.Tests/bin/Release/net10.0/Inertia.Net.MongoDB.Tests.dll
+  Inertia.Net.Live.Sse -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Live.Sse/bin/Release/net11.0/Inertia.Net.Live.Sse.dll
+  Inertia.Net.EntityFrameworkCore.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.EntityFrameworkCore.Tests/bin/Release/net11.0/Inertia.Net.EntityFrameworkCore.Tests.dll
+  Inertia.Net.Live.Sse -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Live.Sse/bin/Release/net10.0/Inertia.Net.Live.Sse.dll
+  Inertia.Net.Benchmarks -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Benchmarks/bin/Release/net10.0/Inertia.Net.Benchmarks.dll
+  Inertia.Net.Mvc -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/src/Inertia.Net.Mvc/bin/Release/net11.0/Inertia.Net.Mvc.dll
+  Inertia.Net.Redis.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Redis.Tests/bin/Release/net11.0/Inertia.Net.Redis.Tests.dll
+  Inertia.Net.MongoDB.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.MongoDB.Tests/bin/Release/net11.0/Inertia.Net.MongoDB.Tests.dll
+  Inertia.Net.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Tests/bin/Release/net10.0/Inertia.Net.Tests.dll
+  Inertia.Net.Postgres.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Postgres.Tests/bin/Release/net11.0/Inertia.Net.Postgres.Tests.dll
+  Inertia.Net.Tests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Tests/bin/Release/net11.0/Inertia.Net.Tests.dll
+  FastEndpoints.Svelte -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/samples/FastEndpoints.Svelte/bin/Release/net10.0/FastEndpoints.Svelte.dll
+  MinimalApi.React -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/samples/MinimalApi.React/bin/Release/net10.0/MinimalApi.React.dll
+  Inertia.Net.AotSmoke -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.AotSmoke/bin/Release/net10.0/Inertia.Net.AotSmoke.dll
+  Mvc.Vue -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/samples/Mvc.Vue/bin/Release/net10.0/Mvc.Vue.dll
+  Inertia.Net.IntegrationTests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.IntegrationTests/bin/Release/net10.0/Inertia.Net.IntegrationTests.dll
+  Inertia.Net.IntegrationTests -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.IntegrationTests/bin/Release/net11.0/Inertia.Net.IntegrationTests.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:01:32.15

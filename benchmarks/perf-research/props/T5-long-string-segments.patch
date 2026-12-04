@@ -1,0 +1,43 @@
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index 0b5789d..eda80f4 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -606,7 +606,7 @@ internal sealed partial class PropsWriter
+             if (Decide(null, prop, declaredType, parentWasResolved) == Inclusion.Filtered) return default;
+             _capture?.RecordProp(new string(Path), null, _request);
+             if (key is not null) _writer.WritePropertyName(key);
+-            JsonSerializer.Serialize(_writer, prop, info);
++            WritePlain(prop, info);
+             return default;
+         }
+         finally
+@@ -851,6 +851,29 @@ internal sealed partial class PropsWriter
+             }
+         }
+ 
++        WritePlain(value, info);
++    }
++
++    private const int StringSegment = 16 * 1024;
++
++    // A long string is written in segments: the writer reserves the worst-case escaped length of what it is given (up to 18 bytes per
++    // char) in one span, which for a long string is a large unpooled page buffer, allocated on every render.
++    private void WritePlain(object value, JsonTypeInfo info)
++    {
++        // Below this length the reserved span fits a pooled buffer, and segments only add work (+9% instructions for a 100 KB string).
++        if (value is string { Length: > PooledBufferWriter.MaxPooledLength / 6 } text && ReferenceEquals(info.Converter, JsonMetadataServices.StringConverter))
++        {
++            var rest = text.AsSpan();
++            while (rest.Length > StringSegment)
++            {
++                _writer.WriteStringValueSegment(rest[..StringSegment], isFinalSegment: false);
++                rest = rest[StringSegment..];
++            }
++
++            _writer.WriteStringValueSegment(rest, isFinalSegment: true);
++            return;
++        }
++
+         JsonSerializer.Serialize(_writer, value, info);
+     }
+ 

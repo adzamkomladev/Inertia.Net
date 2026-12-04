@@ -1,0 +1,26 @@
+bin-base r-json: 1792 B/op; instr/op min 112161 median 112197 max 112520
+bin-A r-json: 880 B/op; instr/op min 110889 median 110890 max 111075
+bin-A r-json: 880 B/op; instr/op min 111050 median 111052 max 111080
+bin-base r-json: 1792 B/op; instr/op min 112270 median 112304 max 112306
+bin-base r-poco: 1608 B/op; instr/op min 81237 median 81268 max 107840
+bin-A r-poco: 856 B/op; instr/op min 79922 median 79922 max 98552
+bin-A r-poco: 856 B/op; instr/op min 80675 median 80675 max 110875
+bin-base r-poco: 1608 B/op; instr/op min 81665 median 81697 max 100081
+bin-base r-partial: 624 B/op; instr/op min 57990 median 57993 max 76965
+bin-A r-partial: 624 B/op; instr/op min 58431 median 58432 max 80503
+bin-A r-partial: 624 B/op; instr/op min 58523 median 58525 max 77605
+bin-base r-partial: 624 B/op; instr/op min 57892 median 57892 max 80031
+bin-base r-html: 1856 B/op; instr/op min 120061 median 120098 max 120098
+bin-A r-html: 944 B/op; instr/op min 118694 median 118722 max 119160
+bin-A r-html: 944 B/op; instr/op min 118435 median 118442 max 118470
+bin-base r-html: 1856 B/op; instr/op min 120001 median 120002 max 120360
+bin-base r-stj: 312 B/op; instr/op min 92990 median 93014 max 93175
+bin-A r-stj: 312 B/op; instr/op min 93409 median 93433 max 93594
+bin-A r-stj: 312 B/op; instr/op min 93440 median 93464 max 94036
+bin-base r-stj: 312 B/op; instr/op min 93437 median 93461 max 93622
+bin-base p-inertia-json: 4224 B/op; instr/op min 135094 median 135233 max 135302
+bin-A p-inertia-json: 3312 B/op; instr/op min 133317 median 133346 max 133366
+bin-A p-inertia-json: 3312 B/op; instr/op min 133554 median 133593 max 133625
+bin-base p-inertia-json: 4224 B/op; instr/op min 135463 median 135463 max 135562
+/tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/instr.sh: line 8: syntax error near unexpected token `}'
+/tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/instr.sh: line 8: `Benchmarks.dll --perf-review "$@" >/dev/null 2>&1; awk -F, '/instructions/{print $1}' $S/perf.$$; }'

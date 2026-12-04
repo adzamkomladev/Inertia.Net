@@ -1,0 +1,18 @@
+Running tests from /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Tests/bin/Release/net10.0/Inertia.Net.Tests.dll (net10.0|x64)
+failed Inertia.Net.Tests.PageWriterTests.An_oversized_hint_is_allocated_only_when_the_page_needs_it_and_bytes_are_unchanged (245ms)
+  from /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Tests/bin/Release/net10.0/Inertia.Net.Tests.dll (net10.0|x64)
+  Assert.InRange() Failure: Value not in range
+  Range:  (0 - 65536)
+  Actual: 2728776
+    at Inertia.Net.Tests.PageWriterTests.An_oversized_hint_is_allocated_only_when_the_page_needs_it_and_bytes_are_unchanged() in /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Tests/PageWriterTests.cs:451
+    --- End of stack trace from previous location ---
+/tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/wt-plan/tests/Inertia.Net.Tests/bin/Release/net10.0/Inertia.Net.Tests.dll (net10.0|x64) failed with 1 error(s) [+24/x1/?0] (2s 490ms)
+Exit code: 2
+
+Test run summary: Failed!
+  total: 25
+  failed: 1
+  succeeded: 24
+  skipped: 0
+  duration: 2s 899ms
+Test run completed with non-success exit code: 2. At least one test failed. See: https://aka.ms/testingplatform/exitcodes

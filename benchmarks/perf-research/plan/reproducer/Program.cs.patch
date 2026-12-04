@@ -1,0 +1,12 @@
+diff --git a/tests/Inertia.Net.Benchmarks/Program.cs b/tests/Inertia.Net.Benchmarks/Program.cs
+index b0e840e..e75b2c2 100644
+--- a/tests/Inertia.Net.Benchmarks/Program.cs
++++ b/tests/Inertia.Net.Benchmarks/Program.cs
+@@ -4,6 +4,7 @@ using Inertia.Net.Benchmarks;
+ 
+ if (args is ["--load-server"]) { await LoadProbe.ServerAsync(); return; }
+ if (args is ["--process-memory", var processMode, var processOutput]) { await ProcessMemoryProbe.RunAsync(processMode, processOutput); return; }
++if (args is ["--perf-review", .. var perfArgs]) { await PerfReviewProbe.RunAsync(perfArgs); return; }
+ if (args is ["--render-probe"]) { await RenderProbe.RunAsync(); return; }
+ if (args is ["--mvc-probe"]) { MvcProbe.Run(); return; }
+ if (args is ["--payload-probe"]) { await PayloadProbe.RunAsync(); return; }

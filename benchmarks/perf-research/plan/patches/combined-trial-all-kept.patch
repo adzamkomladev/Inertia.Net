@@ -1,0 +1,437 @@
+diff --git a/src/Inertia.Net/InertiaDevTools.cs b/src/Inertia.Net/InertiaDevTools.cs
+index 78fa0ac..7254d6a 100644
+--- a/src/Inertia.Net/InertiaDevTools.cs
++++ b/src/Inertia.Net/InertiaDevTools.cs
+@@ -700,7 +700,7 @@ internal sealed partial class DevToolsRecorder
+             WriteHeaders(writer, "requestHeaders", request.Headers);
+             WriteHeaders(writer, "responseHeaders", response.Headers);
+             WriteBody(writer, "requestBody", requestBody);
+-            WriteBody(writer, "responseBody", page is not null ? Body.Json(page.DeepClone())
++            WriteBody(writer, "responseBody", page is not null ? Body.Json(page)
+                 : capture.PageBytes > capture.MaxPageBytes ? Body.Omitted("too-large")
+                 : ReadResponseBody(response, capture));
+             writer.WriteEndObject();
+@@ -931,7 +931,8 @@ internal sealed partial class DevToolsRecorder
+         foreach (var (key, value) in props ?? [])
+         {
+             writer.WritePropertyName(key);
+-            WriteNode(writer, IsSensitive(key) ? JsonValue.Create(Redacted) : Redact(value?.DeepClone()));
++            if (IsSensitive(key)) writer.WriteStringValue(Redacted);
++            else WriteRedacted(writer, value);
+         }
+ 
+         writer.WriteEndObject();
+@@ -1027,41 +1028,41 @@ internal sealed partial class DevToolsRecorder
+         if (body.Status == "present")
+         {
+             writer.WritePropertyName("value");
+-            WriteNode(writer, Redact(body.Node));
++            WriteRedacted(writer, body.Node);
+         }
+ 
+         writer.WriteEndObject();
+     }
+ 
+-    // Replaces the values of sensitive keys anywhere in the tree, in place.
+-    private JsonNode? Redact(JsonNode? node)
++    // Writes the tree with the values of sensitive keys replaced anywhere in it, without copying or changing the nodes.
++    private void WriteRedacted(Utf8JsonWriter writer, JsonNode? node)
+     {
+         switch (node)
+         {
+             case JsonObject obj:
+-                foreach (var key in obj.Select(p => p.Key).ToList())
++                writer.WriteStartObject();
++                foreach (var (key, value) in obj)
+                 {
+-                    if (IsSensitive(key))
+-                    {
+-                        obj[key] = Redacted;
+-                    }
+-                    else
+-                    {
+-                        Redact(obj[key]);
+-                    }
++                    writer.WritePropertyName(key);
++                    if (IsSensitive(key)) writer.WriteStringValue(Redacted);
++                    else WriteRedacted(writer, value);
+                 }
+ 
++                writer.WriteEndObject();
+                 break;
+             case JsonArray array:
++                writer.WriteStartArray();
+                 foreach (var item in array)
+                 {
+-                    Redact(item);
++                    WriteRedacted(writer, item);
+                 }
+ 
++                writer.WriteEndArray();
++                break;
++            default:
++                WriteNode(writer, node);
+                 break;
+         }
+-
+-        return node;
+     }
+ 
+     private static void WriteNode(Utf8JsonWriter writer, JsonNode? node)
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index 820a6be..5207232 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -183,8 +183,7 @@ internal sealed class InertiaPageWriter
+             if (props is not IEnumerable<KeyValuePair<string, object?>>)
+                 SerializerOptions.GetTypeInfo(props.GetType()).OnSerialized?.Invoke(props);
+             writer.Flush();
+-            using var document = JsonDocument.Parse(buffer.WrittenMemory);
+-            return document.RootElement.Clone();
++            return JsonElement.Parse(buffer.WrittenMemory.Span); // owns its data: the pooled buffer is reused after this returns
+         }
+         finally
+         {
+@@ -201,7 +200,7 @@ internal sealed class InertiaPageWriter
+     {
+         _hints.TryGetValue(component, out var hints);
+         var partial = request.IsInertia && string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
+-        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity);
++        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity, deferOversized: true);
+         var pooledEntries = EntryLists.Get();
+         var propsWriter = _propsWriters.Get();
+         try
+diff --git a/src/Inertia.Net/InertiaRequest.cs b/src/Inertia.Net/InertiaRequest.cs
+index 4b58420..7c80fa5 100644
+--- a/src/Inertia.Net/InertiaRequest.cs
++++ b/src/Inertia.Net/InertiaRequest.cs
+@@ -86,6 +86,12 @@ public static class InertiaHeaders
+             return;
+         }
+ 
++        AppendMissingPageVary(headers, vary);
++    }
++
++    // Separate from AppendPageVary so the lambda's captured state is only allocated when Vary already has values.
++    private static void AppendMissingPageVary(IHeaderDictionary headers, StringValues vary)
++    {
+         var missing = PageVaryHeaders.Where(header => !Lists(vary, header)).ToList();
+         if (missing.Count > 0)
+         {
+diff --git a/src/Inertia.Net/PooledBufferWriter.cs b/src/Inertia.Net/PooledBufferWriter.cs
+index b412b34..71cd444 100644
+--- a/src/Inertia.Net/PooledBufferWriter.cs
++++ b/src/Inertia.Net/PooledBufferWriter.cs
+@@ -7,12 +7,27 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+ {
+     private byte[] _buffer;
+     private int _written;
++    // Sign bit: RequestedSpaceBeyondPool. Low bits: an oversized starting capacity deferred to the first growth (0 when none).
++    // One int, so the writer is no larger than without the deferral.
++    private int _state;
+ 
+     // ArrayPool.Shared keeps arrays up to 1 GiB per core, so one very large page would pin its buffers for the life of the process.
+     // Above this size buffers are allocated exactly and left to the GC: memory goes back after a large page, at the cost of more gen2 GCs.
+     internal const int MaxPooledLength = 1024 * 1024;
+ 
+-    public PooledBufferWriter(int initialCapacity = 4096) => _buffer = Rent(initialCapacity);
++    /// <param name="initialCapacity">The starting size.</param>
++    /// <param name="deferOversized">Above <see cref="MaxPooledLength"/>, start with a pooled 4 KiB array and allocate the size only if
++    /// the content outgrows it: a page hint learned from an earlier large page then costs nothing when this page is small.</param>
++    public PooledBufferWriter(int initialCapacity = 4096, bool deferOversized = false)
++    {
++        if (deferOversized && initialCapacity > MaxPooledLength)
++        {
++            _state = initialCapacity;
++            initialCapacity = 4096;
++        }
++
++        _buffer = Rent(initialCapacity);
++    }
+ 
+     /// <summary>A pooled array of at least <paramref name="length"/> bytes, or an unpooled one above <see cref="MaxPooledLength"/>.</summary>
+     internal static byte[] Rent(int length) =>
+@@ -29,7 +44,7 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+ 
+     public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
+     internal Memory<byte> FreeMemory => _buffer.AsMemory(_written);
+-    internal bool RequestedSpaceBeyondPool { get; private set; }
++    internal bool RequestedSpaceBeyondPool => _state < 0;
+ 
+     // A converter can write pre-serialized JSON directly, bypassing the JSON writer's encoder.
+     // In valid JSON, a literal '<' can only occur inside a string. Escaping it preserves the value.
+@@ -59,7 +74,7 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+     public void Reset()
+     {
+         _written = 0;
+-        RequestedSpaceBeyondPool = false;
++        _state &= int.MaxValue;
+     }
+ 
+     public void Advance(int count) => _written += count;
+@@ -87,13 +102,15 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+     private void EnsureCapacity(int sizeHint)
+     {
+         sizeHint = Math.Max(sizeHint, 1);
+-        if (sizeHint > MaxPooledLength - _written) RequestedSpaceBeyondPool = true;
++        if (sizeHint > MaxPooledLength - _written) _state |= int.MinValue;
+         if (_buffer.Length - _written >= sizeHint)
+         {
+             return;
+         }
+ 
+-        var bigger = Rent((int)Math.Min(Math.Max(_buffer.Length * 2L, (long)_written + sizeHint), Array.MaxLength));
++        var deferred = _state & int.MaxValue;
++        _state &= int.MinValue;
++        var bigger = Rent((int)Math.Min(Math.Max(Math.Max(_buffer.Length * 2L, (long)_written + sizeHint), deferred), Array.MaxLength));
+         _buffer.AsSpan(0, _written).CopyTo(bigger);
+         Return(_buffer);
+         _buffer = bigger;
+diff --git a/src/Inertia.Net/ViteAssets.cs b/src/Inertia.Net/ViteAssets.cs
+index 32adb9a..9da98d3 100644
+--- a/src/Inertia.Net/ViteAssets.cs
++++ b/src/Inertia.Net/ViteAssets.cs
+@@ -93,7 +93,8 @@ public sealed class ViteAssets
+         var manifest = LoadManifest();
+         var pageModule = component is null ? null : _options.PageModule?.Invoke(component);
+         if (pageModule is not null && !manifest.Chunks.ContainsKey(pageModule)) pageModule = null;
+-        var pathBase = context.Request.PathBase.ToUriComponent();
++        // A fixed AssetBaseUrl makes the tags independent of the request path base, so every path base shares one cached set.
++        var pathBase = _options.AssetBaseUrl is null ? context.Request.PathBase.ToUriComponent() : "";
+         if (!manifest.Rendered.TryGetValue((key, pathBase, pageModule), out var tags))
+         {
+             var prefix = _options.AssetBaseUrl?.TrimEnd('/') ?? $"{pathBase}/{_options.BuildDirectory.Trim('/')}";
+diff --git a/tests/Inertia.Net.Benchmarks/Program.cs b/tests/Inertia.Net.Benchmarks/Program.cs
+index b0e840e..e75b2c2 100644
+--- a/tests/Inertia.Net.Benchmarks/Program.cs
++++ b/tests/Inertia.Net.Benchmarks/Program.cs
+@@ -4,6 +4,7 @@ using Inertia.Net.Benchmarks;
+ 
+ if (args is ["--load-server"]) { await LoadProbe.ServerAsync(); return; }
+ if (args is ["--process-memory", var processMode, var processOutput]) { await ProcessMemoryProbe.RunAsync(processMode, processOutput); return; }
++if (args is ["--perf-review", .. var perfArgs]) { await PerfReviewProbe.RunAsync(perfArgs); return; }
+ if (args is ["--render-probe"]) { await RenderProbe.RunAsync(); return; }
+ if (args is ["--mvc-probe"]) { MvcProbe.Run(); return; }
+ if (args is ["--payload-probe"]) { await PayloadProbe.RunAsync(); return; }
+diff --git a/tests/Inertia.Net.Tests/AdapterParityTests.cs b/tests/Inertia.Net.Tests/AdapterParityTests.cs
+index f9fedfe..8fa388f 100644
+--- a/tests/Inertia.Net.Tests/AdapterParityTests.cs
++++ b/tests/Inertia.Net.Tests/AdapterParityTests.cs
+@@ -290,6 +290,9 @@ public sealed class AdapterParityTests
+             ["items"] = Inertia.Scroll(new[] { 1, 2 }),
+         });
+         Assert.Equal("""{"items":[1,2]}""", scroll.GetRawText());
++        // Each result owns its data: a later broadcast reusing the pooled buffer does not change an earlier one.
++        Assert.Equal("""{"count":2}""", values.GetRawText());
++        Assert.Equal(2, values.GetProperty("count").GetInt32());
+     }
+ 
+     [Fact]
+diff --git a/tests/Inertia.Net.Tests/PageWriterTests.cs b/tests/Inertia.Net.Tests/PageWriterTests.cs
+index ef96653..c0a73ba 100644
+--- a/tests/Inertia.Net.Tests/PageWriterTests.cs
++++ b/tests/Inertia.Net.Tests/PageWriterTests.cs
+@@ -414,6 +414,97 @@ public class PageWriterTests
+         Assert.True(writer.InitialCapacity(component, partial: true) > 2 * 1024 * 1024);
+     }
+ 
++    [Fact]
++    public async Task An_oversized_hint_is_allocated_only_when_the_page_needs_it_and_bytes_are_unchanged()
++    {
++        const string component = "Sequence";
++        var harness = new Harness();
++        var writer = harness.Services.GetRequiredService<InertiaPageWriter>();
++        var large = new InertiaProps { ["data"] = Enumerable.Repeat(new string('x', 1024), 2048).ToArray() };
++        var small = new InertiaProps { ["text"] = "</script> Zoë 日本語 🚀 \"q\" \\", ["many"] = Enumerable.Range(0, 50).Select(i => $"<{i}>").ToArray() };
++        var huge = new InertiaProps { ["one"] = string.Concat(Enumerable.Repeat("é<🚀", 300_000)) };
++        async Task<string> Json(Harness on, InertiaProps props) => Harness.Body(await Run(on, props, c => c.AsInertia()));
++        async Task<string> Html(Harness on, InertiaProps props) => Harness.Body(await Run(on, props, null));
++        async Task<HttpContext> Run(Harness on, InertiaProps props, Action<HttpContext>? arrange)
++        {
++            var context = on.Context("/seq");
++            arrange?.Invoke(context);
++            await Inertia.Render(component, props).ExecuteAsync(context);
++            return context;
++        }
++
++        var fresh = new Harness();
++        var expected = new[] { await Json(fresh, small), await Html(fresh, small), await Json(fresh, huge), await Html(fresh, huge) };
++        foreach (var props in new[] { large, small, large, huge, small })
++            await Json(harness, props);
++        Assert.True(writer.InitialCapacity(component) > PooledBufferWriter.MaxPooledLength);
++
++        // A small page after a large one starts in a pooled block instead of allocating the large hint.
++        var context = harness.Context("/seq").AsInertia();
++        var request = new InertiaRequest(context.Request.Headers);
++        (await writer.WritePageAsync(context, component, small, request, htmlSafe: false)).Dispose(); // warm the pooled block
++        await Json(harness, large);
++        var before = GC.GetAllocatedBytesForCurrentThread();
++        var task = writer.WritePageAsync(context, component, small, request, htmlSafe: false);
++        Assert.True(task.IsCompletedSuccessfully);
++        (await task).Dispose();
++        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 64 * 1024);
++
++        await Json(harness, large);
++        Assert.Equal(expected[0], await Json(harness, small));
++        await Json(harness, large);
++        Assert.Equal(expected[1], await Html(harness, small));
++        await Json(harness, large);
++        Assert.Equal(expected[2], await Json(harness, huge));
++        Assert.Equal(expected[3], await Html(harness, huge));
++    }
++
++    [Fact]
++    public async Task A_converter_failure_or_cancellation_with_an_oversized_hint_leaves_no_partial_page()
++    {
++        const string component = "Failing";
++        var harness = new Harness();
++        var writer = harness.Services.GetRequiredService<InertiaPageWriter>();
++        var large = new InertiaProps { ["data"] = new string('x', 2 * 1024 * 1024) };
++        await harness.PageAsync(large, c => c.AsInertia(), component);
++        Assert.True(writer.InitialCapacity(component) > PooledBufferWriter.MaxPooledLength);
++
++        var failing = harness.Context().AsInertia();
++        await Assert.ThrowsAsync<InvalidOperationException>(() =>
++            Inertia.Render(component, new InertiaProps { ["fill"] = new string('y', 20_000), ["bad"] = new ThrowingValue() }).ExecuteAsync(failing));
++        Assert.Equal(0, ((MemoryStream)failing.Response.Body).Length);
++
++        using var cancel = new CancellationTokenSource();
++        var cancelled = harness.Context().AsInertia();
++        cancelled.RequestAborted = cancel.Token;
++        var render = Inertia.Render(component, new InertiaProps
++        {
++            ["fill"] = new string('y', 20_000),
++            ["slow"] = Inertia.Prop(async ct => { await Task.Delay(Timeout.Infinite, ct); return 1; }),
++        }).ExecuteAsync(cancelled);
++        await cancel.CancelAsync();
++        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => render);
++        Assert.Equal(0, ((MemoryStream)cancelled.Response.Body).Length);
++
++        var page = await harness.PageAsync(new InertiaProps { ["ok"] = 1 }, c => c.AsInertia(), component);
++        Assert.Equal(1, (int)page["props"]!["ok"]!);
++    }
++
++    [System.Text.Json.Serialization.JsonConverter(typeof(ThrowingConverter))]
++    private sealed record ThrowingValue;
++
++    private sealed class ThrowingConverter : System.Text.Json.Serialization.JsonConverter<ThrowingValue>
++    {
++        public override ThrowingValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
++            throw new NotSupportedException();
++
++        public override void Write(Utf8JsonWriter writer, ThrowingValue value, JsonSerializerOptions options)
++        {
++            writer.WriteStringValue(new string('z', 10_000));
++            throw new InvalidOperationException("converter failed");
++        }
++    }
++
+     [Fact]
+     public async Task Json_responses_keep_the_app_encoder()
+     {
+diff --git a/tests/Inertia.Net.Tests/ViteAssetsTests.cs b/tests/Inertia.Net.Tests/ViteAssetsTests.cs
+index 693846a..1ce6744 100644
+--- a/tests/Inertia.Net.Tests/ViteAssetsTests.cs
++++ b/tests/Inertia.Net.Tests/ViteAssetsTests.cs
+@@ -233,6 +233,101 @@ public sealed class ViteAssetsTests : IDisposable
+         Assert.NotSame(vite.RenderTagsUtf8(Ctx(), ["src/app.tsx"]), vite.RenderTagsUtf8(Ctx("/x"), ["src/app.tsx"]));
+     }
+ 
++    [Fact]
++    public void A_fixed_asset_base_url_shares_one_tag_set_across_path_bases()
++    {
++        Manifest(Sample);
++        var cdn = Create(v => v.AssetBaseUrl = "https://cdn.example/build");
++        var first = cdn.RenderTagsUtf8(Ctx("/t0"), ["src/app.tsx"]);
++        for (var i = 1; i < 320; i++)
++            Assert.Same(first, cdn.RenderTagsUtf8(Ctx($"/t{i}"), ["src/app.tsx"]));
++        Assert.Contains("""src="https://cdn.example/build/assets/app-1.js""", System.Text.Encoding.UTF8.GetString(first), StringComparison.Ordinal);
++        Assert.DoesNotContain("/t0", System.Text.Encoding.UTF8.GetString(first), StringComparison.Ordinal);
++
++        // Without a CDN every path base keeps its own URLs, past the cache limit too.
++        var local = Create();
++        for (var i = 0; i < 320; i++)
++        {
++            var tags = local.RenderTags(Ctx($"/t{i}"), "src/app.tsx");
++            Assert.Contains($"""src="/t{i}/build/assets/app-1.js""", tags, StringComparison.Ordinal);
++            Assert.Contains($"""href="/t{i}/build/assets/app-1.css""", tags, StringComparison.Ordinal);
++        }
++    }
++
++    [Fact]
++    public void A_fixed_asset_base_url_keeps_page_modules_integrity_and_prefetch_apart()
++    {
++        Manifest("""
++            {
++              "app": {"file":"app.js","isEntry":true,"css":["app.css"],"dynamicImports":["pages/Home","pages/Other"],"integrity":"sha384-app"},
++              "style": {"file":"app.css","integrity":"sha384-css"},
++              "pages/Home": {"file":"home.js","isDynamicEntry":true,"integrity":"sha384-home"},
++              "pages/Other": {"file":"other.js","isDynamicEntry":true}
++            }
++            """);
++        var assets = Create(o =>
++        {
++            o.AssetBaseUrl = "https://cdn.example/b";
++            o.Integrity = true;
++            o.PageModule = component => "pages/" + component;
++            o.Prefetch = VitePrefetch.Waterfall;
++        });
++        string Tags(string pathBase, string page) => System.Text.Encoding.UTF8.GetString(assets.RenderTagsUtf8(Ctx(pathBase), ["app"], "app", page));
++
++        var home = Tags("/a", "Home");
++        Assert.Equal(home, Tags("/b", "Home"));
++        Assert.Contains("""<link rel="stylesheet" href="https://cdn.example/b/app.css" integrity="sha384-css" crossorigin="anonymous">""", home, StringComparison.Ordinal);
++        Assert.Contains("""<link rel="modulepreload" href="https://cdn.example/b/home.js" integrity="sha384-home">""", home, StringComparison.Ordinal);
++        Assert.Contains("\"https://cdn.example/b/other.js\"", home, StringComparison.Ordinal); // prefetched
++        var other = Tags("/b", "Other");
++        Assert.NotEqual(home, other);
++        Assert.Contains("""<link rel="modulepreload" href="https://cdn.example/b/other.js">""", other, StringComparison.Ordinal);
++        Assert.Equal(other, Tags("/a", "Other"));
++    }
++
++    [Fact]
++    public void A_shared_tag_set_never_keeps_a_request_nonce()
++    {
++        Manifest(Sample);
++        var options = new InertiaOptions { CspNonce = context => context.Items["nonce"] as string };
++        options.Vite.AssetBaseUrl = "https://cdn.example/build";
++        var assets = new ViteAssets(Options.Create(options), new TestHostEnvironment(_root.Path, "Production"), _time);
++        HttpContext WithNonce(string pathBase, string? nonce)
++        {
++            var context = Ctx(pathBase);
++            context.Items["nonce"] = nonce;
++            return context;
++        }
++
++        var one = assets.RenderTags(WithNonce("/a", "n0nce1"), "src/app.tsx");
++        var two = assets.RenderTags(WithNonce("/b", "n0nce2"), "src/app.tsx");
++        var none = assets.RenderTags(WithNonce("/c", null), "src/app.tsx");
++        Assert.Equal(Lines(one).Length, CountOf(one, "nonce=\"n0nce1\""));
++        Assert.DoesNotContain("n0nce2", one, StringComparison.Ordinal);
++        Assert.Equal(Lines(two).Length, CountOf(two, "nonce=\"n0nce2\""));
++        Assert.DoesNotContain("n0nce1", two, StringComparison.Ordinal);
++        Assert.DoesNotContain("nonce", none, StringComparison.Ordinal);
++        Assert.Equal(none, one.Replace(" nonce=\"n0nce1\"", "", StringComparison.Ordinal));
++    }
++
++    [Fact]
++    public void A_shared_tag_set_reloads_with_the_manifest_in_development()
++    {
++        var path = _root.Write("wwwroot/build/.vite/manifest.json", Sample);
++        var vite = Create(v => v.AssetBaseUrl = "https://cdn.example/build", environment: "Development");
++        Assert.Contains("app-1.js", vite.RenderTags(Ctx("/a"), "src/app.tsx"), StringComparison.Ordinal);
++
++        File.WriteAllText(path, """{ "src/app.tsx": { "file": "assets/app-9.js", "isEntry": true } }""");
++        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(1));
++        _time.Advance(TimeSpan.FromSeconds(2));
++
++        Assert.Contains("https://cdn.example/build/assets/app-9.js", vite.RenderTags(Ctx("/b"), "src/app.tsx"), StringComparison.Ordinal);
++        Assert.Contains("https://cdn.example/build/assets/app-9.js", vite.RenderTags(Ctx("/a"), "src/app.tsx"), StringComparison.Ordinal);
++    }
++
++    private static int CountOf(string text, string value) =>
++        (text.Length - text.Replace(value, "", StringComparison.Ordinal).Length) / value.Length;
++
+     [Fact]
+     public void Production_never_rereads_the_manifest()
+     {

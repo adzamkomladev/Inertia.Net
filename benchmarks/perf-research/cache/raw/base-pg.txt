@@ -1,0 +1,12 @@
+pg props=1 hit: p50=1623us p90=6913us; 6379 B/page; per page: statements=1.00
+pg props=1 miss: p50=4617us p90=14305us; 15159 B/page; per page: statements=3.00
+pg props=1 half: p50=1413us p90=3383us; 5714 B/page; per page: statements=1.00
+pg props=4 hit: p50=1424us p90=3884us; 10088 B/page; per page: statements=1.00
+pg props=4 miss: p50=15925us p90=36675us; 44829 B/page; per page: statements=9.01
+pg props=4 half: p50=7256us p90=17486us; 27596 B/page; per page: statements=5.00
+pg props=16 hit: p50=1634us p90=4034us; 21050 B/page; per page: statements=1.00
+pg props=16 miss: p50=71116us p90=135276us; 161740 B/page; per page: statements=33.03
+pg props=16 half: p50=40205us p90=78732us; 92063 B/page; per page: statements=17.02
+pg props=64 hit: p50=1808us p90=4158us; 70263 B/page; per page: statements=1.00
+pg props=64 miss: p50=335187us p90=525842us; 626615 B/page; per page: statements=129.13
+pg props=64 half: p50=157151us p90=248292us; 351518 B/page; per page: statements=65.07

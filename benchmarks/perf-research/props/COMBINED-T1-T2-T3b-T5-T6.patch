@@ -1,0 +1,152 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index 820a6be..70398fa 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -607,15 +607,21 @@ internal sealed class InertiaPageWriter
+         Dictionary<string, int>? sharedPositions = sharedCapacity >= 32 && propCount >= 200 ? new(sharedCapacity, StringComparer.Ordinal) : null;
+         var sharedCount = 0;
+         var hasDotKey = false;
++        // An "only" partial reload writes few page props: a plain value whose top-level key is not requested is never written (only
++        // InertiaProps can be Always), so it is not listed at all. Shared props stay: sharedProps names them either way.
++        var onlyRequested = partial && request.Only is not null;
++        var sharedMask = 0UL; // one bit per shared key's length and end characters: most page keys skip the scan below
+ 
+         void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null)
+         {
++            if (onlyRequested && !shared && value is not InertiaProp && !OnlyRequests(request.Only!, key)) return;
+             var position = -1;
++            var bit = 1UL << ((key.Length * 31 + (key.Length == 0 ? 0 : key[0] + key[^1] * 7)) & 63);
+             if (sharedPositions is not null)
+             {
+                 if (!sharedPositions.TryGetValue(key, out position)) position = -1;
+             }
+-            else
++            else if ((sharedMask & bit) != 0)
+             {
+                 for (var i = 0; i < sharedCount; i++)
+                 {
+@@ -638,6 +644,7 @@ internal sealed class InertiaPageWriter
+                 {
+                     sharedPositions?.Add(key, entries.Count - 1);
+                     sharedCount++;
++                    sharedMask |= bit;
+                 }
+             }
+ 
+@@ -735,6 +742,14 @@ internal sealed class InertiaPageWriter
+         return entries;
+     }
+ 
++    // Whether an "only" list names the key's top-level segment or a path below it: the props writer's own test at that segment.
++    private static bool OnlyRequests(string[] only, string key)
++    {
++        var dot = key.IndexOf('.');
++        var top = dot < 0 ? key.AsSpan() : key.AsSpan(0, dot);
++        return PropsWriter.MatchesAny(only, top) || PropsWriter.LeadsToAny(only, top);
++    }
++
+     // Whether a partial reload can include the top-level key: conservative, so a factory that might be needed still runs.
+     private static bool Requested(string key, InertiaRequest request)
+     {
+diff --git a/src/Inertia.Net/InertiaProp.cs b/src/Inertia.Net/InertiaProp.cs
+index 7713591..722e70b 100644
+--- a/src/Inertia.Net/InertiaProp.cs
++++ b/src/Inertia.Net/InertiaProp.cs
+@@ -404,6 +404,7 @@ internal sealed class InertiaProp<T> : InertiaProp
+ 
+     internal override bool UsesServices => _loader is Func<IServiceProvider?, CancellationToken, ValueTask<T>>;
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+     private protected override async ValueTask<object?> ResolveCoreAsync(IServiceProvider? services, CancellationToken cancellationToken) => _loader switch
+     {
+         null => _value,
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index 0b5789d..3b4fff4 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -606,7 +606,7 @@ internal sealed partial class PropsWriter
+             if (Decide(null, prop, declaredType, parentWasResolved) == Inclusion.Filtered) return default;
+             _capture?.RecordProp(new string(Path), null, _request);
+             if (key is not null) _writer.WritePropertyName(key);
+-            JsonSerializer.Serialize(_writer, prop, info);
++            WritePlain(prop, info);
+             return default;
+         }
+         finally
+@@ -616,6 +616,7 @@ internal sealed partial class PropsWriter
+     }
+ 
+     // resolveProps loop body for one key (or array index).
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteEntryCoreAsync(string? key, int index, object? prop, Type declaredType, bool parentWasResolved)
+     {
+         var mark = key is null ? Push(index) : Push(key);
+@@ -795,6 +796,7 @@ internal sealed partial class PropsWriter
+         public CancellationTokenSource? BulkCancellation;
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteValueAsync(object? value, Type declaredType, bool parentWasResolved)
+     {
+         switch (value)
+@@ -851,9 +853,52 @@ internal sealed partial class PropsWriter
+             }
+         }
+ 
++        WritePlain(value, info);
++    }
++
++    // Strings, integers and booleans that the built-in converters write (no custom converter, numbers not written as strings) go to the
++    // writer directly: the same bytes, without Serialize's object dispatch and the flush it ends with.
++    private void WritePlain(object value, JsonTypeInfo info)
++    {
++        switch (value)
++        {
++            // A long string is written in segments: the writer reserves the worst-case escaped length of what it is given in one span,
++            // which for a long string is a large unpooled page buffer on every render. Shorter ones fit a pooled buffer anyway.
++            case string { Length: > PooledBufferWriter.MaxPooledLength / 6 } text when ReferenceEquals(info.Converter, JsonMetadataServices.StringConverter):
++                WriteLongString(text);
++                return;
++            case string text when ReferenceEquals(info.Converter, JsonMetadataServices.StringConverter):
++                _writer.WriteStringValue(text);
++                return;
++            case int number when ReferenceEquals(info.Converter, JsonMetadataServices.Int32Converter) && NumbersAsNumbers(info):
++                _writer.WriteNumberValue(number);
++                return;
++            case long number when ReferenceEquals(info.Converter, JsonMetadataServices.Int64Converter) && NumbersAsNumbers(info):
++                _writer.WriteNumberValue(number);
++                return;
++            case bool flag when ReferenceEquals(info.Converter, JsonMetadataServices.BooleanConverter):
++                _writer.WriteBooleanValue(flag);
++                return;
++        }
++
+         JsonSerializer.Serialize(_writer, value, info);
+     }
+ 
++    private void WriteLongString(ReadOnlySpan<char> rest)
++    {
++        const int segment = 16 * 1024;
++        while (rest.Length > segment)
++        {
++            _writer.WriteStringValueSegment(rest[..segment], isFinalSegment: false);
++            rest = rest[segment..];
++        }
++
++        _writer.WriteStringValueSegment(rest, isFinalSegment: true);
++    }
++
++    private static bool NumbersAsNumbers(JsonTypeInfo info) =>
++        ((info.NumberHandling ?? info.Options.NumberHandling) & System.Text.Json.Serialization.JsonNumberHandling.WriteAsString) == 0;
++
+     private async ValueTask WriteLazyDotAsync(InertiaPageWriter.LazyDotObject lazy, bool parentWasResolved)
+     {
+         // Deviation 7: resolve only after inclusion, keeping cache ownership and live listeners on the parent.
+@@ -992,6 +1037,7 @@ internal sealed partial class PropsWriter
+         }
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+     private async ValueTask<(bool Resolved, object? Value)> ResolveUntimedAsync(InertiaProp prop, bool cached)
+     {
+         _cancellationToken.ThrowIfCancellationRequested();

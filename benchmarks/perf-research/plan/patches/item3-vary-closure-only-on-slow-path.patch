@@ -1,0 +1,17 @@
+diff --git a/src/Inertia.Net/InertiaRequest.cs b/src/Inertia.Net/InertiaRequest.cs
+index 4b58420..7c80fa5 100644
+--- a/src/Inertia.Net/InertiaRequest.cs
++++ b/src/Inertia.Net/InertiaRequest.cs
+@@ -86,6 +86,12 @@ public static class InertiaHeaders
+             return;
+         }
+ 
++        AppendMissingPageVary(headers, vary);
++    }
++
++    // Separate from AppendPageVary so the lambda's captured state is only allocated when Vary already has values.
++    private static void AppendMissingPageVary(IHeaderDictionary headers, StringValues vary)
++    {
+         var missing = PageVaryHeaders.Where(header => !Lists(vary, header)).ToList();
+         if (missing.Count > 0)
+         {

@@ -1,0 +1,8 @@
+vary empty block 1: 24.0 B/call; elapsed 0.228 us/call; cpu 0.223 us/call
+vary empty block 2: 24.0 B/call; elapsed 0.241 us/call; cpu 0.245 us/call
+vary empty block 1: 0.0 B/call; elapsed 0.285 us/call; cpu 0.225 us/call
+vary empty block 2: 0.0 B/call; elapsed 0.351 us/call; cpu 0.274 us/call
+vary empty block 1: 0.0 B/call; elapsed 0.517 us/call; cpu 0.371 us/call
+vary empty block 2: 0.0 B/call; elapsed 0.206 us/call; cpu 0.132 us/call
+vary empty block 1: 24.0 B/call; elapsed 0.277 us/call; cpu 0.247 us/call
+vary empty block 2: 24.0 B/call; elapsed 0.321 us/call; cpu 0.407 us/call

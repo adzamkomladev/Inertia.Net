@@ -1,0 +1,41 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index 820a6be..36f02ed 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -201,7 +201,7 @@ internal sealed class InertiaPageWriter
+     {
+         _hints.TryGetValue(component, out var hints);
+         var partial = request.IsInertia && string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
+-        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity);
++        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity, deferOversized: true);
+         var pooledEntries = EntryLists.Get();
+         var propsWriter = _propsWriters.Get();
+         try
+diff --git a/src/Inertia.Net/PooledBufferWriter.cs b/src/Inertia.Net/PooledBufferWriter.cs
+index b412b34..71e9ec2 100644
+--- a/src/Inertia.Net/PooledBufferWriter.cs
++++ b/src/Inertia.Net/PooledBufferWriter.cs
+@@ -12,7 +12,12 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+     // Above this size buffers are allocated exactly and left to the GC: memory goes back after a large page, at the cost of more gen2 GCs.
+     internal const int MaxPooledLength = 1024 * 1024;
+ 
+-    public PooledBufferWriter(int initialCapacity = 4096) => _buffer = Rent(initialCapacity);
++    private int _deferred;
++    public PooledBufferWriter(int initialCapacity = 4096, bool deferOversized = false)
++    {
++        _deferred = deferOversized && initialCapacity > MaxPooledLength ? initialCapacity : 0;
++        _buffer = Rent(_deferred == 0 ? initialCapacity : 4096);
++    }
+ 
+     /// <summary>A pooled array of at least <paramref name="length"/> bytes, or an unpooled one above <see cref="MaxPooledLength"/>.</summary>
+     internal static byte[] Rent(int length) =>
+@@ -93,7 +98,8 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
+             return;
+         }
+ 
+-        var bigger = Rent((int)Math.Min(Math.Max(_buffer.Length * 2L, (long)_written + sizeHint), Array.MaxLength));
++        var bigger = Rent((int)Math.Min(Math.Max(Math.Max(_buffer.Length * 2L, (long)_written + sizeHint), _deferred), Array.MaxLength));
++        _deferred = 0;
+         _buffer.AsSpan(0, _written).CopyTo(bigger);
+         Return(_buffer);
+         _buffer = bigger;

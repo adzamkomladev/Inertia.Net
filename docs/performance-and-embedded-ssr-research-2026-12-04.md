@@ -1,6 +1,8 @@
 # Performance and embedded SSR research: Inertia.Net 1.11.0
 
-**Decision.** Server-side rendering is the only place where a large gain exists, so that is where this research went. Keep the Node/Bun sidecar as the default renderer. An embedded QuickJS renderer is worth offering as an **optional package**, with a clear statement of who it is for: it is a good fit for Svelte and Vue apps and for low-traffic or well-cached React apps, and a poor fit for busy uncached React pages, where it costs about 21 times the CPU of the same render in Node. Do not build on Jint or on embedded V8 (ClearScript). Three changes need no new engine and are the cheapest wins: run more than one sidecar instance, serve the client-rendered page on a render-cache miss while the render fills in the background, and measure a cheaper transport to the sidecar.
+**Decision.** This document covers server-side rendering only. The rest of the library (request path, props, caching and stores, startup, live updates, and the six-item review) is in [`performance-research-2026-12-04.md`](performance-research-2026-12-04.md). Keep the Node/Bun sidecar as the default renderer. An embedded QuickJS renderer is worth offering as an **optional package**, with a clear statement of who it is for: it is a good fit for Svelte and Vue apps and for low-traffic or well-cached React apps, and a poor fit for busy uncached React pages, where it costs about 21 times the CPU of the same render in Node. Do not build on Jint or on embedded V8 (ClearScript). Three changes need no new engine and are the cheapest wins: run more than one sidecar instance, serve the client-rendered page on a render-cache miss while the render fills in the background, and measure a cheaper transport to the sidecar.
+
+**Owner's decision (4 December 2026).** QuickJS will be added as an opt-in SSR renderer. The Node/Bun sidecar stays the default, and the docs for the new renderer will carry the render-cache guidance from section 4. Section 6 is the starting outline for that work.
 
 Researched 4 December 2026 against `main` at `3bbe479`. Nothing in `src/` was changed and nothing was committed. This document extends `performance-review-main-2026-12-04.md` (the six adapter findings); it does not replace it.
 
@@ -16,7 +18,7 @@ Researched 4 December 2026 against `main` at `3bbe479`. Nothing in `src/` was ch
 | Server-rendered first load, Node, 100 rows | 877 req/s; 1,679 µs CPU | About 70× slower |
 | Anonymous home page with the render cache | 97,035 req/s; 19 µs CPU | A cache hit removes the render entirely |
 
-The six findings in the earlier review are real, but they are helper-level savings (microseconds, or bytes per call in specific workloads). None of them touches rendering. A "massive" improvement can only come from three places: how many renders can run at once, how many renders the cache avoids, and how expensive one render is.
+Rendering is the largest single cost in the library. For rendering, an improvement can only come from three places: how many renders can run at once, how many renders the cache avoids, and how expensive one render is.
 
 ## 2. The benchmark
 

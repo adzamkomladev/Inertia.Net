@@ -1,0 +1,6 @@
+  Inertia.Net.Redis -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpad/v
+  Inertia.Net.Live.Sse -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpa
+  Inertia.Net.AotSmoke -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpa
+  Generating native code
+  Inertia.Net.AotSmoke -> /tmp/claude-0/-root-work-OpenSource-Inertia-Net/42b862d4-19e2-491b-9858-432821e30c88/scratchpa
+AOT smoke: all checks passed.

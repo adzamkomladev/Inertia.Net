@@ -1,0 +1,12 @@
+diff --git a/src/Inertia.Net.Live.Sse/Inertia.Net.Live.Sse.csproj b/src/Inertia.Net.Live.Sse/Inertia.Net.Live.Sse.csproj
+index 3b88145..898e0d3 100644
+--- a/src/Inertia.Net.Live.Sse/Inertia.Net.Live.Sse.csproj
++++ b/src/Inertia.Net.Live.Sse/Inertia.Net.Live.Sse.csproj
+@@ -8,6 +8,7 @@
+   <ItemGroup>
+     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+     <InternalsVisibleTo Include="Inertia.Net.IntegrationTests" />
++    <InternalsVisibleTo Include="LiveProbe" />
+   </ItemGroup>
+   <ItemGroup>
+     <!-- ILiveChannelAuthorizer and the origin check are shared with the SignalR transport; SignalR's server is in the shared framework. -->

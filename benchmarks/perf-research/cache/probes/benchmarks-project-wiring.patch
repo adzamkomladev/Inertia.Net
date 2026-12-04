@@ -1,0 +1,34 @@
+diff --git a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+index fdc2c1a..c241eb3 100644
+--- a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
++++ b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+@@ -9,11 +9,15 @@
+   <ItemGroup>
+     <PackageReference Include="BenchmarkDotNet" />
+     <PackageReference Include="MemoryPack" />
++    <PackageReference Include="System.IO.Hashing" VersionOverride="10.0.15" />
++    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+   </ItemGroup>
+   <ItemGroup>
+     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+     <ProjectReference Include="..\..\src\Inertia.Net\Inertia.Net.csproj" />
+     <ProjectReference Include="..\..\src\Inertia.Net.Mvc\Inertia.Net.Mvc.csproj" />
+     <ProjectReference Include="..\..\src\Inertia.Net.Live.SignalR\Inertia.Net.Live.SignalR.csproj" />
++    <ProjectReference Include="..\..\src\Inertia.Net.Redis\Inertia.Net.Redis.csproj" />
++    <ProjectReference Include="..\..\src\Inertia.Net.Postgres\Inertia.Net.Postgres.csproj" />
+   </ItemGroup>
+ </Project>
+diff --git a/tests/Inertia.Net.Benchmarks/Program.cs b/tests/Inertia.Net.Benchmarks/Program.cs
+index b0e840e..c54cd02 100644
+--- a/tests/Inertia.Net.Benchmarks/Program.cs
++++ b/tests/Inertia.Net.Benchmarks/Program.cs
+@@ -9,6 +9,9 @@ if (args is ["--mvc-probe"]) { MvcProbe.Run(); return; }
+ if (args is ["--payload-probe"]) { await PayloadProbe.RunAsync(); return; }
+ if (args is ["--feature-probe"]) { await FeatureProbe.RunAsync(check: false); return; }
+ if (args is ["--feature-probe", var featureRows]) { await FeatureProbe.RunAsync(check: featureRows == "check", featureRows); return; }
++if (args is ["--perf-cache", ..]) { await PerfCacheProbe.RunAsync(args); return; }
++if (args is ["--perf-store", ..]) { await PerfStoreProbe.RunAsync(args); return; }
++if (args is ["--perf-state", var stateCase, var stateN]) { await PerfStateProbe.RunAsync(stateCase, int.Parse(stateN)); return; }
+ if (args is ["--cache-probe"]) { await CacheProbe.RunAsync(); return; }
+ if (args is ["--pagination-check"])
+ {

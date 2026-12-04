@@ -1,0 +1,33 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index 820a6be..99784fd 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -607,9 +607,13 @@ internal sealed class InertiaPageWriter
+         Dictionary<string, int>? sharedPositions = sharedCapacity >= 32 && propCount >= 200 ? new(sharedCapacity, StringComparer.Ordinal) : null;
+         var sharedCount = 0;
+         var hasDotKey = false;
++        // An "only" partial reload writes few page props: a plain value whose top-level key is not requested is never written (only
++        // InertiaProps can be Always), so it is not listed at all. Shared props stay: sharedProps names them either way.
++        var onlyRequested = partial && request.Only is not null;
+ 
+         void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null)
+         {
++            if (onlyRequested && !shared && value is not InertiaProp && !OnlyRequests(request.Only!, key)) return;
+             var position = -1;
+             if (sharedPositions is not null)
+             {
+@@ -735,6 +739,14 @@ internal sealed class InertiaPageWriter
+         return entries;
+     }
+ 
++    // Whether an "only" list names the key's top-level segment or a path below it: the props writer's own test at that segment.
++    private static bool OnlyRequests(string[] only, string key)
++    {
++        var dot = key.IndexOf('.');
++        var top = dot < 0 ? key.AsSpan() : key.AsSpan(0, dot);
++        return PropsWriter.MatchesAny(only, top) || PropsWriter.LeadsToAny(only, top);
++    }
++
+     // Whether a partial reload can include the top-level key: conservative, so a factory that might be needed still runs.
+     private static bool Requested(string key, InertiaRequest request)
+     {

@@ -1,0 +1,21 @@
+pagebytes html=False small: len=160 sha=FB564355A9EF4C00 nextHint=4096
+pagebytes html=False tricky: len=79160 sha=274A35DB7235CD48 nextHint=89055
+pagebytes html=False huge: len=6800160 sha=8CABE2ED8E79E27E nextHint=7650180
+pagebytes html=False small: len=160 sha=FB564355A9EF4C00 nextHint=5738659
+pagebytes html=False tricky: len=79160 sha=274A35DB7235CD48 nextHint=4326258
+pagebytes html=False many: len=3789050 sha=25915D119AE042D3 nextHint=4310364
+pagebytes html=False small: len=160 sha=FB564355A9EF4C00 nextHint=3233797
+pagebytes html=False large: len=2103456 sha=044D04BD17C9F0CA nextHint=3016945
+pagebytes html=False tricky: len=79160 sha=274A35DB7235CD48 nextHint=2284973
+pagebytes html=False small: len=160 sha=FB564355A9EF4C00 nextHint=1714754
+pagebytes html=True small: len=165 sha=E35C06E9E90BB6C3 nextHint=1287090
+pagebytes html=True tricky: len=104203 sha=E0BEF54E2B62AD13 nextHint=994625
+pagebytes html=True huge: len=8800165 sha=3BE747101881029F nextHint=8388608
+pagebytes html=True small: len=165 sha=E35C06E9E90BB6C3 nextHint=6292480
+pagebytes html=True tricky: len=104203 sha=E0BEF54E2B62AD13 nextHint=4748667
+pagebytes html=True many: len=5289055 sha=CB05BC44084EAF30 nextHint=5950186
+pagebytes html=True small: len=165 sha=E35C06E9E90BB6C3 nextHint=4463664
+pagebytes html=True large: len=2103461 sha=9991DF81E207AF84 nextHint=3939347
+pagebytes html=True tricky: len=104203 sha=E0BEF54E2B62AD13 nextHint=2983818
+pagebytes html=True small: len=165 sha=E35C06E9E90BB6C3 nextHint=2238888
+pagebytes all sha=57FDE38416023554

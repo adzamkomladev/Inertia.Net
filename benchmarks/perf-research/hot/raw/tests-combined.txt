@@ -1,0 +1,5 @@
+  total: 4467
+  failed: 0
+  succeeded: 4318
+  skipped: 149
+  duration: 2m 14s 552ms
