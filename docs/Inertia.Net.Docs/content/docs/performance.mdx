@@ -13,7 +13,8 @@ To compare a whole app with Next.js, TanStack Start, Nuxt and Laravel, see [Fram
 
 Collect the `Inertia.Net` meter in OpenTelemetry for `inertia.cache.prop.lookups` and `inertia.cache.prop.lookup.duration` (seconds).
 They report `fresh`, `stale`, `miss` and `error` outcomes, with the `inertia.mount` tag on named mounts. Each key read counts once
-in a batch. A request that reuses another request's completed cache fill does not record a lookup for that reuse.
+in a batch. The lookup count also includes the second check made before filling a miss and the read that checks whether a stale value
+still needs refreshing. A request that reuses another request's completed cache fill does not record a lookup for that reuse.
 
 ## With and without Inertia
 

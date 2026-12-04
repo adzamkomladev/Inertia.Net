@@ -37,6 +37,7 @@ public interface IInertiaCacheStore
 // Optional for built-in stores. The planner limits each request to a small batch.
 internal interface IInertiaBulkPropStore
 {
+    // The planner passes distinct keys; missing and expired entries are omitted.
     ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken);
 }
 

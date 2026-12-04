@@ -84,6 +84,31 @@ public class PageTests
     }
 
     [Fact]
+    public async Task Delegate_pager_counts_to_one_past_the_cap_and_forwards_cancellation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Task<IReadOnlyList<int>> Fetch(int skip, int take, CancellationToken token)
+        {
+            Assert.Equal(ct, token);
+            return Task.FromResult<IReadOnlyList<int>>(Enumerable.Range(1, 20).Skip(skip).Take(take).ToArray());
+        }
+
+        Task<long> Count(long limit, CancellationToken token)
+        {
+            Assert.Equal(ct, token);
+            Assert.Equal(21L, limit);
+            return Task.FromResult(20L);
+        }
+
+        var exact = await Pagination.PaginateCappedAsync(new PageRequest(1, 10), Fetch, Count, countLimit: 20, ct: ct);
+        Assert.False(exact.TotalIsLowerBound);
+        Assert.Equal(20L, exact.Total);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Pagination.PaginateCappedAsync(new PageRequest(1, 10), Fetch, Count, countLimit: 20, ct: new CancellationToken(true)));
+    }
+
+    [Fact]
     public void Unknown_total_and_cursor_page_have_the_documented_json_shape()
     {
         Assert.Equal("""{"data":[3],"currentPage":2,"perPage":2,"total":null,"lastPage":null,"from":3,"to":3,"hasMore":false,"pageName":"page"}""",

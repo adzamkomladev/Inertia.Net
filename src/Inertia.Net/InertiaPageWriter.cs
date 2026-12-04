@@ -220,7 +220,7 @@ internal sealed class InertiaPageWriter
 
             // A component runs the planning walk until a render shows it has no Parallel() props and no cached props on a store that
             // answers later, and again once a render meets one.
-        var plan = (InertiaProp.ParallelUsed || Caching.SawPendingRead || Caching.Store is IInertiaBulkPropStore) && hints?.UsesParallel != false;
+            var plan = (InertiaProp.ParallelUsed || Caching.SawPendingRead || Caching.Store is IInertiaBulkPropStore) && hints?.UsesParallel != false;
             var writer = propsWriter.Begin(buffer, htmlSafe, request, component, plan, httpContext.RequestServices, httpContext.RequestAborted,
                 capture: DevToolsRecorder.Recording ? httpContext.Features.Get<DevToolsCapture>() : null);
 

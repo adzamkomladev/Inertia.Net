@@ -202,7 +202,7 @@ internal sealed partial class DevToolsRecorder
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Stored> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LinkedList<Stored>> _byTab = new(StringComparer.Ordinal);
-    private long _bytes; // full entry and summary lengths in _byId
+    private long _bytes; // full entry lengths in _byId; summaries share the same bytes
     private long _sequence;
 
     public DevToolsRecorder(IOptions<InertiaDevToolsOptions> options, IHostEnvironment environment, TimeProvider time, PageComponentCheck pages, ILogger<DevToolsRecorder> logger)
@@ -1097,7 +1097,7 @@ internal sealed partial class DevToolsRecorder
     private sealed record Stored(string Id, string Tab, string? Component, string RequestType, DateTimeOffset At, byte[] Json, Range SummaryRange, long Sequence)
     {
         internal ReadOnlyMemory<byte> Summary => Json.AsMemory(SummaryRange);
-        internal long Size => Json.LongLength + Summary.Length;
+        internal long Size => Json.LongLength;
     }
 
     private readonly record struct Body(string Status, string? Reason = null, JsonNode? Node = null)

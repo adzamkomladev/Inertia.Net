@@ -23,7 +23,7 @@ builder.Services.AddInertiaPostgresCache(o =>
 ## How entries are stored
 
 - One `UNLOGGED` table holds a row per entry: the key, the value (`bytea`), its expiry and its tags (`text[]` with a GIN index). A cache needs no crash safety, so the table skips the write-ahead log. After a crash or a replica promotion, the cache starts empty.
-- A page's eligible reads for several cached prop keys use one statement. A read never returns an expired row. The individual prop loaders still run in order on a miss unless marked `Parallel()`.
+- A page's eligible reads for several cached prop keys use one statement. The planner considers up to 64 candidates; a lone candidate and additional keys are read when needed. A read never returns an expired row. The individual prop loaders still run in order on a miss unless marked `Parallel()`.
 - Removing a tag deletes the rows that carry it. Clearing all props or all SSR renders matches the key prefix, so the built-in `inertia:props` and `inertia:ssr` tags are not stored.
 - PostgreSQL compresses large values itself (TOAST), so SSR HTML does not take its full size on disk.
 

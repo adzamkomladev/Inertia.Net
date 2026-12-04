@@ -5897,7 +5897,8 @@ To compare a whole app with Next.js, TanStack Start, Nuxt and Laravel, see [Fram
 
 Collect the `Inertia.Net` meter in OpenTelemetry for `inertia.cache.prop.lookups` and `inertia.cache.prop.lookup.duration` (seconds).
 They report `fresh`, `stale`, `miss` and `error` outcomes, with the `inertia.mount` tag on named mounts. Each key read counts once
-in a batch. A request that reuses another request's completed cache fill does not record a lookup for that reuse.
+in a batch. The lookup count also includes the second check made before filling a miss and the read that checks whether a stale value
+still needs refreshing. A request that reuses another request's completed cache fill does not record a lookup for that reuse.
 
 ## With and without Inertia
 
@@ -6276,7 +6277,7 @@ builder.Services.AddInertiaPostgresCache(o =>
 ## How entries are stored
 
 - One `UNLOGGED` table holds a row per entry: the key, the value (`bytea`), its expiry and its tags (`text[]` with a GIN index). A cache needs no crash safety, so the table skips the write-ahead log. After a crash or a replica promotion, the cache starts empty.
-- A page's eligible reads for several cached prop keys use one statement. A read never returns an expired row. The individual prop loaders still run in order on a miss unless marked `Parallel()`.
+- A page's eligible reads for several cached prop keys use one statement. The planner considers up to 64 candidates; a lone candidate and additional keys are read when needed. A read never returns an expired row. The individual prop loaders still run in order on a miss unless marked `Parallel()`.
 - Removing a tag deletes the rows that carry it. Clearing all props or all SSR renders matches the key prefix, so the built-in `inertia:props` and `inertia:ssr` tags are not stored.
 - PostgreSQL compresses large values itself (TOAST), so SSR HTML does not take its full size on disk.
 
