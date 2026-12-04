@@ -13,6 +13,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - Allocate nothing when adding `Vary` to a response that has none.
 - Parse broadcast props once into an owned `JsonElement` instead of parsing a document and cloning its root.
 - Skip parsing request cookies when no `Cookie` header can hold the Inertia state or session cookie name.
+- Return a loaded Vite manifest and its hash without a clock read or candidate scan outside Development.
 
 ## [1.11.0] - 2026-12-04
 

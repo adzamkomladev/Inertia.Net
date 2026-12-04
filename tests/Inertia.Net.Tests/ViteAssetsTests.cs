@@ -358,6 +358,40 @@ public sealed class ViteAssetsTests : IDisposable
     }
 
     [Fact]
+    public void A_missing_first_manifest_candidate_is_rechecked_in_production()
+    {
+        Manifest(Sample, "wwwroot/build/manifest.json");
+        var vite = Create();
+        var legacy = vite.ManifestHash();
+        Assert.NotEqual("", legacy);
+        Assert.Equal(legacy, vite.ManifestHash());
+
+        Manifest("""{ "src/app.tsx": { "file": "assets/app-2.js", "isEntry": true } }""");
+        _time.Advance(TimeSpan.FromSeconds(2));
+        var current = vite.ManifestHash();
+        Assert.NotEqual(legacy, current);
+
+        // The first candidate is final outside Development: a later change is not read.
+        Manifest("""{ "src/app.tsx": { "file": "assets/app-3.js", "isEntry": true } }""");
+        _time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(current, vite.ManifestHash());
+    }
+
+    [Fact]
+    public void Development_rehashes_the_manifest_when_it_changes()
+    {
+        var path = _root.Write("wwwroot/build/.vite/manifest.json", Sample);
+        var vite = Create(environment: "Development");
+        var first = vite.ManifestHash();
+
+        File.WriteAllText(path, """{ "src/app.tsx": { "file": "assets/app-9.js", "isEntry": true } }""");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(1));
+        Assert.Equal(first, vite.ManifestHash()); // throttled
+        _time.Advance(TimeSpan.FromSeconds(2));
+        Assert.NotEqual(first, vite.ManifestHash());
+    }
+
+    [Fact]
     public void Hot_file_switches_to_dev_server_tags()
     {
         _root.Write("wwwroot/hot", "http://localhost:5173/\n");

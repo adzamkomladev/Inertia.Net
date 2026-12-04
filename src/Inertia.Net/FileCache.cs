@@ -16,10 +16,15 @@ internal sealed class FileCache<T>(Func<string, T?> load, bool reload, TimeProvi
     /// <summary>Returns the loaded value, or null when the file does not exist. Load failures are not cached.</summary>
     public T? Get(string path)
     {
-        var now = time.GetTimestamp();
-        if (_entries.TryGetValue(path, out var entry))
+        if (_entries.TryGetValue(path, out var entry) && !reload && entry.Value is not null)
         {
-            if ((!reload && entry.Value is not null) || time.GetElapsedTime(entry.Checked, now) < Interval)
+            return entry.Value; // a loaded file is never re-checked without reload: no clock read
+        }
+
+        var now = time.GetTimestamp();
+        if (entry is not null)
+        {
+            if (time.GetElapsedTime(entry.Checked, now) < Interval)
             {
                 return entry.Value;
             }
