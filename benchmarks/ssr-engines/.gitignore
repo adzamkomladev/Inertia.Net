@@ -1,0 +1,6 @@
+.build/
+dist/
+native/out/
+clients/*/node_modules/
+harness/bin/
+harness/obj/

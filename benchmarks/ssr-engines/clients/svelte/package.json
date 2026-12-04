@@ -1,0 +1,16 @@
+{
+  "name": "ssr-engines-svelte",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build --ssr src/ssr.js && vite build --config vite.embedded.config.js"
+  },
+  "dependencies": {
+    "@inertiajs/svelte": "3.11.0",
+    "svelte": "5.60.2"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "vite": "8.3.5"
+  }
+}

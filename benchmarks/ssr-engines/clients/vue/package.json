@@ -1,0 +1,16 @@
+{
+  "name": "ssr-engines-vue",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build --ssr src/ssr.js && vite build --config vite.embedded.config.js"
+  },
+  "dependencies": {
+    "@inertiajs/vue3": "3.11.0",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.1.1",
+    "vite": "8.3.5"
+  }
+}
