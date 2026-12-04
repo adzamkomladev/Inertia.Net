@@ -183,8 +183,7 @@ internal sealed class InertiaPageWriter
             if (props is not IEnumerable<KeyValuePair<string, object?>>)
                 SerializerOptions.GetTypeInfo(props.GetType()).OnSerialized?.Invoke(props);
             writer.Flush();
-            using var document = JsonDocument.Parse(buffer.WrittenMemory);
-            return document.RootElement.Clone();
+            return JsonElement.Parse(buffer.WrittenMemory.Span); // owns its data: the pooled buffer is reused after this returns
         }
         finally
         {
