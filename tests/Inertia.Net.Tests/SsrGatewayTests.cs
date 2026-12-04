@@ -548,6 +548,24 @@ public sealed class SsrGatewayTests
         Assert.Null(SsrGateway.ParseRender([.. "{\"body\":\""u8, 0xC3, 0x28, .. "\"}"u8]));
 
     [Fact]
+    public async Task Unknown_length_render_preserves_the_byte_that_fills_the_next_buffer()
+    {
+        var expected = new string('x', PooledBufferWriter.MaxPooledLength) + "tail";
+        var json = "{\"body\":\"" + expected + "\"}";
+        var handler = new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new NonSeekableBody(Encoding.UTF8.GetBytes(json))),
+        }));
+        var html = await GetAsync(Create(handler));
+        Assert.Contains(expected, html, StringComparison.Ordinal);
+    }
+
+    private sealed class NonSeekableBody(byte[] value) : MemoryStream(value, writable: false)
+    {
+        public override bool CanSeek => false;
+    }
+
+    [Fact]
     public async Task Inertia_json_requests_never_call_ssr()
     {
         var handler = Ok();

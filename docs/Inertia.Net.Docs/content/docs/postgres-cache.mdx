@@ -23,7 +23,7 @@ builder.Services.AddInertiaPostgresCache(o =>
 ## How entries are stored
 
 - One `UNLOGGED` table holds a row per entry: the key, the value (`bytea`), its expiry and its tags (`text[]` with a GIN index). A cache needs no crash safety, so the table skips the write-ahead log. After a crash or a replica promotion, the cache starts empty.
-- Each read, write and removal is one statement. A read never returns an expired row.
+- A page's eligible reads for several cached prop keys use one statement. A read never returns an expired row. The individual prop loaders still run in order on a miss unless marked `Parallel()`.
 - Removing a tag deletes the rows that carry it. Clearing all props or all SSR renders matches the key prefix, so the built-in `inertia:props` and `inertia:ssr` tags are not stored.
 - PostgreSQL compresses large values itself (TOAST), so SSR HTML does not take its full size on disk.
 
@@ -37,7 +37,7 @@ migrationBuilder.Sql(InertiaPostgresCacheOptions.CreateTableSql("inertia_cache")
 
 ## Redis or PostgreSQL
 
-Redis answers a cache read in well under a millisecond and keeps the cache away from your database. A PostgreSQL table adds a query per cached prop to the database the app already uses, and there is no extra service to run. Start with PostgreSQL when the cache is small or the database has headroom. Move to [Redis](/docs/redis) when cache traffic shows up in the database's load.
+Redis keeps cache traffic away from your database. The PostgreSQL store uses the database the app already has and combines eligible reads for multiple keys. Start with PostgreSQL when the database has headroom. Move to [Redis](/docs/redis) if cache traffic competes with your queries.
 
 ## Failures
 

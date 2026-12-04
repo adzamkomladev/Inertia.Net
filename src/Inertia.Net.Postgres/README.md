@@ -20,8 +20,8 @@ table, so a deployment that already has PostgreSQL needs no Redis:
 builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Configuration.GetConnectionString("Db"));
 ```
 
-- One `UNLOGGED` table (default `inertia_cache`) holds a row per entry with its expiry and tags (`text[]`, GIN index). Each operation
-  is one statement; expired rows are never read.
+- One `UNLOGGED` table (default `inertia_cache`) holds a row per entry with its expiry and tags (`text[]`, GIN index).
+  Eligible reads for several cached prop keys on the same page use one statement; expired rows are never read.
 - The table is created on first use. With `AutoCreateTable = false`, run `InertiaPostgresCacheOptions.CreateTableSql()` from a migration.
 - A failing store is logged while a page renders, which then renders without the cache; `IInertiaCache` calls throw.
 

@@ -1,4 +1,5 @@
 #nullable enable
+Inertia.Net.Testing.AssertableInertia.PropJsonAtMost(string! name, int maxBytes) -> Inertia.Net.Testing.AssertableInertia!
 Inertia.Net.Testing.InertiaTestingOptions
 Inertia.Net.Testing.InertiaTestingOptions.InertiaTestingOptions() -> void
 Inertia.Net.Testing.InertiaTestingOptions.EnsurePagesExist.get -> bool

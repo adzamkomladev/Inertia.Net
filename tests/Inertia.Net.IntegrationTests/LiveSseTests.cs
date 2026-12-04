@@ -273,6 +273,32 @@ public sealed class LiveSseTests
     }
 
     [Fact]
+    public async Task Idle_heartbeats_do_not_consume_the_pending_read()
+    {
+        var clock = new FakeTimeProvider();
+        var interval = TimeSpan.FromSeconds(15);
+        var connection = new SseConnection("t", ["public:feed"], 4);
+        await using var stream = InertiaLiveSseExtensions.StreamAsync(connection, "{}"u8.ToArray(), interval, null, clock, Ct)
+            .GetAsyncEnumerator(Ct);
+        Assert.True(await stream.MoveNextAsync());
+
+        for (var i = 0; i < 3; i++)
+        {
+            var next = stream.MoveNextAsync();
+            Assert.False(next.IsCompleted);
+            // Handle the first ping late. The next one must be scheduled relative to it, not to the original timer grid.
+            clock.Advance(i == 0 ? interval + TimeSpan.FromSeconds(1) : interval);
+            Assert.True(await next.AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            Assert.Equal("ping", stream.Current.EventType);
+        }
+
+        var delivery = stream.MoveNextAsync();
+        Assert.True(connection.Queue.Writer.TryWrite("{}"u8.ToArray()));
+        Assert.True(await delivery);
+        Assert.Equal("inertia", stream.Current.EventType);
+    }
+
+    [Fact]
     public async Task With_SignalR_registered_first_SSE_still_uses_its_own_authorizer()
     {
         var builder = WebApplication.CreateSlimBuilder();

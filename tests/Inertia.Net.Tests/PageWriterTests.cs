@@ -378,6 +378,20 @@ public class PageWriterTests
     }
 
     [Fact]
+    public async Task Buffer_headroom_keeps_poolable_pages_in_the_pool_and_reserves_the_last_block()
+    {
+        var harness = new Harness();
+        var writer = harness.Services.GetRequiredService<InertiaPageWriter>();
+        var max = PooledBufferWriter.MaxPooledLength;
+        var values = Enumerable.Repeat(new string('x', 1024), 930).ToArray();
+        await harness.PageAsync(new InertiaProps { ["values"] = values }, c => c.AsInertia(), component: "Poolable");
+        Assert.Equal(max, writer.InitialCapacity("Poolable"));
+
+        await harness.PageAsync(new InertiaProps { ["text"] = new string('x', max - 2048) }, c => c.AsInertia(), component: "NearLimit");
+        Assert.True(writer.InitialCapacity("NearLimit") > max);
+    }
+
+    [Fact]
     public async Task Full_and_partial_renders_keep_independent_buffer_sizes()
     {
         const string component = "Mixed";

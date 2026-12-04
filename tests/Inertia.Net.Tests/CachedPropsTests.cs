@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using System.Diagnostics.Metrics;
 using static Inertia.Net.Inertia;
 
 namespace Inertia.Net.Tests;
@@ -34,6 +35,32 @@ public sealed class CachedPropsTests
         JsonAssert.Equal("""{"name":"load 1","role":"admin"}""", first["props"]!["auth"]);
         JsonAssert.Equal("""{"name":"load 1","role":"admin"}""", second["props"]!["auth"]);
         Assert.Equal(1, _loads);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cached_dot_parent_keeps_overrides_when_another_child_is_filtered(bool except)
+    {
+        var source = Prop(() => new InertiaProps
+        {
+            ["details"] = new InertiaProps { ["old"] = 1 },
+            ["role"] = new InertiaProps { ["label"] = "old", ["hidden"] = "unchanged" },
+        }).Cache("catalog", TimeSpan.FromMinutes(1));
+        var props = new InertiaProps
+        {
+            ["catalog"] = source,
+            ["catalog.role.label"] = "new",
+            ["catalog.role.extra"] = Always(42),
+        };
+        var partial = await _harness.PageAsync(props, c =>
+        {
+            if (except) c.AsPartial(except: "catalog.details");
+            else c.AsPartial(only: "catalog.role");
+        });
+        JsonAssert.Equal("""{"role":{"label":"new","hidden":"unchanged","extra":42}}""", partial["props"]!["catalog"]);
+        var original = await _harness.PageAsync(new InertiaProps { ["catalog"] = source });
+        JsonAssert.Equal("""{"details":{"old":1},"role":{"label":"old","hidden":"unchanged"}}""", original["props"]!["catalog"]);
     }
 
     [Theory]
@@ -932,6 +959,88 @@ public sealed class CachedPropsTests
         var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
         var page = await harness.PageAsync(new InertiaProps { ["stats"] = Stats() });
         Assert.Equal("load 1", (string?)page["props"]!["stats"]!["name"]);
+    }
+
+    [Fact]
+    public async Task Bulk_planning_reads_only_selected_keys_and_counts_each_key_once()
+    {
+        var store = new BulkRecordingStore();
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        var props = new InertiaProps { ["a"] = Stats("a"), ["b"] = Stats("b"), ["c"] = Stats("c") };
+        await harness.PageAsync(props);
+        Assert.Equal(3, _loads);
+        store.Batches.Clear();
+
+        var meter = harness.Services.GetRequiredService<IMeterFactory>().Create(InertiaDiagnostics.MeterName);
+        using var listener = new MeterListener();
+        var outcomes = new List<string>();
+        listener.InstrumentPublished = (instrument, active) =>
+        {
+            if (ReferenceEquals(instrument.Meter, meter) && instrument.Name == "inertia.cache.prop.lookups")
+                active.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+        {
+            Assert.Equal(1, value);
+            foreach (var tag in tags)
+                if (tag.Key == "outcome") outcomes.Add((string)tag.Value!);
+        });
+        listener.Start();
+
+        var hit = await harness.PageAsync(props, c => c.AsPartial(only: "a,b"));
+        Assert.Equal(["a", "b"], Assert.Single(store.Batches).Select(key => key.Value).Order());
+        JsonAssert.Missing(hit["props"]!, "c");
+        Assert.Equal(["fresh", "fresh"], outcomes);
+        Assert.Equal(3, _loads);
+
+        store.Batches.Clear();
+        await harness.PageAsync(props, c => c.AsPartial(only: "b"));
+        Assert.Empty(store.Batches);
+        Assert.Equal(3, _loads);
+    }
+
+    private sealed class BulkRecordingStore : IInertiaCacheStore, IInertiaBulkPropStore
+    {
+        private readonly RecordingStore _inner = new();
+        public List<InertiaCacheKey[]> Batches { get; } = [];
+        public bool WaitForCancellation { get; init; }
+        public bool BatchCancelled { get; private set; }
+
+        public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+        {
+            if (WaitForCancellation)
+            {
+                try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); }
+                finally { BatchCancelled = cancellationToken.IsCancellationRequested; }
+            }
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            Batches.Add(keys);
+            return keys.Where(_inner.Values.ContainsKey).ToDictionary(key => key, key => _inner.Values[key]);
+        }
+
+        public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken) => _inner.GetAsync(key, cancellationToken);
+        public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
+            _inner.SetAsync(key, value, options, cancellationToken);
+        public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken) => _inner.RemoveAsync(key, cancellationToken);
+        public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken) => _inner.RemoveByTagAsync(tag, cancellationToken);
+    }
+
+    [Fact]
+    public async Task Earlier_prop_failure_cancels_and_observes_the_speculative_batch()
+    {
+        var store = new BulkRecordingStore { WaitForCancellation = true };
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        var props = new InertiaProps
+        {
+            ["failure"] = Prop<int>(static () => throw new InvalidOperationException("prop failed")),
+            ["a"] = Stats("a"),
+            ["b"] = Stats("b"),
+        };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await harness.PageAsync(props).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.Equal("prop failed", error.Message);
+        Assert.True(store.BatchCancelled);
     }
 
     [Fact]

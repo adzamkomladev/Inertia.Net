@@ -1499,6 +1499,11 @@
       "order": 7,
       "headings": [
         {
+          "id": "measuring-prop-caches",
+          "text": "Measuring prop caches",
+          "depth": 2
+        },
+        {
           "id": "with-and-without-inertia",
           "text": "With and without Inertia",
           "depth": 2

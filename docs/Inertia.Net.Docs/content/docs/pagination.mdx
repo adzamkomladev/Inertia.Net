@@ -145,7 +145,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.10.4
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.11.0
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -187,6 +187,10 @@ Middle pages of a large table do not need an exact total. Call `ToCappedPageAsyn
 var page = await db.Posts.OrderByDescending(p => p.Id).ToCappedPageAsync(request, countLimit: 1000, ct: ct);
 ```
 
+For Dapper, raw SQL or another data source, use `Pagination.PaginateCappedAsync(request, fetch, countUpTo, countLimit: 1000, ct: ct)`.
+The fetch delegate receives the offset and maximum row count. The count delegate receives the cap plus one: limit the count at
+the data source. It may be skipped when the fetched rows already prove the total or the lower bound.
+
 ### More keys and mixed directions
 
 To order a cursor page by more than two keys, or by keys in different directions, pass a `CursorOrder<T>`. Every key must be non-null, and the last key must make the order unique. MongoDB takes the same order.
@@ -209,7 +213,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.10.4
+dotnet add package Inertia.Net.MongoDB --version 1.11.0
 ```
 
 ```csharp

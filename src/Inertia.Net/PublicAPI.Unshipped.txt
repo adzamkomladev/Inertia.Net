@@ -1,4 +1,5 @@
 #nullable enable
+static Inertia.Net.Pagination.PaginateCappedAsync<T>(Inertia.Net.PageRequest! request, System.Func<int, int, System.Threading.CancellationToken, System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<T>!>!>! fetch, System.Func<long, System.Threading.CancellationToken, System.Threading.Tasks.Task<long>!>! countUpTo, long countLimit, string? pageName = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.Page<T>!>!
 Inertia.Net.InertiaProp.ExpiresAt(System.DateTimeOffset deadline) -> Inertia.Net.InertiaProp!
 Inertia.Net.ViteOptions.PrefetchEntries.get -> string![]?
 Inertia.Net.ViteOptions.PrefetchEntries.set -> void

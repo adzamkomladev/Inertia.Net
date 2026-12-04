@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -31,6 +32,12 @@ public interface IInertiaCacheStore
 
     /// <summary>Removes every value stored with <paramref name="tag"/>.</summary>
     ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken);
+}
+
+// Optional for built-in stores. The planner limits each request to a small batch.
+internal interface IInertiaBulkPropStore
+{
+    ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken);
 }
 
 /// <summary>What a cache entry holds.</summary>
@@ -264,12 +271,69 @@ internal sealed partial class InertiaCaching
 
     private static long Add(long now, TimeSpan span) => span.TotalMilliseconds >= long.MaxValue - now ? long.MaxValue : now + (long)span.TotalMilliseconds;
 
-    public async ValueTask<CachedProp?> GetPropAsync(PropCaching caching, CancellationToken cancellationToken)
+    public async ValueTask<CachedProp?> GetPropAsync(PropCaching caching, CancellationToken cancellationToken,
+        InertiaMetrics? metrics = null, string? mount = null)
     {
         var key = caching.StoreKey;
         var stamp = InvalidationStamp(key, caching.Tags);
-        var value = await GetAsync(key, cancellationToken);
-        return value is not null && CacheEntry.TryReadProp(value, Now(), out var prop) ? prop with { Stamp = stamp } : null;
+        var started = metrics?.PropLookupDurationEnabled == true ? Stopwatch.GetTimestamp() : 0;
+        try
+        {
+            var value = await Store.GetAsync(key, cancellationToken);
+            CachedProp? hit = value is not null && CacheEntry.TryReadProp(value, Now(), out var prop) ? prop with { Stamp = stamp } : null;
+            metrics?.RecordPropLookup(hit is { } cached ? cached.IsStale ? "stale" : "fresh" : "miss", started, mount);
+            return hit;
+        }
+        catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
+        {
+            metrics?.RecordPropLookup("error", started, mount);
+            LogStoreFailure(ex, "read", key);
+            return null;
+        }
+    }
+
+    internal async Task<CachedProp?[]> GetPropsAsync(IInertiaBulkPropStore store, List<InertiaProp> props,
+        InertiaMetrics metrics, string? mount, CancellationToken cancellationToken)
+    {
+        var stamps = new long[props.Count];
+        var keys = new HashSet<InertiaCacheKey>();
+        for (var i = 0; i < props.Count; i++)
+        {
+            var caching = props[i].Caching!;
+            keys.Add(caching.StoreKey);
+            stamps[i] = InvalidationStamp(caching.StoreKey, caching.Tags);
+        }
+
+        var hits = new CachedProp?[props.Count];
+        var started = metrics.PropLookupDurationEnabled ? Stopwatch.GetTimestamp() : 0;
+        IReadOnlyDictionary<InertiaCacheKey, byte[]> values;
+        try
+        {
+            if (keys.Count == 1)
+            {
+                var key = props[0].Caching!.StoreKey;
+                var value = await Store.GetAsync(key, cancellationToken);
+                values = value is null ? new Dictionary<InertiaCacheKey, byte[]>() : new Dictionary<InertiaCacheKey, byte[]> { [key] = value };
+            }
+            else values = await store.GetManyAsync([.. keys], cancellationToken);
+        }
+        catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
+        {
+            LogStoreFailure(ex, "read", props[0].Caching!.StoreKey);
+            foreach (var _ in keys) metrics.RecordPropLookup("error", started, mount);
+            return hits;
+        }
+
+        var now = Now();
+        for (var i = 0; i < props.Count; i++)
+        {
+            var key = props[i].Caching!.StoreKey;
+            if (values.TryGetValue(key, out var value) && CacheEntry.TryReadProp(value, now, out var prop))
+                hits[i] = prop with { Stamp = stamps[i] };
+            if (keys.Remove(key))
+                metrics.RecordPropLookup(hits[i] is { } cached ? cached.IsStale ? "stale" : "fresh" : "miss", started, mount);
+        }
+        return hits;
     }
 
     public async ValueTask<CachedRender?> GetRenderAsync(InertiaCacheKey key, CancellationToken cancellationToken)

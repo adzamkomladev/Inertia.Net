@@ -28,6 +28,8 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
     }
 
     public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
+    internal Memory<byte> FreeMemory => _buffer.AsMemory(_written);
+    internal bool RequestedSpaceBeyondPool { get; private set; }
 
     // A converter can write pre-serialized JSON directly, bypassing the JSON writer's encoder.
     // In valid JSON, a literal '<' can only occur inside a string. Escaping it preserves the value.
@@ -54,7 +56,11 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
         _written = length;
     }
 
-    public void Reset() => _written = 0;
+    public void Reset()
+    {
+        _written = 0;
+        RequestedSpaceBeyondPool = false;
+    }
 
     public void Advance(int count) => _written += count;
 
@@ -81,6 +87,7 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
     private void EnsureCapacity(int sizeHint)
     {
         sizeHint = Math.Max(sizeHint, 1);
+        if (sizeHint > MaxPooledLength - _written) RequestedSpaceBeyondPool = true;
         if (_buffer.Length - _written >= sizeHint)
         {
             return;

@@ -14,7 +14,18 @@ public sealed partial class InertiaPage
 {
     private static readonly string[] None = [];
 
-    private InertiaPage(JsonObject raw, JsonObject props) => (Raw, Props) = (raw, props);
+    private readonly string _originalJson;
+
+    private InertiaPage(JsonObject raw, JsonObject props, string originalJson) =>
+        (Raw, Props, _originalJson) = (raw, props, originalJson);
+
+    internal int? PropJsonBytes(string name)
+    {
+        using var document = JsonDocument.Parse(_originalJson);
+        return document.RootElement.GetProperty("props").TryGetProperty(name, out var value)
+            ? System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(value).Length
+            : null;
+    }
 
     /// <summary>The HTTP response status code, including non-success error page responses.</summary>
     public int StatusCode { get; private init; }
@@ -131,7 +142,7 @@ public sealed partial class InertiaPage
         if (raw["component"] is not JsonValue c || !c.TryGetValue<string>(out _)) throw Invalid("page has no string 'component'.");
         if (raw["url"] is not JsonValue u || !u.TryGetValue<string>(out _)) throw Invalid("page has no string 'url'.");
         if (raw["props"] is not JsonObject props) throw Invalid("page has no 'props' object.");
-        return new InertiaPage(raw, props) { StatusCode = (int)response.StatusCode, PageJsonBytes = Encoding.UTF8.GetByteCount(json) };
+        return new InertiaPage(raw, props, json) { StatusCode = (int)response.StatusCode, PageJsonBytes = Encoding.UTF8.GetByteCount(json) };
     }
 
     /// <summary>

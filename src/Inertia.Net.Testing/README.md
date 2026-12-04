@@ -1,7 +1,8 @@
 # Inertia.Net.Testing
 
 ```csharp
-var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(32 * 1024));
+var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(32 * 1024)
+    .PropJsonAtMost("navigation", 8 * 1024));
 using var next = await page.VisitWithOncePropsAsync(client, "/other-page");
 ```
 

@@ -174,53 +174,66 @@ public static class InertiaLiveSseExtensions
     {
         yield return new(connected, "connected");
         var reader = connection.Queue.Reader;
-        // One timer source per stream, reset after each wait, instead of a linked source and timer per wait.
-        var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var minimumPeriod = TimeSpan.FromMilliseconds(1);
+        if (heartbeat < minimumPeriod) heartbeat = minimumPeriod;
+        using var timer = new PeriodicTimer(heartbeat, clock);
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task<bool>? read = null, tick = null;
+        var lastActivity = clock.GetTimestamp();
         try
         {
             while (expires is null || expires > clock.GetUtcNow())
             {
-                bool? ready;
-                timeout.CancelAfter(heartbeat);
-                try
+                // Keep the channel read pending across idle pings; a timeout is a normal timer signal.
+                read ??= reader.WaitToReadAsync(pending.Token).AsTask();
+                if (!read.IsCompleted)
                 {
-                    ready = await reader.WaitToReadAsync(timeout.Token);
-                }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    ready = null; // the heartbeat interval passed first
-                }
-
-                if (!timeout.TryReset())
-                {
-                    timeout.Dispose();
-                    timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    tick ??= timer.WaitForNextTickAsync(pending.Token).AsTask();
+                    await Task.WhenAny(read, tick);
                 }
 
                 if (expires <= clock.GetUtcNow()) yield break;
-                if (ready is false)
+                if (tick?.IsCompleted == true)
                 {
-                    // Closed for falling behind or by a resync, which asks the client to wait a moment before reconnecting.
+                    if (!await tick) yield break;
+                    tick = null;
+                    // The queue may already contain data while the pending read's completion is being scheduled.
+                    if (!read.IsCompleted && !reader.Completion.IsCompleted && !reader.TryPeek(out _))
+                    {
+                        var remaining = heartbeat - clock.GetElapsedTime(lastActivity);
+                        if (remaining > TimeSpan.Zero)
+                        {
+                            timer.Period = remaining < minimumPeriod ? minimumPeriod : remaining;
+                            continue;
+                        }
+
+                        lastActivity = clock.GetTimestamp();
+                        // Rearm from the actual ping; variations in continuation scheduling must not skip the next tick.
+                        timer.Period = heartbeat;
+                        yield return new(ReadOnlyMemory<byte>.Empty, "ping");
+                    }
+                }
+
+                if (!read.IsCompleted) continue;
+                if (!await read)
+                {
                     if (connection.RetryAfter is { } retry) yield return new(ReadOnlyMemory<byte>.Empty, "ping") { ReconnectionInterval = retry };
                     yield break;
                 }
-
-                if (ready is null)
-                {
-                    yield return new(ReadOnlyMemory<byte>.Empty, "ping");
-                    continue;
-                }
+                read = null;
 
                 while (reader.TryRead(out var data))
                 {
                     if (expires <= clock.GetUtcNow()) yield break;
                     yield return new(data, "inertia");
                 }
+                lastActivity = clock.GetTimestamp();
+                timer.Period = heartbeat;
             }
         }
         finally
         {
-            timeout.Dispose();
+            await pending.CancelAsync();
         }
     }
 

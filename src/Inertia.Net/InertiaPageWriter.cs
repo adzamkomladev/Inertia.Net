@@ -220,7 +220,7 @@ internal sealed class InertiaPageWriter
 
             // A component runs the planning walk until a render shows it has no Parallel() props and no cached props on a store that
             // answers later, and again once a render meets one.
-            var plan = (InertiaProp.ParallelUsed || Caching.SawPendingRead) && hints?.UsesParallel != false;
+        var plan = (InertiaProp.ParallelUsed || Caching.SawPendingRead || Caching.Store is IInertiaBulkPropStore) && hints?.UsesParallel != false;
             var writer = propsWriter.Begin(buffer, htmlSafe, request, component, plan, httpContext.RequestServices, httpContext.RequestAborted,
                 capture: DevToolsRecorder.Recording ? httpContext.Features.Get<DevToolsCapture>() : null);
 
@@ -279,7 +279,7 @@ internal sealed class InertiaPageWriter
             writer.WriteEndObject();
             writer.Flush();
             if (htmlSafe) buffer.EscapeHtmlScriptData();
-            RecordHints(component, hints, buffer.WrittenMemory.Length, partial, propsWriter.SawParallel);
+            RecordHints(component, hints, buffer, partial, propsWriter.SawParallel);
             return buffer;
         }
         catch
@@ -308,9 +308,13 @@ internal sealed class InertiaPageWriter
     // render) and shrinks back gradually, so one unusually large render does not pin a large buffer for the component. A component that
     // met a Parallel() prop keeps planning: a partial reload that filters the prop out does not turn it off. Bounded per component
     // count and size; components are developer-chosen names. A race between two renders only loses one of their updates.
-    private void RecordHints(string component, ComponentHints? hints, int written, bool partial, bool sawParallel)
+    private void RecordHints(string component, ComponentHints? hints, PooledBufferWriter buffer, bool partial, bool sawParallel)
     {
+        var written = buffer.WrittenMemory.Length;
         var target = (int)Math.Clamp(written + (long)written / 8, MinPageCapacity, MaxPageCapacityHint);
+        // Keep the remaining writer headroom near the boundary, where an exactly fitting page can still need another span.
+        if (!buffer.RequestedSpaceBeyondPool && written <= PooledBufferWriter.MaxPooledLength - MinPageCapacity)
+            target = Math.Min(target, PooledBufferWriter.MaxPooledLength);
         if (hints is null)
         {
             if (Volatile.Read(ref _hintCount) < MaxComponentHints && _hints.TryAdd(component, new ComponentHints(target, partial, sawParallel)))
@@ -322,7 +326,7 @@ internal sealed class InertiaPageWriter
         }
 
         var capacity = hints.Capacity(partial);
-        var next = target >= capacity ? target : capacity - (capacity - target) / 4;
+        var next = target >= capacity ? target : capacity - Math.Max(1, (capacity - target) / 4);
         if (next != capacity)
         {
             if (partial) hints.PartialCapacity = next;
@@ -885,16 +889,27 @@ internal sealed class InertiaPageWriter
         public void Add(string[] segments, int start, object? value) => _assignments.Add((segments, start, value));
 
         // The caller owns the JsonDocument until the awaited write of this overlay has completed.
-        public InertiaProps ApplyCached(JsonElement value) => Apply(CopyCachedObject(value));
+        public InertiaProps ApplyCached(JsonElement value, Func<string, bool>? include = null)
+        {
+            var owned = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            var root = CopyCachedObject(value, include);
+            owned.Add(root);
+            foreach (var (segments, start, item) in _assignments)
+                Assign(root, segments, start, item, owned);
+            return root;
+        }
 
-        private static InertiaProps CopyCachedObject(JsonElement value)
+        private InertiaProps CopyCachedObject(JsonElement value, Func<string, bool>? include = null)
         {
             var result = new InertiaProps();
             if (value.ValueKind == JsonValueKind.Object)
             {
                 foreach (var property in value.EnumerateObject())
                 {
-                    result[property.Name] = property.Value.ValueKind == JsonValueKind.Object
+                    var name = property.Name;
+                    if (include is not null && property.Value.ValueKind == JsonValueKind.Object
+                        && !include(name) && !_assignments.Any(a => a.Segments[a.Start] == name)) continue;
+                    result[name] = property.Value.ValueKind == JsonValueKind.Object
                         ? CopyCachedObject(property.Value) : property.Value;
                 }
             }
@@ -961,7 +976,7 @@ internal sealed class InertiaPageWriter
         {
             var shared = await completion.Task.WaitAsync(cancellationToken);
             if (shared is not null && CacheEntry.TryReadProp(shared, TimeProvider.GetUtcNow().ToUnixTimeMilliseconds(), out var filled)) return filled;
-            if (await Caching.GetPropAsync(caching, cancellationToken) is { } stored) return stored;
+            if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } stored) return stored;
 
             // The fill stored nothing (it failed, was rescued or cancelled): load at once rather than queue behind the other waiters.
             return await LoadAndStoreAsync(prop, services, null, cancellationToken);
@@ -970,7 +985,7 @@ internal sealed class InertiaPageWriter
         try
         {
             // Another fill may have finished between the caller's lookup and this claim.
-            if (await Caching.GetPropAsync(caching, cancellationToken) is { } hit) return hit;
+            if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } hit) return hit;
             return await LoadAndStoreAsync(prop, services, completion, cancellationToken);
         }
         finally

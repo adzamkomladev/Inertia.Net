@@ -23,7 +23,10 @@ public sealed class InertiaLiveSseOptions
     /// </summary>
     public int MaxQueuedEvents { get; set; } = 256;
 
-    /// <summary>How often an idle connection gets a <c>ping</c> event, so proxies keep it open. Defaults to 15 seconds; must be positive.</summary>
+    /// <summary>
+    /// How often an idle connection gets a <c>ping</c> event, so proxies keep it open.
+    /// Defaults to 15 seconds; must be positive. Intervals below one millisecond are rounded up.
+    /// </summary>
     public TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromSeconds(15);
 
     /// <summary>

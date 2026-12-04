@@ -7,6 +7,24 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-04
+
+### Added
+
+- `Inertia.Net.Testing`: `PropJsonAtMost` checks an individual prop's original UTF-8 JSON size.
+- `Pagination.PaginateCappedAsync` exposes capped totals to applications using Dapper, raw SQL or other data sources.
+- The `Inertia.Net` meter reports prop-cache lookup counts and duration by outcome and mount.
+
+### Performance
+
+- Keep reusable page buffers in the pool when the measured page size leaves enough room below its 1 MiB boundary.
+- Skip copying unrequested cached child objects during partial reloads with dotted overrides.
+- Batch eligible PostgreSQL prop-cache reads; loader order and cache-miss handling are unchanged.
+- Reuse the Vite integrity index across tag sets from the same manifest.
+- Avoid growing the SSR response buffer before confirming there are more bytes to read.
+- Reuse the recorded UTF-8 metadata for DevTools entry summaries.
+- Send idle SSE heartbeats from a timer signal while keeping the channel read pending.
+
 ## [1.10.4] - 2026-12-03
 
 ### Added
