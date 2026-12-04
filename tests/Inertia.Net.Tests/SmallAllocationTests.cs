@@ -81,6 +81,90 @@ public sealed class SmallAllocationTests
         Assert.Equal(InertiaHeaders.PageVary, headers.Vary);
     }
 
+    [Theory]
+    [InlineData("default")]
+    [InlineData("converters")]
+    [InlineData("strings")]
+    public async Task Primitive_props_keep_their_bytes_with_converters_and_number_handling(string setup)
+    {
+        var harness = new Harness(configureServices: services => services.PostConfigure<HttpJsonOptions>(options =>
+        {
+            if (setup == "converters")
+            {
+                options.SerializerOptions.Converters.Add(new ConfiguredStringConverter("c:"));
+                options.SerializerOptions.Converters.Add(new OffsetIntConverter());
+            }
+
+            if (setup == "strings") options.SerializerOptions.NumberHandling = JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowReadingFromString;
+        }));
+        var values = new Dictionary<string, object?>
+        {
+            ["text"] = "</script> \"q\" \\ Zoë 日本語 🚀 \u2028 <b>&",
+            ["empty"] = "",
+            ["min"] = int.MinValue,
+            ["max"] = int.MaxValue,
+            ["long"] = long.MinValue,
+            ["yes"] = true,
+            ["no"] = false,
+            ["nested"] = new Dictionary<string, object?> { ["n"] = 7, ["s"] = "x", ["l"] = 1L << 40 },
+            ["array"] = new object?[] { 1, "two", false, 3L },
+        };
+        var props = new InertiaProps();
+        foreach (var (key, value) in values) props[key] = value;
+        props["lazy"] = Inertia.Prop(() => 42);
+        props["lazyText"] = Inertia.Prop(() => "<lazy>");
+
+        var body = await Harness.ExecuteAsync(harness.Context().AsInertia(), Inertia.Render("Page", props));
+        Assert.Equal(ExpectedPrimitivePages[setup], body);
+        if (setup == "converters") Assert.Contains("\"max\":-2147483648", body, StringComparison.Ordinal);
+        if (setup == "strings") Assert.Contains("\"max\":\"2147483647\"", body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task Primitive_props_keep_the_serializer_depth_limit(int depth)
+    {
+        var harness = new Harness(configureServices: services => services.PostConfigure<HttpJsonOptions>(options => options.SerializerOptions.MaxDepth = 5));
+        async Task<Type?> Fails(object leaf)
+        {
+            object value = leaf;
+            for (var i = 0; i < depth; i++) value = new InertiaProps { ["n"] = value };
+            try
+            {
+                await Harness.ExecuteAsync(harness.Context().AsInertia(), Inertia.Render("Page", new InertiaProps { ["root"] = value }));
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ex.GetType();
+            }
+        }
+
+        // decimal always goes through the serializer: it is the reference for every primitive the writer writes directly.
+        var expected = await Fails(1.5m);
+        Assert.Equal(expected, await Fails(1));
+        Assert.Equal(expected, await Fails(1L));
+        Assert.Equal(expected, await Fails("text"));
+        Assert.Equal(expected, await Fails(true));
+    }
+
+    // Recorded before primitives were written directly: the bytes must not change.
+    private static readonly Dictionary<string, string> ExpectedPrimitivePages = new()
+    {
+        ["default"] = """
+            {"component":"Page","props":{"errors":{},"text":"</script> \"q\" \\ Zoë 日本語 \uD83D\uDE80 \u2028 <b>&","empty":"","min":-2147483648,"max":2147483647,"long":-9223372036854775808,"yes":true,"no":false,"nested":{"n":7,"s":"x","l":1099511627776},"array":[1,"two",false,3],"lazy":42,"lazyText":"<lazy>"},"url":"/","version":"","sharedProps":["errors"]}
+            """,
+        ["converters"] = """
+            {"component":"Page","props":{"errors":{},"text":"c:</script> \"q\" \\ Zoë 日本語 \uD83D\uDE80 \u2028 <b>&","empty":"c:","min":-2147483647,"max":-2147483648,"long":-9223372036854775808,"yes":true,"no":false,"nested":{"n":8,"s":"c:x","l":1099511627776},"array":[2,"c:two",false,3],"lazy":43,"lazyText":"c:<lazy>"},"url":"/","version":"","sharedProps":["errors"]}
+            """,
+        ["strings"] = """
+            {"component":"Page","props":{"errors":{},"text":"</script> \"q\" \\ Zoë 日本語 \uD83D\uDE80 \u2028 <b>&","empty":"","min":"-2147483648","max":"2147483647","long":"-9223372036854775808","yes":true,"no":false,"nested":{"n":"7","s":"x","l":"1099511627776"},"array":["1","two",false,"3"],"lazy":"42","lazyText":"<lazy>"},"url":"/","version":"","sharedProps":["errors"]}
+            """,
+    };
+
     private static Harness Create(bool generated) => new(configureServices: services => services.PostConfigure<HttpJsonOptions>(options =>
     {
         IJsonTypeInfoResolver resolver = generated ? SmallAllocationTestContext.Default : new DefaultJsonTypeInfoResolver();
@@ -135,3 +219,9 @@ public sealed class DictionaryShapeConverter : JsonConverter<Dictionary<string, 
 [JsonSerializable(typeof(ConfiguredConverterPage))]
 [JsonSerializable(typeof(ConverterShapePage))]
 internal sealed partial class SmallAllocationTestContext : JsonSerializerContext;
+
+public sealed class OffsetIntConverter : JsonConverter<int>
+{
+    public override int Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.GetInt32() - 1;
+    public override void Write(Utf8JsonWriter writer, int value, JsonSerializerOptions options) => writer.WriteNumberValue(unchecked(value + 1));
+}

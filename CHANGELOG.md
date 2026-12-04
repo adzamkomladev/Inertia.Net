@@ -20,6 +20,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - Compute SSR render-cache keys with a per-thread hash and one string allocation.
 - A page whose size hint was learned from an earlier page above 1 MiB starts in a pooled 4 KiB buffer and allocates the large size only if it outgrows it.
 - DevTools writes redacted response bodies and prop values straight from the parsed page instead of cloning and redacting a copy.
+- Write string, integer and boolean props straight to the JSON writer when the built-in converters would write them (5–9% fewer instructions per render on flat pages).
 
 ## [1.11.0] - 2026-12-04
 

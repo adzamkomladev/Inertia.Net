@@ -638,7 +638,7 @@ internal sealed partial class PropsWriter
             if (Decide(null, prop, declaredType, parentWasResolved) == Inclusion.Filtered) return default;
             _capture?.RecordProp(new string(Path), null, _request);
             if (key is not null) _writer.WritePropertyName(key);
-            JsonSerializer.Serialize(_writer, prop, info);
+            WritePlain(prop, info);
             return default;
         }
         finally
@@ -883,8 +883,41 @@ internal sealed partial class PropsWriter
             }
         }
 
+        WritePlain(value, info);
+    }
+
+    // Strings, integers and booleans that the built-in converters write (no custom converter, numbers not written as strings) go to the
+    // writer directly: the same bytes, without Serialize's object dispatch and the flush it ends with.
+    private void WritePlain(object value, JsonTypeInfo info)
+    {
+        // The serializer rejects any value at the depth limit (a writer only checks depth when it opens a container): keep its error.
+        if (_writer.CurrentDepth >= (info.Options.MaxDepth == 0 ? 64 : info.Options.MaxDepth))
+        {
+            JsonSerializer.Serialize(_writer, value, info);
+            return;
+        }
+
+        switch (value)
+        {
+            case string text when ReferenceEquals(info.Converter, JsonMetadataServices.StringConverter):
+                _writer.WriteStringValue(text);
+                return;
+            case int number when ReferenceEquals(info.Converter, JsonMetadataServices.Int32Converter) && NumbersAsNumbers(info):
+                _writer.WriteNumberValue(number);
+                return;
+            case long number when ReferenceEquals(info.Converter, JsonMetadataServices.Int64Converter) && NumbersAsNumbers(info):
+                _writer.WriteNumberValue(number);
+                return;
+            case bool flag when ReferenceEquals(info.Converter, JsonMetadataServices.BooleanConverter):
+                _writer.WriteBooleanValue(flag);
+                return;
+        }
+
         JsonSerializer.Serialize(_writer, value, info);
     }
+
+    private static bool NumbersAsNumbers(JsonTypeInfo info) =>
+        ((info.NumberHandling ?? info.Options.NumberHandling) & System.Text.Json.Serialization.JsonNumberHandling.WriteAsString) == 0;
 
     private async ValueTask WriteLazyDotAsync(InertiaPageWriter.LazyDotObject lazy, bool parentWasResolved)
     {
