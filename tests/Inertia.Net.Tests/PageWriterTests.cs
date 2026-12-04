@@ -10,6 +10,16 @@ namespace Inertia.Net.Tests;
 public class PageWriterTests
 {
     [Fact]
+    public async Task A_page_key_overrides_a_shared_key_and_a_mask_collision_is_not_an_override()
+    {
+        // "abc" and "aac" share a bit in the shared-key mask; only "abc" is a shared key.
+        var harness = new Harness(o => o.Share("abc", 1).Share("xyz", 2).Share("abc", 3));
+        var page = await harness.PageAsync(new InertiaProps { ["aac"] = 20, ["abc"] = 10, ["errors"] = "page" });
+        Assert.Equal("""{"errors":"page","abc":10,"xyz":2,"aac":20}""", page["props"]!.ToJsonString());
+        Assert.Equal("""["errors","abc","xyz"]""", page["sharedProps"]!.ToJsonString());
+    }
+
+    [Fact]
     public async Task Minimal_page_has_only_the_required_keys()
     {
         var page = await new Harness().PageAsync(null);
