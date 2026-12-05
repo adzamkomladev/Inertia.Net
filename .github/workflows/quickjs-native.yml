@@ -22,7 +22,9 @@ jobs:
           - { rid: linux-x64, runner: ubuntu-latest, options: --pgo, image: "almalinux:8", install: "dnf install -y -q gcc xz tar" }
           - { rid: linux-arm64, runner: ubuntu-24.04-arm, options: --pgo, image: "almalinux:8", install: "dnf install -y -q gcc xz tar" }
           - { rid: linux-musl-x64, runner: ubuntu-latest, options: --pgo, image: "alpine:3.22", install: "apk add --no-cache bash build-base curl xz" }
-          - { rid: linux-musl-arm64, runner: ubuntu-24.04-arm, options: --pgo, image: "alpine:3.22", install: "apk add --no-cache bash build-base curl xz" }
+          # shortcut: no --pgo here; Alpine's gcc built a profile-optimized library that aborts in QuickJS's atom table on the Vue fixture
+          # (the profiling build passes). Try --pgo again when Alpine's gcc changes.
+          - { rid: linux-musl-arm64, runner: ubuntu-24.04-arm, image: "alpine:3.22", install: "apk add --no-cache bash build-base curl xz" }
           - { rid: osx-arm64, runner: macos-latest }
           - { rid: win-x64, runner: ubuntu-latest, mingw: true }
     steps:

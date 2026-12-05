@@ -132,7 +132,6 @@ public sealed class QuickJsPipelineTests : IDisposable
         var root = Directory.CreateTempSubdirectory("inertia-quickjs-slow-").FullName;
         var slow = Path.Join(root, "slow.js");
         File.WriteAllText(slow, """globalThis.renderInertiaPage = () => { const end = Date.now() + 300; while (Date.now() < end) {} return JSON.stringify({ head: [], body: "<div data-server-rendered=\"true\">slow</div>" }) }""");
-        var failures = new List<SsrRenderFailed>();
         await using var app = await StartAsync(o =>
         {
             o.Ssr.UseQuickJs(q => (q.BundlePath, q.Workers) = (slow, 1)); // one render at once, below the default MaxActive of 8
