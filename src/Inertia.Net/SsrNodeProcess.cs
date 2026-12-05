@@ -451,10 +451,11 @@ internal sealed partial class SsrNodeProcess(
         while (!process.HasExited && !IsInstanceReady(instance.Index))
         {
             stopping.ThrowIfCancellationRequested();
+            // Read before the probe: a probe that started before the ready line never qualifies the instance.
+            var announcedNow = node.ReadyOutput is null || Volatile.Read(ref announced.Value);
             if (await PingAsync(url, TimeSpan.FromSeconds(1), stopping).ConfigureAwait(false))
             {
                 // An exposed instance never serves a page.
-                var announcedNow = node.ReadyOutput is null || Volatile.Read(ref announced.Value);
                 if (exposureChecks == 0 || (exposureChecks == 1 && announcedNow))
                 {
                     // Before the ready line, so an exposed server that never prints it is still stopped; again after it, before any render.
@@ -623,6 +624,8 @@ internal sealed partial class SsrNodeProcess(
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, $"{url}/health");
+            // Not kept for renders: a connection made while something else may hold the port must not outlive the probe.
+            request.Headers.ConnectionClose = true;
             if (options.Value.Mount is { } mount) request.Options.Set(SsrHttpTransport.MountKey, mount);
             using var response = await httpClients.CreateClient(SsrGateway.HttpClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
             return response.IsSuccessStatusCode;

@@ -97,6 +97,11 @@ public sealed class RedisCacheStoreTests
         {
             var db = redis.GetDatabase();
             Assert.Equal(3, await db.SortedSetLengthAsync(_prefix + "v2:ssr-index"));
+
+            // At the cap, a render closer to expiring than every other one is the one dropped: nothing is stored.
+            await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "short"), [1], Entry(TimeSpan.FromSeconds(5)), Ct);
+            Assert.Null(await store.GetAsync(new(InertiaCacheEntryKind.Ssr, "short"), Ct));
+            Assert.Equal(3, await db.SortedSetLengthAsync(_prefix + "v2:ssr-index"));
             Assert.False(await db.SetContainsAsync(_prefix + "v2:tag:t", "inertia:ssr:tagged")); // its tag membership went with it
             await store.RemoveByTagAsync(InertiaCacheTags.Ssr, Ct);
             Assert.False(await db.KeyExistsAsync(_prefix + "v2:ssr-index"));

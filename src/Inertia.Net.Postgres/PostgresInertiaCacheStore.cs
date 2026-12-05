@@ -228,37 +228,28 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         {
             await foreach (var _ in requests.ReadAllAsync(stopping).ConfigureAwait(false))
             {
-                stopping.ThrowIfCancellationRequested();
-                try
+                // Each statement in its own transaction, so one that fails or times out (a locked expired row) never undoes the other.
+                foreach (var sql in _sweeps)
                 {
-                    await using var connection = await _source.OpenConnectionAsync(stopping).ConfigureAwait(false);
-                    await using var transaction = await connection.BeginTransactionAsync(stopping).ConfigureAwait(false);
-                    // Resolve aliases like "cache" and "public.cache" to the same table identity.
-                    await using var gate = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(6873046000000000000 + to_regclass($1)::oid::bigint)", connection, transaction);
-                    gate.Parameters.Add(new NpgsqlParameter<string> { TypedValue = _table });
-                    if (await gate.ExecuteScalarAsync(stopping).ConfigureAwait(false) is not true) continue;
-
-                    foreach (var sql in _sweeps)
+                    stopping.ThrowIfCancellationRequested();
+                    try
                     {
-                        // Each in its own savepoint, so one that fails (a lock or statement timeout) does not undo the other.
-                        await transaction.SaveAsync("sweep", stopping).ConfigureAwait(false);
-                        try
-                        {
-                            await using var sweep = new NpgsqlCommand(sql, connection, transaction);
-                            await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
-                        }
-                        catch (PostgresException ex)
-                        {
-                            await transaction.RollbackAsync("sweep", stopping).ConfigureAwait(false);
-                            if (_logger is not null) LogSweepFailed(_logger, ex);
-                        }
+                        await using var connection = await _source.OpenConnectionAsync(stopping).ConfigureAwait(false);
+                        await using var transaction = await connection.BeginTransactionAsync(stopping).ConfigureAwait(false);
+                        // Resolve aliases like "cache" and "public.cache" to the same table identity.
+                        await using var gate = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(6873046000000000000 + to_regclass($1)::oid::bigint)", connection, transaction);
+                        gate.Parameters.Add(new NpgsqlParameter<string> { TypedValue = _table });
+                        if (await gate.ExecuteScalarAsync(stopping).ConfigureAwait(false) is not true) break; // another instance is sweeping
+
+                        await using var sweep = new NpgsqlCommand(sql, connection, transaction);
+                        await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
+                        await transaction.CommitAsync(stopping).ConfigureAwait(false);
                     }
-                    await transaction.CommitAsync(stopping).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    if (stopping.IsCancellationRequested) return;
-                    if (_logger is not null) LogSweepFailed(_logger, ex);
+                    catch (Exception ex)
+                    {
+                        if (stopping.IsCancellationRequested) return;
+                        if (_logger is not null) LogSweepFailed(_logger, ex);
+                    }
                 }
             }
         }

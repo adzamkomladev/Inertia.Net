@@ -57,7 +57,8 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     private const int MaxDecodedLength = 512 * 1024 * 1024; // Redis's own string limit; a corrupt length past it is a miss
 
     // Records an SSR entry in the SSR index (a sorted set scored by expiry), drops expired members, and removes the entries closest to
-    // expiring past the cap with their tag memberships (as RemoveMany does). Part of each store script, so an entry and its index change together.
+    // expiring past the cap with their tag memberships (as RemoveMany does). Runs first in each store script, so a failing index command
+    // (an ACL that denies it) fails the write before anything is stored. Returns true when the new entry is itself the one removed.
     private const string CapFunction = """
         local function cap(set, prefix, ttl, member, max)
           local time = redis.call('TIME')
@@ -66,16 +67,19 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
           redis.call('ZREMRANGEBYSCORE', set, '-inf', now)
           if redis.call('PTTL', set) < ttl then redis.call('PEXPIRE', set, ttl) end
           local over = redis.call('ZCARD', set) - max
-          if over <= 0 then return end
+          if over <= 0 then return false end
           local popped = redis.call('ZPOPMIN', set, over)
+          local self = false
           for i = 1, #popped, 2 do
             local old = popped[i]
+            if old == member then self = true end
             local index = prefix .. 'tags:' .. old
             for _, tag in ipairs(redis.call('SMEMBERS', index)) do
               redis.call('SREM', prefix .. 'tag:' .. tag, old)
             end
             redis.call('UNLINK', prefix .. old, index)
           end
+          return self
         end
 
         """;
@@ -84,12 +88,12 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     // of the same key had.
     private static readonly LuaScript SetUntagged = LuaScript.Prepare(CapFunction + """
         local member = string.sub(KEYS[1], string.len(ARGV[3]) + 1)
+        if KEYS[3] and cap(KEYS[3], ARGV[3], tonumber(ARGV[2]), member, tonumber(ARGV[4])) then return 0 end
         for _, old in ipairs(redis.call('SMEMBERS', KEYS[2])) do
           redis.call('SREM', ARGV[3] .. 'tag:' .. old, member)
         end
         redis.call('UNLINK', KEYS[2])
         redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
-        if KEYS[3] then cap(KEYS[3], ARGV[3], tonumber(ARGV[2]), member, tonumber(ARGV[4])) end
         return 1
         """);
 
@@ -114,6 +118,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         local max = tonumber(ARGV[5])
         local last = max > 0 and #KEYS - 1 or #KEYS
         local member = string.sub(entry, string.len(ARGV[3]) + 1)
+        if max > 0 and cap(KEYS[#KEYS], ARGV[3], tonumber(ARGV[2]), member, max) then return 0 end
         for _, old in ipairs(redis.call('SMEMBERS', index)) do
           redis.call('SREM', ARGV[3] .. 'tag:' .. old, member)
         end
@@ -130,7 +135,6 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
           if ttl < tonumber(ARGV[4]) then redis.call('PEXPIRE', KEYS[i], ARGV[4]) end
         end
         if last > 2 then redis.call('PEXPIRE', index, ARGV[2]) end
-        if max > 0 then cap(KEYS[#KEYS], ARGV[3], tonumber(ARGV[2]), member, max) end
         return 1
         """);
 
