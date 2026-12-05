@@ -2658,7 +2658,7 @@ Shutdown cancels supervision and stops the owned process trees without requestin
   the instance's port. If the instance answers there, Inertia.Net stops it, does not restart it, and logs an error
   (`Stopped the SSR server: it also accepts connections on ...`). With `AllowNetworkExposure = true`, the instance keeps running and a
   warning is logged.
-- **Unauthenticated endpoints.** `/render` and `/shutdown` are open to every local user on loopback. The `ReadyOutput` check keeps the app from sending pages to a process that is not its own child.
+- **Unauthenticated endpoints.** `/render` and `/shutdown` are open to every local user on loopback. The `ReadyOutput` check keeps the app from sending pages to another process that took the port before its own child could, as long as the bundle listens on `BasePort` (the Vite `ssr.port`, or `INERTIA_SSR_PORT`): the line proves the child started its server, not which port it chose.
 - **Orphans.** A graceful shutdown (Ctrl+C, SIGTERM, `docker stop`, IIS recycle) stops Node. If the .NET process is killed outright or crashes hard, the OS does not stop Node with it. The next start of the app then rejects the occupied port. Use a process manager or a container to clean up after a hard crash.
 
 ### 3. Development

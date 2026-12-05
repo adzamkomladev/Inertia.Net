@@ -106,7 +106,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
             redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
           end
           redis.call('UNLINK', entry, index)
-          if ARGV[2] == '1' and string.sub(member, 1, 12) == 'inertia:ssr:' then redis.call('ZREM', ARGV[1] .. 'ssr-index', member) end
+          if ARGV[2] == '1' and string.sub(member, 1, 12) == 'inertia:ssr:' then redis.pcall('ZREM', ARGV[1] .. 'ssr-index', member) end
         end
         return #KEYS
         """);
@@ -144,7 +144,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         for _, tag in ipairs(redis.call('SMEMBERS', KEYS[2])) do
           redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
         end
-        if ARGV[2] == '1' and string.sub(member, 1, 12) == 'inertia:ssr:' then redis.call('ZREM', ARGV[1] .. 'ssr-index', member) end
+        if ARGV[2] == '1' and string.sub(member, 1, 12) == 'inertia:ssr:' then redis.pcall('ZREM', ARGV[1] .. 'ssr-index', member) end
         return redis.call('UNLINK', KEYS[1], KEYS[2])
         """);
 
@@ -160,7 +160,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
               redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
             end
             redis.call('UNLINK', ARGV[1] .. member, index)
-            if ARGV[4] == '1' and string.sub(member, 1, 12) == 'inertia:ssr:' then redis.call('ZREM', ARGV[1] .. 'ssr-index', member) end
+            if ARGV[4] == '1' and string.sub(member, 1, 12) == 'inertia:ssr:' then redis.pcall('ZREM', ARGV[1] .. 'ssr-index', member) end
           end
         end
         return #members
@@ -191,7 +191,8 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
 
     private string Prefix => _options.KeyPrefix + Version;
 
-    // Without a cap no SSR index is kept, and removals send no sorted-set command (a cache ACL need not allow one).
+    // Without a cap no SSR index is kept, and removals send no sorted-set command (a cache ACL need not allow one). With it, removals
+    // drop index members with pcall: a denied ZREM leaves a stale member that expires, never a half-done removal.
     private string IndexesSsr => _options.MaxSsrEntries is null ? "0" : "1";
 
     public async ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)

@@ -146,14 +146,13 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
             await locked.ExecuteScalarAsync(Ct);
         for (var i = 1; i < 1024; i++) // the seed swept on the first write; the 1,025th write sweeps again
             await store.SetAsync(Prop("k" + i), [1], Entry(), Ct);
-        // The triggering write completes even while the background delete would block on the locked row.
+        // The triggering write completes while a row is locked; the sweep skips that row instead of waiting for it.
         await store.SetAsync(Prop("last"), [1], Entry(), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
-        await transaction.CommitAsync(Ct);
-
         await using var expired = source.CreateCommand($"SELECT count(*) FROM {_table} WHERE expires_at < now()");
-        for (var attempt = 0; attempt < 100 && (long)(await expired.ExecuteScalarAsync(Ct))! != 0; attempt++)
+        for (var attempt = 0; attempt < 100 && (long)(await expired.ExecuteScalarAsync(Ct))! != 1; attempt++)
             await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
-        Assert.Equal(0L, await expired.ExecuteScalarAsync(Ct));
+        Assert.Equal(1L, await expired.ExecuteScalarAsync(Ct)); // old1, locked during the sweep: the next one removes it
+        await transaction.CommitAsync(Ct);
     }
 
     [Fact]

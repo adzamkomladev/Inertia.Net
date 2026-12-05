@@ -134,7 +134,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         _remove = $"DELETE FROM {table} WHERE key = $1";
         _removeTag = $"DELETE FROM {table} WHERE tags @> ARRAY[$1]";
         _clearKind = $"DELETE FROM {table} WHERE starts_with(key, $1) OR tags @> ARRAY[$2]";
-        // The cap first: a delete blocked on a locked expired row must not hold it back. Each has its own advisory lock (expiry keeps the
+        // The cap first. The expiry delete skips rows another transaction holds, so it never waits behind one. Each has its own advisory lock (expiry keeps the
         // key older versions use), so an instance busy with one never makes another skip the other.
         List<(string, long)> sweeps = [];
         if (options.MaxSsrEntries is { } max)
@@ -145,7 +145,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         }
 
         if (options.AutoRemoveExpired)
-            sweeps.Add(($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch}))", 0));
+            sweeps.Add(($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch} FOR UPDATE SKIP LOCKED))", 0));
 
         _sweeps = [.. sweeps];
         _table = table;
