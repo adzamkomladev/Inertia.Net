@@ -440,7 +440,7 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.MongoDB`](https://www.nuget.org/packages/Inertia.Net.MongoDB) | you page MongoDB finds (`ToPageAsync`, `ToCursorPageAsync`) |
 | [`Inertia.Net.Redis`](https://www.nuget.org/packages/Inertia.Net.Redis) | you share cached props and SSR renders across app instances (`AddInertiaRedisCache`), or carry live props across them (`AddRedisBackplane`) |
 | [`Inertia.Net.Postgres`](https://www.nuget.org/packages/Inertia.Net.Postgres) | you carry [live props across instances](#live-props-at-scale) and workers over PostgreSQL `LISTEN`/`NOTIFY` (`AddPostgresBackplane`), with publish on commit, or keep cached props and SSR renders in PostgreSQL (`AddInertiaPostgresCache`) |
-| [`Inertia.Net.Ssr.QuickJs`](https://www.nuget.org/packages/Inertia.Net.Ssr.QuickJs) | you [render pages in the app's process](#server-side-rendering-with-quickjs) with QuickJS (`o.Ssr.UseQuickJs()`), with no Node.js where the app runs |
+| [`Inertia.Net.Ssr.QuickJs`](https://www.nuget.org/packages/Inertia.Net.Ssr.QuickJs) | you use [embedded SSR](#embedded-ssr): pages rendered in the app's process with QuickJS (`o.Ssr.UseQuickJs()`), with no Node.js where the app runs |
 | [`Inertia.Net.Testing`](https://www.nuget.org/packages/Inertia.Net.Testing) | in your test project: fluent assertions over Inertia responses, `FakeBackplane` |
 | [`Inertia.Net.Templates`](https://www.nuget.org/packages/Inertia.Net.Templates) | `dotnet new install Inertia.Net.Templates`: `dotnet new inertia` starts an app (React, Vue or Svelte; `--ssr`, `--ssr-engine quickjs`, `--live`, `--aot`), `dotnet new inertia-page` adds a page, `dotnet new inertia-crud` adds list, create, edit and delete pages |
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
@@ -2417,8 +2417,15 @@ When an Inertia **GET** request carries an `X-Inertia-Version` that differs from
 
 ## Server-side rendering
 
-Server-side rendering (SSR) renders the first visit on a Node server using your client bundle, so crawlers and slow devices get HTML.
-To render inside the app's process instead, see [Server-side rendering with QuickJS](#server-side-rendering-with-quickjs).
+Without server-side rendering (SSR), the first response is an almost empty HTML shell, and the browser draws the page only after it has
+downloaded and run your JavaScript. With SSR, the response includes the HTML for your React, Vue or Svelte page. The browser can show
+that content before the app's JavaScript finishes loading, and search engines and link-preview services can read it from the HTML. The
+app then hydrates the page: it makes the existing HTML interactive instead of drawing it again. Only full page loads are server-rendered
+(opening a URL, reloading, a new tab); following an Inertia link fetches JSON.
+
+The server needs something that runs JavaScript. Inertia.Net supports two ways: a Node.js or Bun server next to the app (this
+section), or [embedded SSR](#embedded-ssr), where an engine inside the app's own process renders the pages. In `Preferred` mode, if
+a render fails or is too slow, the page is sent without server HTML and the browser renders it from the page data.
 
 **Failure monitoring:** to be told when a render fails, set `o.Ssr.OnRenderFailed = failure => ...` during registration. The
 thread-safe callback receives `SsrRenderFailed`. It holds the error, type, hint, timestamp, component, URL and optional renderer
@@ -2751,10 +2758,12 @@ its SSR renderer is ready), two paths at a time, as an anonymous HTML visit carr
 before the first visitor. `IInertiaSsrPrewarmer.WarmAsync(paths)` warms pages on demand, for instance after `ClearSsrAsync()`. Only
 pages whose JSON is the same for every anonymous visitor are then served from the cache.
 
-### Server-side rendering with QuickJS
+### Embedded SSR
 
-`Inertia.Net.Ssr.QuickJs` renders pages inside the app's process with [QuickJS](https://bellard.org/quickjs/): no Node.js to
-install, start, supervise or call. The gateway, the cache, render-behind, prewarm and the fallbacks above all apply.
+Embedded SSR renders pages inside the app's own process, so there is no Node.js or Bun server to install, start, supervise or call.
+You deploy one app. The engine comes from a separate package: today that is `Inertia.Net.Ssr.QuickJs`, which embeds
+[QuickJS](https://bellard.org/quickjs/), a small JavaScript engine made for embedding. The gateway, the cache, render-behind, prewarm
+and the fallbacks above all apply.
 
 ```csharp
 builder.Services.AddInertia(o => o.Ssr.UseQuickJs()); // ssr/embedded.js; Workers default to half the processor count, 1 to 8
@@ -2764,9 +2773,9 @@ The bundle is a classic script (an IIFE) that sets `globalThis.renderInertiaPage
 `{"head": [...], "body": "..."}`. QuickJS has no Web APIs, so the entry first imports `URL` and `URLSearchParams` from `core-js`
 and defines empty `File`, `Blob`, `FileList` and `FormData` classes for `@inertiajs/core`. QuickJS interprets JavaScript without a
 JIT: one worker rendered a 25-row page in 8.1–9.1 ms CPU with React, 2.7–3.3 ms with Vue and 1.3–1.4 ms with Svelte (on a loaded
-test VM), so pair it with the response cache. The package carries the native library for linux-x64/arm64 (glibc 2.28+),
+test VM; 4.95, 1.56 and 0.81 ms on a GitHub-hosted runner), so pair it with the response cache. The package carries the native library for linux-x64/arm64 (glibc 2.28+),
 linux-musl-x64/arm64, osx-arm64 and win-x64, and supports Native AOT. `dotnet new inertia --ssr-engine quickjs` scaffolds it, and
-[the docs](https://inertia-dotnet.temtem.dev/docs/ssr-quickjs) cover the bundle for React, Vue and Svelte, sizing and limits.
+[the Embedded SSR docs](https://inertia-dotnet.temtem.dev/docs/embedded-ssr) cover the bundle for React, Vue and Svelte, sizing and limits.
 
 ---
 

@@ -1,0 +1,288 @@
+---
+title: Embedded SSR
+description: Server-render pages inside your .NET app, with no Node.js or Bun server to install or run. The engine today is QuickJS.
+section: Production
+order: 1.5
+---
+
+[Server-side rendering](/docs/server-side-rendering) (SSR) runs your page's JavaScript on the server to produce HTML. The browser can display that HTML before it runs the app's own JavaScript. Usually a separate JavaScript server does that work: Node.js or Bun runs next to your app, and the app sends it each page over HTTP.
+
+**Embedded SSR** removes that second server. The app loads a small JavaScript engine into its own process and renders pages itself. You deploy one app, not an app plus a Node.js server, and there is no extra process to start, watch or restart.
+
+The engine comes from a separate package. Today that package is `Inertia.Net.Ssr.QuickJs`, which uses [QuickJS](https://bellard.org/quickjs/), a small JavaScript engine designed to be embedded in other programs. Everything else about SSR works the same as with a Node.js or Bun server: `Ssr.Mode`, the response cache with render-behind and prewarm, `Ssr.Timeout`, the circuit breaker, metrics, the health check and `Ssr.OnRenderFailed`. Only the settings for HTTP servers (`Urls`, several servers, `ConnectTimeout`) do not apply.
+
+```sh
+dotnet add package Inertia.Net.Ssr.QuickJs
+```
+
+```csharp
+builder.Services.AddInertia(o =>
+{
+    o.Ssr.UseQuickJs(); // renders with ssr/embedded.js and turns SSR on (Ssr.Mode = Preferred)
+    o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1); // visitors who get the same page share one render
+});
+```
+
+The quickest start is the template: `dotnet new inertia --ssr-engine quickjs` sets up everything on this page for React, Vue or Svelte. [samples/MinimalApi.React.QuickJs](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples/MinimalApi.React.QuickJs) is a complete working app.
+
+## How it works
+
+<Sequence
+  caption="Figure: a full page load is rendered by an engine inside the app; Inertia visits are JSON only."
+  actors={[
+    { name: 'Browser', sub: 'Inertia client' },
+    { name: 'ASP.NET Core', sub: 'Inertia.Net' },
+    { name: 'Embedded engine', sub: 'QuickJS worker thread' },
+  ]}
+  messages={[
+    { from: 0, to: 1, text: 'Full page load: GET /users', phase: 'Full page load' },
+    { from: 1, to: 2, text: 'Page object to a free worker', code: 'renderInertiaPage(json)' },
+    { from: 2, to: 1, text: 'Head tags and rendered HTML', reply: true },
+    { from: 1, to: 0, text: 'Complete HTML, real content included', reply: true },
+    { from: 0, to: 0, text: 'Client hydrates the markup' },
+    { from: 0, to: 1, text: 'Inertia link: GET /users/1', code: 'X-Inertia: true', phase: 'Inertia visits' },
+    { from: 1, to: 0, text: 'JSON only, never rendered on the server', reply: true },
+  ]}
+/>
+
+1. **At startup**, the app reads your SSR bundle (one JavaScript file, `ssr/embedded.js`), compiles it once, and starts a few **workers**. A worker is a background thread with its own copy of the engine.
+2. **On a full page load** (opening a URL, reloading, or opening a link in a new tab), Inertia.Net hands the page (its component name and props, as JSON) to a free worker. The worker runs your render function and returns the HTML.
+3. **The browser** shows that HTML at once, then your client code **hydrates** it: it attaches to the existing markup instead of drawing the page again.
+4. **Following an Inertia link** inside the app is a normal Inertia visit: the server sends the new page's data as JSON and the browser updates the page itself. Nothing is rendered on the server.
+
+In `Preferred` mode, if a render fails, takes too long or finds every worker busy, Inertia.Net sends the page without server-rendered HTML, and the browser renders it from the page data, as when SSR is off. This is the fallback to client-side rendering. `UseQuickJs()` selects `Preferred` if SSR was disabled.
+
+## Embedded SSR or a Node.js or Bun server?
+
+| | Node.js or Bun server (`UseNodeProcess`, `Urls`) | Embedded (`UseQuickJs`) |
+|---|---|---|
+| Where renders run | A separate process, called over HTTP | Threads inside the app's process |
+| What the server needs | Node.js or Bun, plus the production `node_modules` | The built SSR script and a supported platform. The package includes QuickJS. |
+| JavaScript speed | Fast: V8 or JavaScriptCore compile hot code to machine code (JIT) | Slower: QuickJS interprets JavaScript, without a JIT |
+| JavaScript APIs | The APIs your chosen runtime supports | Plain JavaScript only; the bundle adds the few Web APIs Inertia needs |
+| SSR bundle | `vite build --ssr`, the stock `@inertiajs/vite` server | A single script that sets `globalThis.renderInertiaPage` |
+| Scales with | More processes or servers (`Instances`, `Urls`) | More `Workers` threads per app instance |
+| Good fit | Code that needs Node.js or browser APIs, heavy pages, high traffic of pages that cannot be cached | Small and medium pages, simple deploys, containers without Node.js, Native AOT |
+
+Choose embedded SSR when keeping deployment simple matters more than raw render speed. Choose a [Node.js or Bun server](/docs/server-side-rendering) if your code needs APIs QuickJS lacks, or if your pages render too slowly in QuickJS for the traffic you expect. Switching later only changes the registration and the bundle build. Your pages and props stay the same.
+
+## About QuickJS
+
+[QuickJS](https://bellard.org/quickjs/) is a small JavaScript engine by Fabrice Bellard, built to be embedded in other programs. It supports modern JavaScript and uses little memory. QuickJS compiles JavaScript into bytecode, compact instructions for the engine, and then **interprets** them. It has no just-in-time (JIT) compiler that turns hot code into machine code, as Node.js and Bun do, so rendering is usually slower.
+
+One worker rendering a page with a 25-row table, best of 5 rounds:
+
+| Framework | Loaded 8-core test VM | GitHub-hosted runner |
+|---|---|---|
+| React 19 | 8.1–9.1 ms | 4.95 ms |
+| Vue 3 | 2.7–3.3 ms | 1.56 ms |
+| Svelte 5 | 1.3–1.4 ms | 0.81 ms |
+
+The numbers are CPU time per render of that one test page. CI runs the same measurement (`ubuntu-latest`) and fails a change above 10 ms for React or 1.5 ms for Svelte. To measure on your own hardware, run `tests/Inertia.Net.Benchmarks -- --quickjs-probe <fixtures>`.
+
+Svelte and Vue compile templates to plain string building, which an interpreter runs well. React's server renderer does more work per element, so React pages cost the most. Turn on the [response cache](/docs/server-side-rendering#9-response-cache) either way. It saves server-rendered HTML, and later requests reuse it while the entry is still valid and the page data matches exactly, so a page that is the same for many visitors is rarely rendered again.
+
+The package ships QuickJS as a native library for `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` (Alpine), `osx-arm64` and `win-x64`. The glibc builds need glibc 2.28 or later. The Linux libraries except `linux-musl-arm64` are built with profile-guided optimization, which tunes the compiled engine for real renders.
+
+## Set it up
+
+To build the embedded bundle, write a JavaScript file that renders a page, add the browser features QuickJS lacks, and use Vite to combine them into one script. Your browser code must also handle both cases: hydrate a page that arrived with server-rendered HTML, and render from scratch when it arrived without (after a fallback). The [client setup examples](/docs/server-side-rendering#without-the-plugin) show both.
+
+<Steps>
+  <Step title="Write the render entry">
+
+The entry defines one global function, `renderInertiaPage(json)`. Inertia.Net calls it with the page as JSON. It returns (or resolves to) the JSON text of `{"head": [...], "body": "..."}`: the tags for `<head>` and the HTML for the page.
+
+```tsx
+// ClientApp/embedded.tsx (React)
+import './embedded-globals' // first: the Web APIs QuickJS lacks
+import { createInertiaApp } from '@inertiajs/react'
+import type { ComponentType } from 'react'
+import { renderToString } from 'react-dom/server'
+
+const pages = import.meta.glob<{ default: ComponentType }>('./pages/**/*.tsx', { eager: true })
+const render = createInertiaApp({ serverHead: true, resolve: (name) => pages[`./pages/${name}.tsx`] })
+
+declare global {
+  var renderInertiaPage: (json: string) => Promise<string>
+}
+
+globalThis.renderInertiaPage = async (json) => {
+  const app = await render // without a DOM, createInertiaApp resolves to the server render function
+  if (!app) throw new Error('createInertiaApp did not return a server render function')
+  return JSON.stringify(await app(JSON.parse(json), renderToString))
+}
+```
+
+Vue and Svelte keep the same `renderInertiaPage` input and output. For Vue, import `createInertiaApp` from `@inertiajs/vue3`, look up `.vue` pages, and pass `renderToString` from `vue/server-renderer`. For Svelte 5, import `createInertiaApp` from `@inertiajs/svelte`, look up `.svelte` pages, and pass `render` from `svelte/server`. Use your framework's component type in the page lookup.
+
+  </Step>
+  <Step title="Add the missing Web APIs">
+
+QuickJS is plain JavaScript: there is no `window`, no `fetch` and none of the browser's built-in classes. While it renders, `@inertiajs/core` builds link URLs with `URL` and `URLSearchParams`, and checks props with `instanceof File`, `Blob`, `FileList` and `FormData`. Add those before anything else (`npm install -D core-js`):
+
+```ts
+// ClientApp/embedded-globals.ts
+import 'core-js/actual/url'
+import 'core-js/actual/url-search-params'
+
+// On the server these are only used in instanceof checks, so empty classes are enough.
+for (const name of ['FormData', 'Blob', 'File', 'FileList']) (globalThis as Record<string, unknown>)[name] ??= class {}
+```
+
+Code that only makes sense in a browser (`window`, `document`, `fetch`, timers) belongs in `useEffect`, `onMounted` or `onMount`, as with any SSR.
+
+  </Step>
+  <Step title="Build it into one script">
+
+Give the entry its own Vite config next to the client one. It builds a single classic script (an IIFE, not an ES module), because QuickJS loads one file with no imports.
+
+<Tabs>
+<Tab label="React">
+
+```ts
+// vite.embedded.config.ts
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
+// react-dom/server points at React's legacy string renderer: the public server entries also start the streaming one (Web streams).
+const reactDom = path.dirname(createRequire(import.meta.url).resolve('react-dom/package.json'))
+
+export default defineConfig({
+  publicDir: false,
+  plugins: [react()],
+  resolve: { alias: { 'react-dom/server': path.join(reactDom, 'cjs/react-dom-server-legacy.browser.production.js') } },
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  build: {
+    lib: { entry: 'ClientApp/embedded.tsx', formats: ['iife'], name: 'InertiaSsr', fileName: () => 'embedded.js' },
+    outDir: 'ssr',
+    emptyOutDir: true,
+  },
+})
+```
+
+</Tab>
+<Tab label="Vue">
+
+```ts
+// vite.embedded.config.ts: an SSR build (templates compile to string concatenation) for the webworker target (no Node conditions)
+import vue from '@vitejs/plugin-vue'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  publicDir: false,
+  plugins: [vue()],
+  ssr: { noExternal: true, target: 'webworker' },
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  build: {
+    ssr: 'ClientApp/embedded.ts',
+    outDir: 'ssr',
+    emptyOutDir: true,
+    rolldownOptions: { output: { format: 'iife', entryFileNames: 'embedded.js' } },
+  },
+})
+```
+
+</Tab>
+<Tab label="Svelte">
+
+```ts
+// vite.embedded.config.ts: "worker" without "browser" or "node", so svelte resolves to its server runtime
+import { svelte } from '@sveltejs/vite-plugin-svelte'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  publicDir: false,
+  plugins: [svelte()],
+  ssr: { noExternal: true, target: 'webworker', resolve: { conditions: ['worker', 'module', 'production'] } },
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  build: {
+    ssr: 'ClientApp/embedded.ts',
+    outDir: 'ssr',
+    emptyOutDir: true,
+    rolldownOptions: { output: { format: 'iife', entryFileNames: 'embedded.js' } },
+  },
+})
+```
+
+</Tab>
+</Tabs>
+
+Build the client and the embedded bundle together, for instance `"build": "vite build && vite build -c vite.embedded.config.ts"`.
+
+  </Step>
+  <Step title="Publish the bundle and turn it on">
+
+Publish `ssr/embedded.js` with the app. Nothing from `node_modules` is needed at run time:
+
+```xml
+<Content Include="ssr\embedded.js" CopyToPublishDirectory="PreserveNewest" />
+```
+
+Then register the engine as shown at the top of this page: `o.Ssr.UseQuickJs()`.
+
+  </Step>
+</Steps>
+
+## Development
+
+While the Vite dev server runs, pages render through it, exactly as without this package. Keep an SSR entry in the `@inertiajs/vite` plugin (`inertia({ ssr: { entry: 'ClientApp/ssr.tsx' } })`) so Vite can render them with hot reload. If Inertia.Net detects the Vite dev server when the app starts (through `Vite.DevServerUrl`, or the hot file in Development), it renders through Vite and does not start the embedded engine. To try embedded SSR locally, stop Vite, build `ssr/embedded.js`, and restart the app. A published app runs without the dev server, so it renders with the engine.
+
+## Workers and concurrency
+
+A worker renders one page at a time and keeps one CPU core busy while it does. `Workers` sets how many pages can render at once. The default is half the processor count, between 1 and 8. More workers than cores does not help: renders would only wait for a core instead.
+
+The gateway allows the smaller of `Ssr.Concurrency.MaxActive` and `Workers` renders at once (just `Workers` when `MaxActive` is 0). Extra renders wait in the gateway's queue (`MaxQueued`, `QueueTimeout`). A render that finds no room falls back to the client as `overloaded`, exactly as with a Node.js server. Set `Workers` to the cores you can spare for rendering, and turn on the response cache for pages many visitors share.
+
+## Options, limits and recycling
+
+```csharp
+o.Ssr.UseQuickJs(q =>
+{
+    q.BundlePath = "ssr/embedded.js";
+    q.Workers = 4;
+});
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `BundlePath` | `ssr/embedded.js` | The bundle, relative to the content root or absolute. Read and compiled once at startup. |
+| `Workers` | processors / 2, 1–8 | How many pages can render at once. |
+| `RecycleAfterRenders` | `1000` | A worker replaces its engine after this many renders. |
+| `MaxHeapBytes` | `64 MiB` | A worker replaces its engine when the engine's memory grows past this, checked every 50 renders. |
+| `MemoryLimitBytes` | `256 MiB` | The most one engine may allocate. A render that needs more fails as a `render` error, and the engine is replaced. |
+| `StartupTimeout` | `10 s` | How long the workers may take to load the bundle, including the bundle's own top-level code. Loading that takes longer is stopped. A bundle that does not load means pages render on the client (`Preferred`), or startup fails (`Required`). |
+
+**Recycling** means a worker throws its engine away and starts a fresh one from the already-compiled bundle. It keeps memory predictable over days of traffic, the way restarting a long-running program would. It needs no new compile and happens after the render's response is on its way, so no visitor waits for it. A worker also recycles after a render it had to stop or that ran out of memory, because a script stopped halfway can leave state behind.
+
+`Ssr.Timeout` stops a script that runs too long, and so does a request the visitor cancels. `Ssr.MaxResponseBytes` applies to the rendered JSON. A render whose promise can never finish fails at once instead of waiting for the deadline. Promise callbacks a render starts run within that render. If a failed render leaves some behind, its worker gets a fresh engine, so they never run during another visitor's request.
+
+**Memory.** For planning, allow up to `Workers × MemoryLimitBytes` for the engines in the worst case, plus the worker threads, the compiled bundle, render buffers and the rest of the app. `MaxHeapBytes` is not a cap: it only triggers a recycle once it is passed. Typical pages use a few MiB per engine. The package's leak test renders a 25-row React page 5,000 times on one worker, across 5 recycles. Native memory grew a median 0.02–0.07 MiB per 500 renders, and the test fails above 2 MiB. Over 20,000 renders, resident memory rose once by about 17 MiB, then stayed flat across 16 more recycles: the process's native memory grows once, not with every render.
+
+## Failures and fallbacks
+
+In `Preferred` mode, each failure below is logged and the page is still served, for the browser to render. With `Ssr.Mode = SsrMode.Required`, a missing or broken bundle stops the app at startup instead, so you find out before visitors do.
+
+- **Missing bundle**: startup logs a warning and pages render on the client.
+- **Missing native library** (an unsupported platform): logged, then the same as a missing bundle.
+- **A bundle that does not load** (a syntax error, top-level code that throws, no `renderInertiaPage`): logged with the error, then the same as a missing bundle.
+- **A render that throws**: logged as a `render` failure with the error message, and that page falls back to the client. If you set `Ssr.OnRenderFailed`, the JavaScript stack is in `SsrRenderFailed.Stack` when available.
+- **Too slow**: `Ssr.Timeout` stops the script, and the failure is a `timeout`.
+
+The [health check](/docs/server-side-rendering#7-health-check) reports the renderer as not ready until the bundle has loaded.
+
+## Containers and Native AOT
+
+A container image needs no Node.js layer: the native library is part of the package. The package supports [Native AOT](/docs/native-aot), where the library is published next to the executable.
+
+## Troubleshooting
+
+**`ReferenceError: 'URL' is not defined` or `'FormData' is not defined`.** The bundle is missing the Web APIs from step 2, or imports them after `@inertiajs/*`. Import `./embedded-globals` first.
+
+**`'window' is not defined` or `'document' is not defined`.** A component touches the browser while rendering. Move that code into `useEffect`, `onMounted` or `onMount`, or guard it with `typeof window !== 'undefined'`.
+
+**Svelte: `lifecycle_outside_component`.** The bundle picked Svelte's client runtime. Use the export conditions of the Svelte config above.
+
+**Every render fails with the same error after a deploy.** The log line `QuickJS SSR started N workers with <path>` shows which bundle loaded. Rebuild `ssr/embedded.js` together with the client, so both come from the same sources.

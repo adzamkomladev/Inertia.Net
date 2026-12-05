@@ -116,9 +116,9 @@ Check these points:
 
 To see the failure, set `Mode = SsrMode.Required` in Development.
 
-## QuickJS: `'URL' is not defined` or `'FormData' is not defined`
+## Embedded SSR: `'URL' is not defined` or `'FormData' is not defined`
 
-The embedded bundle lacks the Web APIs that `@inertiajs/core` uses while rendering. Import `core-js/actual/url`, `core-js/actual/url-search-params` and empty `File`, `Blob`, `FileList` and `FormData` classes before `@inertiajs/*`. See [SSR with QuickJS](/docs/ssr-quickjs#build-the-bundle).
+The embedded bundle lacks the Web APIs that `@inertiajs/core` uses while rendering. In `embedded-globals.ts`, import `core-js/actual/url` and `core-js/actual/url-search-params`, then define empty classes for `File`, `Blob`, `FileList` and `FormData`. Import `./embedded-globals` before any Inertia package in your SSR entry. See [Embedded SSR](/docs/embedded-ssr#set-it-up).
 
 ## SSR skipped (circuit-open) or (overloaded)
 

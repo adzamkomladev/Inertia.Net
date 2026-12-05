@@ -46,8 +46,8 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 
 ## Production
 
-- [Server-side rendering](https://inertia-dotnet.temtem.dev/docs/server-side-rendering): Render the first visit on Bun, Node or QuickJS in the app's process, cache renders, and fall back safely.
-- [SSR with QuickJS](https://inertia-dotnet.temtem.dev/docs/ssr-quickjs): Render pages inside the .NET process with Inertia.Net.Ssr.QuickJs, with no Node.js sidecar to install, start or call.
+- [Server-side rendering](https://inertia-dotnet.temtem.dev/docs/server-side-rendering): Send finished HTML on full page loads, rendered by a Node.js or Bun server or inside the app, with caching and safe fallbacks.
+- [Embedded SSR](https://inertia-dotnet.temtem.dev/docs/embedded-ssr): Server-render pages inside your .NET app, with no Node.js or Bun server to install or run. The engine today is QuickJS.
 - [Vite](https://inertia-dotnet.temtem.dev/docs/vite-integration): Manifest tags, the dev-server hot file, asset base URLs, prefetching and CSP nonces.
 - [Asset versioning](https://inertia-dotnet.temtem.dev/docs/asset-versioning): Tell the client when its JavaScript and CSS are stale, and reload once when they are.
 - [CSRF protection](https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery): Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.
