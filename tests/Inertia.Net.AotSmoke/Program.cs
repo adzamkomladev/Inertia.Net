@@ -78,6 +78,8 @@ builder.Services.AddInertia("admin", o =>
     o.Share("area", "admin");
 });
 builder.Services.AddInertiaErrorPages("admin", o => o.Component = "Admin/Error");
+// In-process SSR with QuickJS (Inertia.Net.Ssr.QuickJs) on its own mount: the Svelte fixture bundle of its tests, copied to ssr/embedded.js.
+builder.Services.AddInertia("quickjs", o => o.Ssr.UseQuickJs(q => q.Workers = 1));
 
 var app = builder.Build();
 app.UseInertiaErrorPages();
@@ -86,6 +88,16 @@ app.Map("/admin", admin =>
     admin.UseInertia("admin");
     admin.UseRouting();
     admin.UseEndpoints(e => e.MapGet("/", () => Render("Admin/Index")));
+});
+app.Map("/quickjs", quickJs =>
+{
+    quickJs.UseInertia("quickjs");
+    quickJs.UseRouting();
+    quickJs.UseEndpoints(e => e.MapGet("/", () => Render("Home", new InertiaProps
+    {
+        ["appName"] = "Probe",
+        ["features"] = new[] { new Feature("Lists", "Group todos by project, tag and due date.") },
+    })));
 });
 app.UseInertia();
 app.UseRouting();
@@ -266,6 +278,7 @@ internal sealed class SmokeMaskConverter : JsonConverter<string>
 }
 
 internal sealed record Stat(string Name, int Value);
+internal sealed record Feature(string Title, string Body);
 
 internal sealed class Greeter
 {
@@ -325,6 +338,7 @@ public sealed class AliasItem
 [JsonSerializable(typeof(TypedPage))]
 [JsonSerializable(typeof(Stat))]
 [JsonSerializable(typeof(Stat[]))]
+[JsonSerializable(typeof(Feature[]))]
 [JsonSerializable(typeof(AuthInfo))]
 [JsonSerializable(typeof(Page<Stat>))]
 [JsonSerializable(typeof(CursorPage<Stat>))]

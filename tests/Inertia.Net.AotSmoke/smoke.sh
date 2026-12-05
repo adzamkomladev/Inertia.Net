@@ -406,6 +406,12 @@ status_is 303
 req GET /secret -H 'X-Requested-With: XMLHttpRequest'
 status_is 401
 
+# 21. QuickJS renders the page in the app's process (the Svelte fixture bundle on the /quickjs mount).
+req GET /quickjs/
+status_is 200
+has 'data-server-rendered="true"'
+has '<a href="/" class="brand">Probe</a>'
+
 if [ "$FAILURES" -gt 0 ]; then
   echo "$FAILURES smoke check(s) failed. App log:"
   cat "$T/app.log"

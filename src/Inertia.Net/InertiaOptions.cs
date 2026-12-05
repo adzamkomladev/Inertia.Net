@@ -344,8 +344,15 @@ public sealed class SsrOptions
     /// <summary>The engine package's configuration method, for validation messages (for instance <c>UseQuickJs</c>).</summary>
     internal string? EngineMethod { get; private set; }
 
-    /// <summary>Renders in the app's process with the engine <paramref name="factory"/> creates; sets <see cref="Mode"/> as <see cref="UseNodeProcess"/> does.</summary>
-    internal SsrOptions UseEngine(string method, Func<IServiceProvider, ISsrEngine> factory)
+    /// <summary>Renders that the engine runs at once (its workers), which caps its render slots; null when only <see cref="SsrConcurrencyOptions.MaxActive"/> does.</summary>
+    internal int? EngineCapacity { get; private set; }
+
+    /// <summary>
+    /// Renders in the app's process with the engine <paramref name="factory"/> creates; sets <see cref="Mode"/> as <see cref="UseNodeProcess"/> does.
+    /// With <paramref name="capacity"/>, the engine's render slots are at most that many, so renders beyond it wait in the gateway's queue
+    /// (<see cref="SsrConcurrencyOptions.MaxQueued"/>, <see cref="SsrConcurrencyOptions.QueueTimeout"/>) instead of inside the engine.
+    /// </summary>
+    internal SsrOptions UseEngine(string method, Func<IServiceProvider, ISsrEngine> factory, int? capacity = null)
     {
         if (Mode == SsrMode.Disabled)
         {
@@ -354,6 +361,7 @@ public sealed class SsrOptions
 
         EngineMethod = method;
         EngineFactory = factory;
+        EngineCapacity = capacity;
         return this;
     }
 }

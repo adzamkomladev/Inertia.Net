@@ -1,0 +1,377 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
+
+namespace Inertia.Net;
+
+/// <summary>
+/// Renders on <see cref="QuickJsSsrOptions.Workers"/> dedicated threads, each owning one QuickJS runtime and context made from bytecode
+/// compiled once at startup. A render's deadline and the request interrupt the script; a worker replaces its runtime after
+/// <see cref="QuickJsSsrOptions.RecycleAfterRenders"/> renders, above <see cref="QuickJsSsrOptions.MaxHeapBytes"/>, or after an
+/// interrupted, out-of-memory or stuck render. A render's task completes only once its worker is done with the page buffer.
+/// </summary>
+internal sealed partial class QuickJsEngine : ISsrEngine
+{
+    private const int StackBytes = 8 * 1024 * 1024; // each worker thread's stack
+    private const int ScriptStackBytes = 6 * 1024 * 1024; // the part QuickJS may use; the rest is for native frames
+    private const int HeapCheckInterval = 50; // qb_memory walks the heap, so it is not read after every render
+    private static readonly byte[] RenderFunction = "renderInertiaPage\0"u8.ToArray();
+
+    private readonly QuickJsSsrOptions _options;
+    private readonly SsrOptions _ssr;
+    private readonly string _bundlePath;
+    private readonly ILogger _logger;
+    private readonly BlockingCollection<Job> _jobs = [];
+    private Worker[] _workers = [];
+    private byte[]? _bytecode;
+    private volatile bool _ready;
+    private int _disposed;
+
+    public QuickJsEngine(QuickJsSsrOptions options, SsrOptions ssr, string contentRoot, ILogger logger)
+    {
+        _options = options;
+        _ssr = ssr;
+        _bundlePath = Path.IsPathRooted(options.BundlePath) ? options.BundlePath : Path.Join(contentRoot, options.BundlePath);
+        _logger = logger;
+    }
+
+    public string Name => "quickjs";
+
+    public bool IsReady => _ready;
+
+    /// <summary>Runtimes replaced so far (all workers); for tests.</summary>
+    internal int Recycles;
+
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (!File.Exists(_bundlePath))
+        {
+            LogBundleMissing(_logger, _bundlePath);
+            return;
+        }
+
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            var source = await File.ReadAllBytesAsync(_bundlePath, cancellationToken).ConfigureAwait(false);
+            _bytecode = await OnScriptThread(() => Compile(source, _options.MemoryLimitBytes)).ConfigureAwait(false);
+            var workers = new Worker[_options.Workers];
+            for (var i = 0; i < workers.Length; i++) workers[i] = new Worker(this, i, cancellationToken);
+            _workers = workers;
+            // A bundle whose top-level code does not finish is interrupted when startup is cancelled.
+            using (cancellationToken.UnsafeRegister(static state => { foreach (var worker in (Worker[])state!) worker.Interrupt(); }, workers))
+            {
+                await Task.WhenAll(workers.Select(worker => worker.Started)).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            LogNativeMissing(_logger, ex);
+            Dispose();
+            return;
+        }
+        catch (QuickJsException) when (cancellationToken.IsCancellationRequested)
+        {
+            Dispose(); // startup was cancelled while the bundle ran
+            throw new OperationCanceledException(cancellationToken);
+        }
+        catch (QuickJsException ex)
+        {
+            LogLoadFailed(_logger, _bundlePath, ex.Message);
+            Dispose();
+            return;
+        }
+
+        if (Volatile.Read(ref _disposed) != 0) return;
+        _ready = true;
+        var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        LogReady(_logger, _workers.Length, _bundlePath, elapsed);
+    }
+
+    public ValueTask<SsrEngineResult> RenderAsync(ReadOnlyMemory<byte> pageJson, CancellationToken cancellationToken)
+    {
+        if (!_ready) return new(SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS renderer is not running."));
+        var job = new Job(pageJson, cancellationToken);
+        try
+        {
+            _jobs.Add(job, CancellationToken.None);
+        }
+        catch (InvalidOperationException)
+        {
+            return new(SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS renderer has stopped."));
+        }
+
+        return new(job.Completion.Task);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _ready = false;
+        _jobs.CompleteAdding(); // the workers finish the renders already queued, then free their runtimes
+        foreach (var worker in _workers)
+        {
+            if (!worker.Join(TimeSpan.FromSeconds(5)))
+            {
+                worker.Interrupt();
+                worker.Join(TimeSpan.FromSeconds(5));
+            }
+        }
+
+        _jobs.Dispose();
+    }
+
+    // QuickJS needs more stack than a thread-pool thread may have.
+    private static Task<T> OnScriptThread<T>(Func<T> work)
+    {
+        var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        new Thread(() =>
+        {
+            try { result.SetResult(work()); }
+            catch (Exception ex) { result.SetException(ex); }
+        }, StackBytes) { IsBackground = true, Name = "Inertia QuickJS compile" }.Start();
+        return result.Task;
+    }
+
+    private static unsafe byte[] Compile(byte[] source, long memoryLimit)
+    {
+        var runtime = NewRuntime(memoryLimit);
+        try
+        {
+            var terminated = new byte[source.Length + 1]; // NUL-terminated, as the parser requires
+            source.CopyTo(terminated, 0);
+            nuint length;
+            fixed (byte* text = terminated)
+            {
+                var bytecode = QuickJsNative.qb_compile(runtime, text, (nuint)source.Length, &length);
+                if (bytecode is null) throw new QuickJsException(QuickJsNative.LastError(runtime));
+                try { return new ReadOnlySpan<byte>(bytecode, checked((int)length)).ToArray(); }
+                finally { QuickJsNative.qb_free(bytecode); }
+            }
+        }
+        finally
+        {
+            QuickJsNative.qb_runtime_free(runtime);
+        }
+    }
+
+    private static nint NewRuntime(long memoryLimit)
+    {
+        var runtime = QuickJsNative.qb_runtime_new((nuint)memoryLimit, ScriptStackBytes);
+        return runtime != 0 ? runtime : throw new QuickJsException("QuickJS could not create a runtime.");
+    }
+
+    private sealed class Job(ReadOnlyMemory<byte> page, CancellationToken cancellationToken)
+    {
+        public ReadOnlyMemory<byte> Page { get; } = page;
+
+        public CancellationToken CancellationToken { get; } = cancellationToken;
+
+        public TaskCompletionSource<SsrEngineResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class Worker
+    {
+        private readonly QuickJsEngine _engine;
+        private readonly Thread _thread;
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly CancellationToken _startup;
+        private readonly Lock _runtimeLock = new(); // Interrupt from other threads never reaches a runtime being freed
+        private nint _runtime;
+        private nint _context;
+        private int _renders;
+
+        public Worker(QuickJsEngine engine, int index, CancellationToken startup)
+        {
+            _engine = engine;
+            _startup = startup;
+            _thread = new Thread(Run, StackBytes) { IsBackground = true, Name = $"Inertia QuickJS {index}" };
+            _thread.Start();
+        }
+
+        public Task Started => _started.Task;
+
+        public bool Join(TimeSpan timeout) => !_thread.IsAlive || _thread.Join(timeout);
+
+        // From another thread: stops the running render (or bundle evaluation) at QuickJS's next interrupt check.
+        public void Interrupt()
+        {
+            lock (_runtimeLock)
+            {
+                if (_runtime != 0) QuickJsNative.qb_interrupt(_runtime);
+            }
+        }
+
+        private void Run()
+        {
+            try
+            {
+                Create(_startup);
+            }
+            catch (Exception ex)
+            {
+                Free();
+                _started.SetException(ex);
+                return;
+            }
+
+            _started.SetResult();
+            try
+            {
+                foreach (var job in _engine._jobs.GetConsumingEnumerable())
+                {
+                    SsrEngineResult result;
+                    try
+                    {
+                        result = Render(job);
+                    }
+                    catch (Exception ex)
+                    {
+                        result = SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS render failed: " + ex.Message);
+                        Recycle();
+                    }
+
+                    job.Completion.SetResult(result);
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                // Disposed while waiting for work.
+            }
+            finally
+            {
+                Free();
+            }
+        }
+
+        // Published before the bundle runs, so Interrupt reaches top-level code that does not finish; Free releases it on failure.
+        private unsafe void Create(CancellationToken cancellationToken)
+        {
+            var runtime = NewRuntime(_engine._options.MemoryLimitBytes);
+            lock (_runtimeLock) _runtime = runtime;
+            if (cancellationToken.IsCancellationRequested) Interrupt(); // cancelled before the runtime could be reached
+            fixed (byte* bytecode = _engine._bytecode)
+            fixed (byte* function = RenderFunction)
+            {
+                var context = QuickJsNative.qb_context_new(runtime, bytecode, (nuint)_engine._bytecode!.Length, function);
+                if (context == 0) throw new QuickJsException(QuickJsNative.LastError(runtime));
+                _context = context;
+            }
+
+            _renders = 0;
+        }
+
+        private void Free()
+        {
+            if (_context != 0) QuickJsNative.qb_context_free(_context);
+            _context = 0;
+            nint runtime;
+            lock (_runtimeLock) (runtime, _runtime) = (_runtime, 0);
+            if (runtime != 0) QuickJsNative.qb_runtime_free(runtime);
+        }
+
+        private void Recycle()
+        {
+            Free();
+            Interlocked.Increment(ref _engine.Recycles);
+            try
+            {
+                Create(CancellationToken.None);
+            }
+            catch (QuickJsException ex)
+            {
+                Free();
+                // Same bytecode as at startup, so only memory can make this fail; the next render tries again.
+                LogLoadFailed(_engine._logger, _engine._bundlePath, ex.Message);
+            }
+        }
+
+        private unsafe SsrEngineResult Render(Job job)
+        {
+            if (job.CancellationToken.IsCancellationRequested)
+            {
+                return SsrEngineResult.Failed(SsrFailure.Timeout, "The render was cancelled before a QuickJS worker took it.");
+            }
+
+            if (_context == 0) Recycle();
+            if (_context == 0) return SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS worker has no runtime.");
+
+            QuickJsNative.qb_clear_interrupt(_runtime);
+            byte* output;
+            nuint length;
+            int failure;
+            using (job.CancellationToken.UnsafeRegister(static state => ((Worker)state!).Interrupt(), this))
+            {
+                fixed (byte* json = job.Page.Span)
+                {
+                    output = QuickJsNative.qb_render(_context, json, (nuint)job.Page.Length, &length, &failure);
+                }
+            }
+
+            var recycle = ++_renders >= _engine._options.RecycleAfterRenders;
+            SsrEngineResult result;
+            if (output is null)
+            {
+                var error = QuickJsNative.LastError(_runtime);
+                recycle |= failure is QuickJsNative.Interrupted or QuickJsNative.OutOfMemory or QuickJsNative.Stuck;
+                result = failure switch
+                {
+                    QuickJsNative.Interrupted => SsrEngineResult.Failed(SsrFailure.Timeout, "The QuickJS render was interrupted."),
+                    QuickJsNative.OutOfMemory => SsrEngineResult.Failed(SsrFailure.RenderError,
+                        $"The render needed more than QuickJsSsrOptions.MemoryLimitBytes ({_engine._options.MemoryLimitBytes} bytes)."),
+                    _ => Failed(error),
+                };
+            }
+            else
+            {
+                try
+                {
+                    var bytes = new ReadOnlySpan<byte>(output, checked((int)length));
+                    if (bytes.Length > _engine._ssr.MaxResponseBytes)
+                    {
+                        result = SsrEngineResult.Failed(SsrFailure.ResponseTooLarge,
+                            $"The QuickJS render is larger than Ssr.MaxResponseBytes ({_engine._ssr.MaxResponseBytes} bytes).");
+                    }
+                    else
+                    {
+                        result = SsrGateway.ParseRender(bytes) is { } render
+                            ? SsrEngineResult.Rendered(render)
+                            : SsrEngineResult.Failed(SsrFailure.InvalidResponse, "renderInertiaPage did not return the JSON text of {\"head\": [...], \"body\": \"...\"}.");
+                    }
+                }
+                finally
+                {
+                    QuickJsNative.qb_release(_context, output);
+                }
+            }
+
+            if (!recycle && _renders % HeapCheckInterval == 0) recycle = QuickJsNative.qb_memory(_runtime) > _engine._options.MaxHeapBytes;
+            if (recycle) Recycle();
+            return result;
+        }
+
+        // "render: <message>\n<stack>" from the bridge.
+        private static SsrEngineResult Failed(string error)
+        {
+            if (error.StartsWith("render: ", StringComparison.Ordinal)) error = error["render: ".Length..];
+            var newline = error.IndexOf('\n', StringComparison.Ordinal);
+            return newline < 0
+                ? SsrEngineResult.Failed(SsrFailure.RenderError, error)
+                : SsrEngineResult.Failed(SsrFailure.RenderError, error[..newline], error[(newline + 1)..]);
+        }
+    }
+
+    private sealed class QuickJsException(string message) : Exception(message);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The QuickJS SSR bundle {Path} does not exist: pages render on the client. Build it, or set QuickJsSsrOptions.BundlePath.")]
+    private static partial void LogBundleMissing(ILogger logger, string path);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The QuickJS native library (inertia_quickjs) could not be loaded on this platform: pages render on the client.")]
+    private static partial void LogNativeMissing(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The QuickJS SSR bundle {Path} could not be loaded: {Error}")]
+    private static partial void LogLoadFailed(ILogger logger, string path, string error);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "QuickJS SSR started {Workers} workers with {Path} in {Milliseconds} ms.")]
+    private static partial void LogReady(ILogger logger, int workers, string path, long milliseconds);
+}

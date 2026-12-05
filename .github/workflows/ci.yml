@@ -47,6 +47,7 @@ jobs:
   # Every test project on net10.0 with Redis, MongoDB and PostgreSQL servers (build-test skips those tests: no REDIS_URL / MONGODB_URI / POSTGRES_URL there),
   # measuring line coverage of the libraries. MIN is the 1.9.0 level minus two points, so coverage cannot fall silently.
   data-stores:
+    needs: quickjs-native
     runs-on: ubuntu-latest
     services:
       redis:
@@ -75,17 +76,23 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22 # managed SSR tests start Node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: quickjs-native-linux-x64 # the QuickJS tests and smoke checks need this machine's library
+          path: artifacts/native/linux-x64
       - run: dotnet build Inertia.Net.slnx -c Release -warnaserror
       - run: bash eng/coverage.sh
         env:
           MIN: "93.8" # 95.81% at 1.9.0, minus two points
 
-  # The QuickJS bridge library for every RID of Inertia.Net.Ssr.QuickJs, each smoke-tested on its own OS (win-x64 is cross-compiled).
+  # The QuickJS bridge library for every RID of Inertia.Net.Ssr.QuickJs, smoke-tested where it is built and then tested with the
+  # package tests on its own OS.
   quickjs-native:
     uses: ./.github/workflows/quickjs-native.yml
 
   # Native AOT publish of tests/Inertia.Net.AotSmoke (any IL2xxx/IL3xxx warning fails), then protocol smoke checks on the binary.
   aot-smoke:
+    needs: quickjs-native
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -111,6 +118,10 @@ jobs:
           global-json-file: global.json
           dotnet-version: 10.0.x # the net10.0 targets run on the .NET 10 runtime
       - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: quickjs-native-linux-x64 # the QuickJS tests and smoke checks need this machine's library
+          path: artifacts/native/linux-x64
       - run: bash eng/aot-smoke.sh
         env:
           TFM: ${{ matrix.tfm }}

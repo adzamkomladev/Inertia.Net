@@ -2,7 +2,8 @@ name: quickjs-native
 
 # Builds the QuickJS bridge library of Inertia.Net.Ssr.QuickJs for each supported RID (eng/quickjs/build-native.sh) and uploads it as
 # quickjs-native-<rid>. Each build ends with the native smoke test (the fixture bundles must render their golden HTML), except the
-# cross-compiled win-x64. Called by ci.yml and release.yml.
+# cross-compiled win-x64. The test job then runs tests/Inertia.Net.Ssr.QuickJs.Tests with each library on its own OS (the leak gate
+# on Linux). Called by ci.yml and release.yml.
 on:
   workflow_call:
 
@@ -48,3 +49,41 @@ jobs:
           path: artifacts/native/${{ matrix.rid }}/
           if-no-files-found: error
           retention-days: 7
+
+  test:
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, runner: ubuntu-latest }
+          - { rid: linux-arm64, runner: ubuntu-24.04-arm }
+          # musl: the tests built on the host run in an Alpine runtime image (net10.0), with the musl library beside them.
+          - { rid: linux-musl-x64, runner: ubuntu-latest, alpine: true }
+          - { rid: linux-musl-arm64, runner: ubuntu-24.04-arm, alpine: true }
+          - { rid: osx-arm64, runner: macos-latest }
+          - { rid: win-x64, runner: windows-latest }
+    env:
+      INERTIA_QUICKJS_TEST_REQUIRE_NATIVE: "1" # a missing library fails the tests instead of skipping them
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x # the net10.0 targets run on the .NET 10 runtime
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: quickjs-native-${{ matrix.rid }}
+          path: artifacts/native/${{ matrix.rid }}
+      - run: dotnet build tests/Inertia.Net.Ssr.QuickJs.Tests -c Release -warnaserror
+      - name: Test
+        if: ${{ !matrix.alpine }}
+        run: dotnet test --project tests/Inertia.Net.Ssr.QuickJs.Tests -c Release --no-build
+      - name: Test in Alpine
+        if: matrix.alpine
+        run: |
+          out=tests/Inertia.Net.Ssr.QuickJs.Tests/bin/Release/net10.0
+          cp artifacts/native/${{ matrix.rid }}/libinertia_quickjs.so "$out/"
+          docker run --rm -e INERTIA_QUICKJS_TEST_REQUIRE_NATIVE -v "$PWD/$out:/tests" -w /tests mcr.microsoft.com/dotnet/aspnet:10.0-alpine \
+            dotnet Inertia.Net.Ssr.QuickJs.Tests.dll

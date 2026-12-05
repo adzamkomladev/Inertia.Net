@@ -18,5 +18,6 @@
     <ProjectReference Include="..\..\src\Inertia.Net.Live.SignalR\Inertia.Net.Live.SignalR.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net.Redis\Inertia.Net.Redis.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net.Postgres\Inertia.Net.Postgres.csproj" />
+    <ProjectReference Include="..\..\src\Inertia.Net.Ssr.QuickJs\Inertia.Net.Ssr.QuickJs.csproj" />
   </ItemGroup>
 </Project>

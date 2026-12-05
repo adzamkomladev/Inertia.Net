@@ -63,7 +63,10 @@ internal sealed class SsrEndpoint : IDisposable
         Limiter = ssr.Concurrency.MaxActive > 0
             ? new ConcurrencyLimiter(new ConcurrencyLimiterOptions
             {
-                PermitLimit = ssr.Concurrency.MaxActive,
+                // An engine (instance 0 without a server) runs no more renders at once than its capacity.
+                PermitLimit = ssr.EngineFactory is not null && instance is not null && ssr.EngineCapacity is { } capacity
+                    ? Math.Min(ssr.Concurrency.MaxActive, capacity)
+                    : ssr.Concurrency.MaxActive,
                 QueueLimit = ssr.Concurrency.MaxQueued,
                 QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
             })

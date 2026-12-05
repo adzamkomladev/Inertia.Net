@@ -228,4 +228,22 @@ public sealed class SsrEngineTests
         Assert.True(result.Failed);
         Assert.Contains(message, result.FailureMessage, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(2, 8, 2)]
+    [InlineData(null, 8, 8)]
+    [InlineData(16, 8, 8)]
+    public void An_engine_has_no_more_render_slots_than_its_capacity(int? capacity, int maxActive, int permits)
+    {
+        var ssr = new SsrOptions();
+        ssr.UseEngine("UseFake", _ => new FakeEngine(), capacity);
+        ssr.Concurrency.MaxActive = maxActive;
+        using var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
+        var metrics = new InertiaMetrics(services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>());
+        using var engine = new SsrEndpoint("0", "embedded", "", 0, ssr, TimeProvider.System, metrics);
+        using var dev = new SsrEndpoint("dev", "http://localhost:5173", "/__inertia_ssr", null, ssr, TimeProvider.System, metrics);
+
+        Assert.Equal(permits, engine.Limiter!.GetStatistics()!.CurrentAvailablePermits);
+        Assert.Equal(maxActive, dev.Limiter!.GetStatistics()!.CurrentAvailablePermits); // the Vite dev server is not the engine
+    }
 }

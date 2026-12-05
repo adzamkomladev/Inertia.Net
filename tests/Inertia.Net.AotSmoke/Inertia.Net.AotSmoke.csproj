@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\src\Inertia.Net.Redis\Inertia.Net.Redis.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net.Live.Sse\Inertia.Net.Live.Sse.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net.Postgres\Inertia.Net.Postgres.csproj" />
+    <ProjectReference Include="..\..\src\Inertia.Net.Ssr.QuickJs\Inertia.Net.Ssr.QuickJs.csproj" />
     <!-- Source-generated endpoint discovery (DiscoveredTypes) and request binding data (ReflectionCache) for Native AOT. -->
     <PackageReference Include="FastEndpoints.Generator" PrivateAssets="all" />
   </ItemGroup>
@@ -32,5 +33,6 @@
     <None Update="app.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="wwwroot\build\.vite\manifest.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Remove="wwwroot\build\.vite\manifest.json" />
+    <None Include="..\Inertia.Net.Ssr.QuickJs.Tests\Fixtures\svelte\embedded.js" Link="ssr\embedded.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
