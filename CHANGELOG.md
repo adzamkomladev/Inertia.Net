@@ -30,6 +30,7 @@ This patch release adds three options (`InertiaRedisCacheOptions.MaxSsrEntries`,
 ### Changed
 
 - Behavior changes to check when upgrading: the managed SSR sidecar needs the ready line (M2); `Location(url)` throws for other schemes (L1); the DevTools default reader refuses proxied and cross-site requests (L4); pagination stops at page 10,000 (L5); state cookies written by older versions are dropped once, so pending flash, errors and history flags are lost on upgrade (L6).
+- PostgreSQL cache: on first use after the upgrade, `AutoCreateTable` adds the index `{table}_ssr_expires_at_idx` to an existing table, which blocks writes to it while it builds. On a large table, create it beforehand without blocking: `CREATE INDEX CONCURRENTLY IF NOT EXISTS inertia_cache_ssr_expires_at_idx ON inertia_cache (expires_at) WHERE starts_with(key, 'inertia:ssr:');` (use your table name). With `AutoCreateTable = false`, run that statement in a migration.
 
 ### Documentation
 

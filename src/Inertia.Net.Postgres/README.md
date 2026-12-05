@@ -22,6 +22,9 @@ builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Confi
 
 - One `UNLOGGED` table (default `inertia_cache`) holds a row per entry with its expiry and tags (`text[]`, GIN index). Do not partition it: the
   background sweeps delete by row version (`ctid`), which is unique only within one physical table.
+- Upgrading from 1.12.0 or earlier adds the partial index `{table}_ssr_expires_at_idx` on first use (with `AutoCreateTable`), which
+  blocks writes to the table while it builds. On a large table, create it first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS
+  inertia_cache_ssr_expires_at_idx ON inertia_cache (expires_at) WHERE starts_with(key, 'inertia:ssr:');` (with your table name).
   Eligible reads for several cached prop keys on the same page use one statement; expired rows are never read.
 - A page's cache writes run beside its render, each on its own pooled connection: a page with 64 missing cached props can use 65
   connections at once. Size `Maximum Pool Size` for your busiest cold page.
