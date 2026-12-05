@@ -1558,7 +1558,7 @@ import { InfiniteScroll } from '@inertiajs/react'
 | `Scroll(await Pagination.PaginateAsync(request, key, fetch, ct: ct))` | Cursor-based infinite scroll using your data source |
 | `Scroll(ct => Pagination.PaginateAsync(request, fetch, ct: ct)).Defer()` | A deferred page. Other prop modifiers also work |
 
-A Minimal API handler can take `PageRequest` or `CursorRequest` directly as a parameter, as the example in the Infinite scroll section shows. In MVC and FastEndpoints, call `PageRequest.From(Request.Query)` or `CursorRequest.From(HttpContext)`. A page number below 1 becomes 1. An invalid page size uses the default, and a size above the maximum is clamped to the maximum. Set the defaults and the parameter names with `o.Pagination` in `AddInertia`. `From` and `BindAsync` keep the query parameter name, and the returned page uses that name. An explicit paginator name overrides it.
+A Minimal API handler can take `PageRequest` or `CursorRequest` directly as a parameter, as the example in the Infinite scroll section shows. In MVC and FastEndpoints, call `await PageRequest.BindAsync(HttpContext)` or `CursorRequest.From(HttpContext)`: `BindAsync` applies `o.Pagination`, including `MaxPage`. `PageRequest.From(Request.Query, ...)` takes its limits as arguments and applies no `MaxPage`. A page number below 1 becomes 1. An invalid page size uses the default, and a size above the maximum is clamped to the maximum. Set the defaults and the parameter names with `o.Pagination` in `AddInertia`. `From` and `BindAsync` keep the query parameter name, and the returned page uses that name. An explicit paginator name overrides it.
 
 `Pagination.Paginate` slices an `IReadOnlyList<T>` that is already in memory. For a database, search SDK or HTTP API, use `Pagination.PaginateAsync`. It accepts a `fetch(skip, take, ct)` delegate and an optional count delegate. `Pagination.PaginateAsync` requests one extra item to work out `hasMore`. Without a count delegate, `total` and `lastPage` are null. The count is skipped when the page already gives the total: a first page with no more items, or a last page with items. When the delegate offset is above `int.MaxValue`, the result is an empty page and `fetch` is not called, but the optional count still runs. Give your data source a stable, fully unique ordering. For a classic pager, build the links from `currentPage`, `lastPage`, and `pageName`, because a page does not contain URL links.
 
@@ -1656,7 +1656,7 @@ take one value, such as a user id:
 static readonly CompiledPager<AppDb, int, Post> PostsByAuthor =
     InertiaCompiledPager.Create((AppDb db, int author) => db.Posts.Where(p => p.AuthorId == author).OrderByDescending(p => p.Id));
 
-var page = await PostsByAuthor.ToPageAsync(db, authorId, PageRequest.From(http), ct: ct);
+var page = await PostsByAuthor.ToPageAsync(db, authorId, (await PageRequest.BindAsync(http))!, ct: ct);
 ```
 
 To order a cursor page by more than two keys, or by keys in different directions, pass a `CursorOrder<T>`. The last key must make

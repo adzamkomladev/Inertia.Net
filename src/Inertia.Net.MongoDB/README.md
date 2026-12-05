@@ -16,7 +16,7 @@ values as `Inertia.Net.EntityFrameworkCore`, built from `IFindFluent<T, T>`.
 
 ```csharp
 ["users"] = await users.Find(u => u.Active).SortBy(u => u.Name).ThenBy(u => u.Id)
-    .ToPageAsync(PageRequest.From(http.Request.Query), ct: ct),
+    .ToPageAsync((await PageRequest.BindAsync(http))!, ct: ct),
 ["feed"] = Scroll(await posts.Find(p => p.Published)
     .ToCursorPageAsync(p => p.CreatedAt, p => p.Id, CursorRequest.From(http), descending: true, ct: ct)),
 ```

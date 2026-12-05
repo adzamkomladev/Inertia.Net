@@ -241,6 +241,19 @@ public sealed class SsrNodeProcessTests
     public void Only_the_whole_ready_line_counts(string line, bool ready) =>
         Assert.Equal(ready, SsrNodeProcess.IsReadyLine(line, "Inertia SSR server started."));
 
+    // null is the only opt-out: a blank line would otherwise switch the check off (or match an empty stdout line).
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("   ", false)]
+    [InlineData(null, true)]
+    [InlineData("ready", true)]
+    public void A_blank_ready_line_is_rejected(string? readyOutput, bool valid)
+    {
+        var options = new InertiaOptions();
+        options.Ssr.UseNodeProcess(n => n.ReadyOutput = readyOutput);
+        Assert.Equal(valid, new InertiaOptionsValidator().Validate(Microsoft.Extensions.Options.Options.DefaultName, options).Succeeded);
+    }
+
     [Fact]
     public void A_custom_ready_line_may_start_with_a_bracket() => Assert.True(SsrNodeProcess.IsReadyLine("[SSR] Listening", "[SSR] Listening"));
 

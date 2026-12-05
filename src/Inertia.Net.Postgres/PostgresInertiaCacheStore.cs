@@ -134,15 +134,16 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         _remove = $"DELETE FROM {table} WHERE key = $1";
         _removeTag = $"DELETE FROM {table} WHERE tags @> ARRAY[$1]";
         _clearKind = $"DELETE FROM {table} WHERE starts_with(key, $1) OR tags @> ARRAY[$2]";
-        List<string> sweeps = [];
-        if (options.AutoRemoveExpired)
-            sweeps.Add($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch}))");
+        List<string> sweeps = []; // the cap first: a delete blocked on a locked expired row must not hold it back
         if (options.MaxSsrEntries is { } max)
         {
             // By row version, as the expiry sweep: a render refreshed while the sweep runs is a new row version and survives it.
             sweeps.Add($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE starts_with(key, 'inertia:ssr:') "
                 + $"ORDER BY expires_at DESC OFFSET {max}))");
         }
+
+        if (options.AutoRemoveExpired)
+            sweeps.Add($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch}))");
 
         _sweeps = [.. sweeps];
         _table = table;
@@ -239,8 +240,18 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
 
                     foreach (var sql in _sweeps)
                     {
-                        await using var sweep = new NpgsqlCommand(sql, connection, transaction);
-                        await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
+                        // Each in its own savepoint, so one that fails (a lock or statement timeout) does not undo the other.
+                        await transaction.SaveAsync("sweep", stopping).ConfigureAwait(false);
+                        try
+                        {
+                            await using var sweep = new NpgsqlCommand(sql, connection, transaction);
+                            await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
+                        }
+                        catch (PostgresException ex)
+                        {
+                            await transaction.RollbackAsync("sweep", stopping).ConfigureAwait(false);
+                            if (_logger is not null) LogSweepFailed(_logger, ex);
+                        }
                     }
                     await transaction.CommitAsync(stopping).ConfigureAwait(false);
                 }

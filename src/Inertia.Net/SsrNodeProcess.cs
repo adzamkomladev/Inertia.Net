@@ -447,17 +447,18 @@ internal sealed partial class SsrNodeProcess(
         lock (_gate) announced = instance.Announced;
         long? unannounced = null; // when /health first answered before our process printed ReadyOutput
         var warned = false;
-        var exposureChecked = false;
+        var exposureChecks = 0; // 1: checked before the ready line, 2: checked since it appeared (or with no line to wait for)
         while (!process.HasExited && !IsInstanceReady(instance.Index))
         {
             stopping.ThrowIfCancellationRequested();
             if (await PingAsync(url, TimeSpan.FromSeconds(1), stopping).ConfigureAwait(false))
             {
-                // Checked once, as soon as /health answers and before the ready line: an exposed instance is stopped even if it never prints
-                // it, and never serves a page.
-                if (!exposureChecked)
+                // An exposed instance never serves a page.
+                var announcedNow = node.ReadyOutput is null || Volatile.Read(ref announced.Value);
+                if (exposureChecks == 0 || (exposureChecks == 1 && announcedNow))
                 {
-                    exposureChecked = true;
+                    // Before the ready line, so an exposed server that never prints it is still stopped; again after it, before any render.
+                    exposureChecks = announcedNow ? 2 : 1;
                     if (await FindExposedAddressAsync(instance.Port, stopping).ConfigureAwait(false) is { } exposed)
                     {
                         if (!node.AllowNetworkExposure)
@@ -473,13 +474,13 @@ internal sealed partial class SsrNodeProcess(
                 }
 
                 // Anything may answer on the port (another local user who bound it first); only our own process's start line counts.
-                if (node.ReadyOutput is { Length: > 0 } && !Volatile.Read(ref announced.Value))
+                if (!announcedNow)
                 {
                     unannounced ??= Stopwatch.GetTimestamp();
                     if (!warned && Stopwatch.GetElapsedTime(unannounced.Value) >= UnannouncedWarning)
                     {
                         warned = true;
-                        LogUnannounced(_logger, url, node.ReadyOutput);
+                        LogUnannounced(_logger, url, node.ReadyOutput!);
                     }
 
                     await Task.Delay(100, stopping).ConfigureAwait(false);
