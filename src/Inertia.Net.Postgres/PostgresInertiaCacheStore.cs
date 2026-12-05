@@ -32,7 +32,7 @@ public sealed class InertiaPostgresCacheOptions
     /// <summary>
     /// The most SSR renders kept at once. The render key includes the page URL with its query string, so without a cap any visitor can
     /// add rows until the disk fills. The background sweep (on the first write, then every 1,024) removes the renders closest to expiring past the cap, so
-    /// the table can briefly hold up to 1,024 more. Default 10,000; null for no cap.
+    /// the table can hold up to 1,024 more per app instance until the next sweep or until they expire. Default 10,000; null for no cap.
     /// </summary>
     public int? MaxSsrEntries { get; set; } = 10_000;
 

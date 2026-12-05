@@ -26,8 +26,8 @@ builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Confi
   connections at once. Size `Maximum Pool Size` for your busiest cold page.
 - The table is created on first use. With `AutoCreateTable = false`, run `InertiaPostgresCacheOptions.CreateTableSql()` from a migration.
 - SSR cache keys include the page URL with its query string, so every query string makes a row. `MaxSsrEntries` (default 10,000; `null` for no
-  cap) limits them: the background sweep (on the first write, then every 1,024) deletes SSR rows past the cap, closest to expiring first, so the table can briefly
-  hold up to 1,024 more. The sweep runs when `AutoRemoveExpired` or `MaxSsrEntries` is set.
+  cap) limits them: the background sweep (on the first write, then every 1,024) deletes SSR rows past the cap, closest to expiring first, so the table can
+  hold up to 1,024 more per app instance until the next sweep or until they expire. The sweep runs when `AutoRemoveExpired` or `MaxSsrEntries` is set.
 - A failing store is logged while a page renders, which then renders without the cache; `IInertiaCache` calls throw.
 
 ## Setup

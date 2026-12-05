@@ -241,6 +241,9 @@ public sealed class SsrNodeProcessTests
     public void Only_the_whole_ready_line_counts(string line, bool ready) =>
         Assert.Equal(ready, SsrNodeProcess.IsReadyLine(line, "Inertia SSR server started."));
 
+    [Fact]
+    public void A_custom_ready_line_may_start_with_a_bracket() => Assert.True(SsrNodeProcess.IsReadyLine("[SSR] Listening", "[SSR] Listening"));
+
     // A server that answers /health without our process printing ReadyOutput may be another local user's listener on the port.
     [Theory]
     [InlineData(true)]

@@ -447,11 +447,31 @@ internal sealed partial class SsrNodeProcess(
         lock (_gate) announced = instance.Announced;
         long? unannounced = null; // when /health first answered before our process printed ReadyOutput
         var warned = false;
+        var exposureChecked = false;
         while (!process.HasExited && !IsInstanceReady(instance.Index))
         {
             stopping.ThrowIfCancellationRequested();
             if (await PingAsync(url, TimeSpan.FromSeconds(1), stopping).ConfigureAwait(false))
             {
+                // Checked once, as soon as /health answers and before the ready line: an exposed instance is stopped even if it never prints
+                // it, and never serves a page.
+                if (!exposureChecked)
+                {
+                    exposureChecked = true;
+                    if (await FindExposedAddressAsync(instance.Port, stopping).ConfigureAwait(false) is { } exposed)
+                    {
+                        if (!node.AllowNetworkExposure)
+                        {
+                            LogExposedStopped(_logger, exposed.ToString(), instance.Port);
+                            lock (_gate) Kill(process);
+                            await process.WaitForExitAsync(stopping).ConfigureAwait(false);
+                            return "exposure";
+                        }
+
+                        LogExposed(_logger, exposed.ToString(), instance.Port);
+                    }
+                }
+
                 // Anything may answer on the port (another local user who bound it first); only our own process's start line counts.
                 if (node.ReadyOutput is { Length: > 0 } && !Volatile.Read(ref announced.Value))
                 {
@@ -464,20 +484,6 @@ internal sealed partial class SsrNodeProcess(
 
                     await Task.Delay(100, stopping).ConfigureAwait(false);
                     continue;
-                }
-
-                // Checked before the instance takes renders: an exposed instance never serves a page.
-                if (await FindExposedAddressAsync(instance.Port, stopping).ConfigureAwait(false) is { } exposed)
-                {
-                    if (!node.AllowNetworkExposure)
-                    {
-                        LogExposedStopped(_logger, exposed.ToString(), instance.Port);
-                        lock (_gate) Kill(process);
-                        await process.WaitForExitAsync(stopping).ConfigureAwait(false);
-                        return "exposure";
-                    }
-
-                    LogExposed(_logger, exposed.ToString(), instance.Port);
                 }
 
                 lock (_gate)
@@ -587,8 +593,10 @@ internal sealed partial class SsrNodeProcess(
     internal static bool IsReadyLine(string line, string readyOutput)
     {
         var text = line.AsSpan().Trim();
-        if (text.Length > 0 && text[0] == '[' && text.IndexOf("] ", StringComparison.Ordinal) is var close and > 0) text = text[(close + 2)..];
-        return text.SequenceEqual(readyOutput.AsSpan().Trim());
+        var expected = readyOutput.AsSpan().Trim();
+        if (text.SequenceEqual(expected)) return true;
+        return text.Length > 0 && text[0] == '[' && text.IndexOf("] ", StringComparison.Ordinal) is var close and > 0
+            && text[(close + 2)..].SequenceEqual(expected);
     }
 
     private void Kill(Process process)
