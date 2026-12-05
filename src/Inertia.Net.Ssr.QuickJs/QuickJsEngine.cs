@@ -8,7 +8,8 @@ namespace Inertia.Net;
 /// Renders on <see cref="QuickJsSsrOptions.Workers"/> dedicated threads, each owning one QuickJS runtime and context made from bytecode
 /// compiled once at startup. A render's deadline and the request interrupt the script; a worker replaces its runtime after
 /// <see cref="QuickJsSsrOptions.RecycleAfterRenders"/> renders, above <see cref="QuickJsSsrOptions.MaxHeapBytes"/>, or after an
-/// interrupted, out-of-memory or stuck render. A render's task completes only once its worker is done with the page buffer.
+/// interrupted, out-of-memory or stuck render, or a failed one that left jobs queued. A render's task completes once its worker is done
+/// with the page buffer, before any runtime replacement. Bundle loading at startup is bounded by <see cref="QuickJsSsrOptions.StartupTimeout"/>.
 /// </summary>
 internal sealed partial class QuickJsEngine : ISsrEngine
 {
@@ -51,15 +52,17 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         }
 
         var started = Stopwatch.GetTimestamp();
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        startup.CancelAfter(_options.StartupTimeout);
         try
         {
             var source = await File.ReadAllBytesAsync(_bundlePath, cancellationToken).ConfigureAwait(false);
             _bytecode = await OnScriptThread(() => Compile(source, _options.MemoryLimitBytes)).ConfigureAwait(false);
             var workers = new Worker[_options.Workers];
-            for (var i = 0; i < workers.Length; i++) workers[i] = new Worker(this, i, cancellationToken);
+            for (var i = 0; i < workers.Length; i++) workers[i] = new Worker(this, i, startup.Token);
             _workers = workers;
-            // A bundle whose top-level code does not finish is interrupted when startup is cancelled.
-            using (cancellationToken.UnsafeRegister(static state => { foreach (var worker in (Worker[])state!) worker.Interrupt(); }, workers))
+            // A bundle whose top-level code does not finish is interrupted when startup is cancelled or takes too long.
+            using (startup.Token.UnsafeRegister(static state => { foreach (var worker in (Worker[])state!) worker.Interrupt(); }, workers))
             {
                 await Task.WhenAll(workers.Select(worker => worker.Started)).ConfigureAwait(false);
             }
@@ -74,6 +77,12 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         {
             Dispose(); // startup was cancelled while the bundle ran
             throw new OperationCanceledException(cancellationToken);
+        }
+        catch (QuickJsException) when (startup.IsCancellationRequested)
+        {
+            LogStartupTimeout(_logger, _bundlePath, _options.StartupTimeout);
+            Dispose();
+            return;
         }
         catch (QuickJsException ex)
         {
@@ -221,17 +230,20 @@ internal sealed partial class QuickJsEngine : ISsrEngine
                 foreach (var job in _engine._jobs.GetConsumingEnumerable())
                 {
                     SsrEngineResult result;
+                    bool recycle;
                     try
                     {
-                        result = Render(job);
+                        result = Render(job, out recycle);
                     }
                     catch (Exception ex)
                     {
                         result = SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS render failed: " + ex.Message);
-                        Recycle();
+                        recycle = true;
                     }
 
+                    // The page buffer is no longer read, so the request goes on before the runtime is rebuilt for the next job.
                     job.Completion.SetResult(result);
+                    if (recycle) Recycle();
                 }
             }
             catch (ObjectDisposedException)
@@ -286,8 +298,9 @@ internal sealed partial class QuickJsEngine : ISsrEngine
             }
         }
 
-        private unsafe SsrEngineResult Render(Job job)
+        private unsafe SsrEngineResult Render(Job job, out bool recycle)
         {
+            recycle = false;
             if (job.CancellationToken.IsCancellationRequested)
             {
                 return SsrEngineResult.Failed(SsrFailure.Timeout, "The render was cancelled before a QuickJS worker took it.");
@@ -308,12 +321,14 @@ internal sealed partial class QuickJsEngine : ISsrEngine
                 }
             }
 
-            var recycle = ++_renders >= _engine._options.RecycleAfterRenders;
+            recycle = ++_renders >= _engine._options.RecycleAfterRenders;
             SsrEngineResult result;
             if (output is null)
             {
                 var error = QuickJsNative.LastError(_runtime);
-                recycle |= failure is QuickJsNative.Interrupted or QuickJsNative.OutOfMemory or QuickJsNative.Stuck;
+                // Jobs a failed render left behind would run in another request's render, so its context is discarded with them.
+                recycle |= failure is QuickJsNative.Interrupted or QuickJsNative.OutOfMemory or QuickJsNative.Stuck
+                    || QuickJsNative.qb_jobs_pending(_runtime) != 0;
                 result = failure switch
                 {
                     QuickJsNative.Interrupted => SsrEngineResult.Failed(SsrFailure.Timeout, "The QuickJS render was interrupted."),
@@ -346,7 +361,6 @@ internal sealed partial class QuickJsEngine : ISsrEngine
             }
 
             if (!recycle && _renders % HeapCheckInterval == 0) recycle = QuickJsNative.qb_memory(_runtime) > _engine._options.MaxHeapBytes;
-            if (recycle) Recycle();
             return result;
         }
 
@@ -371,6 +385,9 @@ internal sealed partial class QuickJsEngine : ISsrEngine
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The QuickJS SSR bundle {Path} could not be loaded: {Error}")]
     private static partial void LogLoadFailed(ILogger logger, string path, string error);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The QuickJS SSR bundle {Path} did not finish loading within QuickJsSsrOptions.StartupTimeout ({Timeout}): pages render on the client.")]
+    private static partial void LogStartupTimeout(ILogger logger, string path, TimeSpan timeout);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "QuickJS SSR started {Workers} workers with {Path} in {Milliseconds} ms.")]
     private static partial void LogReady(ILogger logger, int workers, string path, long milliseconds);

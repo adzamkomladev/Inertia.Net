@@ -89,6 +89,9 @@ QB_API void qb_interrupt(qb_runtime *r) { atomic_store(&r->interrupted, 1); }
 
 QB_API void qb_clear_interrupt(qb_runtime *r) { atomic_store(&r->interrupted, 0); }
 
+// Whether jobs are still queued, as after a failed render; the host then discards the context rather than let them run in another render.
+QB_API int qb_jobs_pending(qb_runtime *r) { return JS_IsJobPending(r->rt) ? 1 : 0; }
+
 QB_API void qb_gc(qb_runtime *r) {
     JS_UpdateStackTop(r->rt);
     JS_RunGC(r->rt);
@@ -211,7 +214,8 @@ QB_API const char *qb_render(qb_context *c, const char *json, size_t len, size_t
         goto done;
     }
     // Not a promise: a synchronous render. Bellard's enum has no negative member, so the -1 it returns for a non-promise is compared as int.
-    if ((int)JS_PromiseState(ctx, p) < 0) {
+    int sync = (int)JS_PromiseState(ctx, p) < 0;
+    if (sync) {
         result = JS_DupValue(ctx, p);
     } else {
         while (JS_PromiseState(ctx, p) == JS_PROMISE_PENDING) {
@@ -227,13 +231,16 @@ QB_API const char *qb_render(qb_context *c, const char *json, size_t len, size_t
                 goto done;
             }
         }
-        // Jobs left after the promise settled run now, so the next render starts with an empty queue; one that throws fails this render.
-        while ((rc = JS_ExecutePendingJob(r->rt, &job)) > 0) {}
-        if (rc < 0) {
-            record(r, job, "render", JS_GetException(job));
-            *failure = classify(r);
-            goto done;
-        }
+    }
+    // Jobs left after the render (a synchronous one may queue them too) run now, under this render's deadline, so the next render
+    // starts with an empty queue; one that throws fails this render. A failed render may leave jobs: see qb_jobs_pending.
+    while ((rc = JS_ExecutePendingJob(r->rt, &job)) > 0) {}
+    if (rc < 0) {
+        record(r, job, "render", JS_GetException(job));
+        *failure = classify(r);
+        goto done;
+    }
+    if (!sync) { // the promise settled
         if (JS_PromiseState(ctx, p) == JS_PROMISE_REJECTED) {
             record(r, ctx, "render", JS_PromiseResult(ctx, p));
             *failure = classify(r);

@@ -5558,7 +5558,7 @@ While the Vite dev server runs, pages render through it, as without this package
 
 `Workers` threads render, each with its own QuickJS runtime made from bytecode compiled once at startup. The default is half the processor count, between 1 and 8. A render occupies one worker and one CPU core until it finishes, so more workers than cores only adds waiting.
 
-The gateway's render slots for QuickJS are the smaller of `Ssr.Concurrency.MaxActive` and `Workers`. Renders beyond them wait in the gateway's queue (`MaxQueued`, `QueueTimeout`) and then fall back to the client as `overloaded`, as with an SSR server. Set `Workers` to the cores you can give to rendering, and turn on the response cache for pages many visitors share.
+The gateway's render slots for QuickJS are the smaller of `Ssr.Concurrency.MaxActive` and `Workers` (just `Workers` when `MaxActive` is 0). Renders beyond them wait in the gateway's queue (`MaxQueued`, `QueueTimeout`) and then fall back to the client as `overloaded`, as with an SSR server. Set `Workers` to the cores you can give to rendering, and turn on the response cache for pages many visitors share.
 
 ## Limits and recycling
 
@@ -5569,8 +5569,9 @@ The gateway's render slots for QuickJS are the smaller of `Ssr.Concurrency.MaxAc
 | `RecycleAfterRenders` | `1000` | A worker replaces its runtime after this many renders. |
 | `MaxHeapBytes` | `64 MiB` | A worker replaces its runtime when its heap is larger, read every 50 renders. |
 | `MemoryLimitBytes` | `256 MiB` | The most one runtime may allocate. A render that needs more fails as a render error and the runtime is replaced. |
+| `StartupTimeout` | `10 s` | How long startup waits for the workers to load the bundle. A bundle that takes longer is stopped: pages render on the client (`Preferred`), or startup fails (`Required`). |
 
-`Ssr.Timeout` interrupts a running script, and so does a request the client aborts. The worker then replaces its runtime, since a script stopped halfway can leave state behind. `Ssr.MaxResponseBytes` applies to the rendered JSON. A render whose promise never settles fails at once instead of waiting for the deadline.
+`Ssr.Timeout` interrupts a running script, and so does a request the client aborts. The worker then replaces its runtime, since a script stopped halfway can leave state behind. `Ssr.MaxResponseBytes` applies to the rendered JSON. A render whose promise never settles fails at once instead of waiting for the deadline. Promise jobs a render queues run within that render; a failed render that leaves some behind gets a fresh runtime, so they never run during another request.
 
 In the leak test of the package, one worker rendered a 25-row React page 5,000 times: resident memory grew 1.5 MiB between render 1,000 and render 5,000, across 5 runtime recycles. Budget about `Workers × MaxHeapBytes` for the runtimes in the worst case. Typical pages use a few MiB per runtime.
 

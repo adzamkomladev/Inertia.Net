@@ -35,6 +35,13 @@ public sealed class QuickJsEngineTests : IDisposable
     private static string Normalize(SsrRender render) =>
         Encoding.UTF8.GetString(render.Head.Span) + "\n<!--inertia-body-->\n" + Encoding.UTF8.GetString(render.Body.Span);
 
+    // A worker replaces its runtime after completing the render that asked for it, so the count may trail that render briefly.
+    internal static int Recycled(QuickJsEngine engine, int expected)
+    {
+        SpinWait.SpinUntil(() => Volatile.Read(ref engine.Recycles) >= expected, TimeSpan.FromSeconds(10));
+        return Volatile.Read(ref engine.Recycles);
+    }
+
     private static Task<SsrEngineResult> RenderAsync(QuickJsEngine engine, byte[] page) =>
         engine.RenderAsync(page, TestContext.Current.CancellationToken).AsTask();
 
@@ -84,7 +91,7 @@ public sealed class QuickJsEngineTests : IDisposable
         using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
         var result = await RenderUntilAsync(engine, """{"component":"Loop"}"""u8.ToArray(), deadline.Token);
         Assert.Equal(SsrFailure.Timeout, result.Failure);
-        Assert.Equal(1, engine.Recycles);
+        Assert.Equal(1, Recycled(engine, 1));
 
         using var next = (await RenderAsync(engine, """{"component":"Ok"}"""u8.ToArray())).Render!;
         Assert.Equal("<p>ok</p>", Encoding.UTF8.GetString(next.Body.Span));
@@ -102,7 +109,7 @@ public sealed class QuickJsEngineTests : IDisposable
         var result = await RenderAsync(engine, """{"component":"Big"}"""u8.ToArray());
         Assert.Equal(SsrFailure.RenderError, result.Failure);
         Assert.Contains("MemoryLimitBytes", result.Message, StringComparison.Ordinal);
-        Assert.Equal(1, engine.Recycles);
+        Assert.Equal(1, Recycled(engine, 1));
         Assert.NotNull((await RenderAsync(engine, """{"component":"Ok"}"""u8.ToArray())).Render);
     }
 
@@ -117,7 +124,7 @@ public sealed class QuickJsEngineTests : IDisposable
             Assert.Equal(golden, Normalize(render));
         }
 
-        Assert.Equal(2, engine.Recycles);
+        Assert.Equal(2, Recycled(engine, 2));
     }
 
     [Fact]
@@ -125,7 +132,7 @@ public sealed class QuickJsEngineTests : IDisposable
     {
         using var engine = await StartAsync(Fixture("react", "embedded.js"), o => o.MaxHeapBytes = 1);
         for (var i = 0; i < 50; i++) (await RenderAsync(engine, Page("home"))).Render!.Dispose();
-        Assert.Equal(1, engine.Recycles); // read every 50 renders
+        Assert.Equal(1, Recycled(engine, 1)); // read every 50 renders
     }
 
     [Fact]
@@ -136,6 +143,7 @@ public sealed class QuickJsEngineTests : IDisposable
         Assert.Equal(SsrFailure.RenderError, result.Failure);
         Assert.Equal("TypeError: window is not defined", result.Message);
         Assert.Contains("bundle.js", result.Stack, StringComparison.Ordinal);
+        Assert.Equal(0, engine.Recycles); // nothing left queued, so the runtime is kept
     }
 
     [Theory]
@@ -180,6 +188,61 @@ public sealed class QuickJsEngineTests : IDisposable
         Assert.Same(start, await Task.WhenAny(start, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken)));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
         Assert.False(engine.IsReady);
+    }
+
+    [Fact]
+    public async Task A_bundle_that_does_not_finish_loading_within_the_startup_timeout_is_not_ready()
+    {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        using var engine = await StartAsync(Bundle("for (;;) {}"), o => (o.Workers, o.StartupTimeout) = (2, TimeSpan.FromMilliseconds(300)));
+        Assert.False(engine.IsReady);
+        Assert.InRange(System.Diagnostics.Stopwatch.GetElapsedTime(started), TimeSpan.Zero, TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task A_render_completes_before_its_worker_reloads_the_bundle()
+    {
+        // Loading takes 500 ms; with a recycle after every render, the render itself must not wait for the reload.
+        using var engine = await StartAsync(Bundle("""
+            { const end = Date.now() + 500; while (Date.now() < end) {} }
+            globalThis.renderInertiaPage = () => JSON.stringify({ head: [], body: "<p>ok</p>" })
+            """), o => o.RecycleAfterRenders = 1);
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        using (var render = (await RenderAsync(engine, "{}"u8.ToArray())).Render!) Assert.Equal("<p>ok</p>", Encoding.UTF8.GetString(render.Body.Span));
+        Assert.InRange(System.Diagnostics.Stopwatch.GetElapsedTime(started), TimeSpan.Zero, TimeSpan.FromMilliseconds(400));
+        Assert.NotNull((await RenderAsync(engine, "{}"u8.ToArray())).Render); // waits for the reload, then renders
+        Assert.Equal(2, Recycled(engine, 2));
+    }
+
+    // "sync" queues a job and returns at once; "throw" queues one and throws; any other page reports, before any job runs, how many ran.
+    private const string JobsBundle = """
+        let ran = 0
+        globalThis.renderInertiaPage = (json) => {
+          const kind = JSON.parse(json).kind
+          if (kind === "sync" || kind === "throw") Promise.resolve().then(() => { ran++ })
+          if (kind === "throw") throw new Error("failed")
+          return kind === "sync" ? JSON.stringify({ head: [], body: "sync" }) : Promise.resolve(JSON.stringify({ head: [], body: String(ran) }))
+        }
+        """;
+
+    [Fact]
+    public async Task Jobs_a_synchronous_render_queues_run_within_that_render()
+    {
+        using var engine = await StartAsync(Bundle(JobsBundle));
+        (await RenderAsync(engine, """{"kind":"sync"}"""u8.ToArray())).Render!.Dispose();
+        using var render = (await RenderAsync(engine, """{"kind":"count"}"""u8.ToArray())).Render!;
+        Assert.Equal("1", Encoding.UTF8.GetString(render.Body.Span));
+        Assert.Equal(0, engine.Recycles);
+    }
+
+    [Fact]
+    public async Task Jobs_a_failed_render_leaves_never_run_in_another_render()
+    {
+        using var engine = await StartAsync(Bundle(JobsBundle));
+        Assert.Equal(SsrFailure.RenderError, (await RenderAsync(engine, """{"kind":"throw"}"""u8.ToArray())).Failure);
+        using var render = (await RenderAsync(engine, """{"kind":"count"}"""u8.ToArray())).Render!;
+        Assert.Equal("0", Encoding.UTF8.GetString(render.Body.Span)); // a fresh runtime
+        Assert.Equal(1, Recycled(engine, 1));
     }
 
     [Fact]

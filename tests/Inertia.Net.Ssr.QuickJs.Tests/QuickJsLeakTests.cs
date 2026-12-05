@@ -25,7 +25,7 @@ public sealed class QuickJsLeakTests
         var growth = Resident() - baseline;
         TestContext.Current.TestOutputHelper?.WriteLine($"RSS growth from render 1,000 to 5,000: {growth / 1024.0 / 1024:F1} MiB; {engine.Recycles} recycles");
         Assert.InRange(growth, long.MinValue, 16L * 1024 * 1024);
-        Assert.Equal(5, engine.Recycles);
+        Assert.Equal(5, QuickJsEngineTests.Recycled(engine, 5));
     }
 
     private static long Resident()

@@ -246,4 +246,20 @@ public sealed class SsrEngineTests
         Assert.Equal(permits, engine.Limiter!.GetStatistics()!.CurrentAvailablePermits);
         Assert.Equal(maxActive, dev.Limiter!.GetStatistics()!.CurrentAvailablePermits); // the Vite dev server is not the engine
     }
+
+    [Fact]
+    public void An_engine_keeps_its_render_slots_when_the_limit_is_disabled()
+    {
+        var ssr = new SsrOptions();
+        ssr.UseEngine("UseFake", _ => new FakeEngine(), capacity: 2);
+        ssr.Concurrency.MaxActive = 0;
+        using var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
+        var metrics = new InertiaMetrics(services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>());
+        using var engine = new SsrEndpoint("0", "embedded", "", 0, ssr, TimeProvider.System, metrics);
+        using var dev = new SsrEndpoint("dev", "http://localhost:5173", "/__inertia_ssr", null, ssr, TimeProvider.System, metrics);
+
+        // Renders beyond the engine's workers wait in the gateway, within the render deadline, rather than in the engine's own queue.
+        Assert.Equal(2, engine.Limiter!.GetStatistics()!.CurrentAvailablePermits);
+        Assert.Null(dev.Limiter);
+    }
 }

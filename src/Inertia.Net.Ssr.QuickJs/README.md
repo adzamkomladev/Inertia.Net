@@ -75,13 +75,13 @@ is a complete React app. `dotnet new inertia --ssr-engine quickjs` scaffolds the
   them wait for a worker (the gateway's `Ssr.Concurrency` slots and `Ssr.Timeout` bound the wait).
 - `Ssr.Timeout` interrupts a running script; an aborted request does too.
 - A worker replaces its runtime after `RecycleAfterRenders` renders (default 1,000), when the heap is above `MaxHeapBytes`
-  (default 64 MiB), and after a render that was interrupted, ran out of memory (`MemoryLimitBytes`, default 256 MiB) or left its
-  promise pending.
+  (default 64 MiB), and after a render that was interrupted, ran out of memory (`MemoryLimitBytes`, default 256 MiB), left its
+  promise pending, or failed with promise jobs still queued. The render's response does not wait for the new runtime.
 - Everything the gateway does for an SSR server applies: `Ssr.Mode`, the render cache (with render-behind and prewarm),
   `Ssr.MaxResponseBytes`, the circuit breaker, metrics, the health check and `Ssr.OnRenderFailed`.
 - While the Vite dev server runs, pages render through it, as without this package.
-- If the bundle or the native library is missing, startup logs it and pages render on the client (`Preferred`); with
-  `SsrMode.Required` startup fails.
+- If the bundle or the native library is missing, or the bundle does not load within `StartupTimeout` (default 10 seconds),
+  startup logs it and pages render on the client (`Preferred`); with `SsrMode.Required` startup fails.
 
 ## Platforms
 

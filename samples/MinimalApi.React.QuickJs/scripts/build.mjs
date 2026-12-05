@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 
 const run = (cmd) => {
   const { status } = spawnSync(cmd, { stdio: 'inherit', shell: true })
-  if (status) process.exit(status)
+  if (status !== 0) process.exit(status ?? 1)
 }
 
 run('tsc --noEmit')

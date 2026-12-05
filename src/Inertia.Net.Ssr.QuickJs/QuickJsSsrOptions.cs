@@ -27,4 +27,10 @@ public sealed class QuickJsSsrOptions
 
     /// <summary>The most a runtime may allocate; a render that needs more fails as a render error. Default 256 MiB.</summary>
     public long MemoryLimitBytes { get; set; } = 256L * 1024 * 1024;
+
+    /// <summary>
+    /// How long app startup waits for the workers to load the bundle. A bundle that takes longer is interrupted: with
+    /// <see cref="SsrMode.Preferred"/> pages render on the client, with <see cref="SsrMode.Required"/> startup fails. Default 10 seconds.
+    /// </summary>
+    public TimeSpan StartupTimeout { get; set; } = TimeSpan.FromSeconds(10);
 }

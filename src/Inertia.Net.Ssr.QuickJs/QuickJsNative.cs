@@ -27,6 +27,9 @@ internal static unsafe partial class QuickJsNative
     public static partial void qb_clear_interrupt(nint runtime);
 
     [LibraryImport(Library)]
+    public static partial int qb_jobs_pending(nint runtime);
+
+    [LibraryImport(Library)]
     public static partial long qb_memory(nint runtime);
 
     [LibraryImport(Library)]
