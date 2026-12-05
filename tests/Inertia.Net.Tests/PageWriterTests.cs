@@ -9,6 +9,47 @@ namespace Inertia.Net.Tests;
 /// <summary>The page envelope: key order, omission rules, shared props, errors, flash, $bigint and HTML-safe escaping.</summary>
 public class PageWriterTests
 {
+    // Recorded before unrequested plain props were skipped on "only" reloads. "flag": a plain page value replaces a shared Always;
+    // "notice.text": a dotted plain value replaces part of an Always parent.
+    private static readonly Dictionary<string, string> ExpectedOnlyPages = new()
+    {
+        ["a.x"] = """{"component":"TestComponent","props":{"errors":{},"a":{"x":1},"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["c"] = """{"component":"TestComponent","props":{"errors":{},"c":{"d":4,"e":5,"f":6},"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["missing"] = """{"component":"TestComponent","props":{"errors":{},"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["except:b,a"] = """{"component":"TestComponent","props":{"errors":{},"shared":1,"over":"page value","flag":"page flag","plain":{"x":1},"c":{"d":4,"e":5,"f":6},"lazy":7,"always":8,"notice":{"text":"replacement"}},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["b,c.d,a.x,plain,over,flag,lazy,always,missing"] = """{"component":"TestComponent","props":{"errors":{},"over":"page value","flag":"page flag","a":{"x":1},"plain":{"x":1},"b":3,"c":{"d":4},"lazy":7,"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["b"] = """{"component":"TestComponent","props":{"errors":{},"b":3,"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["b,c.d"] = """{"component":"TestComponent","props":{"errors":{},"b":3,"c":{"d":4},"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+    };
+
+    [Theory]
+    [InlineData("b")]
+    [InlineData("b,c.d")]
+    [InlineData("a.x")]
+    [InlineData("c")]
+    [InlineData("missing")]
+    [InlineData("b,c.d,a.x,plain,over,flag,lazy,always,missing")]
+    [InlineData("except:b,a")]
+    public async Task Only_reloads_write_the_same_props_whatever_is_skipped(string only)
+    {
+        var harness = new Harness(o => o.Share("shared", 1).Share("over", "shared value").Share("flag", Inertia.Always("shared always")));
+        var page = await harness.PageAsync(new InertiaProps
+        {
+            ["a"] = new InertiaProps { ["x"] = Inertia.Always(1), ["y"] = 2 },
+            ["plain"] = new Dictionary<string, object?> { ["x"] = 1 },
+            ["b"] = 3,
+            ["c"] = new Dictionary<string, object?> { ["d"] = 4, ["e"] = 5 },
+            ["c.f"] = 6,
+            ["over"] = "page value",
+            ["flag"] = "page flag",
+            ["lazy"] = Inertia.Prop(() => 7),
+            ["always"] = Inertia.Always(8),
+            ["notice"] = Inertia.Always("original"),
+            ["notice.text"] = "replacement",
+        }, c => { if (only.StartsWith("except:", StringComparison.Ordinal)) c.AsPartial(except: only[7..]); else c.AsPartial(only); });
+        Assert.Equal(ExpectedOnlyPages[only], page.ToJsonString());
+    }
+
     [Fact]
     public async Task A_page_key_overrides_a_shared_key_and_a_mask_collision_is_not_an_override()
     {

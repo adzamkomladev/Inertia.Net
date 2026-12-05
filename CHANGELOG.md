@@ -23,6 +23,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - Write string, integer and boolean props straight to the JSON writer when the built-in converters would write them (5–9% fewer instructions per render on flat pages).
 - Skip the shared-key scan for page props whose key cannot match a shared key (13–22% fewer instructions per render with 10–64 shared props).
 - Pool the async state machines of props that complete asynchronously (36–43% less allocation per render with yielding props).
+- Partial reloads with up to 8 `only` keys skip unrequested plain page props before writing (1 of 100 props: −47% instructions; 1 of 1,000: −64%).
 
 ## [1.11.0] - 2026-12-04
 

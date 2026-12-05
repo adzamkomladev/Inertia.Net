@@ -607,6 +607,10 @@ internal sealed class InertiaPageWriter
         var sharedCount = 0;
         var hasDotKey = false;
         var sharedMask = 0UL; // one bit per shared key's length and end characters: most page keys skip the scan below
+        // An "only" partial reload of a few props writes few page props: a plain value whose top-level key is not requested is never
+        // written (only an InertiaProp can be Always), so it is not listed at all. Shared props stay, since sharedProps names them, and so
+        // does a page value that replaces a shared one. Above MaxOnlySkipKeys the per-key test costs more than listing the prop.
+        var skipOnly = partial && request.Only is { Length: > 0 and <= MaxOnlySkipKeys } ? request.Only : null;
 
         void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null)
         {
@@ -627,6 +631,13 @@ internal sealed class InertiaPageWriter
                         break;
                     }
                 }
+            }
+
+            // A dotted key can replace part of an Always parent when the page is unpacked: it is never skipped here.
+            if (position < 0 && skipOnly is not null && !shared && value is not InertiaProp && !key.Contains('.', StringComparison.Ordinal)
+                && !OnlyRequests(skipOnly, key))
+            {
+                return;
             }
 
             if (position >= 0)
@@ -737,6 +748,13 @@ internal sealed class InertiaPageWriter
         dotKeys = hasDotKey;
         return entries;
     }
+
+    // The most "only" keys for which BuildProps skips unrequested plain page props. Measured: 8 keys still win on a 20-prop page
+    // (-7% instructions); 16 of 20 and 50 of 100 cost 7% more than listing every prop.
+    private const int MaxOnlySkipKeys = 8;
+
+    // Whether an "only" list names the (undotted) key or a path below it: the props writer's own test at that segment.
+    private static bool OnlyRequests(string[] only, string key) => PropsWriter.MatchesAny(only, key) || PropsWriter.LeadsToAny(only, key);
 
     // Whether a partial reload can include the top-level key: conservative, so a factory that might be needed still runs.
     private static bool Requested(string key, InertiaRequest request)
