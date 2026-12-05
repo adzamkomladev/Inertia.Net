@@ -20,25 +20,27 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Postgres`](https://www.nuget.org/packages/Inertia.Net.Postgres) | you carry [live props across instances](/docs/live-props-at-scale) and workers over PostgreSQL `LISTEN`/`NOTIFY`, with publish on commit, or keep cached props and SSR renders in a [PostgreSQL table](/docs/postgres-cache) |
 | [`Inertia.Net.EntityFrameworkCore`](https://www.nuget.org/packages/Inertia.Net.EntityFrameworkCore) | you page EF Core queries with numbered or cursor pagination |
 | [`Inertia.Net.MongoDB`](https://www.nuget.org/packages/Inertia.Net.MongoDB) | you page MongoDB finds with numbered or cursor [pagination](/docs/pagination#with-mongodb) |
+| [`Inertia.Net.Ssr.QuickJs`](https://www.nuget.org/packages/Inertia.Net.Ssr.QuickJs) | you [server-render in the app's process](/docs/ssr-quickjs) with QuickJS (`o.Ssr.UseQuickJs()`), with no Node.js where the app runs |
 | [`Inertia.Net.Testing`](https://www.nuget.org/packages/Inertia.Net.Testing) | in your test project: fluent assertions over Inertia responses, and `FakeBackplane` for multi-instance live tests |
 | [`Inertia.Net.Templates`](https://www.nuget.org/packages/Inertia.Net.Templates) | you want to start from a complete app. Install it with `dotnet new install Inertia.Net.Templates`. It also adds pages with `dotnet new inertia-page` and list, create and edit pages with `dotnet new inertia-crud` |
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a .NET Aspire AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it ([Vite integration](/docs/vite-integration#net-aspire)) |
 
 ```sh
-dotnet add package Inertia.Net --version 1.11.0
-dotnet add package Inertia.Net.Mvc --version 1.11.0            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.11.0  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.11.0 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.11.0        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.11.0   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.11.0        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.11.0          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.11.0       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.11.0        # MongoDB pagination
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.11.0 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.12.0
+dotnet add package Inertia.Net.Mvc --version 1.12.0            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.12.0  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.12.0 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.12.0        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.12.0   # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.12.0        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.12.0          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.12.0       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.12.0        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.12.0    # SSR in the app's process
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.12.0 # in a .NET Aspire AppHost
 ```
 
-Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.11.0 implements Inertia.js v3.
+Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.12.0 implements Inertia.js v3.
 
 ## Requirements
 
@@ -61,12 +63,12 @@ Every package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.11.0
+dotnet new install Inertia.Net.Templates@1.12.0
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```
 
-For another client, choose `--framework vue` or `--framework svelte`. For cookie sign-in, add `--auth` (see [Authentication](/docs/authentication)). `--ssr` adds server-side rendering: an SSR entry, an SSR build and a Node process the app supervises (see [Server-side rendering](/docs/server-side-rendering)). `--live sse` or `--live signalr` makes the Todos list a [live prop](/docs/live-props) that refreshes in every open tab. `--aot` publishes with [Native AOT](/docs/native-aot). The template includes working pages, a Todos form, validation, flash messages, CSRF protection and Vite configuration. The template's client has `lint` (oxlint), `format` and `format:check` (oxfmt) scripts. The `build` script type-checks first. Outside Development the app redirects to HTTPS and sends HSTS. The app targets .NET 10 (LTS) by default. To target .NET 11, add `--tfm net11.0`.
+For another client, choose `--framework vue` or `--framework svelte`. For cookie sign-in, add `--auth` (see [Authentication](/docs/authentication)). `--ssr` adds server-side rendering: an SSR entry, an SSR build and a Node process the app supervises (see [Server-side rendering](/docs/server-side-rendering)). `--ssr-engine quickjs` renders in the app's process instead (see [SSR with QuickJS](/docs/ssr-quickjs)). `--live sse` or `--live signalr` makes the Todos list a [live prop](/docs/live-props) that refreshes in every open tab. `--aot` publishes with [Native AOT](/docs/native-aot). The template includes working pages, a Todos form, validation, flash messages, CSRF protection and Vite configuration. The template's client has `lint` (oxlint), `format` and `format:check` (oxfmt) scripts. The `build` script type-checks first. Outside Development the app redirects to HTTPS and sends HSTS. The app targets .NET 10 (LTS) by default. To target .NET 11, add `--tfm net11.0`.
 
 Install dependencies with the package manager you chose for your app. All four are supported:
 

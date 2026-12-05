@@ -7,6 +7,8 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-05
+
 ### Added
 
 - SSR render-behind: with `SsrCacheOptions.RenderBehind` (or `WithSsrCache(duration, staleFor, renderBehind: true)`), a `Preferred` page with no cached render is served client-rendered and rendered after its response, once per page and app instance, within the refresh byte budget; the next requests get the cached render. `Required` pages still render during the request. Metric outcome `deferred`, reason `render-behind`.
