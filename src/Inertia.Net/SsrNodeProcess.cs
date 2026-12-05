@@ -478,7 +478,8 @@ internal sealed partial class SsrNodeProcess(
                 if (!announcedNow)
                 {
                     unannounced ??= Stopwatch.GetTimestamp();
-                    if (!warned && Stopwatch.GetElapsedTime(unannounced.Value) >= UnannouncedWarning)
+                    // Before a Required-mode startup can time out, so its failure is explained.
+                    if (!warned && Stopwatch.GetElapsedTime(unannounced.Value) >= TimeSpan.FromTicks(Math.Min(UnannouncedWarning.Ticks, node.StartupTimeout.Ticks / 2)))
                     {
                         warned = true;
                         LogUnannounced(_logger, url, node.ReadyOutput!);

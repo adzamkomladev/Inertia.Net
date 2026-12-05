@@ -99,7 +99,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
     private readonly bool _ownsSource;
     private readonly InertiaPostgresCacheOptions _options;
     private readonly string _get, _getMany, _set, _remove, _removeTag, _clearKind;
-    private readonly string[] _sweeps;
+    private readonly (string Sql, long Lock)[] _sweeps;
     private readonly SemaphoreSlim _tableGate = new(1, 1);
     private volatile bool _tableReady;
     private int _writes;
@@ -134,16 +134,18 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         _remove = $"DELETE FROM {table} WHERE key = $1";
         _removeTag = $"DELETE FROM {table} WHERE tags @> ARRAY[$1]";
         _clearKind = $"DELETE FROM {table} WHERE starts_with(key, $1) OR tags @> ARRAY[$2]";
-        List<string> sweeps = []; // the cap first: a delete blocked on a locked expired row must not hold it back
+        // The cap first: a delete blocked on a locked expired row must not hold it back. Each has its own advisory lock (expiry keeps the
+        // key older versions use), so an instance busy with one never makes another skip the other.
+        List<(string, long)> sweeps = [];
         if (options.MaxSsrEntries is { } max)
         {
             // By row version, as the expiry sweep: a render refreshed while the sweep runs is a new row version and survives it.
-            sweeps.Add($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE starts_with(key, 'inertia:ssr:') "
-                + $"ORDER BY expires_at DESC OFFSET {max}))");
+            sweeps.Add(($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE starts_with(key, 'inertia:ssr:') "
+                + $"ORDER BY expires_at DESC OFFSET {max}))", 1L << 32));
         }
 
         if (options.AutoRemoveExpired)
-            sweeps.Add($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch}))");
+            sweeps.Add(($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch}))", 0));
 
         _sweeps = [.. sweeps];
         _table = table;
@@ -229,7 +231,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
             await foreach (var _ in requests.ReadAllAsync(stopping).ConfigureAwait(false))
             {
                 // Each statement in its own transaction, so one that fails or times out (a locked expired row) never undoes the other.
-                foreach (var sql in _sweeps)
+                foreach (var (sql, slot) in _sweeps)
                 {
                     stopping.ThrowIfCancellationRequested();
                     try
@@ -237,9 +239,10 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
                         await using var connection = await _source.OpenConnectionAsync(stopping).ConfigureAwait(false);
                         await using var transaction = await connection.BeginTransactionAsync(stopping).ConfigureAwait(false);
                         // Resolve aliases like "cache" and "public.cache" to the same table identity.
-                        await using var gate = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(6873046000000000000 + to_regclass($1)::oid::bigint)", connection, transaction);
+                        await using var gate = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(6873046000000000000 + $2 + to_regclass($1)::oid::bigint)", connection, transaction);
                         gate.Parameters.Add(new NpgsqlParameter<string> { TypedValue = _table });
-                        if (await gate.ExecuteScalarAsync(stopping).ConfigureAwait(false) is not true) break; // another instance is sweeping
+                        gate.Parameters.Add(new NpgsqlParameter<long> { TypedValue = slot });
+                        if (await gate.ExecuteScalarAsync(stopping).ConfigureAwait(false) is not true) continue; // another instance runs this one
 
                         await using var sweep = new NpgsqlCommand(sql, connection, transaction);
                         await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
