@@ -124,6 +124,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     private readonly bool _ownsConnection;
     private readonly InertiaRedisCacheOptions _options;
     private bool? _sharesSlots;
+    private volatile bool _mgetDenied;
 
     public RedisInertiaCacheStore(IOptions<InertiaRedisCacheOptions> options, IServiceProvider services)
     {
@@ -153,33 +154,67 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     }
 
     // One MGET for a page's cached props instead of a GET each. On Redis Cluster the keys share a slot only through a hash tag in KeyPrefix;
-    // without one each key is read on its own (pipelined, as before).
+    // without one, or when an ACL denies MGET, each key is read on its own (pipelined, as before).
     public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var names = new RedisKey[keys.Length];
         for (var i = 0; i < keys.Length; i++) names[i] = Prefix + keys[i];
         var database = Database;
-        RedisValue[] stored;
-        if (SharesSlots) stored = await database.StringGetAsync(names);
-        else
-        {
-            var reads = new Task<RedisValue>[names.Length];
-            for (var i = 0; i < names.Length; i++) reads[i] = database.StringGetAsync(names[i]);
-            stored = await Task.WhenAll(reads);
-        }
-
         var values = new Dictionary<InertiaCacheKey, byte[]>(keys.Length);
-        for (var i = 0; i < keys.Length; i++)
+        if (!_mgetDenied && SharesSlots)
         {
-            if (Decode((byte[]?)stored[i]) is { } value) values[keys[i]] = value;
+            try
+            {
+                var stored = await database.StringGetAsync(names);
+                for (var i = 0; i < keys.Length; i++)
+                {
+                    if (Decode((byte[]?)stored[i]) is { } value) values[keys[i]] = value;
+                }
+
+                return values;
+            }
+            catch (RedisServerException ex) when (ex.Message.StartsWith("NOPERM", StringComparison.Ordinal)
+                || ex.Message.StartsWith("ERR unknown command", StringComparison.Ordinal))
+            {
+                _mgetDenied = true;
+            }
         }
 
+        // Each key on its own: a failed read (one shard timing out) misses only its own prop. All failing is reported as a failed read.
+        var reads = new Task<RedisValue>[names.Length];
+        for (var i = 0; i < names.Length; i++) reads[i] = database.StringGetAsync(names[i]);
+        Exception? failure = null;
+        var succeeded = 0;
+        for (var i = 0; i < reads.Length; i++)
+        {
+            try
+            {
+                if (Decode((byte[]?)await reads[i]) is { } value) values[keys[i]] = value;
+                succeeded++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                failure ??= ex;
+            }
+        }
+
+        if (succeeded == 0 && failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         return values;
     }
 
-    // Read once: a server is not switched between standalone and cluster mode under a running app.
-    private bool SharesSlots => _sharesSlots ??= HasHashTag(_options.KeyPrefix) || !_connection.GetServers().Any(server => server.ServerType == ServerType.Cluster);
+    // Cached once known: a server is not switched between standalone and cluster mode under a running app. Before the first connection
+    // the topology is unknown (servers report standalone), so keys are read one by one until then.
+    private bool SharesSlots
+    {
+        get
+        {
+            if (_sharesSlots is { } shares) return shares;
+            if (HasHashTag(_options.KeyPrefix)) return (_sharesSlots = true).Value;
+            if (!_connection.IsConnected) return false;
+            return (_sharesSlots = !_connection.GetServers().Any(server => server.ServerType == ServerType.Cluster)).Value;
+        }
+    }
 
     // Redis hashes only the part between the first '{' and the next '}', when it is not empty.
     internal static bool HasHashTag(string prefix) =>

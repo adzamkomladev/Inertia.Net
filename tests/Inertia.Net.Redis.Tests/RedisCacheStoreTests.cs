@@ -23,7 +23,7 @@ public sealed class RedisCacheStoreTests
 
     private ServiceProvider App(string? configuration = null, string? prefix = null)
     {
-        Assert.SkipWhen(Url is null, "REDIS_URL is not set");
+        Assert.SkipWhen(configuration is null && Url is null, "REDIS_URL is not set");
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IHostEnvironment>(new TestEnvironment());
@@ -347,6 +347,38 @@ public sealed class RedisCacheStoreTests
 
         await two.GetRequiredService<IInertiaCache>().RemoveByTagAsync("stats", Ct);
         Assert.Equal(2, (int?)(await RenderAsync(one, Props()))["props"]!["stats"]);
+    }
+
+    [Fact]
+    public async Task Cached_props_are_read_key_by_key_when_an_acl_denies_mget()
+    {
+        Assert.SkipWhen(Url is null, "REDIS_URL is not set");
+        var user = "inertia-nomget-" + Guid.NewGuid().ToString("N")[..8];
+        await using var admin = await ConnectionMultiplexer.ConnectAsync(Url);
+        await admin.GetDatabase().ExecuteAsync("ACL", "SETUSER", user, "on", ">secret", "~*", "+@all", "-mget");
+        try
+        {
+            await using var app = App($"{Url},user={user},password=secret");
+            var loads = 0;
+            InertiaProps Props() => new()
+            {
+                ["a"] = Prop(() => { Interlocked.Increment(ref loads); return 1; }).Cache("acl-a", TimeSpan.FromMinutes(1)),
+                ["b"] = Prop(() => { Interlocked.Increment(ref loads); return 2; }).Cache("acl-b", TimeSpan.FromMinutes(1)),
+            };
+
+            await RenderAsync(app, Props());
+            for (var i = 0; i < 2; i++)
+            {
+                var page = await RenderAsync(app, Props());
+                Assert.Equal(2, (int?)page["props"]!["b"]);
+            }
+
+            Assert.Equal(2, loads);
+        }
+        finally
+        {
+            await admin.GetDatabase().ExecuteAsync("ACL", "DELUSER", user);
+        }
     }
 
     [Fact]

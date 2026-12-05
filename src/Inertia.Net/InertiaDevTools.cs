@@ -673,9 +673,9 @@ internal sealed partial class DevToolsRecorder
         var page = capture.PageJson is { } pageJson ? JsonNode.Parse(pageJson) as JsonObject : null;
         var status = failed && !response.HasStarted ? StatusCodes.Status500InternalServerError : response.StatusCode;
 
-        // Sized for the page (written twice: the body and the prop values) and about 160 bytes of metadata per recorded path, so a large
-        // entry takes one buffer instead of growing through several.
-        var size = 4096L + 2L * capture.PageBytes;
+        // Sized for the captured page (written twice: the body and the prop values; none when it was too large to keep) and about 160 bytes
+        // of metadata per recorded path, so a large entry takes one buffer instead of growing through several.
+        var size = 4096L + 2L * (capture.PageJson?.Length ?? 0);
         foreach (var path in capture.PropMetadata.Keys) size += path.Length + 160;
         using var buffer = new PooledBufferWriter((int)Math.Min(size, Array.MaxLength));
         int summaryStart, summaryEnd;
