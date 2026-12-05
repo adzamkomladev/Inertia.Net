@@ -19,6 +19,7 @@
     <Project Path="samples/MinimalApi.React/MinimalApi.React.csproj" />
     <Project Path="samples/Mvc.Vue/Mvc.Vue.csproj" />
     <Project Path="samples/FastEndpoints.Svelte/FastEndpoints.Svelte.csproj" />
+    <Project Path="samples/MinimalApi.React.QuickJs/MinimalApi.React.QuickJs.csproj" />
   </Folder>
   <Folder Name="/docs/">
     <Project Path="docs/Inertia.Net.Docs/Inertia.Net.Docs.csproj" />

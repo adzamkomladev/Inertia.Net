@@ -18,6 +18,7 @@ QuickJS runs a classic script, not an ES module, and has no Node.js or Web APIs.
 
 ```js
 // ClientApp/embedded.tsx (React)
+import './embedded-globals' // first
 import { createInertiaApp } from '@inertiajs/react'
 import { renderToString } from 'react-dom/server'
 
@@ -26,6 +27,20 @@ const render = createInertiaApp({ resolve: (name) => pages[`./pages/${name}.tsx`
 
 globalThis.renderInertiaPage = async (json) => JSON.stringify(await (await render)(JSON.parse(json), renderToString))
 ```
+
+While it renders, `@inertiajs/core` builds link URLs with `URL` and `URLSearchParams` and checks props with `instanceof File`, `Blob`,
+`FileList` and `FormData`. QuickJS has none of these, so the entry imports them first (`npm install -D core-js`):
+
+```js
+// ClientApp/embedded-globals.ts
+import 'core-js/actual/url'
+import 'core-js/actual/url-search-params'
+
+// Only instanceof checks use these on the server, so empty classes are enough.
+for (const name of ['FormData', 'Blob', 'File', 'FileList']) globalThis[name] ??= class {}
+```
+
+Code that runs only in the browser (`window`, `document`, `fetch`, timers) belongs in effects or `onMount`, as with any SSR.
 
 ```js
 // vite.embedded.config.js: npx vite build -c vite.embedded.config.js
@@ -51,7 +66,8 @@ export default defineConfig({
 ```
 
 Vue (`createSSRApp` with `renderToString` from `vue/server-renderer`) and Svelte 5 (`render` from `svelte/server`) entries look the
-same. `dotnet new inertia --ssr-engine quickjs` scaffolds the entry and the Vite config for React, Vue and Svelte.
+same, with the same globals. [samples/MinimalApi.React.QuickJs](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples/MinimalApi.React.QuickJs)
+is a complete React app. `dotnet new inertia --ssr-engine quickjs` scaffolds the entry and the Vite config for React, Vue and Svelte.
 
 ## How it renders
 

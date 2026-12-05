@@ -130,11 +130,12 @@ jobs:
 
   # Playwright E2E: the same spec suite runs against every sample (tests/e2e, contract in samples/README.md).
   e2e:
+    needs: quickjs-native # the QuickJS sample's entry needs the linux-x64 library
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        sample: [react, vue, svelte, react-sse, react-sse-redis, react-sse-postgres, react-signalr-postgres, vue-sse, vue-sse-redis, vue-sse-postgres, vue-signalr-postgres, svelte-sse, svelte-sse-redis, svelte-sse-postgres, svelte-signalr-postgres]
+        sample: [react, vue, svelte, react-sse, react-sse-redis, react-sse-postgres, react-signalr-postgres, vue-sse, vue-sse-redis, vue-sse-postgres, vue-signalr-postgres, svelte-sse, svelte-sse-redis, svelte-sse-postgres, svelte-signalr-postgres, react-quickjs]
         include:
           # Every sample runs the whole suite, and also builds the SSR bundle (the sample starts the SSR server itself) for the SSR spec.
           - sample: react
@@ -214,6 +215,11 @@ jobs:
             dir: FastEndpoints.Svelte
             backplane: postgres
             specs: specs/live-scale.spec.ts
+          # In-process SSR with QuickJS (Inertia.Net.Ssr.QuickJs): navigation, hydration and no console errors.
+          - sample: react-quickjs
+            dir: MinimalApi.React.QuickJs
+            specs: specs/quickjs.spec.ts
+            quickjs: true
     services:
       redis:
         image: redis:8.2-alpine
@@ -242,6 +248,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.quickjs
+        with:
+          name: quickjs-native-linux-x64
+          path: artifacts/native/linux-x64
       - name: Build the sample frontend
         working-directory: samples/${{ matrix.dir }}
         run: |
