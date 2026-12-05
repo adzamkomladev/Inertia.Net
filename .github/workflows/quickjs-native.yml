@@ -1,0 +1,50 @@
+name: quickjs-native
+
+# Builds the QuickJS bridge library of Inertia.Net.Ssr.QuickJs for each supported RID (eng/quickjs/build-native.sh) and uploads it as
+# quickjs-native-<rid>. Each build ends with the native smoke test (the fixture bundles must render their golden HTML), except the
+# cross-compiled win-x64. Called by ci.yml and release.yml.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux libraries are built in a container through docker run: glibc ones on AlmaLinux 8 (glibc 2.28), so they load on any
+          # distribution with that glibc or later, and musl ones on Alpine (JavaScript actions do not run in an Alpine container on arm64).
+          - { rid: linux-x64, runner: ubuntu-latest, options: --pgo, image: "almalinux:8", install: "dnf install -y -q gcc xz tar" }
+          - { rid: linux-arm64, runner: ubuntu-24.04-arm, options: --pgo, image: "almalinux:8", install: "dnf install -y -q gcc xz tar" }
+          - { rid: linux-musl-x64, runner: ubuntu-latest, options: --pgo, image: "alpine:3.22", install: "apk add --no-cache bash build-base curl xz" }
+          - { rid: linux-musl-arm64, runner: ubuntu-24.04-arm, options: --pgo, image: "alpine:3.22", install: "apk add --no-cache bash build-base curl xz" }
+          - { rid: osx-arm64, runner: macos-latest }
+          - { rid: win-x64, runner: ubuntu-latest, mingw: true }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The pinned sources, keyed by the script that pins them.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: artifacts/quickjs-src
+          key: quickjs-src-${{ hashFiles('eng/quickjs/build-native.sh') }}
+      - name: Install MinGW-w64
+        if: matrix.mingw
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - name: Build
+        if: ${{ !matrix.image }}
+        run: bash eng/quickjs/build-native.sh ${{ matrix.rid }} ${{ matrix.options }}
+      - name: Build in ${{ matrix.image }}
+        if: matrix.image
+        run: >
+          docker run --rm -v "$PWD:/src" -w /src ${{ matrix.image }}
+          sh -c "${{ matrix.install }} && bash eng/quickjs/build-native.sh ${{ matrix.rid }} ${{ matrix.options }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quickjs-native-${{ matrix.rid }}
+          path: artifacts/native/${{ matrix.rid }}/
+          if-no-files-found: error
+          retention-days: 7

@@ -80,6 +80,10 @@ jobs:
         env:
           MIN: "93.8" # 95.81% at 1.9.0, minus two points
 
+  # The QuickJS bridge library for every RID of Inertia.Net.Ssr.QuickJs, each smoke-tested on its own OS (win-x64 is cross-compiled).
+  quickjs-native:
+    uses: ./.github/workflows/quickjs-native.yml
+
   # Native AOT publish of tests/Inertia.Net.AotSmoke (any IL2xxx/IL3xxx warning fails), then protocol smoke checks on the binary.
   aot-smoke:
     runs-on: ubuntu-latest
