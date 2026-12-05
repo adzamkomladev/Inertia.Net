@@ -32,7 +32,7 @@ public sealed class InertiaPostgresCacheOptions
     /// <summary>
     /// The most SSR renders kept at once. The render key includes the page URL with its query string, so without a cap any visitor can
     /// add rows until the disk fills. The background sweep (on the first write, then every 1,024) removes the renders closest to expiring past the cap, so
-    /// the table can hold up to 1,024 more per app instance until the next sweep or until they expire. Default 10,000; null for no cap.
+    /// the table can hold up to 1,024 more per app instance until the next sweep or until they expire. Default 10,000; null for no cap. Must be positive.
     /// </summary>
     public int? MaxSsrEntries { get; set; } = 10_000;
 
@@ -75,6 +75,7 @@ public static class InertiaPostgresCacheExtensions
         ArgumentNullException.ThrowIfNull(services);
         var options = services.AddOptions<InertiaPostgresCacheOptions>();
         if (configure is not null) options.Configure(configure);
+        options.Validate(static o => o.MaxSsrEntries is null or > 0, "InertiaPostgresCacheOptions.MaxSsrEntries must be positive, or null for no cap.");
         options.Validate(static o => { try { PostgresLiveBackplane.ValidTableName(o.TableName, nameof(o.TableName)); return true; } catch (ArgumentException) { return false; } },
             "InertiaPostgresCacheOptions.TableName must be an identifier, optionally schema-qualified.").ValidateOnStart();
         services.Replace(ServiceDescriptor.Singleton<IInertiaCacheStore>(static sp => new PostgresInertiaCacheStore(
@@ -138,8 +139,9 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
             sweeps.Add($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch}))");
         if (options.MaxSsrEntries is { } max)
         {
-            sweeps.Add($"DELETE FROM {table} WHERE key IN (SELECT key FROM {table} WHERE starts_with(key, 'inertia:ssr:') "
-                + $"ORDER BY expires_at DESC OFFSET {Math.Max(max, 0)})");
+            // By row version, as the expiry sweep: a render refreshed while the sweep runs is a new row version and survives it.
+            sweeps.Add($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE starts_with(key, 'inertia:ssr:') "
+                + $"ORDER BY expires_at DESC OFFSET {max}))");
         }
 
         _sweeps = [.. sweeps];
@@ -215,7 +217,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         }
 
         // On each instance's first write as well, so replicas that restart before 1,024 writes still prune a shared table.
-        if (_sweepRequests is not null && Interlocked.Increment(ref _writes) % SweepEvery == 1)
+        if (_sweepRequests is not null && (uint)Interlocked.Increment(ref _writes) % SweepEvery == 1)
             _sweepRequests.Writer.TryWrite(0);
     }
 

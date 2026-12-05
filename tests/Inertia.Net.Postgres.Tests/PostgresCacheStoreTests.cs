@@ -37,6 +37,13 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
 
     private static InertiaCacheEntryOptions Entry(TimeSpan? ttl = null, params string[] tags) => new(ttl ?? TimeSpan.FromMinutes(1), tags);
 
+    [Fact]
+    public void A_cap_below_one_is_rejected()
+    {
+        var services = new ServiceCollection().AddInertiaPostgresCache(o => { o.ConnectionString = "Host=localhost"; o.MaxSsrEntries = 0; }).BuildServiceProvider();
+        Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => services.GetRequiredService<IInertiaCacheStore>());
+    }
+
     // Each query string makes its own SSR render: the sweep keeps the renders closest to expiring from piling up, and leaves props alone.
     [Fact]
     public async Task Sweep_removes_ssr_entries_past_the_cap_closest_to_expiring_first()

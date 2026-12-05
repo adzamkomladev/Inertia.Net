@@ -70,7 +70,8 @@ public class InertiaRequestTests
     {
         var atLimit = string.Join(',', Enumerable.Range(0, InertiaRequest.MaxListEntries).Select(i => "p" + i));
         Assert.Equal(InertiaRequest.MaxListEntries, Parse(InertiaHeaders.PartialData, atLimit).Only!.Length);
-        Assert.Null(Parse(InertiaHeaders.PartialData, atLimit + ",extra").Only);
+        Assert.Empty(Parse(InertiaHeaders.PartialData, atLimit + ",extra").Only!); // matches nothing, rather than everything
+        Assert.Null(Parse(InertiaHeaders.PartialExcept, atLimit + ",extra").Except);
         Assert.Null(Parse(InertiaHeaders.ExceptOnceProps, new StringValues([atLimit, "extra"])).ExceptOnceProps);
     }
 

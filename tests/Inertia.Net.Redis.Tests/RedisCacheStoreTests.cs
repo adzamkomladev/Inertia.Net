@@ -69,6 +69,13 @@ public sealed class RedisCacheStoreTests
         await redis.GetDatabase().PingAsync();
     }
 
+    [Fact]
+    public void A_cap_below_one_is_rejected()
+    {
+        var services = new ServiceCollection().AddInertiaRedisCache(o => { o.Configuration = "localhost:1"; o.MaxSsrEntries = 0; }).BuildServiceProvider();
+        Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => services.GetRequiredService<IInertiaCacheStore>());
+    }
+
     // Each query string makes its own SSR render: the cap keeps the renders closest to expiring from piling up, and leaves props alone.
     [Fact]
     public async Task Ssr_entries_past_the_cap_are_removed_closest_to_expiring_first()

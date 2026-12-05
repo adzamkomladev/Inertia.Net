@@ -33,6 +33,7 @@ public sealed class InertiaRedisCacheOptions
     /// <summary>
     /// The most SSR renders kept at once. The render key includes the page URL with its query string, so without a cap any visitor can
     /// add entries until Redis runs out of memory. Past the cap, the renders closest to expiring are removed. Default 10,000; null for no cap.
+    /// Must be positive.
     /// </summary>
     public int? MaxSsrEntries { get; set; } = 10_000;
 }
@@ -326,7 +327,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         }
 
         // The SSR index joins the entry's own script, so an entry and its place under the cap change together.
-        var cap = key.Kind == InertiaCacheEntryKind.Ssr && _options.MaxSsrEntries is { } max ? Math.Max(max, 1) : 0;
+        var cap = key.Kind == InertiaCacheEntryKind.Ssr && _options.MaxSsrEntries is { } max ? max : 0;
         if (tags.Count == 0)
         {
             await Database.ScriptEvaluateAsync(SetUntagged.ExecutableScript,

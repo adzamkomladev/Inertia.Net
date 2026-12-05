@@ -278,6 +278,26 @@ public class ResultTests
         Assert.False(plain.Response.Headers.ContainsKey(InertiaHeaders.Location));
     }
 
+    // An oversized allowlist must not widen a partial reload into one that runs every optional and deferred loader.
+    [Fact]
+    public async Task An_oversized_partial_reload_resolves_no_props()
+    {
+        var loads = 0;
+        var context = _harness.Context().AsInertia();
+        context.Request.Headers[InertiaHeaders.PartialComponent] = "Page";
+        context.Request.Headers[InertiaHeaders.PartialData] = string.Join(',', Enumerable.Range(0, InertiaRequest.MaxListEntries + 1).Select(i => "p" + i));
+        var page = Harness.ParsePage(await Harness.ExecuteAsync(context, Inertia.Render("Page", new InertiaProps
+        {
+            ["optional"] = Inertia.Optional(() => { loads++; return Task.FromResult(1); }),
+            ["deferred"] = Inertia.Defer(() => { loads++; return Task.FromResult(2); }),
+            ["plain"] = 3,
+        })));
+        Assert.Equal(0, loads);
+        Assert.Null(page["props"]!["optional"]);
+        Assert.Null(page["props"]!["deferred"]);
+        Assert.Null(page["props"]!["plain"]);
+    }
+
     // The client does window.location = url, so only http(s) and relative URLs may reach X-Inertia-Location.
     [Theory]
     [InlineData("javascript:alert(1)")]

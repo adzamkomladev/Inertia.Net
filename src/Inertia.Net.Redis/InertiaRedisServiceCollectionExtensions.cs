@@ -22,6 +22,8 @@ public static class InertiaRedisServiceCollectionExtensions
             options.Configure(configure);
         }
 
+        options.Validate(static o => o.MaxSsrEntries is null or > 0, "InertiaRedisCacheOptions.MaxSsrEntries must be positive, or null for no cap.")
+            .ValidateOnStart();
         services.Replace(ServiceDescriptor.Singleton<IInertiaCacheStore, RedisInertiaCacheStore>());
         return services;
     }
