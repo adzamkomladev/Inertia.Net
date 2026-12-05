@@ -336,6 +336,40 @@ public sealed class LiveSseTests
     }
 
     [Fact]
+    public void A_ping_queued_while_an_event_is_admitted_never_makes_it_overflow()
+    {
+        var connection = new SseConnection("t", ["public:feed"], 2);
+        Assert.True(connection.TryEnqueue("{}"u8.ToArray()));
+        Assert.True(connection.Queue.Writer.TryWrite([])); // the ping lands before its flag is read
+        Assert.True(connection.TryEnqueue("{}"u8.ToArray()));
+        Assert.False(connection.TryEnqueue("{}"u8.ToArray()));
+    }
+
+    [Fact]
+    public async Task Heartbeats_continue_after_a_ping_skipped_for_a_queued_event()
+    {
+        var clock = new FakeTimeProvider();
+        var interval = TimeSpan.FromSeconds(15);
+        var connection = new SseConnection("t", ["public:feed"], 4);
+        await using var stream = InertiaLiveSseExtensions.StreamAsync(connection, "{}"u8.ToArray(), interval, null, clock, Ct)
+            .GetAsyncEnumerator(Ct);
+        Assert.True(await stream.MoveNextAsync());
+        Assert.True(connection.TryEnqueue("{}"u8.ToArray()));
+        Assert.True(await stream.MoveNextAsync()); // starts the heartbeat timer and stops at the first event
+
+        clock.Advance(interval); // the ping is queued while the stream is not reading
+        Assert.Equal(1, connection.PingQueued);
+        Assert.True(connection.TryEnqueue("{}"u8.ToArray())); // an event behind it makes it unnecessary
+        Assert.True(await stream.MoveNextAsync());
+        Assert.Equal("inertia", stream.Current.EventType);
+
+        var next = stream.MoveNextAsync();
+        clock.Advance(interval);
+        Assert.True(await next.AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        Assert.Equal("ping", stream.Current.EventType);
+    }
+
+    [Fact]
     public async Task A_ping_that_finds_the_queue_full_is_retried_after_the_queue_drains()
     {
         var clock = new FakeTimeProvider();

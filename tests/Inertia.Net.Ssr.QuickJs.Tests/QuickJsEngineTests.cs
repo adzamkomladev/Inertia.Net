@@ -259,20 +259,22 @@ public sealed class QuickJsEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task A_render_cancelled_while_queued_completes_once_its_worker_reaches_it()
+    public async Task A_render_cancelled_while_queued_completes_at_once_and_is_never_run()
     {
         using var engine = await StartAsync(Bundle("""
-            globalThis.renderInertiaPage = () => { const end = Date.now() + 200; while (Date.now() < end) {} return JSON.stringify({ head: [], body: "<p>slow</p>" }) }
+            let runs = 0
+            globalThis.renderInertiaPage = () => { runs++; const end = Date.now() + 300; while (Date.now() < end) {} return JSON.stringify({ head: [], body: String(runs) }) }
             """));
         var running = RenderAsync(engine, "{}"u8.ToArray());
         using var cancel = new CancellationTokenSource();
         var queued = RenderUntilAsync(engine, "{}"u8.ToArray(), cancel.Token);
         await cancel.CancelAsync();
 
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-        Assert.False(queued.IsCompleted); // the worker is still busy: the page buffer may still be read
-        Assert.Equal(SsrFailure.Timeout, (await queued).Failure);
-        Assert.NotNull((await running).Render);
+        Assert.Equal(SsrFailure.Timeout, (await queued.WaitAsync(TimeSpan.FromMilliseconds(250), TestContext.Current.CancellationToken)).Failure);
+        Assert.False(running.IsCompleted); // completed while the worker was still busy, so the worker never reads its page
+        using (var first = (await running).Render!) Assert.Equal("1", Encoding.UTF8.GetString(first.Body.Span));
+        using var next = (await RenderAsync(engine, "{}"u8.ToArray())).Render!;
+        Assert.Equal("2", Encoding.UTF8.GetString(next.Body.Span)); // the cancelled render never ran
         Assert.Equal(0, engine.Recycles);
     }
 

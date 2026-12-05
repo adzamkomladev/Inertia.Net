@@ -127,14 +127,19 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
     /// <summary>1 while the stream's idle ping is in <see cref="Queue"/>; at most one is ever queued.</summary>
     internal int PingQueued;
 
+    // Events in the queue, counted apart from the ping so that a heartbeat never makes an event look like an overflow.
+    private int _events;
+
     /// <summary>Queues a live event unless <see cref="Capacity"/> events are already waiting.</summary>
-    /// <remarks>shortcut: a ping consumed between the two reads can admit one event above Capacity; the channel still bounds the queue at
-    /// Capacity + 1. Count the events separately if an exact limit is ever needed.</remarks>
     public bool TryEnqueue(byte[] data)
     {
-        var ping = Volatile.Read(ref PingQueued);
-        return Queue.Reader.Count - ping < Capacity && Queue.Writer.TryWrite(data);
+        if (Interlocked.Increment(ref _events) <= Capacity && Queue.Writer.TryWrite(data)) return true;
+        Interlocked.Decrement(ref _events);
+        return false;
     }
+
+    /// <summary>Called by the stream for each event it takes from <see cref="Queue"/>.</summary>
+    public void Dequeued() => Interlocked.Decrement(ref _events);
 
     /// <summary>Aborts the HTTP connection (set by the endpoint).</summary>
     public Action? Abort { get; set; }

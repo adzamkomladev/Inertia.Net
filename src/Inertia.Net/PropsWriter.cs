@@ -103,6 +103,7 @@ internal sealed partial class PropsWriter
         _capture = null;
         _services = null;
         _cancellationToken = default;
+        _stores.End();
         // Kept for the next render of this pooled writer: cleared, and dropped only when large.
         Reset(ref _mergeProps);
         Reset(ref _prependProps);

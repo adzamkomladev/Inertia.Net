@@ -51,6 +51,9 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
     private RequestDelegate? _pipeline;
     private Task? _warming;
 
+    // shortcut: startup filters registered before AddInertia (the host's host filtering and forwarded headers among them) wrap this one,
+    // so prewarm requests skip them; being outermost would make host filtering reject prewarm on apps that restrict AllowedHosts. Send
+    // prewarm through the server instead if an app needs those filters on warm requests.
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
     {
         app.Use(rest =>
@@ -162,7 +165,7 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
         return origin is null ? ("http", "localhost") : (origin.Scheme, origin.Authority);
     }
 
-    private static async Task<int> RequestAsync(RequestDelegate pipeline, IHttpContextFactory contexts, string scheme, string host, string path,
+    internal static async Task<int> RequestAsync(RequestDelegate pipeline, IHttpContextFactory contexts, string scheme, string host, string path,
         CancellationToken cancellationToken)
     {
         var query = path.IndexOf('?', StringComparison.Ordinal);
@@ -189,6 +192,7 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
         try
         {
             await pipeline(context);
+            await response.StartAsync(); // OnStarting callbacks may still change the status, as they would before a server sent it
             return context.Response.StatusCode;
         }
         finally
@@ -221,17 +225,22 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
 
         public void OnCompleted(Func<object, Task> callback, object state) => (_completed ??= []).Add((callback, state));
 
+        private Exception? _startFailure;
+
+        // Runs the OnStarting callbacks once; a failure is rethrown by CompleteAsync, after the completion callbacks.
+        public async Task StartAsync()
+        {
+            if (HasStarted) return;
+            HasStarted = true;
+            _startFailure = await RunAsync(_starting, stopOnFailure: true);
+        }
+
         // Every completion callback runs (one disposes the request's services) even when a starting or another completion callback
         // throws; the first failure is rethrown afterwards.
         public async Task CompleteAsync()
         {
-            Exception? failure = null;
-            if (!HasStarted)
-            {
-                HasStarted = true;
-                failure = await RunAsync(_starting, stopOnFailure: true);
-            }
-
+            await StartAsync();
+            var failure = _startFailure;
             var completed = await RunAsync(_completed, stopOnFailure: false);
             failure ??= completed;
             if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);

@@ -201,6 +201,23 @@ public sealed class SsrPrewarmTests
     }
 
     [Fact]
+    public async Task A_status_a_starting_callback_sets_is_the_status_prewarm_checks()
+    {
+        var (app, _, _) = await StartAsync([]);
+        await using var _app = app;
+        var status = await SsrPrewarmer.RequestAsync(http =>
+        {
+            http.Response.OnStarting(() =>
+            {
+                http.Response.StatusCode = StatusCodes.Status302Found;
+                return Task.CompletedTask;
+            });
+            return Task.CompletedTask;
+        }, app.Services.GetRequiredService<IHttpContextFactory>(), "http", "localhost", "/", TestContext.Current.CancellationToken);
+        Assert.Equal(StatusCodes.Status302Found, status);
+    }
+
+    [Fact]
     public async Task Completion_callbacks_run_when_a_starting_callback_throws()
     {
         var (app, _, seen) = await StartAsync([]);

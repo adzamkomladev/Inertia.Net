@@ -607,6 +607,9 @@ internal sealed class PendingStores
         _written.Clear();
     }
 
+    /// <summary>Ends a render: drops the values it wrote, so a pooled writer holds no cached payloads while idle.</summary>
+    public void End() => _written.Clear();
+
     /// <summary>A store was cancelled (the request is gone): the render that drains it must not end as if it succeeded.</summary>
     public void MarkCancelled() => Volatile.Write(ref _cancelled, true);
 

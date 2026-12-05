@@ -9,7 +9,7 @@ namespace Inertia.Net;
 /// compiled once at startup. A render's deadline and the request interrupt the script; a worker replaces its runtime after
 /// <see cref="QuickJsSsrOptions.RecycleAfterRenders"/> renders, above <see cref="QuickJsSsrOptions.MaxHeapBytes"/>, or after an
 /// interrupted, out-of-memory or stuck render, or a failed one that left jobs queued. A render's task completes once its worker is done
-/// with the page buffer, before any runtime replacement. Bundle loading at startup is bounded by <see cref="QuickJsSsrOptions.StartupTimeout"/>.
+/// with the page buffer, before any runtime replacement; one cancelled while queued completes at once and is never read. Bundle loading at startup is bounded by <see cref="QuickJsSsrOptions.StartupTimeout"/>.
 /// </summary>
 internal sealed partial class QuickJsEngine : ISsrEngine
 {
@@ -101,12 +101,15 @@ internal sealed partial class QuickJsEngine : ISsrEngine
     {
         if (!_ready) return new(SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS renderer is not running."));
         var job = new Job(pageJson, cancellationToken);
+        // A job still queued when its render is cancelled (a worker busy or reloading its runtime) completes at once; no worker reads it.
+        job.Cancellation = cancellationToken.UnsafeRegister(static state => ((Job)state!).CancelIfQueued(), job);
         try
         {
             _jobs.Add(job, CancellationToken.None);
         }
         catch (InvalidOperationException)
         {
+            job.Cancellation.Dispose();
             return new(SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS renderer has stopped."));
         }
 
@@ -172,11 +175,31 @@ internal sealed partial class QuickJsEngine : ISsrEngine
 
     private sealed class Job(ReadOnlyMemory<byte> page, CancellationToken cancellationToken)
     {
+        private int _state; // 0 queued, 1 taken by a worker, 2 cancelled while queued
+
         public ReadOnlyMemory<byte> Page { get; } = page;
 
         public CancellationToken CancellationToken { get; } = cancellationToken;
 
         public TaskCompletionSource<SsrEngineResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public CancellationTokenRegistration Cancellation { get; set; }
+
+        // The worker owns the page buffer only once it takes the job; false when the job was cancelled (and completed) first.
+        public bool TryTake()
+        {
+            var taken = Interlocked.CompareExchange(ref _state, 1, 0) == 0;
+            Cancellation.Dispose();
+            return taken;
+        }
+
+        public void CancelIfQueued()
+        {
+            if (Interlocked.CompareExchange(ref _state, 2, 0) == 0)
+            {
+                Completion.TrySetResult(SsrEngineResult.Failed(SsrFailure.Timeout, "The render was cancelled before a QuickJS worker took it."));
+            }
+        }
     }
 
     private sealed class Worker
@@ -229,6 +252,7 @@ internal sealed partial class QuickJsEngine : ISsrEngine
             {
                 foreach (var job in _engine._jobs.GetConsumingEnumerable())
                 {
+                    if (!job.TryTake()) continue;
                     SsrEngineResult result;
                     bool recycle;
                     try
@@ -301,11 +325,6 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         private unsafe SsrEngineResult Render(Job job, out bool recycle)
         {
             recycle = false;
-            if (job.CancellationToken.IsCancellationRequested)
-            {
-                return SsrEngineResult.Failed(SsrFailure.Timeout, "The render was cancelled before a QuickJS worker took it.");
-            }
-
             if (_context == 0) Recycle();
             if (_context == 0) return SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS worker has no runtime.");
 

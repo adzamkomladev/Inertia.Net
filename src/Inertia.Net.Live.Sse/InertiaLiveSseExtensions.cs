@@ -200,17 +200,16 @@ public static class InertiaLiveSseExtensions
                 if (ReferenceEquals(data, Ping))
                 {
                     // An event already queued behind the ping keeps the stream active by itself.
-                    if (idle.PingDue() && !reader.TryPeek(out _))
-                    {
-                        // Rearm from the actual ping; variations in continuation scheduling must not skip the next tick.
-                        idle.Touch();
-                        timer.Change(heartbeat, Timeout.InfiniteTimeSpan);
-                        yield return new(ReadOnlyMemory<byte>.Empty, "ping");
-                    }
-
+                    var send = idle.PingDue() && !reader.TryPeek(out _);
+                    if (send) idle.Touch();
+                    // The timer is one-shot: rearm it whether or not this ping is sent, from here so that variations in continuation
+                    // scheduling cannot skip the next tick (Tick waits out the rest of the period after newer activity).
+                    timer.Change(heartbeat, Timeout.InfiniteTimeSpan);
+                    if (send) yield return new(ReadOnlyMemory<byte>.Empty, "ping");
                     continue;
                 }
 
+                connection.Dequeued();
                 yield return new(data, "inertia");
             }
 

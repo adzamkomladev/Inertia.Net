@@ -154,7 +154,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     }
 
     // One MGET for a page's cached props instead of a GET each. On Redis Cluster the keys share a slot only through a hash tag in KeyPrefix;
-    // without one, or when an ACL denies MGET, each key is read on its own (pipelined, as before).
+    // without one, or when an ACL or the client's CommandMap denies MGET, each key is read on its own (pipelined, as before).
     public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -178,6 +178,10 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
                 || ex.Message.StartsWith("ERR unknown command", StringComparison.Ordinal))
             {
                 _mgetDenied = true;
+            }
+            catch (RedisCommandException)
+            {
+                _mgetDenied = true; // the client's CommandMap disables MGET: it never reaches the server
             }
         }
 

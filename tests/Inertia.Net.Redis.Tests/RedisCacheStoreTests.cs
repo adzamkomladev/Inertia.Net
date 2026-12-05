@@ -382,6 +382,29 @@ public sealed class RedisCacheStoreTests
     }
 
     [Fact]
+    public async Task Cached_props_are_read_key_by_key_when_the_command_map_disables_mget()
+    {
+        Assert.SkipWhen(Url is null, "REDIS_URL is not set");
+        await using var app = App($"{Url},$MGET=");
+        var loads = 0;
+        InertiaProps Props() => new()
+        {
+            ["a"] = Prop(() => { Interlocked.Increment(ref loads); return 1; }).Cache("map-a-" + Guid.NewGuid().ToString("N"), TimeSpan.FromMinutes(1)),
+            ["b"] = Prop(() => { Interlocked.Increment(ref loads); return 2; }).Cache("map-b", TimeSpan.FromMinutes(1)),
+        };
+
+        await RenderAsync(app, Props());
+        loads = 0;
+        var page = await RenderAsync(app, new InertiaProps
+        {
+            ["b"] = Prop(() => { Interlocked.Increment(ref loads); return 3; }).Cache("map-b", TimeSpan.FromMinutes(1)),
+            ["c"] = Prop(() => { Interlocked.Increment(ref loads); return 4; }).Cache("map-c-" + Guid.NewGuid().ToString("N"), TimeSpan.FromMinutes(1)),
+        });
+        Assert.Equal(2, (int?)page["props"]!["b"]); // read although MGET never left the client
+        Assert.Equal(1, loads);
+    }
+
+    [Fact]
     public async Task A_page_of_sixteen_missing_props_stores_them_all_and_the_next_page_loads_none()
     {
         await using var app = App();
