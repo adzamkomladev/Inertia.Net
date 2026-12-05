@@ -139,12 +139,11 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         List<(string, long)> sweeps = [];
         if (options.MaxSsrEntries is { } max)
         {
-            // By row version, as the expiry sweep: a render refreshed while the sweep runs is a new row version and survives it. The victims
-            // are chosen first (FOR UPDATE would also lock every row OFFSET skips), a batch at a time, and a row another transaction holds is
-            // left for the next sweep.
+            // By row version, as the expiry sweep: a render refreshed while the sweep runs is a new row version and survives it. The surplus is
+            // chosen first (FOR UPDATE would also lock every row OFFSET skips); then a batch of it that no other transaction holds is locked.
             sweeps.Add(($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE ctid = ANY(ARRAY("
-                + $"SELECT ctid FROM {table} WHERE starts_with(key, 'inertia:ssr:') ORDER BY expires_at DESC OFFSET {max} LIMIT {SweepBatch})) "
-                + "FOR UPDATE SKIP LOCKED))", 1L << 32));
+                + $"SELECT ctid FROM {table} WHERE starts_with(key, 'inertia:ssr:') ORDER BY expires_at DESC OFFSET {max})) "
+                + $"LIMIT {SweepBatch} FOR UPDATE SKIP LOCKED))", 1L << 32));
         }
 
         if (options.AutoRemoveExpired)

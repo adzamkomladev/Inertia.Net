@@ -66,7 +66,9 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
           redis.call('ZADD', set, now + ttl, member)
           redis.call('ZREMRANGEBYSCORE', set, '-inf', now)
           if redis.call('PTTL', set) < ttl then redis.call('PEXPIRE', set, ttl) end
-          local over = redis.call('ZCARD', set) - max
+          -- At most 256 per write, so lowering the cap on a full cache never blocks the server in one long script; each write still
+          -- removes more than it adds, so the index comes back under the cap.
+          local over = math.min(redis.call('ZCARD', set) - max, 256)
           if over <= 0 then return false end
           local popped = redis.call('ZPOPMIN', set, over)
           local self = false

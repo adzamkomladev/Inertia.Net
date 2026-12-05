@@ -238,6 +238,8 @@ public sealed class SsrNodeProcessTests
     [InlineData("Primary Inertia SSR server process started...", false)]
     [InlineData("Inertia SSR server started. Not really.", false)]
     [InlineData("error: Inertia SSR server started. failed", false)]
+    [InlineData("[N/A / 4242] Inertia SSR server started.", true)]
+    [InlineData("[debug] Inertia SSR server started.", false)]
     public void Only_the_whole_ready_line_counts(string line, bool ready) =>
         Assert.Equal(ready, SsrNodeProcess.IsReadyLine(line, "Inertia SSR server started."));
 

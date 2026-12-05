@@ -599,7 +599,15 @@ internal sealed partial class SsrNodeProcess(
         var expected = readyOutput.AsSpan().Trim();
         if (text.SequenceEqual(expected)) return true;
         return text.Length > 0 && text[0] == '[' && text.IndexOf("] ", StringComparison.Ordinal) is var close and > 0
-            && text[(close + 2)..].SequenceEqual(expected);
+            && IsWorkerPrefix(text[1..close]) && text[(close + 2)..].SequenceEqual(expected);
+
+        // "{worker id} / {pid}", each a number or N/A, as @inertiajs/core prints in cluster mode.
+        static bool IsWorkerPrefix(ReadOnlySpan<char> prefix) =>
+            prefix.IndexOf(" / ", StringComparison.Ordinal) is var slash and > 0
+            && IsPart(prefix[..slash]) && IsPart(prefix[(slash + 3)..]);
+
+        static bool IsPart(ReadOnlySpan<char> part) =>
+            part.SequenceEqual("N/A") || (part.Length > 0 && !part.ContainsAnyExceptInRange('0', '9'));
     }
 
     private void Kill(Process process)
