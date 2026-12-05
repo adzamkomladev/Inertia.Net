@@ -111,7 +111,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         _metrics = metrics;
         _refreshes = refreshes;
         _logger = logger;
-        _managed = _ssr.NodeProcess is not null;
+        _managed = _ssr.NodeProcess is not null || _ssr.EngineFactory is not null; // an engine is managed instance 0
         _bundles = new(static path => path, environment.IsDevelopment(), timeProvider);
         // Relative to the content root, or absolute (then used as it is).
         _bundlePath = _ssr.BundlePath is { Length: > 0 } bundle
@@ -128,9 +128,13 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     }
 
     /// <summary>The production SSR server base URLs: the managed instances, or <see cref="SsrOptions.Urls"/> (default <see cref="SsrOptions.DefaultUrl"/>).</summary>
-    internal static IEnumerable<string> EndpointUrls(SsrOptions ssr) => ssr.NodeProcess is { } node
-        ? Enumerable.Range(0, Math.Max(1, node.Instances)).Select(i => SsrNodeProcess.InstanceUrl(node.BasePort + i))
-        : ssr.Urls.Count > 0 ? ssr.Urls : [SsrOptions.DefaultUrl];
+    internal static IEnumerable<string> EndpointUrls(SsrOptions ssr) => ssr.EngineFactory is not null ? [EngineUrl]
+        : ssr.NodeProcess is { } node
+            ? Enumerable.Range(0, Math.Max(1, node.Instances)).Select(i => SsrNodeProcess.InstanceUrl(node.BasePort + i))
+            : ssr.Urls.Count > 0 ? ssr.Urls : [SsrOptions.DefaultUrl];
+
+    // The display URL of an engine's endpoint; never requested.
+    private const string EngineUrl = "embedded";
 
     internal IReadOnlyList<SsrEndpoint> Endpoints => _endpoints;
 
@@ -517,7 +521,9 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             Attempt attempt;
             try
             {
-                attempt = await SendAsync(endpoint, pageJson, deadline, aborted);
+                attempt = _ssr.EngineFactory is null || endpoint.Instance is null
+                    ? await SendAsync(endpoint, pageJson, deadline, aborted) // the dev server renders in Development
+                    : await RenderOnEngineAsync(pageJson, deadline, aborted);
             }
             finally
             {
@@ -675,6 +681,63 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             page.Dispose();
             return new Attempt(SsrFailure.InvalidResponse, "response", "The SSR server returned an empty or invalid response.");
         }
+    }
+
+    private async ValueTask<Attempt> RenderOnEngineAsync(ReadOnlyMemory<byte> pageJson, CancellationTokenSource deadline, CancellationToken aborted)
+    {
+        if (_nodeProcess.Engine is not { } engine)
+        {
+            return new Attempt(SsrFailure.Unknown, "unknown", "The embedded SSR renderer has not started.");
+        }
+
+        SsrEngineResult result;
+        try
+        {
+            result = await engine.RenderAsync(pageJson, deadline.Token);
+        }
+        catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException ex)
+        {
+            return new Attempt(SsrFailure.Timeout, "timeout", $"The {engine.Name} renderer did not finish within {_ssr.Timeout}.", Inner: ex);
+        }
+        catch (Exception ex)
+        {
+            return new Attempt(SsrFailure.Unknown, "unknown", $"The {engine.Name} renderer failed: {ex.Message}", Inner: ex);
+        }
+
+        if (aborted.IsCancellationRequested)
+        {
+            result.Render?.Dispose();
+            aborted.ThrowIfCancellationRequested();
+        }
+
+        if (result.Render is { } render)
+        {
+            _metrics.RecordResponseSize(render.Head.Length + render.Body.Length);
+            if (render.Head.Length + (long)render.Body.Length > _ssr.MaxResponseBytes)
+            {
+                render.Dispose();
+                var ex = new SsrResponseTooLargeException(_ssr.MaxResponseBytes);
+                return new Attempt(SsrFailure.ResponseTooLarge, "response-too-large", ex.Message, Inner: ex);
+            }
+
+            if (render.Body.Length > 0) return new Attempt(render);
+            render.Dispose();
+            return new Attempt(SsrFailure.InvalidResponse, "response", $"The {engine.Name} renderer returned an empty or invalid page.");
+        }
+
+        var message = result.Message ?? $"The {engine.Name} renderer failed.";
+        return result.Failure switch
+        {
+            SsrFailure.RenderError => new Attempt(SsrFailure.RenderError, "render", message,
+                Details: new SsrError(message, "render", null, null, null, result.Stack)),
+            SsrFailure.Timeout when deadline.IsCancellationRequested =>
+                new Attempt(SsrFailure.Timeout, "timeout", $"The {engine.Name} renderer did not finish within {_ssr.Timeout}."),
+            var failure => new Attempt(failure, failure.Name(), message),
+        };
     }
 
     // Exact for a declared length (plus one byte, so the final zero-length read does not grow the buffer); 16 KiB otherwise.

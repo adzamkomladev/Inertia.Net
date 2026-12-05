@@ -48,7 +48,8 @@ public sealed class InertiaSsrHealthCheck : IHealthCheck
             }
         }
 
-        var servers = _gateway.IsManaged ? "managed Inertia SSR processes" : "Inertia SSR servers";
+        var servers = _gateway.Options.EngineFactory is not null ? "embedded Inertia SSR renderers"
+            : _gateway.IsManaged ? "managed Inertia SSR processes" : "Inertia SSR servers";
         return usable == endpoints.Count
             ? HealthCheckResult.Healthy($"All {endpoints.Count} {servers} can take renders.", data)
             : usable == 0

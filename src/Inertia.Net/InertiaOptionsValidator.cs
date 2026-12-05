@@ -56,6 +56,12 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
             "Ssr.Concurrency.QueueTimeout must be nonnegative and supported by CancellationTokenSource, or Timeout.InfiniteTimeSpan.");
         Check(ssr.CircuitBreaker.FailureThreshold >= 1, "Ssr.CircuitBreaker.FailureThreshold must be at least 1.");
         Check(ssr.CircuitBreaker.BreakDuration > TimeSpan.Zero, "Ssr.CircuitBreaker.BreakDuration must be positive.");
+        if (ssr.EngineMethod is { } engine)
+        {
+            Check(ssr.NodeProcess is null, $"Ssr.{engine}() renders in the app's process: remove Ssr.UseNodeProcess().");
+            Check(ssr.Urls.Count == 0, $"Ssr.Urls is not used with Ssr.{engine}(): it renders in the app's process.");
+        }
+
         if (ssr.NodeProcess is { } node)
         {
             Check(ssr.Urls.Count == 0, "Ssr.Urls is not used with Ssr.UseNodeProcess(): the managed instances listen on NodeProcess.BasePort and up.");

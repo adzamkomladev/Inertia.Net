@@ -107,9 +107,9 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
         foreach (var name in Mounts())
         {
             var ssr = options.Get(name).Ssr;
-            if (ssr.Mode == SsrMode.Disabled || ssr.NodeProcess is null) continue;
+            if (ssr.Mode == SsrMode.Disabled || (ssr.NodeProcess is null && ssr.EngineFactory is null)) continue;
             var process = name.Length == 0 ? services.GetRequiredService<SsrNodeProcess>() : services.GetRequiredKeyedService<SsrNodeProcess>(name);
-            while (!process.IsReady && TimeProvider.System.GetElapsedTime(started) < ReadyWait)
+            while (!process.IsReady && !process.RendersThroughDevServer && TimeProvider.System.GetElapsedTime(started) < ReadyWait)
             {
                 await Task.Delay(100, cancellationToken);
             }

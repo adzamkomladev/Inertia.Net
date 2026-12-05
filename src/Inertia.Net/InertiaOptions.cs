@@ -337,6 +337,25 @@ public sealed class SsrOptions
         configure?.Invoke(NodeProcess);
         return this;
     }
+
+    /// <summary>Creates the in-process renderer set by an engine package; null when renders go to SSR servers.</summary>
+    internal Func<IServiceProvider, ISsrEngine>? EngineFactory { get; private set; }
+
+    /// <summary>The engine package's configuration method, for validation messages (for instance <c>UseQuickJs</c>).</summary>
+    internal string? EngineMethod { get; private set; }
+
+    /// <summary>Renders in the app's process with the engine <paramref name="factory"/> creates; sets <see cref="Mode"/> as <see cref="UseNodeProcess"/> does.</summary>
+    internal SsrOptions UseEngine(string method, Func<IServiceProvider, ISsrEngine> factory)
+    {
+        if (Mode == SsrMode.Disabled)
+        {
+            Mode = SsrMode.Preferred;
+        }
+
+        EngineMethod = method;
+        EngineFactory = factory;
+        return this;
+    }
 }
 
 /// <summary>Limits on concurrent SSR renders, per SSR server and per app instance.</summary>
