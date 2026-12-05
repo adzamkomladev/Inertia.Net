@@ -81,6 +81,12 @@ jobs:
           name: quickjs-native-linux-x64 # the QuickJS tests and smoke checks need this machine's library
           path: artifacts/native/linux-x64
       - run: dotnet build Inertia.Net.slnx -c Release -warnaserror
+      # The QuickJS CPU gate: CPU per render of the fixture bundles on one worker; fails above the React and Svelte ceilings.
+      - name: QuickJS CPU probe
+        run: |
+          set -o pipefail
+          dotnet run --project tests/Inertia.Net.Benchmarks -c Release --no-build -- --quickjs-probe tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures | tee quickjs-probe.txt
+          { echo '### QuickJS CPU probe'; echo '```'; cat quickjs-probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - run: bash eng/coverage.sh
         env:
           MIN: "93.8" # 95.81% at 1.9.0, minus two points

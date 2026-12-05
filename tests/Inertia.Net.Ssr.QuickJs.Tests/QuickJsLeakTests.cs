@@ -15,16 +15,21 @@ public sealed class QuickJsLeakTests
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Resident memory is measured on Linux.");
         using var engine = await QuickJsEngineTests.StartAsync(QuickJsEngineTests.Fixture("react", "embedded.js"));
         var page = QuickJsEngineTests.Page("todos-25");
-        long baseline = 0;
+        // A leak grows in every stretch of renders; the allocator may also grow its heap once (about 17 MiB on Linux, at a varying
+        // render), which is not a leak. So the gate is the median growth per 500 renders, after the first 1,000: at most 2 MiB, the
+        // 4 KiB per render the gate has always allowed.
+        var samples = new List<long>();
         for (var i = 1; i <= 5000; i++)
         {
             (await engine.RenderAsync(page, TestContext.Current.CancellationToken)).Render!.Dispose();
-            if (i == 1000) baseline = Resident();
+            if (i >= 1000 && i % 500 == 0) samples.Add(Resident());
         }
 
-        var growth = Resident() - baseline;
-        TestContext.Current.TestOutputHelper?.WriteLine($"Native RSS growth from render 1,000 to 5,000: {growth / 1024.0 / 1024:F1} MiB; {engine.Recycles} recycles");
-        Assert.InRange(growth, long.MinValue, 16L * 1024 * 1024);
+        var growth = samples.Zip(samples.Skip(1), (before, after) => after - before).Order().ToArray();
+        var median = growth[growth.Length / 2];
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"Native RSS growth per 500 renders: median {median / 1024.0 / 1024:F2} MiB; total {(samples[^1] - samples[0]) / 1024.0 / 1024:F1} MiB; {engine.Recycles} recycles");
+        Assert.InRange(median, long.MinValue, 2L * 1024 * 1024);
         Assert.Equal(5, QuickJsEngineTests.Recycled(engine, 5));
     }
 
