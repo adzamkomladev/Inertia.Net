@@ -25,6 +25,12 @@ public sealed class ViteDevServerTests : IDisposable
             {
                 Thread.Sleep(250);
             }
+            catch (IOException)
+            {
+                // shortcut: a Windows runner can hold the folder longer than 5 s; leaving it in the temp directory harms
+                // nothing. Track the process handle instead if tests ever need the folder gone.
+                return;
+            }
         }
     }
 
