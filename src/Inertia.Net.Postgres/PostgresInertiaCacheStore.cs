@@ -24,10 +24,17 @@ public sealed class InertiaPostgresCacheOptions
     public bool AutoCreateTable { get; set; } = true;
 
     /// <summary>
-    /// Removes expired entries in the background after every 1,024 successful writes. Disable when database maintenance
+    /// Removes expired entries in the background on the first write and after every 1,024 successful writes (the same sweep applies <see cref="MaxSsrEntries"/>). Disable when database maintenance
     /// already deletes expired rows. Expiration on reads applies either way.
     /// </summary>
     public bool AutoRemoveExpired { get; set; } = true;
+
+    /// <summary>
+    /// The most SSR renders kept at once. The render key includes the page URL with its query string, so without a cap any visitor can
+    /// add rows until the disk fills. The background sweep (on the first write, then every 1,024) removes the renders closest to expiring past the cap, so
+    /// the table can hold up to 1,024 more per app instance until the next sweep or until they expire. Default 10,000; null for no cap. Must be positive.
+    /// </summary>
+    public int? MaxSsrEntries { get; set; } = 10_000;
 
     /// <summary>
     /// The SQL that creates the cache table and its indexes, for a migration when <see cref="AutoCreateTable"/> is off
@@ -48,6 +55,7 @@ public sealed class InertiaPostgresCacheOptions
             );
             CREATE INDEX IF NOT EXISTS {name}_tags_idx ON {table} USING gin (tags);
             CREATE INDEX IF NOT EXISTS {name}_expires_at_idx ON {table} (expires_at);
+            CREATE INDEX IF NOT EXISTS {name}_ssr_expires_at_idx ON {table} (expires_at) WHERE starts_with(key, 'inertia:ssr:');
             """;
     }
 }
@@ -67,6 +75,7 @@ public static class InertiaPostgresCacheExtensions
         ArgumentNullException.ThrowIfNull(services);
         var options = services.AddOptions<InertiaPostgresCacheOptions>();
         if (configure is not null) options.Configure(configure);
+        options.Validate(static o => o.MaxSsrEntries is null or > 0, "InertiaPostgresCacheOptions.MaxSsrEntries must be positive, or null for no cap.");
         options.Validate(static o => { try { PostgresLiveBackplane.ValidTableName(o.TableName, nameof(o.TableName)); return true; } catch (ArgumentException) { return false; } },
             "InertiaPostgresCacheOptions.TableName must be an identifier, optionally schema-qualified.").ValidateOnStart();
         services.Replace(ServiceDescriptor.Singleton<IInertiaCacheStore>(static sp => new PostgresInertiaCacheStore(
@@ -89,7 +98,8 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
     private readonly NpgsqlDataSource _source;
     private readonly bool _ownsSource;
     private readonly InertiaPostgresCacheOptions _options;
-    private readonly string _get, _getMany, _set, _remove, _removeTag, _clearKind, _sweep;
+    private readonly string _get, _getMany, _set, _remove, _removeTag, _clearKind;
+    private readonly (string Sql, long Lock)[] _sweeps;
     private readonly SemaphoreSlim _tableGate = new(1, 1);
     private volatile bool _tableReady;
     private int _writes;
@@ -124,9 +134,25 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         _remove = $"DELETE FROM {table} WHERE key = $1";
         _removeTag = $"DELETE FROM {table} WHERE tags @> ARRAY[$1]";
         _clearKind = $"DELETE FROM {table} WHERE starts_with(key, $1) OR tags @> ARRAY[$2]";
-        _sweep = $"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch}))";
-        _table = table;
+        // The cap first. The expiry delete skips rows another transaction holds, so it never waits behind one. Each has its own advisory lock (expiry keeps the
+        // key older versions use), so an instance busy with one never makes another skip the other.
+        List<(string, long)> sweeps = [];
+        if (options.MaxSsrEntries is { } max)
+        {
+            // By row version, as the expiry sweep: a render refreshed while the sweep runs is a new row version and survives it. The surplus is
+            // chosen first, at most four batches of it (FOR UPDATE would also lock every row OFFSET skips); then a batch of those that no other
+            // transaction holds is locked.
+            sweeps.Add(($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE ctid = ANY(ARRAY("
+                + $"SELECT ctid FROM {table} WHERE starts_with(key, 'inertia:ssr:') ORDER BY expires_at DESC OFFSET {max} LIMIT {SweepBatch * 4})) "
+                + $"LIMIT {SweepBatch} FOR UPDATE SKIP LOCKED))", 1L << 32));
+        }
+
         if (options.AutoRemoveExpired)
+            sweeps.Add(($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch} FOR UPDATE SKIP LOCKED))", 0));
+
+        _sweeps = [.. sweeps];
+        _table = table;
+        if (_sweeps.Length > 0)
         {
             _sweepRequests = Channel.CreateBounded<byte>(new BoundedChannelOptions(1) { SingleReader = true });
             _stopping = new CancellationTokenSource();
@@ -196,7 +222,8 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        if (_sweepRequests is not null && Interlocked.Increment(ref _writes) % SweepEvery == 0)
+        // On each instance's first write as well, so replicas that restart before 1,024 writes still prune a shared table.
+        if (_sweepRequests is not null && (uint)Interlocked.Increment(ref _writes) % SweepEvery == 1)
             _sweepRequests.Writer.TryWrite(0);
     }
 
@@ -206,31 +233,38 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         {
             await foreach (var _ in requests.ReadAllAsync(stopping).ConfigureAwait(false))
             {
-                stopping.ThrowIfCancellationRequested();
-                try
+                // Each statement in its own transaction, so one that fails or times out (a locked expired row) never undoes the other.
+                foreach (var (sql, slot) in _sweeps)
                 {
-                    await using var connection = await _source.OpenConnectionAsync(stopping).ConfigureAwait(false);
-                    await using var transaction = await connection.BeginTransactionAsync(stopping).ConfigureAwait(false);
-                    // Resolve aliases like "cache" and "public.cache" to the same table identity.
-                    await using var gate = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(6873046000000000000 + to_regclass($1)::oid::bigint)", connection, transaction);
-                    gate.Parameters.Add(new NpgsqlParameter<string> { TypedValue = _table });
-                    if (await gate.ExecuteScalarAsync(stopping).ConfigureAwait(false) is not true) continue;
+                    stopping.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await using var connection = await _source.OpenConnectionAsync(stopping).ConfigureAwait(false);
+                        await using var transaction = await connection.BeginTransactionAsync(stopping).ConfigureAwait(false);
+                        // Resolve aliases like "cache" and "public.cache" to the same table identity.
+                        await using var gate = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(6873046000000000000 + $2 + to_regclass($1)::oid::bigint)", connection, transaction);
+                        gate.Parameters.Add(new NpgsqlParameter<string> { TypedValue = _table });
+                        gate.Parameters.Add(new NpgsqlParameter<long> { TypedValue = slot });
+                        if (await gate.ExecuteScalarAsync(stopping).ConfigureAwait(false) is not true) continue; // another instance runs this one
 
-                    await using var sweep = new NpgsqlCommand(_sweep, connection, transaction);
-                    await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
-                    await transaction.CommitAsync(stopping).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    if (stopping.IsCancellationRequested) return;
-                    if (_logger is not null) LogSweepFailed(_logger, ex);
+                        await using var sweep = new NpgsqlCommand(sql, connection, transaction);
+                        var removed = await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
+                        await transaction.CommitAsync(stopping).ConfigureAwait(false);
+                        // More may be left: after a full expiry batch, or after any SSR pruning (a locked victim can leave a batch short).
+                        if (removed >= SweepBatch || (slot != 0 && removed > 0)) _sweepRequests!.Writer.TryWrite(0);
+                    }
+                    catch (Exception ex)
+                    {
+                        if (stopping.IsCancellationRequested) return;
+                        if (_logger is not null) LogSweepFailed(_logger, ex);
+                    }
                 }
             }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The PostgreSQL Inertia cache could not remove expired entries.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The PostgreSQL Inertia cache could not remove expired or surplus SSR entries.")]
     private static partial void LogSweepFailed(ILogger logger, Exception exception);
 
     public async ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)

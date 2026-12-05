@@ -15,10 +15,10 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IInertiaCacheStore Store()
+    private IInertiaCacheStore Store(Action<InertiaPostgresCacheOptions>? configure = null)
     {
         Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
-        _app ??= new ServiceCollection().AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = _table; }).BuildServiceProvider();
+        _app ??= new ServiceCollection().AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = _table; configure?.Invoke(o); }).BuildServiceProvider();
         return _app.GetRequiredService<IInertiaCacheStore>();
     }
 
@@ -36,6 +36,36 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     private static InertiaCacheKey Ssr(string key) => new(InertiaCacheEntryKind.Ssr, key);
 
     private static InertiaCacheEntryOptions Entry(TimeSpan? ttl = null, params string[] tags) => new(ttl ?? TimeSpan.FromMinutes(1), tags);
+
+    [Fact]
+    public void A_cap_below_one_is_rejected()
+    {
+        var services = new ServiceCollection().AddInertiaPostgresCache(o => { o.ConnectionString = "Host=localhost"; o.MaxSsrEntries = 0; }).BuildServiceProvider();
+        Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => services.GetRequiredService<IInertiaCacheStore>());
+    }
+
+    // Each query string makes its own SSR render: the sweep keeps the renders closest to expiring from piling up, and leaves props alone.
+    [Fact]
+    public async Task Sweep_removes_ssr_entries_past_the_cap_closest_to_expiring_first()
+    {
+        var store = Store(o => { o.MaxSsrEntries = 10; o.AutoRemoveExpired = false; });
+        await store.SetAsync(Prop("prop"), [1], Entry(TimeSpan.FromSeconds(30)), Ct);
+        for (var i = 0; i < 1024; i++) // the first write and the 1,025th trigger a sweep
+            await store.SetAsync(Ssr("page" + i), [1], Entry(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(i)), Ct);
+
+        await using var source = NpgsqlDataSource.Create(Url!);
+        await using var count = source.CreateCommand($"SELECT count(*) FROM {_table} WHERE starts_with(key, 'inertia:ssr:')");
+        var started = DateTime.UtcNow;
+        while ((long)(await count.ExecuteScalarAsync(Ct))! > 10)
+        {
+            Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(15), "The sweep did not cap the SSR entries.");
+            await Task.Delay(100, Ct);
+        }
+
+        Assert.NotNull(await store.GetAsync(Ssr("page1014"), Ct));
+        Assert.Null(await store.GetAsync(Ssr("page1013"), Ct));
+        Assert.NotNull(await store.GetAsync(Prop("prop"), Ct));
+    }
 
     [Fact]
     public async Task Values_are_stored_replaced_removed_and_expire()
@@ -101,9 +131,11 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     [Fact]
     public async Task A_sweep_removes_more_expired_rows_than_one_cadence_of_writes()
     {
-        var store = Store();
-        await store.SetAsync(Prop("seed"), [1], Entry(), Ct); // creates the table
+        // The table and its backlog exist, and old1 is locked, before the store's first write (which sweeps) can run.
+        Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
         await using var source = NpgsqlDataSource.Create(Url!);
+        await using (var create = source.CreateCommand(InertiaPostgresCacheOptions.CreateTableSql(_table)))
+            await create.ExecuteNonQueryAsync(Ct);
         await using (var backlog = source.CreateCommand(
             $"INSERT INTO {_table} (key, value, expires_at, tags) SELECT 'old' || i, '\\x01', now() - interval '1 minute', '{{}}' FROM generate_series(1, 3000) i"))
         {
@@ -114,16 +146,41 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         await using (var locked = new NpgsqlCommand($"SELECT key FROM {_table} WHERE key = 'old1' FOR UPDATE", connection, transaction))
             await locked.ExecuteScalarAsync(Ct);
-        for (var i = 1; i < 1023; i++)
-            await store.SetAsync(Prop("k" + i), [1], Entry(), Ct);
-        // The triggering write completes even while the background delete would block on the locked row.
-        await store.SetAsync(Prop("last"), [1], Entry(), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
-        await transaction.CommitAsync(Ct);
-
+        // The triggering write completes while a row is locked; the sweep skips that row instead of waiting for it.
+        await Store().SetAsync(Prop("first"), [1], Entry(), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
         await using var expired = source.CreateCommand($"SELECT count(*) FROM {_table} WHERE expires_at < now()");
-        for (var attempt = 0; attempt < 100 && (long)(await expired.ExecuteScalarAsync(Ct))! != 0; attempt++)
+        for (var attempt = 0; attempt < 100 && (long)(await expired.ExecuteScalarAsync(Ct))! != 1; attempt++)
             await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
-        Assert.Equal(0L, await expired.ExecuteScalarAsync(Ct));
+        Assert.Equal(1L, await expired.ExecuteScalarAsync(Ct)); // old1, locked during the sweep: the next one removes it
+        await transaction.CommitAsync(Ct);
+    }
+
+    // An uncapped store upgraded with a large backlog: the cap deletes it a batch per transaction, sweeping again after each full batch.
+    [Fact]
+    public async Task An_ssr_backlog_larger_than_a_batch_is_pruned_in_batches()
+    {
+        Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
+        await using var source = NpgsqlDataSource.Create(Url!);
+        await using (var create = source.CreateCommand(InertiaPostgresCacheOptions.CreateTableSql(_table)))
+            await create.ExecuteNonQueryAsync(Ct);
+        await using (var backlog = source.CreateCommand(
+            $"INSERT INTO {_table} (key, value, expires_at, tags) SELECT 'inertia:ssr:old' || i, '\\x01', now() + interval '1 hour', '{{}}' FROM generate_series(1, 9000) i"))
+        {
+            await backlog.ExecuteNonQueryAsync(Ct);
+        }
+
+        // A locked row among the victims leaves a batch short; the sweep goes on with the rest.
+        await using var connection = await source.OpenConnectionAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await using (var locked = new NpgsqlCommand($"SELECT key FROM {_table} WHERE key = 'inertia:ssr:old1' FOR UPDATE", connection, transaction))
+            await locked.ExecuteScalarAsync(Ct);
+
+        await Store(o => { o.MaxSsrEntries = 10; o.AutoRemoveExpired = false; }).SetAsync(Prop("first"), [1], Entry(), Ct);
+        await using var count = source.CreateCommand($"SELECT count(*) FROM {_table} WHERE starts_with(key, 'inertia:ssr:')");
+        for (var attempt = 0; attempt < 200 && (long)(await count.ExecuteScalarAsync(Ct))! > 11; attempt++)
+            await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
+        Assert.InRange((long)(await count.ExecuteScalarAsync(Ct))!, 10L, 11L); // 10, plus old1 if it was a victim
+        await transaction.CommitAsync(Ct);
     }
 
     [Fact]

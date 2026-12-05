@@ -39,7 +39,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 |---|---|---|
 | `DefaultPerPage` | `20` | Default page size. |
 | `MaxPerPage` | `100` | Maximum page size. Must be below `int.MaxValue` to allow over-fetching. The default page size must be between 1 and this value. |
-| `MaxPage` | `null` | The last numbered page a bound `PageRequest` may fetch. A page beyond it is empty and runs no query or count. `null` means no ceiling. |
+| `MaxPage` | `10000` | The last numbered page a bound `PageRequest` may fetch. A page beyond it is empty and runs no query or count. `null` means no ceiling. |
 | `PageName` | `"page"` | Numbered-page query parameter. |
 | `PerPageName` | `"perPage"` | Page-size query parameter. |
 | `CursorName` | `"cursor"` | Cursor query parameter. |
@@ -85,7 +85,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `Cache.MaxBytes` | `64 MiB` | Size of the default store's render cache. |
 | `Cache.RenderBehind` | `false` | Serve a `Preferred` page without a cached render client-rendered, and render it after the response. |
 | `Cache.PrewarmPaths` | empty | Pages requested once the app has started, so their renders are cached first. |
-| `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes. Sets `Mode = Preferred` when the mode is `Disabled`. |
+| `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes. Sets `Mode = Preferred` when the mode is `Disabled`. `Executable` defaults to `node` (use an absolute path in production). `ReadyOutput` (default `Inertia SSR server started.`) is the stdout line that marks an instance ready; `null` turns the check off. |
 | `UseQuickJs(configure?)` | off | [Embedded SSR](/docs/embedded-ssr): render in the app's process with QuickJS (`Inertia.Net.Ssr.QuickJs`). Sets `Mode = Preferred` when the mode is `Disabled`. |
 
 To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr()`. The full SSR options are in [Server-side rendering](/docs/server-side-rendering).

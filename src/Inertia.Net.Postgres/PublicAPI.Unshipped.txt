@@ -45,3 +45,5 @@ static Inertia.Net.InertiaPostgresCacheExtensions.AddInertiaPostgresCache(this M
 static Inertia.Net.InertiaPostgresCacheOptions.CreateTableSql(string! tableName = "inertia_cache") -> string!
 Inertia.Net.InertiaPostgresCacheOptions.AutoRemoveExpired.get -> bool
 Inertia.Net.InertiaPostgresCacheOptions.AutoRemoveExpired.set -> void
+Inertia.Net.InertiaPostgresCacheOptions.MaxSsrEntries.get -> int?
+Inertia.Net.InertiaPostgresCacheOptions.MaxSsrEntries.set -> void

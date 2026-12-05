@@ -96,7 +96,7 @@ Some state must survive a redirect: flash data, errors, `clearHistory` and `pres
 
 ### Encrypted cookie (default)
 
-The default store is an encrypted cookie named `.Inertia.State`. The cookie is protected with ASP.NET Core Data Protection, and it is `HttpOnly` and `SameSite=Lax`. The store works without sessions and under Native AOT. Tampered or undecryptable cookies are ignored and deleted. The store logs a warning when the cookie is larger than about 4 KB, because browsers drop larger cookies.
+The default store is an encrypted cookie named `.Inertia.State`. The cookie is protected with ASP.NET Core Data Protection, and it is `HttpOnly` and `SameSite=Lax`. The store works without sessions and under Native AOT. Tampered or undecryptable cookies are ignored and deleted. The cookie expires after 1 day. The store logs a warning when the cookie is larger than about 4 KB, because browsers drop larger cookies.
 
 ### Session store
 

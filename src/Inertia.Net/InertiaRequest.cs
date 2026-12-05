@@ -145,7 +145,8 @@ public readonly struct InertiaRequest
         IsInertia = !StringValues.IsNullOrEmpty(headers[InertiaHeaders.Inertia]);
         Version = NullIfEmpty(headers[InertiaHeaders.Version]);
         PartialComponent = NullIfEmpty(headers[InertiaHeaders.PartialComponent]);
-        Only = ParseList(headers[InertiaHeaders.PartialData]);
+        // An oversized allowlist matches nothing: treating it as absent would resolve every prop, optional and deferred ones included.
+        Only = ParseList(headers[InertiaHeaders.PartialData], allowlist: true);
         Except = ParseList(headers[InertiaHeaders.PartialExcept]);
         Reset = ParseList(headers[InertiaHeaders.Reset]);
         ErrorBag = NullIfEmpty(headers[InertiaHeaders.ErrorBag]);
@@ -219,8 +220,11 @@ public readonly struct InertiaRequest
         return string.IsNullOrEmpty(value) ? null : value;
     }
 
+    // Matching costs paths x filters, so a longer list (no client sends one) is ignored as if absent (Only: as an empty allowlist).
+    internal const int MaxListEntries = 256;
+
     // Two passes (count, then copy) so the result is allocated once at its exact size.
-    private static string[]? ParseList(StringValues values)
+    private static string[]? ParseList(StringValues values, bool allowlist = false)
     {
         if (values.Count == 1 && values[0] is { Length: > 0 } value)
         {
@@ -234,6 +238,7 @@ public readonly struct InertiaRequest
             var countWithHead = value.AsSpan(0, comma).Trim().IsEmpty ? 0 : 1;
             countWithHead = CopyTokens(value.AsSpan(comma + 1), null, countWithHead);
             if (countWithHead == 0) return null;
+            if (countWithHead > MaxListEntries) return allowlist ? [] : null;
             var tokens = new string[countWithHead];
             CopyTokens(value, tokens, 0);
             return tokens;
@@ -243,6 +248,11 @@ public readonly struct InertiaRequest
         if (count == 0)
         {
             return null;
+        }
+
+        if (count > MaxListEntries)
+        {
+            return allowlist ? [] : null;
         }
 
         var list = new string[count];

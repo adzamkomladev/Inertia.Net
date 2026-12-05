@@ -33,7 +33,8 @@ public sealed class SsrNodeProcessTests
             return res.end(JSON.stringify({ head: ['<title>fixture</title>', port], body: `<div data-server-rendered="true" id="app">${page.component}</div>` }))
           }
           res.end('{"status":"OK"}')
-        }).listen(Number(process.env.INERTIA_SSR_PORT), process.env.FIXTURE_HOST ?? '127.0.0.1')
+        }).listen(Number(process.env.INERTIA_SSR_PORT), process.env.FIXTURE_HOST ?? '127.0.0.1',
+          () => { if (!process.env.FIXTURE_SILENT) console.log('Inertia SSR server started.') })
         """;
 
     internal static readonly bool NodeAvailable = CheckNode();
@@ -223,6 +224,60 @@ public sealed class SsrNodeProcessTests
             Assert.Equal(!stopped, ssr.IsReady);
             Assert.Equal(!stopped, IsServerRendered(await RenderAsync(harness)));
             Assert.Single(harness.Logs.Entries, e => e.Message.StartsWith("Started the Node SSR process", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await ssr.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Theory]
+    [InlineData("Inertia SSR server started.", true)]
+    [InlineData("  Inertia SSR server started.  ", true)]
+    [InlineData("[3 / 4242] Inertia SSR server started.", true)] // upstream cluster workers
+    [InlineData("Primary Inertia SSR server process started...", false)]
+    [InlineData("Inertia SSR server started. Not really.", false)]
+    [InlineData("error: Inertia SSR server started. failed", false)]
+    [InlineData("[N/A / 4242] Inertia SSR server started.", true)]
+    [InlineData("[debug] Inertia SSR server started.", false)]
+    public void Only_the_whole_ready_line_counts(string line, bool ready) =>
+        Assert.Equal(ready, SsrNodeProcess.IsReadyLine(line, "Inertia SSR server started."));
+
+    // null is the only opt-out: a blank line would otherwise switch the check off (or match an empty stdout line).
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("   ", false)]
+    [InlineData("started\nready", false)]
+    [InlineData(null, true)]
+    [InlineData("ready", true)]
+    public void A_blank_ready_line_is_rejected(string? readyOutput, bool valid)
+    {
+        var options = new InertiaOptions();
+        options.Ssr.UseNodeProcess(n => n.ReadyOutput = readyOutput);
+        Assert.Equal(valid, new InertiaOptionsValidator().Validate(Microsoft.Extensions.Options.Options.DefaultName, options).Succeeded);
+    }
+
+    [Fact]
+    public void A_custom_ready_line_may_start_with_a_bracket() => Assert.True(SsrNodeProcess.IsReadyLine("[SSR] Listening", "[SSR] Listening"));
+
+    // A server that answers /health without our process printing ReadyOutput may be another local user's listener on the port.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Takes_no_renders_until_the_process_prints_its_ready_line(bool checkReadyOutput)
+    {
+        Assert.SkipUnless(NodeAvailable, "node is not on PATH");
+        var (harness, ssr, _) = Create(configure: o =>
+        {
+            o.Ssr.NodeProcess!.Environment["FIXTURE_SILENT"] = "1";
+            o.Ssr.NodeProcess.StartupTimeout = TimeSpan.FromSeconds(checkReadyOutput ? 2 : 15);
+            if (!checkReadyOutput) o.Ssr.NodeProcess.ReadyOutput = null;
+        });
+        try
+        {
+            await ssr.StartAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(!checkReadyOutput, ssr.IsReady);
+            Assert.Equal(!checkReadyOutput, IsServerRendered(await RenderAsync(harness)));
         }
         finally
         {

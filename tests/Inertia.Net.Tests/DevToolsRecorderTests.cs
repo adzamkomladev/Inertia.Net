@@ -107,7 +107,8 @@ public sealed class DevToolsRecorderTests
     [Theory]
     [InlineData("127.0.0.1", "localhost", StatusCodes.Status200OK)]
     [InlineData("::1", "[::1]:5000", StatusCodes.Status200OK)]
-    [InlineData(null, "app.localhost", StatusCodes.Status200OK)]
+    [InlineData("127.0.0.1", "app.localhost", StatusCodes.Status200OK)]
+    [InlineData(null, "localhost", StatusCodes.Status404NotFound)] // a Unix socket or pipe, often behind a proxy
     [InlineData("10.0.0.5", "localhost", StatusCodes.Status404NotFound)]
     [InlineData("127.0.0.1", "attacker.example", StatusCodes.Status404NotFound)]
     public async Task Without_a_reader_development_serves_entries_only_to_this_machine(string? remote, string host, int status)
@@ -129,6 +130,7 @@ public sealed class DevToolsRecorderTests
     [InlineData("X-Forwarded-Host", "app.example.com")]
     [InlineData("X-Real-IP", "203.0.113.7")]
     [InlineData("Via", "1.1 proxy")]
+    [InlineData("Sec-Fetch-Site", "cross-site")]
     public async Task Without_a_reader_development_refuses_a_request_forwarded_by_a_local_proxy(string header, string value)
     {
         var harness = new Harness(environment: "Development", configureServices: services => services.AddInertiaDevTools());

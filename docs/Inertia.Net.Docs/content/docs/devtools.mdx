@@ -88,7 +88,7 @@ The development startup also writes TypeScript declarations when `o.TypeScript.O
 - The generated TypeScript file is committed if the client build type-checks in CI.
 - Production logs do not contain the DevTools read API.
 
-Without an `Authorize` callback, the read API responds only in Development. Requests must come from this machine through a loopback connection to a loopback host name such as `localhost`. They must have no `X-Forwarded-For`, `Forwarded`, `X-Forwarded-Host`, `X-Real-IP` or `Via` header. Set `Authorize` to allow access from a container or another machine.
+Without an `Authorize` callback, the read API responds only in Development. Requests must come from this machine through a loopback connection to a loopback host name such as `localhost`. They must have no `X-Forwarded-For`, `Forwarded`, `X-Forwarded-Host`, `X-Real-IP` or `Via` header. A request with no remote IP address (a Unix socket or named pipe, as behind a proxy) or with `Sec-Fetch-Site: cross-site` is refused too. Set `Authorize` to allow access from a container, a proxy or another machine.
 
 A reverse proxy on the same machine makes remote requests look local if it adds none of those headers. Set `Authorize` in that case too.
 

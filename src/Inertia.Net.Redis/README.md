@@ -27,6 +27,12 @@ builder.Services.AddInertiaRedisCache(o =>
   a 1.11 instance cached can miss a removal made by an older instance. If stale entries matter, call `ClearPropsAsync()` and
   `ClearSsrAsync()` on `IInertiaCache` once the rollout ends, or deploy every instance at once.
 - On Redis Cluster, put a hash tag in the prefix (`{myapp}:`): an entry, its index and its tag sets change together in one script.
+- SSR cache keys include the page URL with its query string, so `/page?x=<random>` makes one entry per value. `MaxSsrEntries` (default 10,000;
+  `null` for no cap) limits them: past the cap, each SSR write removes the renders closest to expiring. They are indexed in a sorted set,
+  `{KeyPrefix}v2:ssr-index`, under the same prefix, so the Cluster hash-tag rule still applies. Each render and its index entry change in one
+  script. Renders stored before the upgrade are not in the index; they expire on their own TTL. The cap is for
+  `noeviction`: under an LRU or LFU policy Redis bounds memory itself and may evict the index, after which the cap counts only new renders. With a cap, a cache ACL must also allow `TIME` and the sorted-set
+  commands (`+@sortedset`).
 - Failures are not swallowed. While a page renders, Inertia.Net logs a failing store (rate-limited) and renders without the cache;
   `IInertiaCache` calls throw, so a failed invalidation is not silent.
 - The cache store is not verified under Native AOT.

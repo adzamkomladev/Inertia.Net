@@ -21,7 +21,7 @@ public sealed class RedisCacheStoreTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private ServiceProvider App(string? configuration = null, string? prefix = null)
+    private ServiceProvider App(string? configuration = null, string? prefix = null, Action<InertiaRedisCacheOptions>? configure = null)
     {
         Assert.SkipWhen(configuration is null && Url is null, "REDIS_URL is not set");
         var services = new ServiceCollection();
@@ -32,6 +32,7 @@ public sealed class RedisCacheStoreTests
         {
             o.Configuration = configuration ?? Url;
             o.KeyPrefix = prefix ?? _prefix;
+            configure?.Invoke(o);
         });
         return services.BuildServiceProvider();
     }
@@ -66,6 +67,46 @@ public sealed class RedisCacheStoreTests
         }
 
         await redis.GetDatabase().PingAsync();
+    }
+
+    [Fact]
+    public void A_cap_below_one_is_rejected()
+    {
+        var services = new ServiceCollection().AddInertiaRedisCache(o => { o.Configuration = "localhost:1"; o.MaxSsrEntries = 0; }).BuildServiceProvider();
+        Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => services.GetRequiredService<IInertiaCacheStore>());
+    }
+
+    // Each query string makes its own SSR render: the cap keeps the renders closest to expiring from piling up, and leaves props alone.
+    [Fact]
+    public async Task Ssr_entries_past_the_cap_are_removed_closest_to_expiring_first()
+    {
+        await using var app = App(configure: o => o.MaxSsrEntries = 3);
+        var store = Store(app);
+        // Long, staggered TTLs: the test measures eviction, never natural expiry.
+        await store.SetAsync(Key("prop"), [1], Entry(TimeSpan.FromMinutes(10)), Ct);
+        await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "tagged"), [1], Entry(TimeSpan.FromSeconds(30), "t"), Ct);
+        for (var i = 0; i < 6; i++)
+            await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "page" + i), [1], Entry(TimeSpan.FromMinutes(i + 1)), Ct);
+
+        Assert.Null(await store.GetAsync(new(InertiaCacheEntryKind.Ssr, "tagged"), Ct));
+        for (var i = 0; i < 6; i++)
+            Assert.Equal(i >= 3, await store.GetAsync(new(InertiaCacheEntryKind.Ssr, "page" + i), Ct) is not null);
+        Assert.NotNull(await store.GetAsync(Key("prop"), Ct));
+
+        var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
+        await using (redis)
+        {
+            var db = redis.GetDatabase();
+            Assert.Equal(3, await db.SortedSetLengthAsync(_prefix + "v2:ssr-index"));
+
+            // At the cap, a render closer to expiring than every other one is the one dropped: nothing is stored.
+            await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "short"), [1], Entry(TimeSpan.FromSeconds(40)), Ct);
+            Assert.Null(await store.GetAsync(new(InertiaCacheEntryKind.Ssr, "short"), Ct));
+            Assert.Equal(3, await db.SortedSetLengthAsync(_prefix + "v2:ssr-index"));
+            Assert.False(await db.SetContainsAsync(_prefix + "v2:tag:t", "inertia:ssr:tagged")); // its tag membership went with it
+            await store.RemoveByTagAsync(InertiaCacheTags.Ssr, Ct);
+            Assert.False(await db.KeyExistsAsync(_prefix + "v2:ssr-index"));
+        }
     }
 
     [Fact]
@@ -328,7 +369,7 @@ public sealed class RedisCacheStoreTests
 
         using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
         var left = redis.GetServers()[0].Keys(pattern: _prefix + "*").Select(k => (string)k!).Order(StringComparer.Ordinal).ToArray();
-        Assert.Equal([_prefix + "v2:" + new InertiaCacheKey(InertiaCacheEntryKind.Ssr, "h"), _prefix + "v2:tag:even",
+        Assert.Equal([_prefix + "v2:" + new InertiaCacheKey(InertiaCacheEntryKind.Ssr, "h"), _prefix + "v2:ssr-index", _prefix + "v2:tag:even",
             _prefix + "v2:tags:" + new InertiaCacheKey(InertiaCacheEntryKind.Ssr, "h")], left);
         Assert.Equal(1, await redis.GetDatabase().SetLengthAsync(_prefix + "v2:tag:even"));
     }

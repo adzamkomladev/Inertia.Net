@@ -20,7 +20,7 @@ app.MapGet("/posts", (PageRequest request) => Render("Posts/Index", new InertiaP
 }));
 ```
 
-A visit to `/posts?page=2&perPage=5` returns the second group in `posts.data`. The default page size is 20 and the maximum is 100. Configure both in [Pagination options](/docs/configuration#opagination-paginationoptions). To stop at a last page, set `MaxPage` there. A page beyond `MaxPage` is empty and runs no query or count. For infinite scroll, wrap the page value in `Scroll(...)` and render it with `InfiniteScroll`, as shown in [Infinite scroll](/docs/infinite-scroll).
+A visit to `/posts?page=2&perPage=5` returns the second group in `posts.data`. The default page size is 20 and the maximum is 100. Configure both in [Pagination options](/docs/configuration#opagination-paginationoptions). `MaxPage` defaults to 10,000; set it lower to stop at a last page, or to `null` for no ceiling. A page beyond `MaxPage` is empty and runs no query or count, and the page at `MaxPage` reports no next page: `HasMore` is false and `LastPage` is at most `MaxPage`, while `Total` stays the real count. For infinite scroll, wrap the page value in `Scroll(...)` and render it with `InfiniteScroll`, as shown in [Infinite scroll](/docs/infinite-scroll).
 
 `Pagination` creates page values. `Scroll` adds infinite-scroll metadata and merging. Use a page directly for a classic pager.
 
@@ -31,7 +31,7 @@ A visit to `/posts?page=2&perPage=5` returns the second group in `posts.data`. T
 | `Scroll(await Pagination.PaginateAsync(request, key, fetch, ct: ct))` | Cursor-based infinite scroll using your data source |
 | `Scroll(ct => Pagination.PaginateAsync(request, fetch, ct: ct)).Defer()` | A deferred page. Other prop modifiers also work |
 
-Minimal API handlers can take `PageRequest` or `CursorRequest` directly, as in [Infinite scroll](/docs/infinite-scroll). MVC and FastEndpoints can call `PageRequest.From(Request.Query)` and `CursorRequest.From(HttpContext)`. Page numbers below 1 become 1. Invalid page sizes use the default, and sizes above the maximum are reduced to the maximum. Set defaults and parameter names with `o.Pagination` in `AddInertia`. `From` and `BindAsync` keep the query parameter name for the returned page. An explicit paginator name overrides that name.
+Minimal API handlers can take `PageRequest` or `CursorRequest` directly, as in [Infinite scroll](/docs/infinite-scroll). MVC and FastEndpoints can call `await PageRequest.BindAsync(HttpContext)` and `CursorRequest.From(HttpContext)`. `BindAsync` applies `o.Pagination`, including `MaxPage`; `PageRequest.From(Request.Query, ...)` takes its limits as arguments and applies no `MaxPage`. Page numbers below 1 become 1. Invalid page sizes use the default, and sizes above the maximum are reduced to the maximum. Set defaults and parameter names with `o.Pagination` in `AddInertia`. `From` and `BindAsync` keep the query parameter name for the returned page. An explicit paginator name overrides that name.
 
 `Pagination.Paginate` slices an `IReadOnlyList<T>` that is already in memory. For a database, search SDK or HTTP API, use `Pagination.PaginateAsync`. It accepts a `fetch(skip, take, ct)` delegate and an optional count delegate. It requests one extra item to determine `hasMore`. Without a count, `total` and `lastPage` are null. Delegate offsets above `int.MaxValue` return an empty page without calling `fetch`. The optional count still runs. Supply a stable, fully unique ordering to your data source. Pages do not contain URL links. For a classic pager, use `currentPage`, `lastPage`, and `pageName` to build links.
 
@@ -145,7 +145,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.12.0
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.12.1
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -176,7 +176,7 @@ For a hot list, compile the query once and keep the pager in a static field. A c
 static readonly CompiledPager<AppDb, int, Post> PostsByAuthor =
     InertiaCompiledPager.Create((AppDb db, int author) => db.Posts.Where(p => p.AuthorId == author).OrderByDescending(p => p.Id));
 
-var page = await PostsByAuthor.ToPageAsync(db, authorId, PageRequest.From(http), ct: ct);
+var page = await PostsByAuthor.ToPageAsync(db, authorId, (await PageRequest.BindAsync(http))!, ct: ct);
 ```
 
 ### Capped totals
@@ -213,12 +213,12 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.12.0
+dotnet add package Inertia.Net.MongoDB --version 1.12.1
 ```
 
 ```csharp
 ["users"] = await users.Find(u => u.Active).SortBy(u => u.Name).ThenBy(u => u.Id)
-    .ToPageAsync(PageRequest.From(http.Request.Query), ct: ct),
+    .ToPageAsync((await PageRequest.BindAsync(http))!, ct: ct),
 ["feed"] = Scroll(await posts.Find(p => p.Published)
     .ToCursorPageAsync(p => p.CreatedAt, p => p.Id, CursorRequest.From(http), descending: true, ct: ct)),
 ```
