@@ -16,6 +16,25 @@ public sealed class PaginationTests
         Assert.Empty(page.Data);
     }
 
+    // The page at the ceiling is the last one navigation may offer, whatever the total.
+    [Fact]
+    public async Task The_page_at_the_ceiling_advertises_no_next_page()
+    {
+        var harness = new Harness(o => o.Pagination.MaxPage = 2);
+        var last = (await PageRequest.BindAsync(harness.Context("/?page=2&perPage=5")))!;
+        var page = Pagination.Paginate(Items, last);
+        Assert.Equal(5, page.Data.Count);
+        Assert.False(page.HasMore);
+        Assert.Equal(25, page.Total);
+        Assert.Equal(2, page.LastPage);
+        var fetched = await Pagination.PaginateAsync(last,
+            (skip, take, _) => Task.FromResult<IReadOnlyList<int>>(Items.Skip(skip).Take(take).ToArray()),
+            _ => Task.FromResult((long)Items.Length), ct: TestContext.Current.CancellationToken);
+        Assert.False(fetched.HasMore);
+        Assert.Equal(25, fetched.Total);
+        Assert.Equal(2, fetched.LastPage);
+    }
+
     [Fact]
     public async Task A_page_beyond_the_configured_ceiling_is_empty_and_runs_no_query()
     {
@@ -37,7 +56,7 @@ public sealed class PaginationTests
 
         var last = await Pagination.PaginateAsync(within, Fetch, Count, ct: TestContext.Current.CancellationToken);
         Assert.Equal(10, last.Data.Count);
-        Assert.True(last.HasMore);
+        Assert.False(last.HasMore); // page 2 is the ceiling: no next page is offered
         calls = 0;
         var page = await Pagination.PaginateAsync(beyond, Fetch, Count, ct: TestContext.Current.CancellationToken);
         Assert.Empty(page.Data);

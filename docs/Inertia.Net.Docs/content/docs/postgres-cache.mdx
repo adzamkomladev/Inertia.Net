@@ -46,4 +46,4 @@ Redis keeps cache traffic away from your database. The PostgreSQL store uses the
 As with Redis, a failing store is logged (rate-limited) while a page renders, and the page renders without the cache. `IInertiaCache` calls throw, so a failed invalidation is not silent.
 ## Expired rows
 
-Every 1,024 successful writes signals a background sweep that deletes up to 4,096 expired rows. The write does not wait for cleanup, and a table-level advisory lock keeps replicas from sweeping concurrently. Set `AutoRemoveExpired = false` if you run your own maintenance. Expired values are ignored by reads in either mode.
+The first write and every 1,024 successful writes after it signal a background sweep that deletes up to 4,096 expired rows. The write does not wait for cleanup, and a table-level advisory lock keeps replicas from sweeping concurrently. Set `AutoRemoveExpired = false` if you run your own maintenance. Expired values are ignored by reads in either mode.

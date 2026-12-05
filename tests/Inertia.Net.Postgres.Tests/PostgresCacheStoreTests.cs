@@ -43,7 +43,7 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     {
         var store = Store(o => { o.MaxSsrEntries = 10; o.AutoRemoveExpired = false; });
         await store.SetAsync(Prop("prop"), [1], Entry(TimeSpan.FromSeconds(30)), Ct);
-        for (var i = 0; i < 1023; i++) // the 1,024th write triggers the sweep
+        for (var i = 0; i < 1024; i++) // the first write and the 1,025th trigger a sweep
             await store.SetAsync(Ssr("page" + i), [1], Entry(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(i)), Ct);
 
         await using var source = NpgsqlDataSource.Create(Url!);
@@ -55,8 +55,8 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
             await Task.Delay(100, Ct);
         }
 
-        Assert.NotNull(await store.GetAsync(Ssr("page1022"), Ct));
-        Assert.Null(await store.GetAsync(Ssr("page1012"), Ct));
+        Assert.NotNull(await store.GetAsync(Ssr("page1014"), Ct));
+        Assert.Null(await store.GetAsync(Ssr("page1013"), Ct));
         Assert.NotNull(await store.GetAsync(Prop("prop"), Ct));
     }
 
@@ -137,7 +137,7 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         await using (var locked = new NpgsqlCommand($"SELECT key FROM {_table} WHERE key = 'old1' FOR UPDATE", connection, transaction))
             await locked.ExecuteScalarAsync(Ct);
-        for (var i = 1; i < 1023; i++)
+        for (var i = 1; i < 1024; i++) // the seed swept on the first write; the 1,025th write sweeps again
             await store.SetAsync(Prop("k" + i), [1], Entry(), Ct);
         // The triggering write completes even while the background delete would block on the locked row.
         await store.SetAsync(Prop("last"), [1], Entry(), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);

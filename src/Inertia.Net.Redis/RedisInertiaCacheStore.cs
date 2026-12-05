@@ -55,14 +55,41 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     private const byte Raw = 0, Brotli = 1; // the first byte of every stored value
     private const int MaxDecodedLength = 512 * 1024 * 1024; // Redis's own string limit; a corrupt length past it is a miss
 
-    // KEYS: entry, tag index. ARGV: value, entry ttl (ms), prefix. An untagged entry leaves the tags a tagged one of the same key had.
-    private static readonly LuaScript SetUntagged = LuaScript.Prepare("""
+    // Records an SSR entry in the SSR index (a sorted set scored by expiry), drops expired members, and removes the entries closest to
+    // expiring past the cap with their tag memberships (as RemoveMany does). Part of each store script, so an entry and its index change together.
+    private const string CapFunction = """
+        local function cap(set, prefix, ttl, member, max)
+          local time = redis.call('TIME')
+          local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+          redis.call('ZADD', set, now + ttl, member)
+          redis.call('ZREMRANGEBYSCORE', set, '-inf', now)
+          if redis.call('PTTL', set) < ttl then redis.call('PEXPIRE', set, ttl) end
+          local over = redis.call('ZCARD', set) - max
+          if over <= 0 then return end
+          local popped = redis.call('ZPOPMIN', set, over)
+          for i = 1, #popped, 2 do
+            local old = popped[i]
+            local index = prefix .. 'tags:' .. old
+            for _, tag in ipairs(redis.call('SMEMBERS', index)) do
+              redis.call('SREM', prefix .. 'tag:' .. tag, old)
+            end
+            redis.call('UNLINK', prefix .. old, index)
+          end
+        end
+
+        """;
+
+    // KEYS: entry, tag index, [SSR index]. ARGV: value, entry ttl (ms), prefix, [SSR cap]. An untagged entry leaves the tags a tagged one
+    // of the same key had.
+    private static readonly LuaScript SetUntagged = LuaScript.Prepare(CapFunction + """
         local member = string.sub(KEYS[1], string.len(ARGV[3]) + 1)
         for _, old in ipairs(redis.call('SMEMBERS', KEYS[2])) do
           redis.call('SREM', ARGV[3] .. 'tag:' .. old, member)
         end
         redis.call('UNLINK', KEYS[2])
-        return redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+        redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+        if KEYS[3] then cap(KEYS[3], ARGV[3], tonumber(ARGV[2]), member, tonumber(ARGV[4])) end
+        return 1
         """);
 
     // KEYS: entries. ARGV: prefix. Removes each entry with its tag index and tag memberships (clearing a kind after a SCAN).
@@ -79,49 +106,30 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         return #KEYS
         """);
 
-    // KEYS: SSR index (a sorted set of SSR members scored by expiry). ARGV: prefix, entry ttl (ms), member, cap. Records the SSR entry,
-    // drops expired members, and removes the entries closest to expiring past the cap, with their tag memberships (as RemoveMany does).
-    private static readonly LuaScript CapSsr = LuaScript.Prepare("""
-        local time = redis.call('TIME')
-        local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-        local ttl = tonumber(ARGV[2])
-        redis.call('ZADD', KEYS[1], now + ttl, ARGV[3])
-        redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
-        if redis.call('PTTL', KEYS[1]) < ttl then redis.call('PEXPIRE', KEYS[1], ttl) end
-        local over = redis.call('ZCARD', KEYS[1]) - tonumber(ARGV[4])
-        if over <= 0 then return 0 end
-        local popped = redis.call('ZPOPMIN', KEYS[1], over)
-        for i = 1, #popped, 2 do
-          local member = popped[i]
-          local index = ARGV[1] .. 'tags:' .. member
-          for _, tag in ipairs(redis.call('SMEMBERS', index)) do
-            redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
-          end
-          redis.call('UNLINK', ARGV[1] .. member, index)
-        end
-        return over
-        """);
-
-    // KEYS: entry, tag index, tag sets. ARGV: value, entry ttl (ms), prefix, tag set ttl (ms), tags (one per tag set).
-    private static readonly LuaScript Set = LuaScript.Prepare("""
+    // KEYS: entry, tag index, tag sets, [SSR index]. ARGV: value, entry ttl (ms), prefix, tag set ttl (ms), SSR cap (0 for none),
+    // tags (one per tag set).
+    private static readonly LuaScript Set = LuaScript.Prepare(CapFunction + """
         local entry, index = KEYS[1], KEYS[2]
+        local max = tonumber(ARGV[5])
+        local last = max > 0 and #KEYS - 1 or #KEYS
         local member = string.sub(entry, string.len(ARGV[3]) + 1)
         for _, old in ipairs(redis.call('SMEMBERS', index)) do
           redis.call('SREM', ARGV[3] .. 'tag:' .. old, member)
         end
         redis.call('DEL', index)
         redis.call('SET', entry, ARGV[1], 'PX', ARGV[2])
-        for i = 3, #KEYS do
+        for i = 3, last do
           -- An entry that expires on its own stays in its tag sets; sweep two members per add to keep long-lived sets bounded.
           for _, old in ipairs(redis.call('SRANDMEMBER', KEYS[i], 2)) do
             if redis.call('EXISTS', ARGV[3] .. old) == 0 then redis.call('SREM', KEYS[i], old) end
           end
-          redis.call('SADD', index, ARGV[i + 2])
+          redis.call('SADD', index, ARGV[i + 3])
           redis.call('SADD', KEYS[i], member)
           local ttl = redis.call('PTTL', KEYS[i])
           if ttl < tonumber(ARGV[4]) then redis.call('PEXPIRE', KEYS[i], ARGV[4]) end
         end
-        if #KEYS > 2 then redis.call('PEXPIRE', index, ARGV[2]) end
+        if last > 2 then redis.call('PEXPIRE', index, ARGV[2]) end
+        if max > 0 then cap(KEYS[#KEYS], ARGV[3], tonumber(ARGV[2]), member, max) end
         return 1
         """);
 
@@ -317,35 +325,32 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
             tags = tags.Where(t => t != implied).Distinct(StringComparer.Ordinal).ToArray();
         }
 
+        // The SSR index joins the entry's own script, so an entry and its place under the cap change together.
+        var cap = key.Kind == InertiaCacheEntryKind.Ssr && _options.MaxSsrEntries is { } max ? Math.Max(max, 1) : 0;
         if (tags.Count == 0)
         {
-            await Database.ScriptEvaluateAsync(SetUntagged.ExecutableScript, [Prefix + member, Prefix + "tags:" + member], [stored, ttl, Prefix]);
-        }
-        else
-        {
-            await SetTaggedAsync(member, stored, ttl, tags);
+            await Database.ScriptEvaluateAsync(SetUntagged.ExecutableScript,
+                cap > 0 ? [Prefix + member, Prefix + "tags:" + member, Prefix + SsrIndex] : [Prefix + member, Prefix + "tags:" + member],
+                cap > 0 ? [stored, ttl, Prefix, cap] : [stored, ttl, Prefix]);
+            return;
         }
 
-        if (key.Kind == InertiaCacheEntryKind.Ssr && _options.MaxSsrEntries is { } max)
-            await Database.ScriptEvaluateAsync(CapSsr.ExecutableScript, [Prefix + SsrIndex], [Prefix, ttl, member, max]);
-    }
-
-    private async Task SetTaggedAsync(string member, byte[] stored, long ttl, IReadOnlyList<string> tags)
-    {
-        var keys = new RedisKey[tags.Count + 2];
-        var args = new RedisValue[tags.Count + 4];
+        var keys = new RedisKey[tags.Count + (cap > 0 ? 3 : 2)];
+        var args = new RedisValue[tags.Count + 5];
         keys[0] = Prefix + member;
         keys[1] = Prefix + "tags:" + member;
         args[0] = stored;
         args[1] = ttl;
         args[2] = Prefix;
         args[3] = ttl;
+        args[4] = cap;
         for (var i = 0; i < tags.Count; i++)
         {
             keys[i + 2] = Prefix + "tag:" + tags[i];
-            args[i + 4] = tags[i];
+            args[i + 5] = tags[i];
         }
 
+        if (cap > 0) keys[^1] = Prefix + SsrIndex;
         await Database.ScriptEvaluateAsync(Set.ExecutableScript, keys, args);
     }
 

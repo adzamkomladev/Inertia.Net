@@ -231,6 +231,16 @@ public sealed class SsrNodeProcessTests
         }
     }
 
+    [Theory]
+    [InlineData("Inertia SSR server started.", true)]
+    [InlineData("  Inertia SSR server started.  ", true)]
+    [InlineData("[3 / 4242] Inertia SSR server started.", true)] // upstream cluster workers
+    [InlineData("Primary Inertia SSR server process started...", false)]
+    [InlineData("Inertia SSR server started. Not really.", false)]
+    [InlineData("error: Inertia SSR server started. failed", false)]
+    public void Only_the_whole_ready_line_counts(string line, bool ready) =>
+        Assert.Equal(ready, SsrNodeProcess.IsReadyLine(line, "Inertia SSR server started."));
+
     // A server that answers /health without our process printing ReadyOutput may be another local user's listener on the port.
     [Theory]
     [InlineData(true)]

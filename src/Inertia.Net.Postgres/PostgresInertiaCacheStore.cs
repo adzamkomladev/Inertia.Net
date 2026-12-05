@@ -24,14 +24,14 @@ public sealed class InertiaPostgresCacheOptions
     public bool AutoCreateTable { get; set; } = true;
 
     /// <summary>
-    /// Removes expired entries in the background after every 1,024 successful writes (the same sweep applies <see cref="MaxSsrEntries"/>). Disable when database maintenance
+    /// Removes expired entries in the background on the first write and after every 1,024 successful writes (the same sweep applies <see cref="MaxSsrEntries"/>). Disable when database maintenance
     /// already deletes expired rows. Expiration on reads applies either way.
     /// </summary>
     public bool AutoRemoveExpired { get; set; } = true;
 
     /// <summary>
     /// The most SSR renders kept at once. The render key includes the page URL with its query string, so without a cap any visitor can
-    /// add rows until the disk fills. The background sweep (every 1,024 writes) removes the renders closest to expiring past the cap, so
+    /// add rows until the disk fills. The background sweep (on the first write, then every 1,024) removes the renders closest to expiring past the cap, so
     /// the table can briefly hold up to 1,024 more. Default 10,000; null for no cap.
     /// </summary>
     public int? MaxSsrEntries { get; set; } = 10_000;
@@ -55,6 +55,7 @@ public sealed class InertiaPostgresCacheOptions
             );
             CREATE INDEX IF NOT EXISTS {name}_tags_idx ON {table} USING gin (tags);
             CREATE INDEX IF NOT EXISTS {name}_expires_at_idx ON {table} (expires_at);
+            CREATE INDEX IF NOT EXISTS {name}_ssr_expires_at_idx ON {table} (expires_at) WHERE starts_with(key, 'inertia:ssr:');
             """;
     }
 }
@@ -213,7 +214,8 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        if (_sweepRequests is not null && Interlocked.Increment(ref _writes) % SweepEvery == 0)
+        // On each instance's first write as well, so replicas that restart before 1,024 writes still prune a shared table.
+        if (_sweepRequests is not null && Interlocked.Increment(ref _writes) % SweepEvery == 1)
             _sweepRequests.Writer.TryWrite(0);
     }
 

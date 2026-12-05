@@ -1,6 +1,6 @@
 # Inertia.Net.Postgres
 
-With `AddInertiaPostgresCache`, every 1,024 successful writes signal a coalesced background sweep of at most 4,096 expired rows. Replicas use a nonblocking advisory lock on the table; writes do not wait for cleanup. If maintenance is handled separately, set `AutoRemoveExpired = false`. Reads still ignore expired rows.
+With `AddInertiaPostgresCache`, the first write and every 1,024 successful writes after it signal a coalesced background sweep of at most 4,096 expired rows. Replicas use a nonblocking advisory lock on the table; writes do not wait for cleanup. If maintenance is handled separately, set `AutoRemoveExpired = false`. Reads still ignore expired rows.
 
 A PostgreSQL backplane for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net) [live props](https://github.com/adzamkomladev/Inertia.Net#live-props).
 It carries every published event to every app instance and worker over `LISTEN`/`NOTIFY`, so you can run several instances with
@@ -26,7 +26,7 @@ builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Confi
   connections at once. Size `Maximum Pool Size` for your busiest cold page.
 - The table is created on first use. With `AutoCreateTable = false`, run `InertiaPostgresCacheOptions.CreateTableSql()` from a migration.
 - SSR cache keys include the page URL with its query string, so every query string makes a row. `MaxSsrEntries` (default 10,000; `null` for no
-  cap) limits them: the background sweep (every 1,024 writes) deletes SSR rows past the cap, closest to expiring first, so the table can briefly
+  cap) limits them: the background sweep (on the first write, then every 1,024) deletes SSR rows past the cap, closest to expiring first, so the table can briefly
   hold up to 1,024 more. The sweep runs when `AutoRemoveExpired` or `MaxSsrEntries` is set.
 - A failing store is logged while a page renders, which then renders without the cache; `IInertiaCache` calls throw.
 

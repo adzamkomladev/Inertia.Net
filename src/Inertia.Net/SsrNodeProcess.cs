@@ -539,7 +539,7 @@ internal sealed partial class SsrNodeProcess(
         var readyOutput = options.Value.Ssr.NodeProcess?.ReadyOutput;
         process.OutputDataReceived += (_, e) =>
         {
-            if (e.Data is { } data && readyOutput is { Length: > 0 } && data.Contains(readyOutput, StringComparison.Ordinal))
+            if (e.Data is { } data && readyOutput is { Length: > 0 } && IsReadyLine(data, readyOutput))
             {
                 Volatile.Write(ref announced.Value, true);
             }
@@ -581,6 +581,14 @@ internal sealed partial class SsrNodeProcess(
             LogSpawned(_logger, process.Id, startInfo.FileName, arguments);
         }
         return true;
+    }
+
+    // The whole line, optionally after the "[worker / pid] " prefix upstream's cluster mode adds; a line that only mentions it is not enough.
+    internal static bool IsReadyLine(string line, string readyOutput)
+    {
+        var text = line.AsSpan().Trim();
+        if (text.Length > 0 && text[0] == '[' && text.IndexOf("] ", StringComparison.Ordinal) is var close and > 0) text = text[(close + 2)..];
+        return text.SequenceEqual(readyOutput.AsSpan().Trim());
     }
 
     private void Kill(Process process)

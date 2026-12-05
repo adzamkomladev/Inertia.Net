@@ -3630,7 +3630,7 @@ configuration too, because build-time generation cannot run an arbitrary runtime
 |---|---|---|
 | `DefaultPerPage` | `20` | Default page size. |
 | `MaxPerPage` | `100` | Maximum page size. Must be below `int.MaxValue` to allow over-fetching. The default page size must be between 1 and this value. |
-| `MaxPage` | `10000` | The last numbered page that a bound `PageRequest` may fetch. A page beyond it is empty and runs no query or count. `null` means no ceiling. |
+| `MaxPage` | `10000` | The last numbered page that a bound `PageRequest` may fetch. A page beyond it is empty and runs no query or count, and the page at it reports no next page (`HasMore` false, `LastPage` at most `MaxPage`). `null` means no ceiling. |
 | `PageName` | `"page"` | Numbered-page query parameter. |
 | `PerPageName` | `"perPage"` | Page-size query parameter. |
 | `CursorName` | `"cursor"` | Cursor query parameter. |

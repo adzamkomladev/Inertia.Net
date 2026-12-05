@@ -33,8 +33,13 @@ public sealed record Page<T> : IProvidesScrollMetadata, IPaginatedValue
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] // only when true, so uncapped pages keep their shape
     public bool TotalIsLowerBound { get; init; }
-    /// <summary>The last page number, if counted exactly.</summary>
-    public long? LastPage => Total is long total && !TotalIsLowerBound ? Math.Max(1, total / PerPage + (total % PerPage == 0 ? 0 : 1)) : null;
+    /// <summary>The last page number, if counted exactly; never past <see cref="PaginationOptions.MaxPage"/>, which is not served.</summary>
+    public long? LastPage => Total is long total && !TotalIsLowerBound
+        ? Math.Min(Math.Max(1, total / PerPage + (total % PerPage == 0 ? 0 : 1)), MaxPage ?? long.MaxValue)
+        : null;
+
+    // PaginationOptions.MaxPage of the request the page was made for.
+    internal int? MaxPage { get; init; }
     /// <summary>The one-based index of the first item, or null for an empty page.</summary>
     public long? From => Data.Count == 0 ? null : ((long)CurrentPage - 1) * PerPage + 1;
     /// <summary>The one-based index of the last item, or null for an empty page.</summary>

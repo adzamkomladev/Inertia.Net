@@ -13,7 +13,7 @@ This patch release adds three options (`InertiaRedisCacheOptions.MaxSsrEntries`,
 
 ### Added
 
-- `InertiaRedisCacheOptions.MaxSsrEntries` and `InertiaPostgresCacheOptions.MaxSsrEntries` (default 10,000; `null` for no cap). SSR cache keys include the page URL with its query string, so `/page?x=<random>` made an unbounded number of entries in Redis or PostgreSQL. Redis removes the SSR renders closest to expiring past the cap on each SSR write, using a sorted-set index (`{KeyPrefix}v2:ssr-index`, under the same prefix, so the Cluster hash-tag rule still applies). PostgreSQL deletes them in its background sweep (every 1,024 writes), so the table can briefly hold up to 1,024 more; the sweep now runs when `AutoRemoveExpired` or `MaxSsrEntries` is set. The in-memory store was already capped.
+- `InertiaRedisCacheOptions.MaxSsrEntries` and `InertiaPostgresCacheOptions.MaxSsrEntries` (default 10,000; `null` for no cap). SSR cache keys include the page URL with its query string, so `/page?x=<random>` made an unbounded number of entries in Redis or PostgreSQL. Redis removes the SSR renders closest to expiring past the cap on each SSR write, using a sorted-set index (`{KeyPrefix}v2:ssr-index`, under the same prefix, so the Cluster hash-tag rule still applies). PostgreSQL deletes them in its background sweep (on each instance's first write, then every 1,024 writes; a partial index on SSR rows keeps it cheap), so the table can briefly hold up to 1,024 more; the sweep now runs when `AutoRemoveExpired` or `MaxSsrEntries` is set. The in-memory store was already capped. On Redis, renders stored before the upgrade are not in the index and expire on their own TTL.
 - `SsrNodeProcessOptions.ReadyOutput` (default `Inertia SSR server started.`; `null` turns the check off), see M2 below.
 
 ### Security
@@ -24,7 +24,7 @@ This patch release adds three options (`InertiaRedisCacheOptions.MaxSsrEntries`,
 - L2: `X-Inertia-Partial-Data`, `X-Inertia-Partial-Except`, `X-Inertia-Reset` and `X-Inertia-Except-Once-Props` lists with more than 256 entries are ignored, as if the header were absent.
 - L3: the Inertia output-cache policy also refuses to store pages when history encryption is on globally (`InertiaOptions.EncryptHistory`), not only per request.
 - L4: the DevTools default reader (no `Authorize`, Development only) also refuses requests with no remote IP address (a Unix socket or named pipe, as behind a proxy) and requests with `Sec-Fetch-Site: cross-site`. Set `Authorize` in those setups.
-- L5: `PaginationOptions.MaxPage` defaults to 10,000 instead of `null`. Pages beyond it are empty and run no query. `null` still means no ceiling.
+- L5: `PaginationOptions.MaxPage` defaults to 10,000 instead of `null`. Pages beyond it are empty and run no query, and the page at the ceiling reports no next page (`HasMore` false, `LastPage` at most `MaxPage`; `Total` stays the real count). `null` still means no ceiling.
 - L6: the encrypted state cookie (flash data and errors) expires after 1 day, and its Data Protection purpose is now `Inertia.Net.State.v3`.
 
 ### Changed

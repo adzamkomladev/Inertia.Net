@@ -17,7 +17,10 @@ public static class Pagination
             data[i] = source[(int)skip + i];
         }
 
-        return new Page<T>(data, request.Page, request.PerPage, source.Count, !request.IsBeyondMaxPage && skip + length < source.Count, pageName ?? request.PageName);
+        return new Page<T>(data, request.Page, request.PerPage, source.Count, !request.IsAtMaxPage && skip + length < source.Count, pageName ?? request.PageName)
+        {
+            MaxPage = request.MaxPage,
+        };
     }
 
     /// <summary>Pages data fetched by a delegate, optionally including a total count.</summary>
@@ -42,7 +45,7 @@ public static class Pagination
         ct.ThrowIfCancellationRequested();
         if (request.IsBeyondMaxPage)
         {
-            return new Page<T>([], request.Page, request.PerPage, null, false, pageName ?? request.PageName);
+            return new Page<T>([], request.Page, request.PerPage, null, false, pageName ?? request.PageName) { MaxPage = request.MaxPage };
         }
 
         var rows = skip > int.MaxValue
@@ -71,7 +74,11 @@ public static class Pagination
             }
         }
 
-        return new Page<T>(data, request.Page, request.PerPage, total, hasMore, pageName ?? request.PageName) { TotalIsLowerBound = lowerBound };
+        return new Page<T>(data, request.Page, request.PerPage, total, hasMore && !request.IsAtMaxPage, pageName ?? request.PageName)
+        {
+            TotalIsLowerBound = lowerBound,
+            MaxPage = request.MaxPage,
+        };
     }
 
     /// <summary>
