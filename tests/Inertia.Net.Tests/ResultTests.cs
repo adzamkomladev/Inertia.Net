@@ -278,6 +278,44 @@ public class ResultTests
         Assert.False(plain.Response.Headers.ContainsKey(InertiaHeaders.Location));
     }
 
+    // An oversized allowlist must not widen a partial reload into one that runs every optional and deferred loader.
+    [Fact]
+    public async Task An_oversized_partial_reload_resolves_no_props()
+    {
+        var loads = 0;
+        var context = _harness.Context().AsInertia();
+        context.Request.Headers[InertiaHeaders.PartialComponent] = "Page";
+        context.Request.Headers[InertiaHeaders.PartialData] = string.Join(',', Enumerable.Range(0, InertiaRequest.MaxListEntries + 1).Select(i => "p" + i));
+        var page = Harness.ParsePage(await Harness.ExecuteAsync(context, Inertia.Render("Page", new InertiaProps
+        {
+            ["optional"] = Inertia.Optional(() => { loads++; return Task.FromResult(1); }),
+            ["deferred"] = Inertia.Defer(() => { loads++; return Task.FromResult(2); }),
+            ["plain"] = 3,
+        })));
+        Assert.Equal(0, loads);
+        Assert.Null(page["props"]!["optional"]);
+        Assert.Null(page["props"]!["deferred"]);
+        Assert.Null(page["props"]!["plain"]);
+    }
+
+    // The client does window.location = url, so only http(s) and relative URLs may reach X-Inertia-Location.
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData(" JavaScript:alert(1)")]
+    [InlineData("java\tscript:alert(1)")]
+    [InlineData("data:text/html,<script>alert(1)</script>")]
+    [InlineData("file:///etc/passwd")]
+    public void Location_rejects_other_schemes(string url) => Assert.Throws<ArgumentException>(() => Inertia.Location(url));
+
+    [Theory]
+    [InlineData("/users/1")]
+    [InlineData("users?next=a:b")]
+    [InlineData("//example.com/x")]
+    [InlineData("HTTPS://example.com")]
+    [InlineData("http://example.com/x")]
+    [InlineData("#top")]
+    public void Location_accepts_http_and_relative_urls(string url) => Assert.Equal(url, Inertia.Location(url).Url);
+
     [Fact]
     public async Task Parallel_requests_do_not_share_per_request_state()
     {

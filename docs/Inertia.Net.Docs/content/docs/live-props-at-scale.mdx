@@ -259,6 +259,8 @@ Without the table, the first large publish fails with a message that points at `
 | `CREATE` on the schema | only with `AutoCreateTable` |
 | `INSERT`, `SELECT`, `DELETE` on the table | in `Table` mode |
 
+Any role that can connect can also `NOTIFY` on the channel, and every instance then delivers or reloads that prop. Restrict who can connect to the database.
+
 **Locked-down databases**: `LargeMessages = LargeMessageMode.Reload` never touches a table. A message over the limit is sent without values, so its clients reload the prop.
 
 ## When something fails

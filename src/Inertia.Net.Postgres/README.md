@@ -1,6 +1,6 @@
 # Inertia.Net.Postgres
 
-With `AddInertiaPostgresCache`, every 1,024 successful writes signal a coalesced background sweep of at most 4,096 expired rows. Replicas use a nonblocking advisory lock on the table; writes do not wait for cleanup. If maintenance is handled separately, set `AutoRemoveExpired = false`. Reads still ignore expired rows.
+With `AddInertiaPostgresCache`, the first write and every 1,024 successful writes after it signal a coalesced background sweep of at most 4,096 expired rows. Replicas use a nonblocking advisory lock on the table; writes do not wait for cleanup. If maintenance is handled separately, set `AutoRemoveExpired = false`. Reads still ignore expired rows.
 
 A PostgreSQL backplane for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net) [live props](https://github.com/adzamkomladev/Inertia.Net#live-props).
 It carries every published event to every app instance and worker over `LISTEN`/`NOTIFY`, so you can run several instances with
@@ -20,11 +20,18 @@ table, so a deployment that already has PostgreSQL needs no Redis:
 builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Configuration.GetConnectionString("Db"));
 ```
 
-- One `UNLOGGED` table (default `inertia_cache`) holds a row per entry with its expiry and tags (`text[]`, GIN index).
+- One `UNLOGGED` table (default `inertia_cache`) holds a row per entry with its expiry and tags (`text[]`, GIN index). Do not partition it: the
+  background sweeps delete by row version (`ctid`), which is unique only within one physical table.
+- Upgrading from 1.12.0 or earlier adds the partial index `{table}_ssr_expires_at_idx` on first use (with `AutoCreateTable`), which
+  blocks writes to the table while it builds. On a large table, create it first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS
+  inertia_cache_ssr_expires_at_idx ON inertia_cache (expires_at) WHERE starts_with(key, 'inertia:ssr:');` (with your table name).
   Eligible reads for several cached prop keys on the same page use one statement; expired rows are never read.
 - A page's cache writes run beside its render, each on its own pooled connection: a page with 64 missing cached props can use 65
   connections at once. Size `Maximum Pool Size` for your busiest cold page.
 - The table is created on first use. With `AutoCreateTable = false`, run `InertiaPostgresCacheOptions.CreateTableSql()` from a migration.
+- SSR cache keys include the page URL with its query string, so every query string makes a row. `MaxSsrEntries` (default 10,000; `null` for no
+  cap) limits them: the background sweep (on the first write, then every 1,024) deletes SSR rows past the cap, closest to expiring first, so the table can
+  hold up to 1,024 more per app instance until the next sweep or until they expire. The sweep runs when `AutoRemoveExpired` or `MaxSsrEntries` is set.
 - A failing store is logged while a page renders, which then renders without the cache; `IInertiaCache` calls throw.
 
 ## Setup
@@ -77,6 +84,7 @@ on rollback, and each message carries a unique id so PostgreSQL never folds two 
   its live connections, and the clients reconnect and reload their live props.
 - A large message whose row was already swept is delivered without values.
 - `LISTEN` has no permissions: any role that can connect to the database receives inline values. Treat the database as the
-  trust boundary, or publish without values.
+  trust boundary, or publish without values. The write side is open too: any role that can connect can `NOTIFY` on the channel and
+  make every instance deliver or reload a prop. Restrict who can connect to the database.
 
 See [Live props at scale](https://inertia-dotnet.temtem.dev/docs/live-props-at-scale) for the permissions, metrics and troubleshooting.

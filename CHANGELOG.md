@@ -7,8 +7,34 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-05
+
+This patch release adds three options (`InertiaRedisCacheOptions.MaxSsrEntries`, `InertiaPostgresCacheOptions.MaxSsrEntries` and `SsrNodeProcessOptions.ReadyOutput`) and changes defaults and behavior in the items marked below (M2, L1, L4, L5, L6). It is a security hardening release.
+
+### Added
+
+- `InertiaRedisCacheOptions.MaxSsrEntries` and `InertiaPostgresCacheOptions.MaxSsrEntries` (default 10,000; `null` for no cap; must be positive). SSR cache keys include the page URL with its query string, so `/page?x=<random>` made an unbounded number of entries in Redis or PostgreSQL. Redis removes the SSR renders closest to expiring past the cap on each SSR write, using a sorted-set index (`{KeyPrefix}v2:ssr-index`, under the same prefix, so the Cluster hash-tag rule still applies). PostgreSQL deletes them in its background sweep (on each instance's first write, then every 1,024 writes; a partial index on SSR rows keeps it cheap), so the table can briefly hold up to 1,024 more per app instance until the next sweep or until they expire; the sweep now runs when `AutoRemoveExpired` or `MaxSsrEntries` is set. The in-memory store was already capped. On Redis, renders stored before the upgrade are not in the index and expire on their own TTL.
+- `SsrNodeProcessOptions.ReadyOutput` (default `Inertia SSR server started.`; `null` turns the check off), see M2 below.
+
+### Security
+
+- M1: SSR cache entries in Redis and PostgreSQL are capped (`MaxSsrEntries`, above).
+- M2: the managed Node sidecar is trusted only once its own process prints the ready line on stdout, the line `createServer` from `@inertiajs/*/server` prints once it listens. An answer on `/health` before that is ignored: another local user could have bound the port first and would receive every page's props and could inject HTML. A warning naming `ReadyOutput` is logged if `/health` answers for 10 seconds without the line. A custom SSR server must print the line or set `ReadyOutput = null`. Use an absolute `Node.Executable` path in production.
+- L1: `Inertia.Location(url)` and FastEndpoints `InertiaLocationAsync` throw `ArgumentException` unless the URL is relative or `http(s)`, because the client sets `window.location` to it and a `javascript:` or `data:` URL would run script. The scheme is read as a browser does (tabs, newlines and leading spaces are ignored).
+- L2: `X-Inertia-Partial-Data`, `X-Inertia-Partial-Except`, `X-Inertia-Reset` and `X-Inertia-Except-Once-Props` lists with more than 256 entries are ignored: an oversized `X-Inertia-Partial-Data` matches no prop, and the others count as absent.
+- L3: the Inertia output-cache policy also refuses to store pages when history encryption is on globally (`InertiaOptions.EncryptHistory`), not only per request.
+- L4: the DevTools default reader (no `Authorize`, Development only) also refuses requests with no remote IP address (a Unix socket or named pipe, as behind a proxy) and requests with `Sec-Fetch-Site: cross-site`. Set `Authorize` in those setups.
+- L5: `PaginationOptions.MaxPage` defaults to 10,000 instead of `null`. Pages beyond it are empty and run no query, and the page at the ceiling reports no next page (`HasMore` false, `LastPage` at most `MaxPage`; `Total` stays the real count). `null` still means no ceiling.
+- L6: the encrypted state cookie (flash data and errors) expires after 1 day, and its Data Protection purpose is now `Inertia.Net.State.v3`.
+
+### Changed
+
+- Behavior changes to check when upgrading: the managed SSR sidecar needs the ready line (M2); `Location(url)` throws for other schemes (L1); the DevTools default reader refuses proxied and cross-site requests (L4); pagination stops at page 10,000 (L5); state cookies written by older versions are dropped once, so pending flash, errors and history flags are lost on upgrade (L6).
+- PostgreSQL cache: on first use after the upgrade, `AutoCreateTable` adds the index `{table}_ssr_expires_at_idx` to an existing table, which blocks writes to it while it builds. On a large table, create it beforehand without blocking: `CREATE INDEX CONCURRENTLY IF NOT EXISTS inertia_cache_ssr_expires_at_idx ON inertia_cache (expires_at) WHERE starts_with(key, 'inertia:ssr:');` (use your table name). With `AutoCreateTable = false`, run that statement in a migration.
+
 ### Documentation
 
+- Documented that any PostgreSQL role that can connect can `NOTIFY` on the live backplane channel, that the managed sidecar's `/render` and `/shutdown` are unauthenticated on loopback, and that live endpoints (SSE and SignalR) need Kestrel connection limits or a rate limiter.
 - Renamed "SSR with QuickJS" to "Embedded SSR" in the docs and READMEs, to describe rendering inside the .NET app. The page still covers QuickJS, the engine used today. The old `/docs/ssr-quickjs` URL redirects to `/docs/embedded-ssr`.
 - The Server-side rendering and Embedded SSR pages are rewritten for newcomers: what SSR does and when it helps, the two places renders can run, what each mode means, and how fallbacks keep pages working.
 - The docs site serves its favicon, touch icon and social preview image again (`og.png`): the container image left them out.

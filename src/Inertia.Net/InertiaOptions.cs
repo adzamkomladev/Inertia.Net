@@ -514,6 +514,14 @@ public sealed class SsrNodeProcessOptions
     /// <c>inertia({ ssr: { host: '127.0.0.1' } })</c> in the Vite config.
     /// </summary>
     public bool AllowNetworkExposure { get; set; }
+
+    /// <summary>
+    /// A line the Node process prints on standard output once it listens; until it does, an answer on the port is not trusted, since
+    /// another local process may have bound the port first and would receive every page's props. Default
+    /// <c>Inertia SSR server started.</c>, which <c>createServer</c> from <c>@inertiajs/*/server</c> prints. A custom server must print it
+    /// (or set this to the line it prints); null trusts any answer on <c>/health</c>.
+    /// </summary>
+    public string? ReadyOutput { get; set; } = "Inertia SSR server started.";
 }
 
 /// <summary>Settings for the store that carries flash data, errors and history flags across redirects.</summary>

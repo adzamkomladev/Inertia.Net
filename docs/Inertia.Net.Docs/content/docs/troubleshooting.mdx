@@ -109,7 +109,7 @@ SSR falls back to client rendering on any failure. Look for the warnings `Inerti
 Check these points:
 
 - `o.Ssr.Mode` and `Urls`.
-- The Node server is running (`GET /health`). With `UseNodeProcess()`, look for `Inertia.Net.Ssr` log lines.
+- The Node server is running (`GET /health`). With `UseNodeProcess()`, look for `Inertia.Net.Ssr` log lines. A custom SSR server must print `Inertia SSR server started.` or set `ReadyOutput`; a warning names the option when it does not.
 - `BundlePath` points at the built file.
 - The path is not in `ExcludePaths`.
 - The page is under `MaxPageBytes`.

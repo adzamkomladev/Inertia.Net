@@ -255,7 +255,31 @@ public sealed class InertiaLocationResult : IResult
     internal InertiaLocationResult(string url)
     {
         ArgumentNullException.ThrowIfNull(url);
+        // The client navigates with window.location = url: a javascript: (or data:) URL from user input would run script.
+        if (OtherScheme(url) is { } scheme)
+            throw new ArgumentException($"Location URLs must be http(s) or relative; got a '{scheme}:' URL.", nameof(url));
         Url = url;
+    }
+
+    // The URL's scheme when it is not http or https, read the way browsers do: leading spaces and controls, tabs and newlines are ignored.
+    internal static string? OtherScheme(string url)
+    {
+        var scheme = new System.Text.StringBuilder();
+        foreach (var c in url)
+        {
+            if (c is '\t' or '\n' or '\r' || (scheme.Length == 0 && c <= ' ')) continue;
+            if (c == ':')
+            {
+                var name = scheme.ToString();
+                return name.Length == 0 || name.Equals("http", StringComparison.OrdinalIgnoreCase) || name.Equals("https", StringComparison.OrdinalIgnoreCase)
+                    ? null : name;
+            }
+
+            if (scheme.Length == 0 ? !char.IsAsciiLetter(c) : !(char.IsAsciiLetterOrDigit(c) || c is '+' or '-' or '.')) return null; // relative
+            scheme.Append(c);
+        }
+
+        return null;
     }
 
     /// <summary>The target URL.</summary>

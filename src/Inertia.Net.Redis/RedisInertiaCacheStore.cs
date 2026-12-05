@@ -29,6 +29,13 @@ public sealed class InertiaRedisCacheOptions
     /// several times, in Redis memory and on the network. Default 1024; null stores every value as it is.
     /// </summary>
     public int? CompressionThreshold { get; set; } = 1024;
+
+    /// <summary>
+    /// The most SSR renders kept at once. The render key includes the page URL with its query string, so without a cap any visitor can
+    /// add entries until Redis runs out of memory. Past the cap, the renders closest to expiring are removed. Default 10,000; null for no cap.
+    /// Must be positive.
+    /// </summary>
+    public int? MaxSsrEntries { get; set; } = 10_000;
 }
 
 /// <summary>
@@ -44,21 +51,55 @@ public sealed class InertiaRedisCacheOptions
 internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IDisposable
 {
     private const int RemoveBatch = 256;
+    private const string SsrIndex = "ssr-index"; // never matches a kind's SCAN pattern (inertia:ssr:*)
     private const string Version = "v2:";
     private const byte Raw = 0, Brotli = 1; // the first byte of every stored value
     private const int MaxDecodedLength = 512 * 1024 * 1024; // Redis's own string limit; a corrupt length past it is a miss
 
-    // KEYS: entry, tag index. ARGV: value, entry ttl (ms), prefix. An untagged entry leaves the tags a tagged one of the same key had.
-    private static readonly LuaScript SetUntagged = LuaScript.Prepare("""
+    // Records an SSR entry in the SSR index (a sorted set scored by expiry), drops expired members, and removes the entries closest to
+    // expiring past the cap with their tag memberships (as RemoveMany does). Runs first in each store script, so a failing index command
+    // (an ACL that denies it) fails the write before anything is stored. Returns true when the new entry is itself the one removed.
+    private const string CapFunction = """
+        local function cap(set, prefix, ttl, member, max)
+          local time = redis.call('TIME')
+          local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+          redis.call('ZADD', set, now + ttl, member)
+          redis.call('ZREMRANGEBYSCORE', set, '-inf', now)
+          if redis.call('PTTL', set) < ttl then redis.call('PEXPIRE', set, ttl) end
+          -- At most 256 per write, so lowering the cap on a full cache never blocks the server in one long script; each write still
+          -- removes more than it adds, so the index comes back under the cap.
+          local over = math.min(redis.call('ZCARD', set) - max, 256)
+          if over <= 0 then return false end
+          local popped = redis.call('ZPOPMIN', set, over)
+          local self = false
+          for i = 1, #popped, 2 do
+            local old = popped[i]
+            if old == member then self = true end
+            local index = prefix .. 'tags:' .. old
+            for _, tag in ipairs(redis.call('SMEMBERS', index)) do
+              redis.call('SREM', prefix .. 'tag:' .. tag, old)
+            end
+            redis.call('UNLINK', prefix .. old, index)
+          end
+          return self
+        end
+
+        """;
+
+    // KEYS: entry, tag index, [SSR index]. ARGV: value, entry ttl (ms), prefix, [SSR cap]. An untagged entry leaves the tags a tagged one
+    // of the same key had.
+    private static readonly LuaScript SetUntagged = LuaScript.Prepare(CapFunction + """
         local member = string.sub(KEYS[1], string.len(ARGV[3]) + 1)
+        if KEYS[3] and cap(KEYS[3], ARGV[3], tonumber(ARGV[2]), member, tonumber(ARGV[4])) then return 0 end
         for _, old in ipairs(redis.call('SMEMBERS', KEYS[2])) do
           redis.call('SREM', ARGV[3] .. 'tag:' .. old, member)
         end
         redis.call('UNLINK', KEYS[2])
-        return redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+        redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+        return 1
         """);
 
-    // KEYS: entries. ARGV: prefix. Removes each entry with its tag index and tag memberships (clearing a kind after a SCAN).
+    // KEYS: entries. ARGV: prefix, '1' when the SSR index is kept. Removes each entry with its tag index and tag memberships (clearing a kind after a SCAN).
     private static readonly LuaScript RemoveMany = LuaScript.Prepare("""
         for _, entry in ipairs(KEYS) do
           local member = string.sub(entry, string.len(ARGV[1]) + 1)
@@ -67,43 +108,49 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
             redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
           end
           redis.call('UNLINK', entry, index)
+          if ARGV[2] == '1' and string.sub(member, 1, 12) == 'inertia:ssr:' then redis.pcall('ZREM', ARGV[1] .. 'ssr-index', member) end
         end
         return #KEYS
         """);
 
-    // KEYS: entry, tag index, tag sets. ARGV: value, entry ttl (ms), prefix, tag set ttl (ms), tags (one per tag set).
-    private static readonly LuaScript Set = LuaScript.Prepare("""
+    // KEYS: entry, tag index, tag sets, [SSR index]. ARGV: value, entry ttl (ms), prefix, tag set ttl (ms), SSR cap (0 for none),
+    // tags (one per tag set).
+    private static readonly LuaScript Set = LuaScript.Prepare(CapFunction + """
         local entry, index = KEYS[1], KEYS[2]
+        local max = tonumber(ARGV[5])
+        local last = max > 0 and #KEYS - 1 or #KEYS
         local member = string.sub(entry, string.len(ARGV[3]) + 1)
+        if max > 0 and cap(KEYS[#KEYS], ARGV[3], tonumber(ARGV[2]), member, max) then return 0 end
         for _, old in ipairs(redis.call('SMEMBERS', index)) do
           redis.call('SREM', ARGV[3] .. 'tag:' .. old, member)
         end
         redis.call('DEL', index)
         redis.call('SET', entry, ARGV[1], 'PX', ARGV[2])
-        for i = 3, #KEYS do
+        for i = 3, last do
           -- An entry that expires on its own stays in its tag sets; sweep two members per add to keep long-lived sets bounded.
           for _, old in ipairs(redis.call('SRANDMEMBER', KEYS[i], 2)) do
             if redis.call('EXISTS', ARGV[3] .. old) == 0 then redis.call('SREM', KEYS[i], old) end
           end
-          redis.call('SADD', index, ARGV[i + 2])
+          redis.call('SADD', index, ARGV[i + 3])
           redis.call('SADD', KEYS[i], member)
           local ttl = redis.call('PTTL', KEYS[i])
           if ttl < tonumber(ARGV[4]) then redis.call('PEXPIRE', KEYS[i], ARGV[4]) end
         end
-        if #KEYS > 2 then redis.call('PEXPIRE', index, ARGV[2]) end
+        if last > 2 then redis.call('PEXPIRE', index, ARGV[2]) end
         return 1
         """);
 
-    // KEYS: entry, tag index. ARGV: prefix.
+    // KEYS: entry, tag index. ARGV: prefix, '1' when the SSR index is kept.
     private static readonly LuaScript Remove = LuaScript.Prepare("""
         local member = string.sub(KEYS[1], string.len(ARGV[1]) + 1)
         for _, tag in ipairs(redis.call('SMEMBERS', KEYS[2])) do
           redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
         end
+        if ARGV[2] == '1' and string.sub(member, 1, 12) == 'inertia:ssr:' then redis.pcall('ZREM', ARGV[1] .. 'ssr-index', member) end
         return redis.call('UNLINK', KEYS[1], KEYS[2])
         """);
 
-    // KEYS: tag set. ARGV: prefix, batch size, tag. Removes up to a batch of the tag's entries with their other memberships; returns how
+    // KEYS: tag set. ARGV: prefix, batch size, tag, '1' when the SSR index is kept. Removes up to a batch of the tag's entries with their other memberships; returns how
     // many members it took from the set. A member whose entry's current index lacks the tag is obsolete (the entry expired with its index,
     // then the key was stored again under other tags): it is dropped from the set, and the live entry is left alone.
     private static readonly LuaScript RemoveTagged = LuaScript.Prepare("""
@@ -115,6 +162,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
               redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
             end
             redis.call('UNLINK', ARGV[1] .. member, index)
+            if ARGV[4] == '1' and string.sub(member, 1, 12) == 'inertia:ssr:' then redis.pcall('ZREM', ARGV[1] .. 'ssr-index', member) end
           end
         end
         return #members
@@ -144,6 +192,10 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     private IDatabase Database => _connection.GetDatabase(_options.Database);
 
     private string Prefix => _options.KeyPrefix + Version;
+
+    // Without a cap no SSR index is kept, and removals send no sorted-set command (a cache ACL need not allow one). With it, removals
+    // drop index members with pcall: a denied ZREM leaves a stale member that expires, never a half-done removal.
+    private string IndexesSsr => _options.MaxSsrEntries is null ? "0" : "1";
 
     public async ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
     {
@@ -284,26 +336,32 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
             tags = tags.Where(t => t != implied).Distinct(StringComparer.Ordinal).ToArray();
         }
 
+        // The SSR index joins the entry's own script, so an entry and its place under the cap change together.
+        var cap = key.Kind == InertiaCacheEntryKind.Ssr && _options.MaxSsrEntries is { } max ? max : 0;
         if (tags.Count == 0)
         {
-            await Database.ScriptEvaluateAsync(SetUntagged.ExecutableScript, [Prefix + member, Prefix + "tags:" + member], [stored, ttl, Prefix]);
+            await Database.ScriptEvaluateAsync(SetUntagged.ExecutableScript,
+                cap > 0 ? [Prefix + member, Prefix + "tags:" + member, Prefix + SsrIndex] : [Prefix + member, Prefix + "tags:" + member],
+                cap > 0 ? [stored, ttl, Prefix, cap] : [stored, ttl, Prefix]);
             return;
         }
 
-        var keys = new RedisKey[tags.Count + 2];
-        var args = new RedisValue[tags.Count + 4];
+        var keys = new RedisKey[tags.Count + (cap > 0 ? 3 : 2)];
+        var args = new RedisValue[tags.Count + 5];
         keys[0] = Prefix + member;
         keys[1] = Prefix + "tags:" + member;
         args[0] = stored;
         args[1] = ttl;
         args[2] = Prefix;
         args[3] = ttl;
+        args[4] = cap;
         for (var i = 0; i < tags.Count; i++)
         {
             keys[i + 2] = Prefix + "tag:" + tags[i];
-            args[i + 4] = tags[i];
+            args[i + 5] = tags[i];
         }
 
+        if (cap > 0) keys[^1] = Prefix + SsrIndex;
         await Database.ScriptEvaluateAsync(Set.ExecutableScript, keys, args);
     }
 
@@ -311,7 +369,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     {
         cancellationToken.ThrowIfCancellationRequested();
         var member = key.ToString();
-        await Database.ScriptEvaluateAsync(Remove.ExecutableScript, [Prefix + member, Prefix + "tags:" + member], [Prefix]);
+        await Database.ScriptEvaluateAsync(Remove.ExecutableScript, [Prefix + member, Prefix + "tags:" + member], [Prefix, IndexesSsr]);
     }
 
     public async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
@@ -325,7 +383,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
 
         RedisKey set = Prefix + "tag:" + tag;
         // In batches, so a tag on every entry (InertiaCacheTags.Props) does not block the server in one long script.
-        while ((int)await Database.ScriptEvaluateAsync(RemoveTagged.ExecutableScript, [set], [Prefix, RemoveBatch, tag]) == RemoveBatch)
+        while ((int)await Database.ScriptEvaluateAsync(RemoveTagged.ExecutableScript, [set], [Prefix, RemoveBatch, tag, IndexesSsr]) == RemoveBatch)
         {
             cancellationToken.ThrowIfCancellationRequested();
         }
@@ -351,7 +409,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
 
     private async Task RemoveBatchAsync(List<RedisKey> keys)
     {
-        await Database.ScriptEvaluateAsync(RemoveMany.ExecutableScript, [.. keys], [Prefix]);
+        await Database.ScriptEvaluateAsync(RemoveMany.ExecutableScript, [.. keys], [Prefix, IndexesSsr]);
         keys.Clear();
     }
 

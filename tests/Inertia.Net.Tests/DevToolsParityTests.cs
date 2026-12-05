@@ -492,6 +492,7 @@ public sealed class DevToolsParityTests
         var harness = Recording();
         var read = harness.Context();
         read.Request.Host = new HostString("localhost");
+        read.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
         read.Request.RouteValues["id"] = id;
         await harness.Services.GetRequiredService<DevToolsRecorder>().GetEntryAsync(read);
         Assert.Equal(404, read.Response.StatusCode);
@@ -502,6 +503,7 @@ public sealed class DevToolsParityTests
     {
         var read = harness.Context("/_inertia/devtools/entries" + query);
         read.Request.Host = new HostString("localhost");
+        read.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
         await harness.Services.GetRequiredService<DevToolsRecorder>().ListEntriesAsync(read);
         return JsonNode.Parse(Harness.Body(read))!.AsArray();
     }
@@ -525,6 +527,7 @@ public sealed class DevToolsParityTests
         await recorder.CompleteAsync(http, capture, false);
         var read = harness.Context();
         read.Request.Host = new HostString("localhost");
+        read.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
         read.Request.RouteValues["id"] = capture.Id;
         await recorder.GetEntryAsync(read);
         return JsonNode.Parse(Harness.Body(read))!.AsObject();

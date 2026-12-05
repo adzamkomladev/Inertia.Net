@@ -36,15 +36,18 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
 {
     internal const int SizeWarningThreshold = 4000;
 
-    private readonly IDataProtector _protector;
+    // Flash and errors live for one redirect; a captured cookie must not stay valid for ever.
+    internal static readonly TimeSpan Lifetime = TimeSpan.FromDays(1);
+
+    private readonly ITimeLimitedDataProtector _protector;
     private readonly string _cookieName;
     private readonly CookieSecurePolicy _securePolicy;
     private readonly ILogger _logger;
 
     public CookieInertiaStateStore(IDataProtectionProvider dataProtection, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
     {
-        var protector = dataProtection.CreateProtector("Inertia.Net.State.v2");
-        _protector = options.Value.Mount is { } mount ? protector.CreateProtector(mount) : protector;
+        var protector = dataProtection.CreateProtector("Inertia.Net.State.v3");
+        _protector = (options.Value.Mount is { } mount ? protector.CreateProtector(mount) : protector).ToTimeLimitedDataProtector();
         _cookieName = options.Value.State.CookieName;
         _securePolicy = options.Value.State.CookieSecurePolicy;
         _logger = logger;
@@ -71,7 +74,7 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
 
     public ValueTask SaveAsync(HttpContext httpContext, byte[] state)
     {
-        var value = WebEncoders.Base64UrlEncode(_protector.Protect(state));
+        var value = WebEncoders.Base64UrlEncode(_protector.Protect(state, Lifetime));
         if (value.Length > SizeWarningThreshold)
         {
             LogTooLarge(_logger, _cookieName, value.Length);

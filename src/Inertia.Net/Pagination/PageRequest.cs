@@ -14,6 +14,9 @@ public sealed record PageRequest(int Page = 1, int PerPage = 20)
 
     internal bool IsBeyondMaxPage => Page > MaxPage;
 
+    // The last page navigation may point to: MaxPage stops HasMore and LastPage there.
+    internal bool IsAtMaxPage => Page >= MaxPage;
+
     /// <summary>Reads and clamps paging parameters from a query string.</summary>
     public static PageRequest From(IQueryCollection query, int defaultPerPage = 20, int maxPerPage = 100, string pageName = "page", string perPageName = "perPage")
     {
