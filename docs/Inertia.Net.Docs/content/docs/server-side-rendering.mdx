@@ -1,11 +1,13 @@
 ---
 title: Server-side rendering
-description: Render the first visit on Bun or Node, supervise the process from .NET, and fall back safely.
+description: Render the first visit on Bun, Node or QuickJS in the app's process, cache renders, and fall back safely.
 section: Production
 order: 1
 ---
 
 Server-side rendering (SSR) renders the first visit on a JavaScript server, using your client bundle. Crawlers and slow devices then get HTML. Inertia XHR requests are never rendered on the server.
+
+This page covers Bun and Node servers. To render inside the .NET process instead, with no Node.js where the app runs, see [SSR with QuickJS](/docs/ssr-quickjs): the gateway, the response cache, fallbacks and observability below apply to both.
 
 <Sequence
   caption="Figure: the first visit is rendered by the SSR server; later clicks are JSON only."
@@ -472,6 +474,34 @@ The cache key is the SHA-256 of the page JSON (component, props, url, version an
 Concurrent misses for the same page share one fill per app instance. Waiting counts against `Ssr.Timeout`. Cancelling a waiting request does not cancel the request that fills the entry.
 
 With `StaleFor`, a render past its `Duration` is still served. The bounded background worker refreshes it after the response completes, like stale props. The connection can accept its next request while the renderer runs. Refreshes cancel when the host stops. If the 64-entry queue is full, the refresh is dropped and logged. Monitor `inertia.cache.refresh.dropped` with `inertia.cache.kind=ssr`. `IInertiaCache.ClearSsrAsync()` removes every render.
+
+### Render-behind
+
+With render-behind, a `Preferred` page that has no cached render yet is not rendered during the request. The response goes out client-rendered at once, and the page is rendered after it, once per page and app instance, within the refresh byte budget. The next requests get the cached render:
+
+```csharp
+o.Ssr.Cache.Duration = TimeSpan.FromMinutes(10);
+o.Ssr.Cache.RenderBehind = true;
+
+// or per response
+return Render("Pricing", props).WithSsrCache(TimeSpan.FromHours(1), staleFor: TimeSpan.FromDays(1), renderBehind: true);
+```
+
+No visitor waits for a render, at the cost of a client-rendered first visit per page. A deferred render counts as `inertia.ssr.outcomes{inertia.ssr.outcome=deferred, inertia.ssr.reason=render-behind}`. `Required` pages still render during the request.
+
+### Prewarm
+
+Prewarm requests pages through the app's own pipeline once it has started, after its managed SSR process or QuickJS renderer is ready, so their renders are cached before the first visitor:
+
+```csharp
+o.Ssr.Cache.Duration = TimeSpan.FromHours(1);
+o.Ssr.Cache.PrewarmPaths.Add("/");
+o.Ssr.Cache.PrewarmPaths.Add("/pricing");
+```
+
+The requests are anonymous HTML visits carrying `X-Inertia-Prewarm: 1`, two at a time, and they render during the request even with render-behind. A path that fails or redirects is logged and the others still run. To warm pages later, for instance right after `ClearSsrAsync()`, call `IInertiaSsrPrewarmer.WarmAsync(["/", "/pricing"])`.
+
+Prewarm only helps pages whose JSON is the same for every anonymous visitor: a page with a user's name, a CSRF token in its props or a timestamp gets a different cache key per visit.
 
 `Ssr.ConnectTimeout` limits the time to establish a connection, independently of `Ssr.Timeout`. Both accept a positive duration or `Timeout.InfiniteTimeSpan`. In Required mode, `InertiaSsrException.Message` contains a generic failure category suitable for an error page. Renderer diagnostics remain in application logs and diagnostic exception properties. Do not expose those properties to clients.
 

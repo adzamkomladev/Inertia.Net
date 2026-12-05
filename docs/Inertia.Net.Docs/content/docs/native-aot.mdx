@@ -114,3 +114,7 @@ Set `JsonSerializerIsReflectionEnabledByDefault=false` in regular builds too. A 
 </Callout>
 
 The reference app is `tests/Inertia.Net.AotSmoke/Program.cs`. Run it end to end with `bash eng/aot-smoke.sh` on Linux with clang and zlib installed.
+
+## 9. SSR with QuickJS
+
+[`Inertia.Net.Ssr.QuickJs`](/docs/ssr-quickjs) supports Native AOT: the publish output gets the QuickJS library next to the executable, and the app renders pages without Node.js. Publish `ssr/embedded.js` as content, like `app.html`.

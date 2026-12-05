@@ -22,7 +22,7 @@ public sealed class QuickJsSsrOptions
     /// </summary>
     public int RecycleAfterRenders { get; set; } = 1000;
 
-    /// <summary>A worker replaces its runtime once the runtime's heap is larger than this after a render. Default 64 MiB.</summary>
+    /// <summary>A worker replaces its runtime once the runtime's heap is larger than this, read every 50 renders. Default 64 MiB.</summary>
     public long MaxHeapBytes { get; set; } = 64L * 1024 * 1024;
 
     /// <summary>The most a runtime may allocate; a render that needs more fails as a render error. Default 256 MiB.</summary>

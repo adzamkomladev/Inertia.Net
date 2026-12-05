@@ -440,8 +440,9 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.MongoDB`](https://www.nuget.org/packages/Inertia.Net.MongoDB) | you page MongoDB finds (`ToPageAsync`, `ToCursorPageAsync`) |
 | [`Inertia.Net.Redis`](https://www.nuget.org/packages/Inertia.Net.Redis) | you share cached props and SSR renders across app instances (`AddInertiaRedisCache`), or carry live props across them (`AddRedisBackplane`) |
 | [`Inertia.Net.Postgres`](https://www.nuget.org/packages/Inertia.Net.Postgres) | you carry [live props across instances](#live-props-at-scale) and workers over PostgreSQL `LISTEN`/`NOTIFY` (`AddPostgresBackplane`), with publish on commit, or keep cached props and SSR renders in PostgreSQL (`AddInertiaPostgresCache`) |
+| [`Inertia.Net.Ssr.QuickJs`](https://www.nuget.org/packages/Inertia.Net.Ssr.QuickJs) | you [render pages in the app's process](#server-side-rendering-with-quickjs) with QuickJS (`o.Ssr.UseQuickJs()`), with no Node.js where the app runs |
 | [`Inertia.Net.Testing`](https://www.nuget.org/packages/Inertia.Net.Testing) | in your test project: fluent assertions over Inertia responses, `FakeBackplane` |
-| [`Inertia.Net.Templates`](https://www.nuget.org/packages/Inertia.Net.Templates) | `dotnet new install Inertia.Net.Templates`: `dotnet new inertia` starts an app (React, Vue or Svelte; `--ssr`, `--live`, `--aot`), `dotnet new inertia-page` adds a page, `dotnet new inertia-crud` adds list, create, edit and delete pages |
+| [`Inertia.Net.Templates`](https://www.nuget.org/packages/Inertia.Net.Templates) | `dotnet new install Inertia.Net.Templates`: `dotnet new inertia` starts an app (React, Vue or Svelte; `--ssr`, `--ssr-engine quickjs`, `--live`, `--aot`), `dotnet new inertia-page` adds a page, `dotnet new inertia-crud` adds list, create, edit and delete pages |
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
@@ -455,6 +456,7 @@ dotnet add package Inertia.Net.Live.Sse --version 1.11.0 # live props over Serve
 dotnet add package Inertia.Net.Redis --version 1.11.0 # Redis cache store and live backplane
 dotnet add package Inertia.Net.Postgres --version 1.11.0 # PostgreSQL live backplane and cache store
 dotnet add package Inertia.Net.MongoDB --version 1.11.0 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.11.0 # SSR in the app's process
 dotnet add package Inertia.Net.Aspire.Hosting --version 1.11.0 # in a .NET Aspire AppHost
 ```
 
@@ -2416,6 +2418,7 @@ When an Inertia **GET** request carries an `X-Inertia-Version` that differs from
 ## Server-side rendering
 
 Server-side rendering (SSR) renders the first visit on a Node server using your client bundle, so crawlers and slow devices get HTML.
+To render inside the app's process instead, see [Server-side rendering with QuickJS](#server-side-rendering-with-quickjs).
 
 **Failure monitoring:** to be told when a render fails, set `o.Ssr.OnRenderFailed = failure => ...` during registration. The
 thread-safe callback receives `SsrRenderFailed`. It holds the error, type, hint, timestamp, component, URL and optional renderer
@@ -2737,6 +2740,33 @@ page is rendered again after that response has been sent, as for [stale props](#
 app instance at a time. A failed refresh keeps the stale render. `IInertiaCache.ClearSsrAsync()` removes every render. Use it for
 an SSR bundle deployed without a new asset version. Renders are kept in the same [`IInertiaCacheStore`](#cached-props) as props.
 `MaxBytes` bounds the default store only. Use the [Redis store](#redis) to share renders across app instances.
+
+**Render-behind.** With `o.Ssr.Cache.RenderBehind = true` (or `WithSsrCache(duration, staleFor, renderBehind: true)`), a `Preferred`
+page with no cached render is served client-rendered at once and rendered after its response, once per page and app instance; the
+next requests get the cached render. No visitor waits for a render. It is counted as `inertia.ssr.outcome=deferred`,
+`inertia.ssr.reason=render-behind`. `Required` pages still render during the request.
+
+**Prewarm.** `o.Ssr.Cache.PrewarmPaths.Add("/pricing")` requests the page through the app's own pipeline once it has started (after
+its SSR renderer is ready), two paths at a time, as an anonymous HTML visit carrying `X-Inertia-Prewarm: 1`, so the render is cached
+before the first visitor. `IInertiaSsrPrewarmer.WarmAsync(paths)` warms pages on demand, for instance after `ClearSsrAsync()`. Only
+pages whose JSON is the same for every anonymous visitor are then served from the cache.
+
+### Server-side rendering with QuickJS
+
+`Inertia.Net.Ssr.QuickJs` renders pages inside the app's process with [QuickJS](https://bellard.org/quickjs/): no Node.js to
+install, start, supervise or call. The gateway, the cache, render-behind, prewarm and the fallbacks above all apply.
+
+```csharp
+builder.Services.AddInertia(o => o.Ssr.UseQuickJs()); // ssr/embedded.js; Workers default to half the processor count, 1 to 8
+```
+
+The bundle is a classic script (an IIFE) that sets `globalThis.renderInertiaPage(json)` and returns the JSON text of
+`{"head": [...], "body": "..."}`. QuickJS has no Web APIs, so the entry first imports `URL` and `URLSearchParams` from `core-js`
+and defines empty `File`, `Blob`, `FileList` and `FormData` classes for `@inertiajs/core`. QuickJS interprets JavaScript without a
+JIT: one worker rendered a 25-row page in 8.1–9.1 ms CPU with React, 2.7–3.3 ms with Vue and 1.3–1.4 ms with Svelte (on a loaded
+test VM), so pair it with the response cache. The package carries the native library for linux-x64/arm64 (glibc 2.28+),
+linux-musl-x64/arm64, osx-arm64 and win-x64, and supports Native AOT. `dotnet new inertia --ssr-engine quickjs` scaffolds it, and
+[the docs](https://inertia-dotnet.temtem.dev/docs/ssr-quickjs) cover the bundle for React, Vue and Svelte, sizing and limits.
 
 ---
 
@@ -3628,6 +3658,8 @@ configuration too, because build-time generation cannot run an arbitrary runtime
 | `Cache.Duration` | `Zero` (off) | Reuse a render for this long when the page JSON is the same. Per response: `WithSsrCache(duration)`. |
 | `Cache.StaleFor` | `Zero` | After `Cache.Duration`, keep serving the cached render for this long, while the page renders again after the response. Per response: `WithSsrCache(duration, staleFor)`. |
 | `Cache.MaxBytes` | `64 MiB` | Size of the default store's render cache; least recently used renders are evicted. |
+| `Cache.RenderBehind` | `false` | Serve a `Preferred` page without a cached render client-rendered, then render it after the response. Per response: `WithSsrCache(duration, staleFor, renderBehind)`. |
+| `Cache.PrewarmPaths` | empty | Pages the app requests once it has started, so their renders are cached first. |
 | `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes with the app. Sets `Mode = Preferred` when the mode is `Disabled`. The options are in the next table. |
 
 To set the SSR mode for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr()`.

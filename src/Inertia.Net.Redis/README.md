@@ -16,6 +16,8 @@ builder.Services.AddInertiaRedisCache(o =>
 - Each entry is a Redis string with the entry's expiration. Each tag is a set of entry keys that lives as long as its longest
   entry, and each entry keeps an index of its tags. Storing or removing an entry is one script, so a removal racing a store
   leaves the entry either removed or whole and still tagged.
+- A page reads its cached props with one `MGET` (on Redis Cluster only when `KeyPrefix` has a hash tag, since the keys must share a
+  slot; otherwise key by key). If an ACL denies `MGET` (`NOPERM`) or a proxy does not know it, the store reads key by key from then on.
 - Values of 1 KB or more are stored Brotli-compressed when that makes them smaller (`CompressionThreshold`, `null` to turn it off).
   SSR HTML and large JSON props typically shrink several times, in Redis memory and on the network.
 - The built-in `inertia:props` and `inertia:ssr` tags are not stored: an entry without tags of its own is a short script around one `SET`, and

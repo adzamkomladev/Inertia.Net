@@ -116,6 +116,10 @@ Check these points:
 
 To see the failure, set `Mode = SsrMode.Required` in Development.
 
+## QuickJS: `'URL' is not defined` or `'FormData' is not defined`
+
+The embedded bundle lacks the Web APIs that `@inertiajs/core` uses while rendering. Import `core-js/actual/url`, `core-js/actual/url-search-params` and empty `File`, `Blob`, `FileList` and `FormData` classes before `@inertiajs/*`. See [SSR with QuickJS](/docs/ssr-quickjs#build-the-bundle).
+
 ## SSR skipped (circuit-open) or (overloaded)
 
 - `circuit-open`: the server failed `CircuitBreaker.FailureThreshold` times in a row and is skipped for `BreakDuration`. The earlier `Inertia SSR failed` warnings say why.
