@@ -22,6 +22,9 @@
 <!--#elseif (live == "signalr") -->
     <PackageReference Include="Inertia.Net.Live.SignalR" Version="1.11.0" />
 <!--#endif -->
+<!--#if (quickJsSsr) -->
+    <PackageReference Include="Inertia.Net.Ssr.QuickJs" Version="1.11.0" />
+<!--#endif -->
   </ItemGroup>
   <!-- The client is built with npm (npm run build writes wwwroot/build); dotnet build never needs Node. -->
   <ItemGroup>
@@ -30,10 +33,13 @@
     <Content Include="wwwroot\build\.vite\manifest.json" Condition="Exists('wwwroot\build\.vite\manifest.json')"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="app.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-<!--#if (ssr) -->
+<!--#if (nodeSsr) -->
     <!-- The SSR server from the build script. It imports from node_modules, so the manifest and lock file go with it: run your package
          manager's production-only install in the publish directory. Wildcards pick up whichever lock file exists. -->
     <Content Include="ssr\**;package.json;package-lock.json*;bun.lock*;pnpm-lock.yaml*;yarn.lock*" CopyToPublishDirectory="PreserveNewest" />
+<!--#elseif (quickJsSsr) -->
+    <!-- The QuickJS bundle from the build script: self-contained, so nothing else from Node goes with it. -->
+    <Content Include="ssr\embedded.js" CopyToPublishDirectory="PreserveNewest" />
 <!--#endif -->
   </ItemGroup>
 </Project>

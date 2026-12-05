@@ -71,11 +71,17 @@ builder.Services.AddInertia(o =>
     o.TypeScript.OutputPath = "ClientApp/types/inertia.d.ts";
     o.TypeScript.RoutesOutputPath = "ClientApp/types/routes.ts";
     o.TypeScript.AddGeneratedPages().FlashData<Flash>(); // every IInertiaPage record, listed at compile time
-#if (ssr)
+#if (nodeSsr)
     // Server-side rendering. While Vite runs in Development it renders the pages; otherwise the app starts `node ssr/ssr.js` (the
     // build script writes it) and supervises it. Without either, or when a render fails, the page renders on the client.
     o.Ssr.BundlePath = "ssr/ssr.js";
     o.Ssr.UseNodeProcess(); // also sets Ssr.Mode to Preferred
+    o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1); // a render depends only on the page JSON, so identical pages share one
+#elseif (quickJsSsr)
+    // Server-side rendering inside this process with QuickJS: the build script writes ssr/embedded.js, and no Node.js runs where the app
+    // runs. While Vite runs in Development it renders the pages instead. Without the bundle, or when a render fails, the page renders on
+    // the client.
+    o.Ssr.UseQuickJs(); // also sets Ssr.Mode to Preferred; renders on half the processor count of worker threads (1 to 8)
     o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1); // a render depends only on the page JSON, so identical pages share one
 #endif
 });

@@ -26,7 +26,7 @@ function hotFile(): Plugin {
   }
 }
 
-//#if (ssr)
+//#if (nodeSsr)
 export default defineConfig(({ command, isSsrBuild }) => ({
   // Dev: assets come from the Vite origin; build: from the app's /build/ path.
   base: command === 'build' ? '/build/' : '/',
@@ -48,6 +48,21 @@ export default defineConfig(({ command, isSsrBuild }) => ({
         manifest: true,
         rolldownOptions: { input: 'ClientApp/app.tsx' },
       },
+}))
+//#elseif (quickJsSsr)
+export default defineConfig(({ command }) => ({
+  // Dev: assets come from the Vite origin; build: from the app's /build/ path.
+  base: command === 'build' ? '/build/' : '/',
+  publicDir: false,
+  // In Development Vite renders pages through ClientApp/ssr.tsx. The build script writes ssr/embedded.js for QuickJS (vite.embedded.config.ts).
+  plugins: [react(), inertia({ ssr: { entry: 'ClientApp/ssr.tsx' } }), hotFile()],
+  server: { port: 5173, strictPort: true },
+  build: {
+    outDir: 'wwwroot/build',
+    emptyOutDir: true,
+    manifest: true,
+    rolldownOptions: { input: 'ClientApp/app.tsx' },
+  },
 }))
 //#else
 export default defineConfig(({ command }) => ({

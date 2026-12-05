@@ -295,6 +295,7 @@ jobs:
 
   # dotnet new inertia options (--ssr, --live, --aot): create the app, regenerate its types, build the server and the client.
   template-options:
+    needs: quickjs-native # the --ssr-engine quickjs entries pack the linux-x64 library into Inertia.Net.Ssr.QuickJs
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -306,6 +307,16 @@ jobs:
             options: --ssr --live signalr --auth
           - framework: svelte
             options: --ssr --live sse
+          # In-process SSR with QuickJS: the app must serve server-rendered pages without Node.js running.
+          - framework: react
+            options: --ssr-engine quickjs --aot
+            quickjs: true
+          - framework: vue
+            options: --ssr-engine quickjs --auth
+            quickjs: true
+          - framework: svelte
+            options: --ssr-engine quickjs --live sse
+            quickjs: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -315,6 +326,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.quickjs
+        with:
+          name: quickjs-native-linux-x64
+          path: artifacts/native/linux-x64
       - name: Pack
         run: |
           VERSION=$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' src/Directory.Build.props)
@@ -335,9 +351,19 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npm run build
-          test -f ssr/ssr.js
+          test -f ssr/${{ matrix.quickjs && 'embedded' || 'ssr' }}.js
           npm run lint
           npm run format:check
+      - name: QuickJS renders the pages
+        if: matrix.quickjs
+        working-directory: ${{ runner.temp }}/Starter
+        run: |
+          dotnet run --no-build --no-launch-profile --urls http://localhost:5190 > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -fs http://localhost:5190/ -o /dev/null && break; sleep 1; done
+          for path in / /todos; do
+            curl -fs "http://localhost:5190$path" | grep -q 'data-server-rendered="true"' || { echo "$path was not server-rendered"; cat app.log; exit 1; }
+          done
+          kill %1
 
   # dotnet new templates: create an app per framework, build it against the packages of this commit, then build its client.
   templates:

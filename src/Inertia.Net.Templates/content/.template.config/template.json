@@ -69,6 +69,34 @@
       "defaultValue": "false",
       "description": "Renders first visits on the server: an SSR entry and build, a Node process started with the app, and a one-minute SSR response cache."
     },
+    "ssrEngine": {
+      "type": "parameter",
+      "datatype": "choice",
+      "defaultValue": "node",
+      "description": "The server-side renderer, with --ssr: a Node process, or QuickJS inside the app's process (Inertia.Net.Ssr.QuickJs, no Node.js where the app runs). quickjs also turns on --ssr.",
+      "choices": [
+        {
+          "choice": "node",
+          "description": "A Node.js SSR server started with the app"
+        },
+        {
+          "choice": "quickjs",
+          "description": "QuickJS in the app's process"
+        }
+      ]
+    },
+    "quickJsSsr": {
+      "type": "computed",
+      "value": "(ssrEngine == \"quickjs\")"
+    },
+    "nodeSsr": {
+      "type": "computed",
+      "value": "(ssr && ssrEngine == \"node\")"
+    },
+    "anySsr": {
+      "type": "computed",
+      "value": "(ssr || ssrEngine == \"quickjs\")"
+    },
     "live": {
       "type": "parameter",
       "datatype": "choice",
@@ -175,17 +203,37 @@
     {
       "source": "./ssr/react/",
       "target": "./",
-      "condition": "(ssr && framework == \"react\")"
+      "condition": "(anySsr && framework == \"react\")"
     },
     {
       "source": "./ssr/vue/",
       "target": "./",
-      "condition": "(ssr && framework == \"vue\")"
+      "condition": "(anySsr && framework == \"vue\")"
     },
     {
       "source": "./ssr/svelte/",
       "target": "./",
-      "condition": "(ssr && framework == \"svelte\")"
+      "condition": "(anySsr && framework == \"svelte\")"
+    },
+    {
+      "source": "./quickjs/common/",
+      "target": "./",
+      "condition": "(quickJsSsr)"
+    },
+    {
+      "source": "./quickjs/react/",
+      "target": "./",
+      "condition": "(quickJsSsr && framework == \"react\")"
+    },
+    {
+      "source": "./quickjs/vue/",
+      "target": "./",
+      "condition": "(quickJsSsr && framework == \"vue\")"
+    },
+    {
+      "source": "./quickjs/svelte/",
+      "target": "./",
+      "condition": "(quickJsSsr && framework == \"svelte\")"
     }
   ],
   "primaryOutputs": [
