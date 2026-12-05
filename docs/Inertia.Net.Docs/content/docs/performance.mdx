@@ -188,3 +188,22 @@ Warm, in-process probes on .NET 10 compared 32 alternating rounds in two runs. T
 These synthetic measurements do not establish HTTP throughput or general latency. Pooled entries grow from 24 to 32 bytes, so warm savings do not imply a smaller cold or concurrent pool footprint. Full methods, controls and rejected candidates are in [benchmark results](https://github.com/adzamkomladev/Inertia.Net/blob/main/tests/Inertia.Net.Benchmarks/RESULTS.md).
 
 Parallel prop planning and DevTools recording each use a process-wide latch that remains active after first use. Measure with the features used by your own app.
+
+## 1.12 measurements
+
+Warm, in-process probes on .NET 10, on a loaded test VM. Host load affects instruction counts less than times.
+
+| Change | Workload | Result |
+|---|---|---|
+| String, integer and boolean props written straight to the JSON writer | Flat pages | 5–9% fewer instructions per render |
+| Shared-key scan skipped for keys that cannot match | 10–64 shared props | 13–22% fewer instructions per render |
+| Pooled async state machines for props that complete asynchronously | Yielding props | 36–43% less allocation per render |
+| Unrequested plain props skipped before writing (up to 8 `only` keys) | 1 of 100 props; 1 of 1,000 | −47% and −64% instructions |
+| Cache stores of a page run together | 16 missing props, Redis | 39–50 ms → 4.1–5.3 ms |
+| | 16 missing props, PostgreSQL | 55–57 ms → 8.5–10 ms |
+| Redis reads a page's cached props with one `MGET` | 16 cached props | 16 commands → 1; client allocation 29.0 → 20.1 KB per page; p50 −9%, p90 −18% |
+| DevTools entries written in one pass | 88 KB page | 24.8 → 4.6 MB allocated; 55–81 → 7 ms CPU |
+
+With 4 cached props the `MGET` read was 9% slower at p50 and 10% faster at p90: the gain grows with the number of props a page reads.
+
+For QuickJS rendering costs, see [SSR with QuickJS](/docs/ssr-quickjs#choose-a-renderer).

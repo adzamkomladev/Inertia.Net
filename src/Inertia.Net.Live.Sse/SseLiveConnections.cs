@@ -62,7 +62,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
             if (connection.Id == message.ExceptSocketId) continue;
             data ??= Event(key, message.Payload);
             // A connection that cannot keep up is closed: its client reconnects and reloads its live props, so nothing is lost.
-            if (!connection.Queue.Writer.TryWrite(data)) connection.Close();
+            if (!connection.TryEnqueue(data)) connection.Close();
         }
 
         return default;
@@ -117,11 +117,29 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
     /// <summary>Set before <see cref="Close"/> to send a <c>retry:</c> delay as the stream's last event.</summary>
     public TimeSpan? RetryAfter { get; set; }
 
-    public Channel<byte[]> Queue { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity)
+    // One slot beyond Capacity is the heartbeat's (see TryEnqueue): a queued ping never makes an event overflow the queue.
+    public Channel<byte[]> Queue { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity + 1)
     {
         SingleReader = true,
         FullMode = BoundedChannelFullMode.Wait, // TryWrite fails when full instead of dropping an event silently
     });
+
+    /// <summary>1 while the stream's idle ping is in <see cref="Queue"/>; at most one is ever queued.</summary>
+    internal int PingQueued;
+
+    // Events in the queue, counted apart from the ping so that a heartbeat never makes an event look like an overflow.
+    private int _events;
+
+    /// <summary>Queues a live event unless <see cref="Capacity"/> events are already waiting.</summary>
+    public bool TryEnqueue(byte[] data)
+    {
+        if (Interlocked.Increment(ref _events) <= Capacity && Queue.Writer.TryWrite(data)) return true;
+        Interlocked.Decrement(ref _events);
+        return false;
+    }
+
+    /// <summary>Called by the stream for each event it takes from <see cref="Queue"/>.</summary>
+    public void Dequeued() => Interlocked.Decrement(ref _events);
 
     /// <summary>Aborts the HTTP connection (set by the endpoint).</summary>
     public Action? Abort { get; set; }

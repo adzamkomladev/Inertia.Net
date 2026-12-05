@@ -45,17 +45,20 @@ internal sealed partial class PropsWriter
     private char[] _path = ArrayPool<char>.Shared.Rent(128);
     private int _pathLength;
     private int _arrayPathLength;
+    private string? _rootKey; // the top-level key of the current path
 
     private List<string>? _mergeProps;
     private List<string>? _prependProps;
     private List<string>? _deepMergeProps;
     private List<string>? _matchPropsOn;
     private Uncommon? _uncommon;
-    private Dictionary<string, List<string>>? _deferredProps;
+    private List<(string Group, string Path)>? _deferredProps; // flat: few groups, written grouped in first-seen order
+    private List<string>? _deferredGroups;
     private Dictionary<string, (ScrollMetadata Metadata, bool Reset)>? _scrollProps;
     private Dictionary<string, (string Prop, long? ExpiresAt)>? _onceProps;
     private List<(string Path, LiveSpec Spec)>? _liveProps; // kept across renders: cleared, not dropped
     private PropsPlanner? _planner;
+    private readonly PendingStores _stores = new();
     private IServiceProvider? _services;
 
     public PropsWriter(InertiaPageWriter owner) => _owner = owner;
@@ -100,11 +103,20 @@ internal sealed partial class PropsWriter
         _capture = null;
         _services = null;
         _cancellationToken = default;
-        _mergeProps = _prependProps = _deepMergeProps = _matchPropsOn = null;
+        _stores.End();
+        // Kept for the next render of this pooled writer: cleared, and dropped only when large.
+        Reset(ref _mergeProps);
+        Reset(ref _prependProps);
+        Reset(ref _deepMergeProps);
+        Reset(ref _matchPropsOn);
         _uncommon = null;
-        _deferredProps = null;
+        if (_deferredGroups is { Capacity: > 64 }) _deferredGroups = null;
+        if (_deferredProps is { Capacity: > 64 }) _deferredProps = null;
+        else _deferredProps?.Clear();
         _scrollProps = null;
-        _onceProps = null;
+        if (_onceProps is { Count: > 64 }) _onceProps = null;
+        else _onceProps?.Clear();
+        _rootKey = null;
         if (_liveProps is { Capacity: > 64 }) _liveProps = null;
         else _liveProps?.Clear();
         _planner = null;
@@ -115,8 +127,18 @@ internal sealed partial class PropsWriter
         }
     }
 
+    private static void Reset(ref List<string>? list)
+    {
+        if (list is { Capacity: > 64 }) list = null;
+        else list?.Clear();
+    }
+
+    // The current path as a string: the top-level key itself when the path is just that key.
+    private string PathString() => _rootKey is { } key && _pathLength == key.Length ? key : new string(Path);
+
     public async ValueTask WritePropsAsync(List<PropEntry> props)
     {
+        _stores.Begin(_owner.Caching.WriteSequence); // before any lookup of this render
         if (_plan)
         {
             Plan(props);
@@ -124,8 +146,15 @@ internal sealed partial class PropsWriter
 
         if (_planner is null)
         {
+            var cancelled = false;
             try { await WriteEntriesAsync(props); }
-            finally { await FinishBulkLookupAsync(); }
+            finally
+            {
+                cancelled = await _stores.DrainAsync();
+                await FinishBulkLookupAsync();
+            }
+
+            if (cancelled) _cancellationToken.ThrowIfCancellationRequested(); // as an awaited store would have
             return;
         }
 
@@ -133,6 +162,7 @@ internal sealed partial class PropsWriter
         {
             await WriteEntriesAsync(props);
             await _planner.DrainAsync(cancel: false);
+            if (await _stores.DrainAsync()) _cancellationToken.ThrowIfCancellationRequested(); // as an awaited store would have
         }
         catch (Exception ex)
         {
@@ -148,7 +178,11 @@ internal sealed partial class PropsWriter
         }
         finally
         {
-            try { await FinishBulkLookupAsync(); }
+            try
+            {
+                await _stores.DrainAsync(); // after a failure: before the planner's token goes with it
+                await FinishBulkLookupAsync();
+            }
             finally { _planner.Dispose(); }
         }
     }
@@ -372,7 +406,7 @@ internal sealed partial class PropsWriter
     }
 
     private void Prefetch(InertiaProp prop, string key, Task<CachedProp?>? lookup) =>
-        (_planner ??= new PropsPlanner(_owner, _services!, _cancellationToken)).Add(prop, _pathLength == key.Length ? key : new string(Path), lookup);
+        (_planner ??= new PropsPlanner(_owner, _services!, _stores, _cancellationToken)).Add(prop, _pathLength == key.Length ? key : new string(Path), lookup);
 
     /// <summary>
     /// Writes sharedProps through liveProps, in protocol order, omitting empty ones. The shared keys are the first
@@ -386,13 +420,26 @@ internal sealed partial class PropsWriter
         WriteList(DeepMergePropsName, _deepMergeProps);
         WriteList(MatchPropsOnName, _matchPropsOn);
 
-        if (_deferredProps is not null)
+        if (_deferredProps is { Count: > 0 } deferred)
         {
             _writer.WriteStartObject(DeferredPropsName);
-            foreach (var (group, paths) in _deferredProps)
+            // Groups are few: collect them in first-seen order, then write each group's paths in one pass (props × groups).
+            var groups = _deferredGroups ??= [];
+            groups.Clear();
+            foreach (var (group, _) in deferred)
+            {
+                if (!groups.Contains(group)) groups.Add(group); // string equality is ordinal
+            }
+
+            foreach (var group in groups)
             {
                 _writer.WriteStartArray(group);
-                WriteValues(paths);
+                foreach (var (other, path) in deferred)
+                {
+                    if (string.Equals(other, group, StringComparison.Ordinal)) _writer.WriteStringValue(path);
+                }
+
+                _writer.WriteEndArray();
             }
 
             _writer.WriteEndObject();
@@ -417,7 +464,7 @@ internal sealed partial class PropsWriter
             _writer.WriteEndObject();
         }
 
-        if (_onceProps is not null)
+        if (_onceProps is { Count: > 0 })
         {
             _writer.WriteStartObject(OncePropsName);
             foreach (var (key, (prop, expiresAt)) in _onceProps)
@@ -606,7 +653,7 @@ internal sealed partial class PropsWriter
             if (Decide(null, prop, declaredType, parentWasResolved) == Inclusion.Filtered) return default;
             _capture?.RecordProp(new string(Path), null, _request);
             if (key is not null) _writer.WritePropertyName(key);
-            JsonSerializer.Serialize(_writer, prop, info);
+            WritePlain(prop, info);
             return default;
         }
         finally
@@ -616,6 +663,7 @@ internal sealed partial class PropsWriter
     }
 
     // resolveProps loop body for one key (or array index).
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteEntryCoreAsync(string? key, int index, object? prop, Type declaredType, bool parentWasResolved)
     {
         var mark = key is null ? Push(index) : Push(key);
@@ -731,6 +779,7 @@ internal sealed partial class PropsWriter
             hit = (CachedProp)value!;
         }
 
+        hit = _stores.Settle(caching.StoreKey, hit.Value);
         if (hit.Value.IsStale && !_owner.Caching.IsRefreshing(caching.StoreKey))
         {
             ((_uncommon ??= new()).Refreshes ??= new PropRefreshes(_owner)).Add(prop, new string(Path), hit.Value.Stamp);
@@ -795,6 +844,7 @@ internal sealed partial class PropsWriter
         public CancellationTokenSource? BulkCancellation;
     }
 
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteValueAsync(object? value, Type declaredType, bool parentWasResolved)
     {
         switch (value)
@@ -851,8 +901,41 @@ internal sealed partial class PropsWriter
             }
         }
 
+        WritePlain(value, info);
+    }
+
+    // Strings, integers and booleans that the built-in converters write (no custom converter, numbers not written as strings) go to the
+    // writer directly: the same bytes, without Serialize's object dispatch and the flush it ends with.
+    private void WritePlain(object value, JsonTypeInfo info)
+    {
+        // The serializer rejects any value at the depth limit (a writer only checks depth when it opens a container): keep its error.
+        if (_writer.CurrentDepth >= (info.Options.MaxDepth == 0 ? 64 : info.Options.MaxDepth))
+        {
+            JsonSerializer.Serialize(_writer, value, info);
+            return;
+        }
+
+        switch (value)
+        {
+            case string text when ReferenceEquals(info.Converter, JsonMetadataServices.StringConverter):
+                _writer.WriteStringValue(text);
+                return;
+            case int number when ReferenceEquals(info.Converter, JsonMetadataServices.Int32Converter) && NumbersAsNumbers(info):
+                _writer.WriteNumberValue(number);
+                return;
+            case long number when ReferenceEquals(info.Converter, JsonMetadataServices.Int64Converter) && NumbersAsNumbers(info):
+                _writer.WriteNumberValue(number);
+                return;
+            case bool flag when ReferenceEquals(info.Converter, JsonMetadataServices.BooleanConverter):
+                _writer.WriteBooleanValue(flag);
+                return;
+        }
+
         JsonSerializer.Serialize(_writer, value, info);
     }
+
+    private static bool NumbersAsNumbers(JsonTypeInfo info) =>
+        ((info.NumberHandling ?? info.Options.NumberHandling) & System.Text.Json.Serialization.JsonNumberHandling.WriteAsString) == 0;
 
     private async ValueTask WriteLazyDotAsync(InertiaPageWriter.LazyDotObject lazy, bool parentWasResolved)
     {
@@ -868,6 +951,7 @@ internal sealed partial class PropsWriter
                 hit = (CachedProp)loaded!;
             }
 
+            hit = _stores.Settle(caching.StoreKey, hit.Value);
             if (hit.Value.IsStale && !_owner.Caching.IsRefreshing(caching.StoreKey))
             {
                 ((_uncommon ??= new()).Refreshes ??= new PropRefreshes(_owner)).Add(lazy.Source, new string(Path), hit.Value.Stamp);
@@ -992,6 +1076,7 @@ internal sealed partial class PropsWriter
         }
     }
 
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<(bool Resolved, object? Value)> ResolveUntimedAsync(InertiaProp prop, bool cached)
     {
         _cancellationToken.ThrowIfCancellationRequested();
@@ -1000,7 +1085,7 @@ internal sealed partial class PropsWriter
             var cancellationToken = _planner?.Token ?? _cancellationToken;
             var value = await (_planner is not null && _planner.TryTake(prop, out var started)
                 ? new ValueTask<object?>(started)
-                : cached ? _owner.LoadCachedPropAsync(prop, _services, cancellationToken) : prop.ResolveAsync(_services, cancellationToken));
+                : cached ? _owner.LoadCachedPropAsync(prop, _services, _stores, cancellationToken) : prop.ResolveAsync(_services, cancellationToken));
             return value is InertiaPageWriter.RescuedCachedProp rescued ? Rescue(rescued.Exception) : (true, value);
         }
         catch (MissingPropServiceException ex)
@@ -1085,13 +1170,7 @@ internal sealed partial class PropsWriter
 
         if (prop.Load == PropLoad.Deferred && !WasAlreadyLoadedByClient(prop))
         {
-            _deferredProps ??= new(StringComparer.Ordinal);
-            if (!_deferredProps.TryGetValue(prop.Group, out var paths))
-            {
-                _deferredProps[prop.Group] = paths = [];
-            }
-
-            paths.Add(new string(Path));
+            (_deferredProps ??= []).Add((prop.Group, PathString()));
         }
 
         if (prop.IsMerge)
@@ -1122,7 +1201,7 @@ internal sealed partial class PropsWriter
 
         if (prop.ScrollWrapper is not null)
         {
-            var path = new string(Path);
+            var path = PathString();
             var metadata = prop.ScrollMetadata
                 ?? (value as IProvidesScrollMetadata)?.GetScrollMetadata()
                 ?? value as ScrollMetadata // a cached prop passes its stored metadata
@@ -1140,7 +1219,7 @@ internal sealed partial class PropsWriter
             return;
         }
 
-        var path = new string(Path);
+        var path = PathString();
         var appendPaths = prop.AppendPaths;
         var prependPaths = prop.PrependPaths;
 
@@ -1189,7 +1268,7 @@ internal sealed partial class PropsWriter
             return;
         }
 
-        var path = new string(Path);
+        var path = PathString();
         var expiresAt = prop.OnceExpiryMilliseconds;
         if (expiresAt is not null && !prop.OnceExpiryIsAbsolute)
         {
@@ -1218,7 +1297,7 @@ internal sealed partial class PropsWriter
             }
         }
 
-        live.Add((new string(path), prop.LiveSpec!));
+        live.Add((PathString(), prop.LiveSpec!));
     }
 
     private bool PathMatchesPartialRequest()
@@ -1300,6 +1379,10 @@ internal sealed partial class PropsWriter
         {
             _path[_pathLength++] = '.';
         }
+        else
+        {
+            _rootKey = key;
+        }
 
         key.CopyTo(_path.AsSpan(_pathLength));
         _pathLength += key.Length;
@@ -1313,6 +1396,10 @@ internal sealed partial class PropsWriter
         if (mark > 0)
         {
             _path[_pathLength++] = '.';
+        }
+        else
+        {
+            _rootKey = null;
         }
 
         index.TryFormat(_path.AsSpan(_pathLength), out var written, default, CultureInfo.InvariantCulture);

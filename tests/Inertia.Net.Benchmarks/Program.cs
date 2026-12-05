@@ -4,7 +4,15 @@ using Inertia.Net.Benchmarks;
 
 if (args is ["--load-server"]) { await LoadProbe.ServerAsync(); return; }
 if (args is ["--process-memory", var processMode, var processOutput]) { await ProcessMemoryProbe.RunAsync(processMode, processOutput); return; }
+if (args is [var hot, ..] && hot.StartsWith("--hot-", StringComparison.Ordinal)) { await HotProbe.RunAsync(args); return; }
+if (args is ["--perf-review", .. var perfArgs]) { await PerfReviewProbe.RunAsync(perfArgs); return; }
+if (args is ["--perf-cache", ..]) { await PerfCacheProbe.RunAsync(args); return; }
+if (args is ["--perf-store", ..]) { await PerfStoreProbe.RunAsync(args); return; }
+if (args is ["--props-probe", .. var propsArgs]) { await PropsProbe.RunAsync(propsArgs); return; }
+if (args is ["--startup-app", var startupMode]) { await StartupProbe.AppAsync(startupMode); return; }
+if (args is ["--startup-probe", .. var startupArgs]) { await StartupProbe.RunAsync(startupArgs); return; }
 if (args is ["--render-probe"]) { await RenderProbe.RunAsync(); return; }
+if (args is ["--quickjs-probe", var quickJsFixtures]) { Environment.ExitCode = await QuickJsProbe.RunAsync(quickJsFixtures); return; }
 if (args is ["--mvc-probe"]) { MvcProbe.Run(); return; }
 if (args is ["--payload-probe"]) { await PayloadProbe.RunAsync(); return; }
 if (args is ["--feature-probe"]) { await FeatureProbe.RunAsync(check: false); return; }

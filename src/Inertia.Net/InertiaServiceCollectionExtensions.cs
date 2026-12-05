@@ -85,6 +85,14 @@ public static class InertiaServiceCollectionExtensions
         }
         services.TryAddSingleton<SsrGateway>();
         services.TryAddSingleton<IInertiaSsrRenderer>(static sp => sp.GetRequiredService<SsrGateway>());
+        if (firstMount)
+        {
+            // One for the app: it warms the paths of every mount through the whole pipeline.
+            services.TryAddSingleton<SsrPrewarmer>();
+            services.TryAddSingleton<IInertiaSsrPrewarmer>(static sp => sp.GetRequiredService<SsrPrewarmer>());
+            services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(static sp => sp.GetRequiredService<SsrPrewarmer>());
+            services.AddSingleton<IHostedService>(static sp => sp.GetRequiredService<SsrPrewarmer>());
+        }
         services.TryAddSingleton<SsrNodeProcess>();
         services.AddHostedService(sp => sp.GetRequiredService<SsrNodeProcess>()); // no-op unless o.Ssr.UseNodeProcess()
         services.AddHostedService<InertiaTypeScriptWriter>(); // no-op unless o.TypeScript.OutputPath is set, in Development

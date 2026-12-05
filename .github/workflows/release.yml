@@ -13,12 +13,24 @@ permissions:
   contents: read
 
 jobs:
+  # The QuickJS bridge library for the six RIDs packed into Inertia.Net.Ssr.QuickJs, each tested on its own OS.
+  quickjs-native:
+    uses: ./.github/workflows/quickjs-native.yml
+
   # Build, test and pack without write access or an OIDC token: the tests run Node and npm packages, which must not be able to
   # mint a NuGet API key or write to the repository.
   build:
+    needs: quickjs-native
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # artifacts/native/<rid>/, where Inertia.Net.Ssr.QuickJs packs them from (runtimes/<rid>/native/).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: quickjs-native-*
+          path: artifacts/native
+      - run: for dir in artifacts/native/quickjs-native-*; do mv "$dir" "artifacts/native/${dir##*/quickjs-native-}"; done
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -43,21 +55,24 @@ jobs:
       - run: dotnet build Inertia.Net.slnx -c Release -warnaserror -p:Version=$VERSION
       - run: dotnet test --solution Inertia.Net.slnx -c Release --no-build
 
-      # Only the src projects are packable: Inertia.Net, .Aspire.Hosting, .EntityFrameworkCore, .MongoDB, .Redis, .Postgres, .Mvc, .FastEndpoints, .Live.SignalR, .Live.Sse, .Testing and .Templates. They are packed one by one,
-      # because packing the solution also warns about every non-packable test project.
+      # Only the src projects are packable: Inertia.Net, .Aspire.Hosting, .EntityFrameworkCore, .MongoDB, .Redis, .Postgres, .Mvc, .FastEndpoints, .Live.SignalR, .Live.Sse, .Ssr.QuickJs, .Testing and .Templates. They are packed one by one,
+      # because packing the solution also warns about every non-packable test project. RequireQuickJsNatives fails the pack of
+      # .Ssr.QuickJs when one of its six native libraries is missing.
       # SourceLink and the snupkg symbol packages come from src/Directory.Build.props.
       - name: Pack
         run: |
           for project in src/*/*.csproj; do
-            dotnet pack "$project" -c Release --no-build -p:Version=$VERSION -o artifacts
+            dotnet pack "$project" -c Release --no-build -p:Version=$VERSION -p:RequireQuickJsNatives=true -o artifacts
           done
 
       - name: Check the package set
         run: |
           ls -l artifacts
-          for id in Inertia.Net Inertia.Net.Aspire.Hosting Inertia.Net.EntityFrameworkCore Inertia.Net.MongoDB Inertia.Net.Redis Inertia.Net.Postgres Inertia.Net.Mvc Inertia.Net.FastEndpoints Inertia.Net.Live.SignalR Inertia.Net.Live.Sse Inertia.Net.Testing Inertia.Net.Templates; do
+          for id in Inertia.Net Inertia.Net.Aspire.Hosting Inertia.Net.EntityFrameworkCore Inertia.Net.MongoDB Inertia.Net.Redis Inertia.Net.Postgres Inertia.Net.Mvc Inertia.Net.FastEndpoints Inertia.Net.Live.SignalR Inertia.Net.Live.Sse Inertia.Net.Ssr.QuickJs Inertia.Net.Testing Inertia.Net.Templates; do
             test -f "artifacts/$id.$VERSION.nupkg" || { echo "Missing artifacts/$id.$VERSION.nupkg"; exit 1; }
           done
+          natives=$(unzip -Z1 "artifacts/Inertia.Net.Ssr.QuickJs.$VERSION.nupkg" | grep -cE '^runtimes/[^/]+/native/(lib)?inertia_quickjs\.(so|dylib|dll)$')
+          test "$natives" -eq 6 || { echo "Inertia.Net.Ssr.QuickJs has $natives native libraries, expected 6"; exit 1; }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

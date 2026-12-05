@@ -1,0 +1,9 @@
+<Project>
+  <!-- A project reference to Inertia.Net.Ssr.QuickJs builds without a RID, so an app built or published for a RID passes it on to pick
+       that RID's QuickJS library (for instance linux-musl-x64 from a glibc machine). The package carries every RID under runtimes/. -->
+  <Target Name="_QuickJsRidForProjectReference" BeforeTargets="AssignProjectConfiguration" Condition="'$(RuntimeIdentifier)' != ''">
+    <ItemGroup>
+      <ProjectReference Condition="'%(ProjectReference.Filename)' == 'Inertia.Net.Ssr.QuickJs'" AdditionalProperties="%(ProjectReference.AdditionalProperties);_QuickJsRid=$(RuntimeIdentifier)" />
+    </ItemGroup>
+  </Target>
+</Project>

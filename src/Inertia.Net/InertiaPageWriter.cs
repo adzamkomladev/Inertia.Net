@@ -183,8 +183,7 @@ internal sealed class InertiaPageWriter
             if (props is not IEnumerable<KeyValuePair<string, object?>>)
                 SerializerOptions.GetTypeInfo(props.GetType()).OnSerialized?.Invoke(props);
             writer.Flush();
-            using var document = JsonDocument.Parse(buffer.WrittenMemory);
-            return document.RootElement.Clone();
+            return JsonElement.Parse(buffer.WrittenMemory.Span); // owns its data: the pooled buffer is reused after this returns
         }
         finally
         {
@@ -201,7 +200,7 @@ internal sealed class InertiaPageWriter
     {
         _hints.TryGetValue(component, out var hints);
         var partial = request.IsInertia && string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
-        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity);
+        var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity, deferOversized: true);
         var pooledEntries = EntryLists.Get();
         var propsWriter = _propsWriters.Get();
         try
@@ -607,15 +606,22 @@ internal sealed class InertiaPageWriter
         Dictionary<string, int>? sharedPositions = sharedCapacity >= 32 && propCount >= 200 ? new(sharedCapacity, StringComparer.Ordinal) : null;
         var sharedCount = 0;
         var hasDotKey = false;
+        var sharedMask = 0UL; // one bit per shared key's length and end characters: most page keys skip the scan below
+        // An "only" partial reload of a few props writes few page props: a plain value whose top-level key is not requested is never
+        // written (only an InertiaProp can be Always), so it is not listed at all. Shared props stay, since sharedProps names them, and so
+        // does a page value that replaces a shared one. Above MaxOnlySkipKeys the per-key test costs more than listing the prop.
+        var skipOnly = partial && request.Only is { Length: > 0 and <= MaxOnlySkipKeys } ? request.Only : null;
 
         void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null)
         {
             var position = -1;
+            // Wide pages with many shared keys use the dictionary instead: no mask bit to compute.
+            var bit = sharedPositions is null ? 1UL << ((key.Length * 31 + (key.Length == 0 ? 0 : key[0] + key[^1] * 7)) & 63) : 0;
             if (sharedPositions is not null)
             {
                 if (!sharedPositions.TryGetValue(key, out position)) position = -1;
             }
-            else
+            else if ((sharedMask & bit) != 0)
             {
                 for (var i = 0; i < sharedCount; i++)
                 {
@@ -625,6 +631,13 @@ internal sealed class InertiaPageWriter
                         break;
                     }
                 }
+            }
+
+            // A dotted key can replace part of an Always parent when the page is unpacked: it is never skipped here.
+            if (position < 0 && skipOnly is not null && !shared && value is not InertiaProp && !key.Contains('.', StringComparison.Ordinal)
+                && !OnlyRequests(skipOnly, key))
+            {
+                return;
             }
 
             if (position >= 0)
@@ -638,6 +651,7 @@ internal sealed class InertiaPageWriter
                 {
                     sharedPositions?.Add(key, entries.Count - 1);
                     sharedCount++;
+                    sharedMask |= bit;
                 }
             }
 
@@ -734,6 +748,13 @@ internal sealed class InertiaPageWriter
         dotKeys = hasDotKey;
         return entries;
     }
+
+    // The most "only" keys for which BuildProps skips unrequested plain page props. Measured: 8 keys still win on a 20-prop page
+    // (-7% instructions); 16 of 20 and 50 of 100 cost 7% more than listing every prop.
+    private const int MaxOnlySkipKeys = 8;
+
+    // Whether an "only" list names the (undotted) key or a path below it: the props writer's own test at that segment.
+    private static bool OnlyRequests(string[] only, string key) => PropsWriter.MatchesAny(only, key) || PropsWriter.LeadsToAny(only, key);
 
     // Whether a partial reload can include the top-level key: conservative, so a factory that might be needed still runs.
     private static bool Requested(string key, InertiaRequest request)
@@ -968,8 +989,9 @@ internal sealed class InertiaPageWriter
 
     internal readonly record struct RescuedCachedProp(Exception Exception);
 
-    // The claim lasts through storage, so a parallel loader publishes its value before another request can load the same key.
-    internal async ValueTask<object?> LoadCachedPropAsync(InertiaProp prop, IServiceProvider? services, CancellationToken cancellationToken)
+    // The claim lasts through storage, so a parallel loader publishes its value before another request can load the same key. A store
+    // that does not finish at once is handed to the render's pending stores: the render awaits them together, and the claim ends with it.
+    internal async ValueTask<object?> LoadCachedPropAsync(InertiaProp prop, IServiceProvider? services, PendingStores stores, CancellationToken cancellationToken)
     {
         var caching = prop.Caching!;
         if (!Caching.TryBeginFill(caching.StoreKey, caching.Tags, out var completion))
@@ -979,22 +1001,30 @@ internal sealed class InertiaPageWriter
             if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } stored) return stored;
 
             // The fill stored nothing (it failed, was rescued or cancelled): load at once rather than queue behind the other waiters.
-            return await LoadAndStoreAsync(prop, services, null, cancellationToken);
+            return (await LoadAndStoreAsync(prop, services, null, stores, checkStore: false, cancellationToken)).Value;
         }
 
+        var handedOff = false;
         try
         {
-            // Another fill may have finished between the caller's lookup and this claim.
-            if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } hit) return hit;
-            return await LoadAndStoreAsync(prop, services, completion, cancellationToken);
+            // A write of this app instance since the caller's lookup is read before loading, so one page never shows two values of a
+            // key. Otherwise the loader runs at once and its store looks first (another instance may have written the key meanwhile).
+            var recheck = Caching.WrittenSince(caching.StoreKey, stores.WriteSequence);
+            if (recheck && await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } hit) return hit;
+            object? value;
+            (value, handedOff) = await LoadAndStoreAsync(prop, services, completion, stores, checkStore: !recheck, cancellationToken);
+            return value;
         }
         finally
         {
-            Caching.EndFill(caching.StoreKey, completion);
+            if (!handedOff) Caching.EndFill(caching.StoreKey, completion);
         }
     }
 
-    private async ValueTask<object?> LoadAndStoreAsync(InertiaProp prop, IServiceProvider? services, TaskCompletionSource<byte[]?>? completion, CancellationToken cancellationToken)
+    // Only a claimed fill hands its store off: a retry without a claim stores before it returns, so a later prop of the same page with
+    // the same key reads its value.
+    private async ValueTask<(object? Value, bool HandedOff)> LoadAndStoreAsync(InertiaProp prop, IServiceProvider? services,
+        TaskCompletionSource<byte[]?>? completion, PendingStores stores, bool checkStore, CancellationToken cancellationToken)
     {
         var caching = prop.Caching!;
         cancellationToken.ThrowIfCancellationRequested();
@@ -1006,15 +1036,51 @@ internal sealed class InertiaPageWriter
         }
         catch (Exception ex) when (prop.ShouldRescue && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            return new RescuedCachedProp(ex);
+            return (new RescuedCachedProp(ex), false);
         }
 
         var entry = CreateCacheEntry(prop.ValueType, value, PropsWriter.ScrollOf(prop, value), caching, caching.Key, out var stored);
-        if (await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp))
+        if (completion is null)
         {
-            completion?.SetResult(entry); // a value loaded before a removal or replacement is this request's only
+            await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
+            return (stored, false);
         }
-        return stored;
+
+        var storing = checkStore
+            ? StoreIfAbsentAsync(caching, entry, stamp, cancellationToken)
+            : Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
+        if (!storing.IsCompleted)
+        {
+            stores.Add(PublishAsync(storing, stores, completion, entry, caching.StoreKey));
+            return (stored, true);
+        }
+
+        if (storing.Result) completion.SetResult(entry); // a value loaded before a removal or replacement is this request's only
+        return (stored, false);
+    }
+
+    // A value found is kept (the fill's waiters read it from the store); this request still returns the value it loaded.
+    private async ValueTask<bool> StoreIfAbsentAsync(PropCaching caching, byte[] entry, long stamp, CancellationToken cancellationToken)
+    {
+        if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is not null) return false;
+        return await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
+    }
+
+    // Never throws: a store failure is logged by SetAsync, and a cancelled store (the request is gone) is recorded for the drain.
+    private async Task PublishAsync(ValueTask<bool> storing, PendingStores stores, TaskCompletionSource<byte[]?>? completion, byte[] entry, InertiaCacheKey key)
+    {
+        try
+        {
+            if (await storing) completion?.SetResult(entry);
+        }
+        catch (OperationCanceledException)
+        {
+            stores.MarkCancelled();
+        }
+        finally
+        {
+            if (completion is not null) Caching.EndFill(key, completion);
+        }
     }
 
     internal void WritePlainValue(Utf8JsonWriter writer, object? value)

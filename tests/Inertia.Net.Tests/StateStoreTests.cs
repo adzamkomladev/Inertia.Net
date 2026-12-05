@@ -79,6 +79,82 @@ public class StateStoreTests
         Assert.Equal(cookie ? 1 : 0, session.Loads);
     }
 
+    [Theory]
+    [InlineData("case")]
+    [InlineData("percent")]
+    [InlineData("headers")]
+    [InlineData("none")]
+    public async Task State_loads_from_any_cookie_header_form_the_parser_accepts(string form)
+    {
+        var first = _harness.Context();
+        first.Inertia().Flash("count", 3);
+        var cookie = await SaveAsync(first);
+        var value = cookie[(cookie.IndexOf('=', StringComparison.Ordinal) + 1)..];
+
+        var next = _harness.Context();
+        next.Request.Headers.Cookie = form switch
+        {
+            "case" => new Microsoft.Extensions.Primitives.StringValues("theme=dark; .INERTIA.state=" + value),
+            "percent" => new Microsoft.Extensions.Primitives.StringValues("theme=dark; %2EInertia%2EState=" + value),
+            "headers" => new Microsoft.Extensions.Primitives.StringValues(["theme=dark", "a=b; " + cookie]),
+            _ => new Microsoft.Extensions.Primitives.StringValues(["theme=dark", "a=b"]),
+        };
+        var loaded = await Store.LoadAsync(next);
+        if (form is "case" or "headers") Assert.NotNull(loaded);
+        if (form is "none") Assert.Null(loaded);
+        // The pre-check never disagrees with the framework's cookie parser.
+        Assert.Equal(next.Request.Cookies.ContainsKey(".Inertia.State"), loaded is not null);
+    }
+
+    [Fact]
+    public async Task State_loads_from_a_cookie_collection_supplied_without_a_cookie_header()
+    {
+        var first = _harness.Context();
+        first.Inertia().Flash("count", 3);
+        var cookie = await SaveAsync(first);
+        var next = _harness.Context();
+        next.Features.Set<Microsoft.AspNetCore.Http.Features.IRequestCookiesFeature>(new SuppliedCookies(new Dictionary<string, string>
+        {
+            [".Inertia.State"] = cookie[(cookie.IndexOf('=', StringComparison.Ordinal) + 1)..],
+        }));
+        Assert.NotNull(await Store.LoadAsync(next));
+    }
+
+    private sealed class SuppliedCookies(Dictionary<string, string> values) : Microsoft.AspNetCore.Http.Features.IRequestCookiesFeature
+    {
+        public IRequestCookieCollection Cookies { get; set; } = new Collection(values);
+
+        private sealed class Collection(Dictionary<string, string> values) : IRequestCookieCollection
+        {
+            public string? this[string key] => values.GetValueOrDefault(key);
+            public int Count => values.Count;
+            public ICollection<string> Keys => values.Keys;
+            public bool ContainsKey(string key) => values.ContainsKey(key);
+            public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => values.GetEnumerator();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            public bool TryGetValue(string key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out string value) => values.TryGetValue(key, out value);
+        }
+    }
+
+    [Theory]
+    [InlineData(".aspnetcore.session=abc")]
+    [InlineData("theme=dark; %2EAspNetCore%2ESession=abc")]
+    [InlineData("theme=dark; other=1")]
+    public async Task Session_store_finds_the_session_cookie_in_any_form_the_parser_accepts(string header)
+    {
+        var harness = new Harness(o => o.State.UseSession());
+        var store = harness.Services.GetRequiredService<IInertiaStateStore>();
+        var session = new CountingSession();
+        var context = harness.Context();
+        context.Features.Set<Microsoft.AspNetCore.Http.Features.ISessionFeature>(new SessionFeature(session));
+        context.Request.Headers.Cookie = header;
+        Assert.Null(await store.LoadAsync(context));
+        var parsed = new DefaultHttpContext();
+        parsed.Request.Headers.Cookie = header;
+        Assert.Equal(parsed.Request.Cookies.ContainsKey(".AspNetCore.Session") ? 1 : 0, session.Loads);
+        if (header.StartsWith(".aspnetcore", StringComparison.Ordinal)) Assert.Equal(1, session.Loads);
+    }
+
     private sealed class SessionFeature(ISession session) : Microsoft.AspNetCore.Http.Features.ISessionFeature
     {
         public ISession Session { get; set; } = session;

@@ -32,6 +32,7 @@ public sealed class ViteAssets
     private readonly FileCache<string> _hotFiles;
     private readonly FileCache<string> _manifestHashes;
     private readonly string[] _manifestCandidates;
+    private string? _hash;
     private readonly HashSet<string>? _prefetchEntries;
 
     /// <summary>Creates the service; registered as a singleton by <c>AddInertia</c>.</summary>
@@ -93,7 +94,8 @@ public sealed class ViteAssets
         var manifest = LoadManifest();
         var pageModule = component is null ? null : _options.PageModule?.Invoke(component);
         if (pageModule is not null && !manifest.Chunks.ContainsKey(pageModule)) pageModule = null;
-        var pathBase = context.Request.PathBase.ToUriComponent();
+        // A fixed AssetBaseUrl makes the tags independent of the request path base, so every path base shares one cached set.
+        var pathBase = _options.AssetBaseUrl is null ? context.Request.PathBase.ToUriComponent() : "";
         if (!manifest.Rendered.TryGetValue((key, pathBase, pageModule), out var tags))
         {
             var prefix = _options.AssetBaseUrl?.TrimEnd('/') ?? $"{pathBase}/{_options.BuildDirectory.Trim('/')}";
@@ -301,10 +303,13 @@ public sealed class ViteAssets
     /// <summary>The asset version derived from the manifest: the first 16 bytes (hex) of its SHA-256, or <c>""</c> when there is no manifest.</summary>
     internal string ManifestHash()
     {
-        foreach (var path in _manifestCandidates)
+        if (_hash is { } known) return known;
+        for (var i = 0; i < _manifestCandidates.Length; i++)
         {
-            if (_manifestHashes.Get(path) is { } hash)
+            if (_manifestHashes.Get(_manifestCandidates[i]) is { } hash)
             {
+                // Outside Development a loaded manifest is never re-read. Only the first candidate is final: a missing earlier one is re-checked.
+                if (!_development && i == 0) _hash = hash;
                 return hash;
             }
         }

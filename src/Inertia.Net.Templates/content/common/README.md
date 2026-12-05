@@ -39,7 +39,7 @@ Staging) the demo account is switched off and the login page hides the hint: rep
 Identity or your user database before you publish.
 
 <!--#endif -->
-<!--#if (ssr) -->
+<!--#if (nodeSsr) -->
 ## Server-side rendering
 
 The first visit to a page is rendered on the server. In Development, Vite renders it while `dotnet watch` runs. The `build`
@@ -47,6 +47,16 @@ script also writes `ssr/ssr.js`, a Node server. In other environments the app st
 if it exits and stops it with the app, so Node.js and the production `node_modules` must be installed where the app runs. A failed
 render falls back to the client, and identical pages share a render for a minute (`o.Ssr.Cache.Duration`). To run the server
 yourself, start the `ssr` script and replace `o.Ssr.UseNodeProcess()` with `o.Ssr.Mode = SsrMode.Preferred`.
+
+<!--#elseif (quickJsSsr) -->
+## Server-side rendering
+
+The first visit to a page is rendered on the server, inside the app's process, by QuickJS (`o.Ssr.UseQuickJs()`, from the
+`Inertia.Net.Ssr.QuickJs` package): no Node.js is needed where the app runs. The `build` script also writes `ssr/embedded.js`
+(`vite.embedded.config.ts`, entry `ClientApp/embedded`), a classic script that sets `globalThis.renderInertiaPage`, and publishing
+copies it. QuickJS has no Web APIs: `ClientApp/embedded-globals.ts` adds the ones `@inertiajs/core` uses while rendering. In
+Development, Vite renders the pages while `dotnet watch` runs (`ClientApp/ssr`). A failed render falls back to the client, and
+identical pages share a render for a minute (`o.Ssr.Cache.Duration`).
 
 <!--#endif -->
 <!--#if (liveProps) -->

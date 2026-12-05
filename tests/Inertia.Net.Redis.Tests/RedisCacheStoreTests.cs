@@ -23,7 +23,7 @@ public sealed class RedisCacheStoreTests
 
     private ServiceProvider App(string? configuration = null, string? prefix = null)
     {
-        Assert.SkipWhen(Url is null, "REDIS_URL is not set");
+        Assert.SkipWhen(configuration is null && Url is null, "REDIS_URL is not set");
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IHostEnvironment>(new TestEnvironment());
@@ -348,6 +348,153 @@ public sealed class RedisCacheStoreTests
         await two.GetRequiredService<IInertiaCache>().RemoveByTagAsync("stats", Ct);
         Assert.Equal(2, (int?)(await RenderAsync(one, Props()))["props"]!["stats"]);
     }
+
+    [Fact]
+    public async Task Cached_props_are_read_key_by_key_when_an_acl_denies_mget()
+    {
+        Assert.SkipWhen(Url is null, "REDIS_URL is not set");
+        var user = "inertia-nomget-" + Guid.NewGuid().ToString("N")[..8];
+        await using var admin = await ConnectionMultiplexer.ConnectAsync(Url);
+        await admin.GetDatabase().ExecuteAsync("ACL", "SETUSER", user, "on", ">secret", "~*", "+@all", "-mget");
+        try
+        {
+            await using var app = App($"{Url},user={user},password=secret");
+            var loads = 0;
+            InertiaProps Props() => new()
+            {
+                ["a"] = Prop(() => { Interlocked.Increment(ref loads); return 1; }).Cache("acl-a", TimeSpan.FromMinutes(1)),
+                ["b"] = Prop(() => { Interlocked.Increment(ref loads); return 2; }).Cache("acl-b", TimeSpan.FromMinutes(1)),
+            };
+
+            await RenderAsync(app, Props());
+            for (var i = 0; i < 2; i++)
+            {
+                var page = await RenderAsync(app, Props());
+                Assert.Equal(2, (int?)page["props"]!["b"]);
+            }
+
+            Assert.Equal(2, loads);
+        }
+        finally
+        {
+            await admin.GetDatabase().ExecuteAsync("ACL", "DELUSER", user);
+        }
+    }
+
+    [Fact]
+    public async Task Cached_props_are_read_key_by_key_when_the_command_map_disables_mget()
+    {
+        Assert.SkipWhen(Url is null, "REDIS_URL is not set");
+        await using var app = App($"{Url},$MGET=");
+        var loads = 0;
+        InertiaProps Props() => new()
+        {
+            ["a"] = Prop(() => { Interlocked.Increment(ref loads); return 1; }).Cache("map-a-" + Guid.NewGuid().ToString("N"), TimeSpan.FromMinutes(1)),
+            ["b"] = Prop(() => { Interlocked.Increment(ref loads); return 2; }).Cache("map-b", TimeSpan.FromMinutes(1)),
+        };
+
+        await RenderAsync(app, Props());
+        loads = 0;
+        var page = await RenderAsync(app, new InertiaProps
+        {
+            ["b"] = Prop(() => { Interlocked.Increment(ref loads); return 3; }).Cache("map-b", TimeSpan.FromMinutes(1)),
+            ["c"] = Prop(() => { Interlocked.Increment(ref loads); return 4; }).Cache("map-c-" + Guid.NewGuid().ToString("N"), TimeSpan.FromMinutes(1)),
+        });
+        Assert.Equal(2, (int?)page["props"]!["b"]); // read although MGET never left the client
+        Assert.Equal(1, loads);
+    }
+
+    [Fact]
+    public async Task A_page_of_sixteen_missing_props_stores_them_all_and_the_next_page_loads_none()
+    {
+        await using var app = App();
+        var loads = 0;
+        InertiaProps Props()
+        {
+            var props = new InertiaProps();
+            for (var i = 0; i < 16; i++)
+            {
+                var index = i;
+                props[$"w{i}"] = Prop(() => { Interlocked.Increment(ref loads); return index; }).Cache($"w{i}", TimeSpan.FromMinutes(1), tags: ["dash"]);
+            }
+
+            return props;
+        }
+
+        var first = await RenderAsync(app, Props());
+        for (var i = 0; i < 16; i++)
+        {
+            Assert.Equal(i, (int?)first["props"]![$"w{i}"]);
+            Assert.NotNull(await Store(app).GetAsync(Key($"w{i}"), Ct)); // stored before the render ended
+        }
+
+        var second = await RenderAsync(app, Props());
+        Assert.Equal(15, (int?)second["props"]!["w15"]);
+        Assert.Equal(16, loads);
+        await app.GetRequiredService<IInertiaCache>().RemoveByTagAsync("dash", Ct);
+        Assert.Null(await Store(app).GetAsync(Key("w7"), Ct));
+    }
+
+    private static readonly string? ClusterUrl = Environment.GetEnvironmentVariable("REDIS_CLUSTER_URL");
+
+    private ServiceProvider ClusterApp(string prefix)
+    {
+        Assert.SkipWhen(ClusterUrl is null, "REDIS_CLUSTER_URL is not set (a Redis Cluster, e.g. 127.0.0.1:7101,127.0.0.1:7102,127.0.0.1:7103)");
+        return App(ClusterUrl, prefix);
+    }
+
+    private static InertiaCacheKey[] Keys(int count) => [.. Enumerable.Range(0, count).Select(i => Key($"w{i}"))];
+
+    [Fact]
+    public async Task A_page_on_a_cluster_with_a_hash_tagged_prefix_reads_its_cached_props_in_one_command()
+    {
+        await using var app = ClusterApp("{" + _prefix + "}:");
+        var loads = 0;
+        InertiaProps Props()
+        {
+            var props = new InertiaProps();
+            for (var i = 0; i < 16; i++)
+            {
+                var index = i;
+                props[$"w{i}"] = Prop(() => { Interlocked.Increment(ref loads); return index; }).Cache($"w{i}", TimeSpan.FromMinutes(1), tags: ["dash"]);
+            }
+
+            return props;
+        }
+
+        await RenderAsync(app, Props());
+        var second = await RenderAsync(app, Props());
+        Assert.Equal(15, (int?)second["props"]!["w15"]);
+        Assert.Equal(16, loads);
+        Assert.Equal(16, (await ((RedisInertiaCacheStore)Store(app)).GetManyAsync(Keys(16), Ct)).Count);
+    }
+
+    [Fact]
+    public async Task Cached_props_on_a_cluster_without_a_hash_tag_are_read_key_by_key()
+    {
+        await using var app = ClusterApp(_prefix);
+        await using var redis = await ConnectionMultiplexer.ConnectAsync(ClusterUrl!);
+        var keys = Keys(16);
+        foreach (var key in keys)
+        {
+            await redis.GetDatabase().StringSetAsync(_prefix + "v2:" + key, RedisInertiaCacheStore.Encode([7], null), TimeSpan.FromMinutes(1));
+        }
+
+        // An MGET of keys in several slots fails with CROSSSLOT.
+        var values = await ((RedisInertiaCacheStore)Store(app)).GetManyAsync(keys, Ct);
+        Assert.Equal(16, values.Count);
+        Assert.All(values.Values, value => Assert.Equal([7], value));
+    }
+
+    [Theory]
+    [InlineData("inertia.net:", false)]
+    [InlineData("{app}:", true)]
+    [InlineData("x{app}y:", true)]
+    [InlineData("{}:", false)]
+    [InlineData("{}{app}:", false)] // Redis hashes the empty first tag's whole key
+    [InlineData("}{app:", false)]
+    public void A_hash_tag_is_a_non_empty_part_between_the_first_braces(string prefix, bool tagged) =>
+        Assert.Equal(tagged, RedisInertiaCacheStore.HasHashTag(prefix));
 
     [Fact]
     public async Task A_server_that_cannot_be_reached_renders_without_the_cache_and_fails_invalidation()

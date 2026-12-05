@@ -290,6 +290,9 @@ public sealed class AdapterParityTests
             ["items"] = Inertia.Scroll(new[] { 1, 2 }),
         });
         Assert.Equal("""{"items":[1,2]}""", scroll.GetRawText());
+        // Each result owns its data: a later broadcast reusing the pooled buffer does not change an earlier one.
+        Assert.Equal("""{"count":2}""", values.GetRawText());
+        Assert.Equal(2, values.GetProperty("count").GetInt32());
     }
 
     [Fact]

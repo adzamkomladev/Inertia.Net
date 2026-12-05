@@ -8,6 +8,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 RID=${RID:-linux-x64}
 TFM=${TFM:-net10.0}
 OUT="$ROOT/artifacts/aot-smoke"
+
+# The QuickJS check renders through the bridge library for this RID (CI downloads it; locally it is built once, with gcc and curl).
+case "$RID" in win-*) NATIVE=inertia_quickjs.dll ;; osx-*) NATIVE=libinertia_quickjs.dylib ;; *) NATIVE=libinertia_quickjs.so ;; esac
+[ -f "$ROOT/artifacts/native/$RID/$NATIVE" ] || bash "$ROOT/eng/quickjs/build-native.sh" "$RID"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 

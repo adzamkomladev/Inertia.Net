@@ -1,0 +1,91 @@
+# Inertia.Net.Ssr.QuickJs
+
+Server-side rendering for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net) inside the app's process, with
+[QuickJS](https://bellard.org/quickjs/): no Node.js sidecar to install, start, supervise or call over HTTP.
+
+```csharp
+builder.Services.AddInertia(o => o.Ssr.UseQuickJs(q =>
+{
+    q.BundlePath = "ssr/embedded.js"; // the default
+    q.Workers = 4;                    // default: half the processor count, 1 to 8
+}));
+```
+
+## The bundle
+
+QuickJS runs a classic script, not an ES module, and has no Node.js or Web APIs. Build the SSR entry as an IIFE that sets
+`globalThis.renderInertiaPage(json)` to a function returning (or resolving to) the JSON text of `{"head": [...], "body": "..."}`:
+
+```js
+// ClientApp/embedded.tsx (React)
+import './embedded-globals' // first
+import { createInertiaApp } from '@inertiajs/react'
+import { renderToString } from 'react-dom/server'
+
+const pages = import.meta.glob('./pages/**/*.tsx', { eager: true })
+const render = createInertiaApp({ resolve: (name) => pages[`./pages/${name}.tsx`] })
+
+globalThis.renderInertiaPage = async (json) => JSON.stringify(await (await render)(JSON.parse(json), renderToString))
+```
+
+While it renders, `@inertiajs/core` builds link URLs with `URL` and `URLSearchParams` and checks props with `instanceof File`, `Blob`,
+`FileList` and `FormData`. QuickJS has none of these, so the entry imports them first (`npm install -D core-js`):
+
+```js
+// ClientApp/embedded-globals.ts
+import 'core-js/actual/url'
+import 'core-js/actual/url-search-params'
+
+// Only instanceof checks use these on the server, so empty classes are enough.
+for (const name of ['FormData', 'Blob', 'File', 'FileList']) globalThis[name] ??= class {}
+```
+
+Code that runs only in the browser (`window`, `document`, `fetch`, timers) belongs in effects or `onMount`, as with any SSR.
+
+```js
+// vite.embedded.config.js: npx vite build -c vite.embedded.config.js
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
+// React's browser server entry also starts the streaming renderer (Web streams); the legacy string renderer needs neither.
+const reactDom = dirname(createRequire(import.meta.url).resolve('react-dom/package.json'))
+
+export default defineConfig({
+  publicDir: false,
+  plugins: [react()],
+  resolve: { alias: { 'react-dom/server': join(reactDom, 'cjs/react-dom-server-legacy.browser.production.js') } },
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  build: {
+    lib: { entry: 'ClientApp/embedded.tsx', formats: ['iife'], name: 'InertiaSsr', fileName: () => 'embedded.js' },
+    outDir: 'ssr',
+    emptyOutDir: false,
+  },
+})
+```
+
+Vue (`createSSRApp` with `renderToString` from `vue/server-renderer`) and Svelte 5 (`render` from `svelte/server`) entries look the
+same, with the same globals. [samples/MinimalApi.React.QuickJs](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples/MinimalApi.React.QuickJs)
+is a complete React app. `dotnet new inertia --ssr-engine quickjs` scaffolds the entry and the Vite config for React, Vue and Svelte.
+
+## How it renders
+
+- `Workers` threads, each with its own QuickJS runtime and context, created from bytecode compiled once at startup. Renders beyond
+  them wait for a worker (the gateway's `Ssr.Concurrency` slots and `Ssr.Timeout` bound the wait).
+- `Ssr.Timeout` interrupts a running script; an aborted request does too.
+- A worker replaces its runtime after `RecycleAfterRenders` renders (default 1,000), when the heap is above `MaxHeapBytes`
+  (default 64 MiB), and after a render that was interrupted, ran out of memory (`MemoryLimitBytes`, default 256 MiB), left its
+  promise pending, or failed with promise jobs still queued. The render's response does not wait for the new runtime.
+- Everything the gateway does for an SSR server applies: `Ssr.Mode`, the render cache (with render-behind and prewarm),
+  `Ssr.MaxResponseBytes`, the circuit breaker, metrics, the health check and `Ssr.OnRenderFailed`.
+- While the Vite dev server runs, pages render through it, as without this package.
+- If the bundle or the native library is missing, or the bundle does not load within `StartupTimeout` (default 10 seconds),
+  startup logs it and pages render on the client (`Preferred`); with `SsrMode.Required` startup fails.
+
+## Platforms
+
+The package carries the native library for `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64`, `osx-arm64` and
+`win-x64`. The glibc builds need glibc 2.28 or later. Native AOT is supported.
+
+QuickJS is licensed under the MIT license; see `THIRD-PARTY-NOTICES.txt` in the package.

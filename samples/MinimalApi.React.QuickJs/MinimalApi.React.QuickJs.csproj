@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- What a package consumer gets from buildTransitive/: global usings for Inertia.Net and its static Inertia class. -->
+  <Import Project="..\..\src\Inertia.Net\buildTransitive\Inertia.Net.props" />
+  <PropertyGroup>
+    <RootNamespace>MinimalApi.React.QuickJs</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Inertia.Net\Inertia.Net.csproj" />
+    <!-- From a project reference, the QuickJS library of this machine is copied next to the app (build it: eng/quickjs/build-native.sh <rid>).
+         The NuGet package carries it for every supported platform. -->
+    <ProjectReference Include="..\..\src\Inertia.Net.Ssr.QuickJs\Inertia.Net.Ssr.QuickJs.csproj" />
+  </ItemGroup>
+  <!-- The frontend is built separately (npm run build); dotnet build never needs Node. -->
+  <ItemGroup>
+    <Content Remove="node_modules\**;ClientApp\**;ssr\**;package*.json;tsconfig*.json" />
+    <None Remove="node_modules\**;ClientApp\**;ssr\**;app.html" />
+    <Content Include="app.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- The embedded SSR bundle is read from the content root: published with the app, not served. -->
+    <None Include="ssr\embedded.js" CopyToPublishDirectory="PreserveNewest" Condition="Exists('ssr\embedded.js')" />
+  </ItemGroup>
+</Project>

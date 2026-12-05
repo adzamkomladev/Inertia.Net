@@ -1,0 +1,1 @@
+{"component":"Home","props":{"errors":{},"appName":"Probe","features":[{"title":"Lists","body":"Group todos by project, tag and due date."},{"title":"Reports","body":"See what got done this week and what slipped."},{"title":"Teams","body":"Share lists and assign todos to people."}]},"url":"/","version":"1","sharedProps":["errors","appName"]}

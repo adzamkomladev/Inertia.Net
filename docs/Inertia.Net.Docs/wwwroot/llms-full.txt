@@ -322,7 +322,7 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.
 Run these commands in the folder where you want to create `MyApp`.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.11.0
+dotnet new install Inertia.Net.Templates@1.12.0
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -465,25 +465,27 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Postgres`](https://www.nuget.org/packages/Inertia.Net.Postgres) | you carry [live props across instances](/docs/live-props-at-scale) and workers over PostgreSQL `LISTEN`/`NOTIFY`, with publish on commit, or keep cached props and SSR renders in a [PostgreSQL table](/docs/postgres-cache) |
 | [`Inertia.Net.EntityFrameworkCore`](https://www.nuget.org/packages/Inertia.Net.EntityFrameworkCore) | you page EF Core queries with numbered or cursor pagination |
 | [`Inertia.Net.MongoDB`](https://www.nuget.org/packages/Inertia.Net.MongoDB) | you page MongoDB finds with numbered or cursor [pagination](/docs/pagination#with-mongodb) |
+| [`Inertia.Net.Ssr.QuickJs`](https://www.nuget.org/packages/Inertia.Net.Ssr.QuickJs) | you [server-render in the app's process](/docs/ssr-quickjs) with QuickJS (`o.Ssr.UseQuickJs()`), with no Node.js where the app runs |
 | [`Inertia.Net.Testing`](https://www.nuget.org/packages/Inertia.Net.Testing) | in your test project: fluent assertions over Inertia responses, and `FakeBackplane` for multi-instance live tests |
 | [`Inertia.Net.Templates`](https://www.nuget.org/packages/Inertia.Net.Templates) | you want to start from a complete app. Install it with `dotnet new install Inertia.Net.Templates`. It also adds pages with `dotnet new inertia-page` and list, create and edit pages with `dotnet new inertia-crud` |
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a .NET Aspire AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it ([Vite integration](/docs/vite-integration#net-aspire)) |
 
 ```sh
-dotnet add package Inertia.Net --version 1.11.0
-dotnet add package Inertia.Net.Mvc --version 1.11.0            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.11.0  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.11.0 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.11.0        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.11.0   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.11.0        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.11.0          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.11.0       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.11.0        # MongoDB pagination
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.11.0 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.12.0
+dotnet add package Inertia.Net.Mvc --version 1.12.0            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.12.0  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.12.0 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.12.0        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.12.0   # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.12.0        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.12.0          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.12.0       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.12.0        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.12.0    # SSR in the app's process
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.12.0 # in a .NET Aspire AppHost
 ```
 
-Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.11.0 implements Inertia.js v3.
+Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.12.0 implements Inertia.js v3.
 
 ## Requirements
 
@@ -506,12 +508,12 @@ Every package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.11.0
+dotnet new install Inertia.Net.Templates@1.12.0
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```
 
-For another client, choose `--framework vue` or `--framework svelte`. For cookie sign-in, add `--auth` (see [Authentication](/docs/authentication)). `--ssr` adds server-side rendering: an SSR entry, an SSR build and a Node process the app supervises (see [Server-side rendering](/docs/server-side-rendering)). `--live sse` or `--live signalr` makes the Todos list a [live prop](/docs/live-props) that refreshes in every open tab. `--aot` publishes with [Native AOT](/docs/native-aot). The template includes working pages, a Todos form, validation, flash messages, CSRF protection and Vite configuration. The template's client has `lint` (oxlint), `format` and `format:check` (oxfmt) scripts. The `build` script type-checks first. Outside Development the app redirects to HTTPS and sends HSTS. The app targets .NET 10 (LTS) by default. To target .NET 11, add `--tfm net11.0`.
+For another client, choose `--framework vue` or `--framework svelte`. For cookie sign-in, add `--auth` (see [Authentication](/docs/authentication)). `--ssr` adds server-side rendering: an SSR entry, an SSR build and a Node process the app supervises (see [Server-side rendering](/docs/server-side-rendering)). `--ssr-engine quickjs` renders in the app's process instead (see [SSR with QuickJS](/docs/ssr-quickjs)). `--live sse` or `--live signalr` makes the Todos list a [live prop](/docs/live-props) that refreshes in every open tab. `--aot` publishes with [Native AOT](/docs/native-aot). The template includes working pages, a Todos form, validation, flash messages, CSRF protection and Vite configuration. The template's client has `lint` (oxlint), `format` and `format:check` (oxfmt) scripts. The `build` script type-checks first. Outside Development the app redirects to HTTPS and sends HSTS. The app targets .NET 10 (LTS) by default. To target .NET 11, add `--tfm net11.0`.
 
 Install dependencies with the package manager you chose for your app. All four are supported:
 
@@ -1068,11 +1070,11 @@ Use this guide to add Inertia to an existing ASP.NET Core app. To create a new a
 Run these commands from the folder of your existing server project. Every app needs the core package:
 
 ```sh
-dotnet add package Inertia.Net --version 1.11.0
+dotnet add package Inertia.Net --version 1.12.0
 ```
 
 For MVC, also install `Inertia.Net.Mvc`. For FastEndpoints, install `Inertia.Net.FastEndpoints`.
-Use version `1.11.0` for each. You also need Node.js and Vite to build the client. See
+Use version `1.12.0` for each. You also need Node.js and Vite to build the client. See
 [installation](/docs/installation) for all packages, or [client setup](/docs/client-setup) for the frontend files.
 
 The **root template** is your HTML shell. A **page component** is the React, Vue or Svelte file that renders a screen.
@@ -2827,7 +2829,7 @@ Call `UseRateLimiter()` after `UseInertia()`, so the flash message of a rejected
 `dotnet new inertia --auth` creates an app with both:
 
 ```sh
-dotnet new install Inertia.Net.Templates::1.11.0
+dotnet new install Inertia.Net.Templates::1.12.0
 dotnet new inertia -n MyApp --auth                # add --framework vue or svelte for another client
 ```
 
@@ -3537,7 +3539,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.11.0
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.12.0
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -3605,7 +3607,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.11.0
+dotnet add package Inertia.Net.MongoDB --version 1.12.0
 ```
 
 ```csharp
@@ -4875,9 +4877,11 @@ The client shows the destination while the GET is pending. Let the page render a
 
 URL: https://inertia-dotnet.temtem.dev/docs/server-side-rendering
 
-> Render the first visit on Bun or Node, supervise the process from .NET, and fall back safely.
+> Render the first visit on Bun, Node or QuickJS in the app's process, cache renders, and fall back safely.
 
 Server-side rendering (SSR) renders the first visit on a JavaScript server, using your client bundle. Crawlers and slow devices then get HTML. Inertia XHR requests are never rendered on the server.
+
+This page covers Bun and Node servers. To render inside the .NET process instead, with no Node.js where the app runs, see [SSR with QuickJS](/docs/ssr-quickjs): the gateway, the response cache, fallbacks and observability below apply to both.
 
 <Sequence
   caption="Figure: the first visit is rendered by the SSR server; later clicks are JSON only."
@@ -5345,6 +5349,34 @@ Concurrent misses for the same page share one fill per app instance. Waiting cou
 
 With `StaleFor`, a render past its `Duration` is still served. The bounded background worker refreshes it after the response completes, like stale props. The connection can accept its next request while the renderer runs. Refreshes cancel when the host stops. If the 64-entry queue is full, the refresh is dropped and logged. Monitor `inertia.cache.refresh.dropped` with `inertia.cache.kind=ssr`. `IInertiaCache.ClearSsrAsync()` removes every render.
 
+### Render-behind
+
+With render-behind, a `Preferred` page that has no cached render yet is not rendered during the request. The response goes out client-rendered at once, and the page is rendered after it, once per page and app instance, within the refresh byte budget. The next requests get the cached render:
+
+```csharp
+o.Ssr.Cache.Duration = TimeSpan.FromMinutes(10);
+o.Ssr.Cache.RenderBehind = true;
+
+// or per response
+return Render("Pricing", props).WithSsrCache(TimeSpan.FromHours(1), staleFor: TimeSpan.FromDays(1), renderBehind: true);
+```
+
+No visitor waits for a render, at the cost of a client-rendered first visit per page. A deferred render counts as `inertia.ssr.outcomes{inertia.ssr.outcome=deferred, inertia.ssr.reason=render-behind}`. `Required` pages still render during the request.
+
+### Prewarm
+
+Prewarm requests pages through the app's own pipeline once it has started, after its managed SSR process or QuickJS renderer is ready, so their renders are cached before the first visitor:
+
+```csharp
+o.Ssr.Cache.Duration = TimeSpan.FromHours(1);
+o.Ssr.Cache.PrewarmPaths.Add("/");
+o.Ssr.Cache.PrewarmPaths.Add("/pricing");
+```
+
+The requests are anonymous HTML visits carrying `X-Inertia-Prewarm: 1`, two at a time, and they render during the request even with render-behind. A path that fails or redirects is logged and the others still run. To warm pages later, for instance right after `ClearSsrAsync()`, call `IInertiaSsrPrewarmer.WarmAsync(["/", "/pricing"])`.
+
+Prewarm only helps pages whose JSON is the same for every anonymous visitor: a page with a user's name, a CSRF token in its props or a timestamp gets a different cache key per visit.
+
 `Ssr.ConnectTimeout` limits the time to establish a connection, independently of `Ssr.Timeout`. Both accept a positive duration or `Timeout.InfiniteTimeSpan`. In Required mode, `InertiaSsrException.Message` contains a generic failure category suitable for an error page. Renderer diagnostics remain in application logs and diagnostic exception properties. Do not expose those properties to clients.
 
 ## Connection timeout and cached renders
@@ -5357,6 +5389,217 @@ A stale SSR cache hit returns immediately and schedules a refresh on a bounded b
 Set `o.Ssr.Cache.RefreshMaxPendingBytes` on the default mount to cap the total size of page JSON copies waiting for or used by background refreshes across all mounts. The default is 32 MiB; `null` retains only the count limit. When the budget is full, an eligible visit still receives its stale cached render, and a later visit can try to schedule a refresh.
 
 `Ssr.Cache.MaxBytes` is separate: it limits cached SSR **output** in the default in-memory store.
+
+---
+
+# SSR with QuickJS
+
+URL: https://inertia-dotnet.temtem.dev/docs/ssr-quickjs
+
+> Render pages inside the .NET process with Inertia.Net.Ssr.QuickJs, with no Node.js sidecar to install, start or call.
+
+`Inertia.Net.Ssr.QuickJs` renders pages in the app's own process with [QuickJS](https://bellard.org/quickjs/), a small embeddable JavaScript engine. There is no Node.js or Bun process to install, start, supervise or call over HTTP. Everything else about [server-side rendering](/docs/server-side-rendering) stays the same: `Ssr.Mode`, the response cache with render-behind and prewarm, `Ssr.Timeout`, the circuit breaker, metrics, the health check and `Ssr.OnRenderFailed`.
+
+```sh
+dotnet add package Inertia.Net.Ssr.QuickJs
+```
+
+```csharp
+builder.Services.AddInertia(o =>
+{
+    o.Ssr.UseQuickJs(); // ssr/embedded.js; sets Ssr.Mode to Preferred
+    o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1); // identical pages share one render
+});
+```
+
+`dotnet new inertia --ssr-engine quickjs` scaffolds all of this for React, Vue and Svelte. [samples/MinimalApi.React.QuickJs](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples/MinimalApi.React.QuickJs) is a complete app.
+
+## Choose a renderer
+
+| | Node or Bun (`UseNodeProcess`, `Urls`) | QuickJS (`UseQuickJs`) |
+|---|---|---|
+| Runs | A separate process, called over HTTP | Threads in the app's process |
+| Needs where the app runs | Node.js or Bun, and the production `node_modules` | Nothing: the package carries the native library |
+| JavaScript | V8 or JavaScriptCore with a JIT, every Node or Web API | An interpreter without a JIT, no Node or Web APIs |
+| Bundle | `vite build --ssr` (the stock `@inertiajs/vite` server) | A classic script that sets `globalThis.renderInertiaPage` |
+| Scales with | More processes or servers (`Instances`, `Urls`) | `Workers` threads per app instance |
+| Fits | Large pages, heavy components, any npm package | Small and medium pages, few moving parts, containers without Node |
+
+QuickJS interprets JavaScript, so a render costs more CPU than on a JIT. One worker of the shipped package, best of 5 rounds on a loaded 8-core test VM, rendering a page with a 25-row table:
+
+| Framework | CPU per render |
+|---|---|
+| React 19 | 8.1–9.1 ms |
+| Vue 3 | 2.7–3.3 ms |
+| Svelte 5 | 1.3–1.4 ms |
+
+`tests/Inertia.Net.Benchmarks -- --quickjs-probe <fixtures>` measures it on your hardware. Svelte and Vue compile templates to string concatenation, which an interpreter runs well. React's server renderer does more work per element. With the response cache, a page that many visitors share is rendered once, whatever the renderer.
+
+## Build the bundle
+
+QuickJS runs a classic script, not an ES module, and has none of the Node.js or Web APIs. The entry sets `globalThis.renderInertiaPage(json)` to a function that returns (or resolves to) the JSON text of `{"head": [...], "body": "..."}`:
+
+```tsx
+// ClientApp/embedded.tsx (React)
+import './embedded-globals' // first: the Web APIs QuickJS lacks
+import { createInertiaApp } from '@inertiajs/react'
+import type { ComponentType } from 'react'
+import { renderToString } from 'react-dom/server'
+
+const pages = import.meta.glob<{ default: ComponentType }>('./pages/**/*.tsx', { eager: true })
+const render = createInertiaApp({ serverHead: true, resolve: (name) => pages[`./pages/${name}.tsx`] })
+
+declare global {
+  var renderInertiaPage: (json: string) => Promise<string>
+}
+
+globalThis.renderInertiaPage = async (json) => {
+  const app = await render // without a DOM, createInertiaApp resolves to the server render function
+  if (!app) throw new Error('createInertiaApp did not return a server render function')
+  return JSON.stringify(await app(JSON.parse(json), renderToString))
+}
+```
+
+For Vue, import `createInertiaApp` from `@inertiajs/vue3` and `renderToString` from `vue/server-renderer`. For Svelte 5, import it from `@inertiajs/svelte` and `render` from `svelte/server`. The rest is the same.
+
+While it renders, `@inertiajs/core` builds link URLs with `URL` and `URLSearchParams`, and checks props with `instanceof File`, `Blob`, `FileList` and `FormData`. Import those first (`npm install -D core-js`):
+
+```ts
+// ClientApp/embedded-globals.ts
+import 'core-js/actual/url'
+import 'core-js/actual/url-search-params'
+
+// Only instanceof checks use these on the server, so empty classes are enough.
+for (const name of ['FormData', 'Blob', 'File', 'FileList']) (globalThis as Record<string, unknown>)[name] ??= class {}
+```
+
+Code that only runs in the browser (`window`, `document`, `fetch`, timers) belongs in effects or `onMount`, as with any SSR.
+
+Build it with its own Vite config next to the client one, for instance `vite build && vite build -c vite.embedded.config.ts`:
+
+<Tabs>
+<Tab label="React">
+
+```ts
+// vite.embedded.config.ts
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
+// react-dom/server points at React's legacy string renderer: the public server entries also start the streaming one (Web streams).
+const reactDom = path.dirname(createRequire(import.meta.url).resolve('react-dom/package.json'))
+
+export default defineConfig({
+  publicDir: false,
+  plugins: [react()],
+  resolve: { alias: { 'react-dom/server': path.join(reactDom, 'cjs/react-dom-server-legacy.browser.production.js') } },
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  build: {
+    lib: { entry: 'ClientApp/embedded.tsx', formats: ['iife'], name: 'InertiaSsr', fileName: () => 'embedded.js' },
+    outDir: 'ssr',
+    emptyOutDir: true,
+  },
+})
+```
+
+</Tab>
+<Tab label="Vue">
+
+```ts
+// vite.embedded.config.ts: an SSR build (templates compile to string concatenation) for the webworker target (no Node conditions)
+import vue from '@vitejs/plugin-vue'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  publicDir: false,
+  plugins: [vue()],
+  ssr: { noExternal: true, target: 'webworker' },
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  build: {
+    ssr: 'ClientApp/embedded.ts',
+    outDir: 'ssr',
+    emptyOutDir: true,
+    rolldownOptions: { output: { format: 'iife', entryFileNames: 'embedded.js' } },
+  },
+})
+```
+
+</Tab>
+<Tab label="Svelte">
+
+```ts
+// vite.embedded.config.ts: "worker" without "browser" or "node", so svelte resolves to its server runtime
+import { svelte } from '@sveltejs/vite-plugin-svelte'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  publicDir: false,
+  plugins: [svelte()],
+  ssr: { noExternal: true, target: 'webworker', resolve: { conditions: ['worker', 'module', 'production'] } },
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  build: {
+    ssr: 'ClientApp/embedded.ts',
+    outDir: 'ssr',
+    emptyOutDir: true,
+    rolldownOptions: { output: { format: 'iife', entryFileNames: 'embedded.js' } },
+  },
+})
+```
+
+</Tab>
+</Tabs>
+
+Publish `ssr/embedded.js` with the app (`<Content Include="ssr\embedded.js" CopyToPublishDirectory="PreserveNewest" />`). Nothing else from `node_modules` is needed at run time.
+
+## Development
+
+While the Vite dev server runs, pages render through it, as without this package: keep an SSR entry in the `@inertiajs/vite` plugin (`inertia({ ssr: { entry: 'ClientApp/ssr.tsx' } })`) so Vite can render them. QuickJS renders whenever the dev server is not running.
+
+## Workers and concurrency
+
+`Workers` threads render, each with its own QuickJS runtime made from bytecode compiled once at startup. The default is half the processor count, between 1 and 8. A render occupies one worker and one CPU core until it finishes, so more workers than cores only adds waiting.
+
+The gateway's render slots for QuickJS are the smaller of `Ssr.Concurrency.MaxActive` and `Workers` (just `Workers` when `MaxActive` is 0). Renders beyond them wait in the gateway's queue (`MaxQueued`, `QueueTimeout`) and then fall back to the client as `overloaded`, as with an SSR server. Set `Workers` to the cores you can give to rendering, and turn on the response cache for pages many visitors share.
+
+## Limits and recycling
+
+| Option | Default | |
+|---|---|---|
+| `BundlePath` | `ssr/embedded.js` | Relative to the content root, or absolute. Read and compiled once at startup. |
+| `Workers` | processors / 2, 1–8 | Renders that run at once. |
+| `RecycleAfterRenders` | `1000` | A worker replaces its runtime after this many renders. |
+| `MaxHeapBytes` | `64 MiB` | A worker replaces its runtime when its heap is larger, read every 50 renders. |
+| `MemoryLimitBytes` | `256 MiB` | The most one runtime may allocate. A render that needs more fails as a render error and the runtime is replaced. |
+| `StartupTimeout` | `10 s` | How long startup waits for the workers to load the bundle. A bundle that takes longer is stopped: pages render on the client (`Preferred`), or startup fails (`Required`). |
+
+`Ssr.Timeout` interrupts a running script, and so does a request the client aborts. The worker then replaces its runtime, since a script stopped halfway can leave state behind. `Ssr.MaxResponseBytes` applies to the rendered JSON. A render whose promise never settles fails at once instead of waiting for the deadline. Promise jobs a render queues run within that render; a failed render that leaves some behind gets a fresh runtime, so they never run during another request.
+
+In the leak test of the package, one worker rendered a 25-row React page 5,000 times: resident memory grew 1.5 MiB between render 1,000 and render 5,000, across 5 runtime recycles. Budget about `Workers × MaxHeapBytes` for the runtimes in the worst case. Typical pages use a few MiB per runtime.
+
+## Failures and fallbacks
+
+- **Missing bundle**: startup logs a warning and pages render on the client. With `Ssr.Mode = SsrMode.Required`, startup fails.
+- **Missing native library** (an unsupported platform): logged, then the same as a missing bundle.
+- **A bundle that does not load** (a syntax error, top-level code that throws, no `renderInertiaPage`): logged with the error, then the same.
+- **A render that throws**: a `render` failure with the script's message and stack in the log and `SsrRenderFailed.Stack`. The page falls back to the client.
+- **Deadline**: `Ssr.Timeout` stops the script and the failure is a `timeout`.
+
+The [health check](/docs/server-side-rendering#7-health-check) reports the renderer as not ready until the bundle has loaded.
+
+## Platforms, containers and Native AOT
+
+The package carries the library for `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` (Alpine), `osx-arm64` and `win-x64`. The glibc builds need glibc 2.28 or later. The package supports [Native AOT](/docs/native-aot): the library is published next to the executable. A container image needs no Node.js layer.
+
+## Troubleshooting
+
+**`ReferenceError: 'URL' is not defined` or `'FormData' is not defined`.** The bundle is missing the globals above, or imports them after `@inertiajs/*`. Import `./embedded-globals` first.
+
+**`'window' is not defined` or `'document' is not defined`.** A component touches the DOM while rendering. Move that code into `useEffect`, `onMounted` or `onMount`, or guard it with `typeof window !== 'undefined'`.
+
+**Svelte: `lifecycle_outside_component`.** The bundle picked Svelte's client runtime. Use the export conditions of the Svelte config above.
+
+**Every render fails with the same error after a deploy.** The log line `QuickJS SSR started N workers with <path>` shows which bundle loaded. Rebuild `ssr/embedded.js` with the client, so both come from the same sources.
 
 ---
 
@@ -5662,7 +5905,7 @@ If you use the session store, sessions must be shared too, for example with Redi
 
 Live props need a backplane on several instances, or the clients of one instance miss events published on another. See [Live props at scale](/docs/live-props-at-scale).
 
-Keep the SSR server on loopback on each instance. See [Server-side rendering](/docs/server-side-rendering).
+Keep the SSR server on loopback on each instance. See [Server-side rendering](/docs/server-side-rendering). With [QuickJS](/docs/ssr-quickjs) each instance renders in its own process, so there is no SSR server to place or reach.
 
 ## Compression
 
@@ -5881,6 +6124,10 @@ Set `JsonSerializerIsReflectionEnabledByDefault=false` in regular builds too. A 
 
 The reference app is `tests/Inertia.Net.AotSmoke/Program.cs`. Run it end to end with `bash eng/aot-smoke.sh` on Linux with clang and zlib installed.
 
+## 9. SSR with QuickJS
+
+[`Inertia.Net.Ssr.QuickJs`](/docs/ssr-quickjs) supports Native AOT: the publish output gets the QuickJS library next to the executable, and the app renders pages without Node.js. Publish `ssr/embedded.js` as content, like `app.html`.
+
 ---
 
 # Performance
@@ -6073,6 +6320,25 @@ These synthetic measurements do not establish HTTP throughput or general latency
 
 Parallel prop planning and DevTools recording each use a process-wide latch that remains active after first use. Measure with the features used by your own app.
 
+## 1.12 measurements
+
+Warm, in-process probes on .NET 10, on a loaded test VM. Host load affects instruction counts less than times.
+
+| Change | Workload | Result |
+|---|---|---|
+| String, integer and boolean props written straight to the JSON writer | Flat pages | 5–9% fewer instructions per render |
+| Shared-key scan skipped for keys that cannot match | 10–64 shared props | 13–22% fewer instructions per render |
+| Pooled async state machines for props that complete asynchronously | Yielding props | 36–43% less allocation per render |
+| Unrequested plain props skipped before writing (up to 8 `only` keys) | 1 of 100 props; 1 of 1,000 | −47% and −64% instructions |
+| Cache stores of a page run together | 16 missing props, Redis | 39–50 ms → 4.1–5.3 ms |
+| | 16 missing props, PostgreSQL | 55–57 ms → 8.5–10 ms |
+| Redis reads a page's cached props with one `MGET` | 16 cached props | 16 commands → 1; client allocation 29.0 → 20.1 KB per page; p50 −9%, p90 −18% |
+| DevTools entries written in one pass | 88 KB page | 24.8 → 4.6 MB allocated; 55–81 → 7 ms CPU |
+
+With 4 cached props the `MGET` read was 9% slower at p50 and 10% faster at p90: the gain grows with the number of props a page reads.
+
+For QuickJS rendering costs, see [SSR with QuickJS](/docs/ssr-quickjs#choose-a-renderer).
+
 ---
 
 # Multiple apps and libraries
@@ -6210,7 +6476,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/redis
 `Inertia.Net.Redis` keeps [cached props](/docs/props#cached-props) (`.Cache(...)`) and SSR renders in Redis. Every app instance shares them, and a call to `IInertiaCache.RemoveByTagAsync` on one instance clears them for all instances. Inertia.Net reads a page's cached props from Redis together, not one round trip after another. The loaders of those props still run in turn unless you mark them `Parallel()`.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.11.0
+dotnet add package Inertia.Net.Redis --version 1.12.0
 ```
 
 ```csharp
@@ -6230,6 +6496,7 @@ The default prefix is `inertia.net:`.
 - Storing or removing an entry is one script. When a removal races a store, the entry ends up either removed, or whole and still tagged.
 - Removing a tag works in batches, so a tag on every entry does not block the server.
 - The built-in `inertia:props` and `inertia:ssr` tags are not stored. An entry without tags of its own is a short script around one `SET`, and clearing all props (`ClearPropsAsync`) or all SSR renders (`ClearSsrAsync`) scans their keys with `SCAN` and removes them with `UNLINK`.
+- A page reads its cached props with one `MGET`, and a single read goes into a pooled buffer. On Redis Cluster the keys of one `MGET` must share a slot, so it is used only when `KeyPrefix` has a hash tag; otherwise each prop is read on its own, as before. When an ACL denies `MGET` (`NOPERM`) or a proxy does not know it, the store reads key by key from then on.
 - Values of 1 KB or more are stored Brotli-compressed when that makes them smaller. SSR HTML and large JSON props typically shrink several times. Set `CompressionThreshold` to another size, or to `null` to store every value as it is.
 - Keys live under `{KeyPrefix}v2:`. Version 1.11 changed the stored format, so during a rolling deploy older instances and 1.11 instances do not read each other's entries. The old entries expire on their own. Invalidation does not cross versions either: an entry that a 1.11 instance cached can miss a removal made by an older instance. If stale entries matter, call `ClearPropsAsync()` and `ClearSsrAsync()` on `IInertiaCache` once the rollout ends, or deploy every instance at once.
 
@@ -6278,6 +6545,7 @@ builder.Services.AddInertiaPostgresCache(o =>
 
 - One `UNLOGGED` table holds a row per entry: the key, the value (`bytea`), its expiry and its tags (`text[]` with a GIN index). A cache needs no crash safety, so the table skips the write-ahead log. After a crash or a replica promotion, the cache starts empty.
 - A page's eligible reads for several cached prop keys use one statement. The planner considers up to 64 candidates; a lone candidate and additional keys are read when needed. A read never returns an expired row. The individual prop loaders still run in order on a miss unless marked `Parallel()`.
+- A page's cache writes run together: a missing prop's loader runs at once, and its store (with a read just before it, so a value another instance wrote meanwhile is kept) runs beside the render, which waits for them all before it ends. Each store uses its own pooled connection, so a page with 64 missing props can use 65 connections at once. Size `Maximum Pool Size` for your busiest cold page, or mark fewer props cached.
 - Removing a tag deletes the rows that carry it. Clearing all props or all SSR renders matches the key prefix, so the built-in `inertia:props` and `inertia:ssr` tags are not stored.
 - PostgreSQL compresses large values itself (TOAST), so SSR HTML does not take its full size on disk.
 
@@ -7152,7 +7420,10 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `Cache.Duration` | `Zero` (off) | Reuse a render for this long when the page JSON is the same. |
 | `Cache.StaleFor` | `Zero` | Serve stale while re-rendering. |
 | `Cache.MaxBytes` | `64 MiB` | Size of the default store's render cache. |
+| `Cache.RenderBehind` | `false` | Serve a `Preferred` page without a cached render client-rendered, and render it after the response. |
+| `Cache.PrewarmPaths` | empty | Pages requested once the app has started, so their renders are cached first. |
 | `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes. Sets `Mode = Preferred` when the mode is `Disabled`. |
+| `UseQuickJs(configure?)` | off | Render in the app's process with QuickJS ([`Inertia.Net.Ssr.QuickJs`](/docs/ssr-quickjs)). Sets `Mode = Preferred` when the mode is `Disabled`. |
 
 To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr()`. The full SSR options are in [Server-side rendering](/docs/server-side-rendering).
 
@@ -7672,6 +7943,10 @@ Check these points:
 
 To see the failure, set `Mode = SsrMode.Required` in Development.
 
+## QuickJS: `'URL' is not defined` or `'FormData' is not defined`
+
+The embedded bundle lacks the Web APIs that `@inertiajs/core` uses while rendering. Import `core-js/actual/url`, `core-js/actual/url-search-params` and empty `File`, `Blob`, `FileList` and `FormData` classes before `@inertiajs/*`. See [SSR with QuickJS](/docs/ssr-quickjs#build-the-bundle).
+
 ## SSR skipped (circuit-open) or (overloaded)
 
 - `circuit-open`: the server failed `CircuitBreaker.FailureThreshold` times in a row and is skipped for `BreakDuration`. The earlier `Inertia SSR failed` warnings say why.
@@ -7768,7 +8043,7 @@ Each feature in this table shows one idea from Inertia.Net. The right column nam
 Install the templates once, then create the app. The `--auth` option adds cookie sign-in, so you do not write that yourself. For the other clients, use `--framework vue` or `--framework svelte`. Then pick the matching tab in the examples below.
 
 ```sh
-dotnet new install Inertia.Net.Templates::1.11.0
+dotnet new install Inertia.Net.Templates::1.12.0
 dotnet new inertia -n ForgetMeNot --framework react --auth
 cd ForgetMeNot
 bun install
@@ -8094,7 +8369,7 @@ Lists and items must survive a restart, so the app needs a database. This tutori
 
 ```sh
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite --version "10.*"
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.11.0
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.12.0
 ```
 
 <Callout type="tip" title="On .NET 11?">
@@ -9985,7 +10260,7 @@ Now look at the line that connects the worker to the page. In `ListsPage`, you w
 Install the SignalR transport. It carries the "something changed" message to the browser:
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.11.0
+dotnet add package Inertia.Net.Live.SignalR --version 1.12.0
 bun add @microsoft/signalr
 ```
 
@@ -10051,7 +10326,7 @@ dotnet new xunit -n ForgetMeNot.Tests
 cd ForgetMeNot.Tests
 dotnet add reference ../ForgetMeNot/ForgetMeNot.csproj
 dotnet add package Microsoft.AspNetCore.Mvc.Testing --version "10.*"
-dotnet add package Inertia.Net.Testing --version 1.11.0
+dotnet add package Inertia.Net.Testing --version 1.12.0
 ```
 
 The test project starts your real app in memory. For that to work, add one line at the very end of the app's `Program.cs`:

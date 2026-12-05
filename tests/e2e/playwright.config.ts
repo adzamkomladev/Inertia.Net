@@ -1,15 +1,18 @@
 import path from 'node:path'
 import { defineConfig } from '@playwright/test'
 
-// One spec suite, three samples: SAMPLE=react|vue|svelte (see samples/README.md for the contract they all implement).
+// One spec suite, three samples: SAMPLE=react|vue|svelte (see samples/README.md for the contract they all implement); SAMPLE=react-quickjs
+// runs specs/quickjs.spec.ts against the QuickJS sample.
 const samples = {
   react: { dir: 'MinimalApi.React', port: 5101 },
   vue: { dir: 'Mvc.Vue', port: 5102 },
   svelte: { dir: 'FastEndpoints.Svelte', port: 5103 },
+  // In-process SSR with QuickJS: only specs/quickjs.spec.ts (the sample has two pages, not the contract of samples/README.md).
+  'react-quickjs': { dir: 'MinimalApi.React.QuickJs', port: 5104 },
 }
 const name = (process.env.SAMPLE ?? 'react') as keyof typeof samples
 const sample = samples[name]
-if (!sample) throw new Error(`Unknown SAMPLE '${name}'. Use react, vue or svelte.`)
+if (!sample) throw new Error(`Unknown SAMPLE '${name}'. Use react, vue, svelte or react-quickjs.`)
 
 const baseURL = `http://localhost:${sample.port}`
 const sampleDir = path.resolve(import.meta.dirname, '../../samples', sample.dir)

@@ -1179,7 +1179,7 @@
       "slug": "server-side-rendering",
       "url": "/docs/server-side-rendering",
       "title": "Server-side rendering",
-      "description": "Render the first visit on Bun or Node, supervise the process from .NET, and fall back safely.",
+      "description": "Render the first visit on Bun, Node or QuickJS in the app's process, cache renders, and fall back safely.",
       "section": "Production",
       "order": 1,
       "headings": [
@@ -1244,6 +1244,16 @@
           "depth": 2
         },
         {
+          "id": "render-behind",
+          "text": "Render-behind",
+          "depth": 3
+        },
+        {
+          "id": "prewarm",
+          "text": "Prewarm",
+          "depth": 3
+        },
+        {
           "id": "connection-timeout-and-cached-renders",
           "text": "Connection timeout and cached renders",
           "depth": 2
@@ -1251,6 +1261,56 @@
         {
           "id": "budget-memory-for-stale-render-refreshes",
           "text": "Budget memory for stale render refreshes",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "ssr-quickjs",
+      "url": "/docs/ssr-quickjs",
+      "title": "SSR with QuickJS",
+      "description": "Render pages inside the .NET process with Inertia.Net.Ssr.QuickJs, with no Node.js sidecar to install, start or call.",
+      "section": "Production",
+      "order": 1.5,
+      "headings": [
+        {
+          "id": "choose-a-renderer",
+          "text": "Choose a renderer",
+          "depth": 2
+        },
+        {
+          "id": "build-the-bundle",
+          "text": "Build the bundle",
+          "depth": 2
+        },
+        {
+          "id": "development",
+          "text": "Development",
+          "depth": 2
+        },
+        {
+          "id": "workers-and-concurrency",
+          "text": "Workers and concurrency",
+          "depth": 2
+        },
+        {
+          "id": "limits-and-recycling",
+          "text": "Limits and recycling",
+          "depth": 2
+        },
+        {
+          "id": "failures-and-fallbacks",
+          "text": "Failures and fallbacks",
+          "depth": 2
+        },
+        {
+          "id": "platforms-containers-and-native-aot",
+          "text": "Platforms, containers and Native AOT",
+          "depth": 2
+        },
+        {
+          "id": "troubleshooting",
+          "text": "Troubleshooting",
           "depth": 2
         }
       ]
@@ -1487,6 +1547,11 @@
           "id": "8-trim-http3",
           "text": "8. Trim HTTP/3",
           "depth": 2
+        },
+        {
+          "id": "9-ssr-with-quickjs",
+          "text": "9. SSR with QuickJS",
+          "depth": 2
         }
       ]
     },
@@ -1531,6 +1596,11 @@
         {
           "id": "paired-render-measurements",
           "text": "Paired render measurements",
+          "depth": 2
+        },
+        {
+          "id": "112-measurements",
+          "text": "1.12 measurements",
           "depth": 2
         }
       ]
@@ -2156,6 +2226,11 @@
         {
           "id": "ssr-does-not-run-and-there-is-no-error",
           "text": "SSR does not run and there is no error",
+          "depth": 2
+        },
+        {
+          "id": "quickjs-url-is-not-defined-or-formdata-is-not-defined",
+          "text": "QuickJS: 'URL' is not defined or 'FormData' is not defined",
           "depth": 2
         },
         {

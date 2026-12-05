@@ -15,6 +15,7 @@ namespace Inertia.Net;
 /// Starts, supervises and stops <c>node {bundle}</c> instances when <see cref="SsrOptions.UseNodeProcess"/> is set.
 /// The v3 SSR server takes its port from the build (<c>inertia({ ssr: { port } })</c>, default 13714), not from the command line;
 /// each instance gets <c>INERTIA_SSR_PORT</c> (its own port) for entries that read it, which several instances require.
+/// With an embedded engine (<see cref="SsrOptions.UseEngine"/>) it creates, starts and disposes the engine instead, reported as instance 0.
 /// </summary>
 internal sealed partial class SsrNodeProcess(
     IOptions<InertiaOptions> options,
@@ -22,7 +23,8 @@ internal sealed partial class SsrNodeProcess(
     IHttpClientFactory httpClients,
     IHostEnvironment environment,
     InertiaMetrics metrics,
-    ILoggerFactory loggers) : IHostedService, IDisposable
+    ILoggerFactory loggers,
+    IServiceProvider services) : IHostedService, IDisposable
 {
     private static readonly string[] BundleCandidates = ["ssr/ssr.js", "ssr/ssr.mjs", "bootstrap/ssr/ssr.js", "bootstrap/ssr/ssr.mjs", "dist/ssr.js", "dist/ssr.mjs"];
     private static readonly TimeSpan MinRestartDelay = TimeSpan.FromSeconds(1);
@@ -37,6 +39,13 @@ internal sealed partial class SsrNodeProcess(
     private Task? _stopTask;
     private bool _stopRequested;
     private bool _disposed;
+    private ISsrEngine? _engine;
+
+    /// <summary>Whether the Vite dev server was running at startup, so nothing was started: renders go through it.</summary>
+    internal bool RendersThroughDevServer { get; private set; }
+
+    /// <summary>The started embedded engine; null without one, before startup or while the Vite dev server renders.</summary>
+    internal ISsrEngine? Engine => Volatile.Read(ref _engine);
 
     /// <summary>Raised with the instance index whenever an instance becomes healthy (after startup or a restart).</summary>
     internal event Action<int>? InstanceReady;
@@ -62,7 +71,7 @@ internal sealed partial class SsrNodeProcess(
         {
             lock (_gate)
             {
-                return _instances.Any(IsReadyLocked);
+                return _engine is { } engine ? IsReadyLocked(engine) : _instances.Any(IsReadyLocked);
             }
         }
     }
@@ -72,21 +81,31 @@ internal sealed partial class SsrNodeProcess(
     {
         lock (_gate)
         {
-            return instance < _instances.Length && IsReadyLocked(_instances[instance]);
+            return _engine is { } engine
+                ? instance == 0 && IsReadyLocked(engine)
+                : instance < _instances.Length && IsReadyLocked(_instances[instance]);
         }
     }
+
+    private bool IsReadyLocked(ISsrEngine engine) => !_disposed && !_stopRequested && engine.IsReady;
 
     private bool IsReadyLocked(Instance instance) => !_disposed && !_stopRequested && instance.Ready && instance.Process is { HasExited: false };
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         var ssr = options.Value.Ssr;
-        if (ssr.Mode != SsrMode.Disabled && ssr.NodeProcess is null)
+        if (ssr.Mode != SsrMode.Disabled && ssr.NodeProcess is null && ssr.EngineFactory is null)
         {
             WarnAboutPlainHttpRemotes(ssr);
         }
 
         // --inertia-types only writes files and exits: no renderer is needed.
+        if (!InertiaTypeScriptWriter.IsGenerateOnly && ssr is { Mode: not SsrMode.Disabled, EngineFactory: { } factory })
+        {
+            await StartEngineAsync(ssr, factory, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         if (InertiaTypeScriptWriter.IsGenerateOnly || ssr is not { Mode: not SsrMode.Disabled, NodeProcess: { } node })
         {
             return;
@@ -95,6 +114,7 @@ internal sealed partial class SsrNodeProcess(
         if (vite.IsDevServerRunning)
         {
             LogDevServer(_logger);
+            RendersThroughDevServer = true;
             return;
         }
 
@@ -183,6 +203,57 @@ internal sealed partial class SsrNodeProcess(
         Fail(ssr, $"The SSR server did not become healthy within {node.StartupTimeout} at {waiting}.");
     }
 
+    private async Task StartEngineAsync(SsrOptions ssr, Func<IServiceProvider, ISsrEngine> factory, CancellationToken cancellationToken)
+    {
+        if (vite.IsDevServerRunning)
+        {
+            LogDevServer(_logger);
+            RendersThroughDevServer = true;
+            return;
+        }
+
+        ISsrEngine engine;
+        try
+        {
+            engine = factory(services);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogStartFailed(_logger, ex, ssr.EngineMethod ?? "engine");
+            StartupFailure(ssr, $"The embedded SSR renderer could not be created: {ex.Message}");
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_disposed || _stopRequested || _engine is not null)
+            {
+                engine.Dispose();
+                return;
+            }
+
+            _engine = engine;
+        }
+
+        try
+        {
+            await engine.StartAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogStartFailed(_logger, ex, engine.Name);
+        }
+
+        if (IsInstanceReady(0))
+        {
+            InstanceReady?.Invoke(0);
+        }
+        else
+        {
+            StartupFailure(ssr, $"The embedded {engine.Name} SSR renderer is not ready.");
+        }
+    }
+
     private ProcessStartInfo CreateStartInfo(SsrNodeProcessOptions node, string bundle, int port)
     {
         var startInfo = new ProcessStartInfo(node.Executable)
@@ -249,7 +320,9 @@ internal sealed partial class SsrNodeProcess(
     {
         LogStopping(_logger);
         Instance[] instances;
-        lock (_gate) instances = _instances;
+        ISsrEngine? engine;
+        lock (_gate) (instances, engine) = (_instances, _engine);
+        engine?.Dispose(); // the server has stopped taking requests; an engine finishes or cancels the renders it still has
         try
         {
             await _stopping.CancelAsync().ConfigureAwait(false);

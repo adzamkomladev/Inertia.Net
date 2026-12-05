@@ -15,6 +15,42 @@ public sealed class MiddlewareHookTests
         return context;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_inertia_requests_wrap_the_response_body_and_the_features_are_restored(bool inertia)
+    {
+        var harness = new Harness();
+        var context = harness.Context();
+        if (inertia) context.AsInertia();
+        var original = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature>();
+        var outer = new ResponseWriteTracker(original!);
+        context.Features.Set(outer);
+        Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature? seenBody = null;
+        ResponseWriteTracker? seenTracker = null;
+        await RunAsync(harness, context, c =>
+        {
+            seenBody = c.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature>();
+            seenTracker = c.Features.Get<ResponseWriteTracker>();
+            return c.Response.WriteAsync("ok");
+        });
+
+        if (inertia)
+        {
+            Assert.IsType<ResponseWriteTracker>(seenBody);
+            Assert.Same(seenBody, seenTracker);
+            Assert.NotSame(outer, seenTracker);
+        }
+        else
+        {
+            Assert.Same(original, seenBody);
+            Assert.Same(outer, seenTracker);
+        }
+
+        Assert.Same(original, context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature>());
+        Assert.Same(outer, context.Features.Get<ResponseWriteTracker>());
+    }
+
     [Fact]
     public async Task OnVersionChange_runs_after_the_409_is_prepared_and_can_change_it()
     {

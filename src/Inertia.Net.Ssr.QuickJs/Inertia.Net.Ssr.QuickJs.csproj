@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Inertia.Net</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>Server-side rendering for Inertia.Net inside the app's process with QuickJS: no Node.js sidecar.</Description>
+    <PackageTags>$(PackageTags) ssr quickjs</PackageTags>
+    <_QuickJsNatives>$(MSBuildThisFileDirectory)../../artifacts/native/</_QuickJsNatives>
+    <!-- The app's RID when it builds for one (Directory.Build.targets passes it), else this machine's. -->
+    <_QuickJsRid Condition="'$(_QuickJsRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_QuickJsRid>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Inertia.Net/Inertia.Net.csproj" GlobalPropertiesToRemove="_QuickJsRid" />
+    <InternalsVisibleTo Include="Inertia.Net.Ssr.QuickJs.Tests" />
+    <InternalsVisibleTo Include="Inertia.Net.Benchmarks" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\" />
+    <!-- The libraries built by eng/quickjs/build-native.sh (CI downloads all six into artifacts/native/<rid>/). -->
+    <None Include="$(_QuickJsNatives)**/*inertia_quickjs.*" Pack="true" PackagePath="runtimes/%(RecursiveDir)native/%(Filename)%(Extension)" Visible="false" />
+    <!-- The app's library next to it for project references (tests, samples, AOT smoke); packages use runtimes/. -->
+    <None Include="$(_QuickJsNatives)$(_QuickJsRid)/*inertia_quickjs.*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" Visible="false" />
+  </ItemGroup>
+  <!-- A release packs all six libraries: dotnet pack -p:RequireQuickJsNatives=true. A local pack without them still succeeds. -->
+  <Target Name="_CheckQuickJsNatives" BeforeTargets="GenerateNuspec" Condition="'$(RequireQuickJsNatives)' == 'true'">
+    <ItemGroup>
+      <_QuickJsMissing Include="linux-x64/libinertia_quickjs.so;linux-arm64/libinertia_quickjs.so;linux-musl-x64/libinertia_quickjs.so;linux-musl-arm64/libinertia_quickjs.so;osx-arm64/libinertia_quickjs.dylib;win-x64/inertia_quickjs.dll" />
+      <_QuickJsMissing Remove="@(_QuickJsMissing)" Condition="Exists('$(_QuickJsNatives)%(_QuickJsMissing.Identity)')" />
+    </ItemGroup>
+    <Error Condition="'@(_QuickJsMissing)' != ''" Text="QuickJS native libraries missing from artifacts/native: @(_QuickJsMissing)" />
+  </Target>
+</Project>

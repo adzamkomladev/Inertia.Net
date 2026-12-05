@@ -19,15 +19,17 @@ internal sealed partial class PropsPlanner : IDisposable
     private readonly CancellationTokenSource _cancellation;
     private readonly InertiaPageWriter _owner;
     private readonly IServiceProvider _services;
+    private readonly PendingStores _stores;
     private readonly List<Planned> _planned = [];
     private SemaphoreSlim? _gate;
     private int _startable; // planned props that are not duplicates
     private volatile bool _failed;
 
-    public PropsPlanner(InertiaPageWriter owner, IServiceProvider services, CancellationToken requestAborted)
+    public PropsPlanner(InertiaPageWriter owner, IServiceProvider services, PendingStores stores, CancellationToken requestAborted)
     {
         _owner = owner;
         _services = services;
+        _stores = stores;
         _cancellation = requestAborted.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(requestAborted) : new CancellationTokenSource();
     }
 
@@ -190,7 +192,7 @@ internal sealed partial class PropsPlanner : IDisposable
             var services = scope?.ServiceProvider;
             return await (planned.Prop.Caching is null
                 ? planned.Prop.ResolveAsync(services, cancellationToken)
-                : _owner.LoadCachedPropAsync(planned.Prop, services, cancellationToken));
+                : _owner.LoadCachedPropAsync(planned.Prop, services, _stores, cancellationToken));
         }
         catch (Exception ex) when (!planned.Prop.ShouldRescue && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {

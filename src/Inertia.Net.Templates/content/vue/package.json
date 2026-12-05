@@ -5,9 +5,11 @@
   "scripts": {
     "dev": "vite",
     "types": "dotnet run -- --inertia-types",
-    //#if (ssr)
+    //#if (nodeSsr)
     "build": "vue-tsc --noEmit && vite build && vite build --ssr",
     "ssr": "node ssr/ssr.js",
+    //#elseif (quickJsSsr)
+    "build": "vue-tsc --noEmit && vite build && vite build -c vite.embedded.config.ts",
     //#else
     "build": "vue-tsc --noEmit && vite build",
     //#endif
@@ -24,6 +26,9 @@
   "devDependencies": {
     "@types/node": "^26.6.5",
     "@vitejs/plugin-vue": "^6.0.10",
+    //#if (quickJsSsr)
+    "core-js": "^3.51.0",
+    //#endif
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
     "typescript": "^6.0.3",

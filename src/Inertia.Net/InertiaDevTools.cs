@@ -129,6 +129,13 @@ internal sealed class DevToolsCapture(string id, long started, int maxPageBytes 
             : prop?.Load == PropLoad.Deferred ? DeferredRequest ? "defer" : null
             : prop?.Load == PropLoad.Optional ? "optional"
             : prop?.IsMerge == true ? "merge" : prop?.IsOnce == true ? "once" : null;
+        var reset = request.Reset?.Contains(path, StringComparer.Ordinal) == true;
+        if (prop is null && !reset)
+        {
+            PropMetadata[path] = PlainMetadata; // a nested value: thousands per large page, all the same
+            return;
+        }
+
         var prepend = prop is { IsMerge: true, AppendAtRoot: false, AppendPaths: null }
             || prop is { IsMerge: true, PrependPaths.Count: > 0 } && prop.AppendPaths is null;
         if (prop?.ScrollWrapper is not null)
@@ -139,17 +146,30 @@ internal sealed class DevToolsCapture(string id, long started, int maxPageBytes 
             ["deferGroup"] = prop?.Load == PropLoad.Deferred && DeferredRequest ? JsonValue.Create(prop.Group) : null,
             ["once"] = prop?.IsOnce == true,
             ["live"] = prop?.LiveSpec is not null,
-            ["reset"] = request.Reset?.Contains(path, StringComparer.Ordinal) == true,
+            ["reset"] = reset,
             ["mergeDirection"] = prop?.IsMerge == true ? JsonValue.Create(prepend ? "prepend" : "append") : null,
             ["deepMerge"] = prop?.IsMerge == true && (prop.IsDeepMerge || prop.MatchOnKeys is { Count: > 0 }),
         };
         PropMetadata[path] = meta;
     }
 
+    // Shared by every plain path: read only (RecordDuration copies it before adding to it). Its nodes are never given a parent.
+    private static readonly Dictionary<string, JsonNode?> PlainMetadata = new()
+    {
+        ["inertiaType"] = null,
+        ["deferGroup"] = null,
+        ["once"] = false,
+        ["live"] = false,
+        ["reset"] = false,
+        ["mergeDirection"] = null,
+        ["deepMerge"] = false,
+    };
+
     /// <summary>How long the prop's loader (or its cache lookup) took, as <c>durationMs</c> in the entry's prop metadata.</summary>
     internal void RecordDuration(string path, TimeSpan elapsed)
     {
         if (!PropMetadata.TryGetValue(path, out var meta)) PropMetadata[path] = meta = [];
+        else if (ReferenceEquals(meta, PlainMetadata)) PropMetadata[path] = meta = new(meta);
         meta["durationMs"] = Math.Round(elapsed.TotalMilliseconds, 2);
     }
 
@@ -648,14 +668,16 @@ internal sealed partial class DevToolsRecorder
     {
         var request = httpContext.Request;
         var response = httpContext.Response;
+        // The page's lists are read from a tree whose values are never visited; the page itself and its prop values are copied from the
+        // bytes with sensitive values replaced.
         var page = capture.PageJson is { } pageJson ? JsonNode.Parse(pageJson) as JsonObject : null;
-        if (page?["url"] is JsonValue pageUrl && pageUrl.TryGetValue<string>(out var url))
-        {
-            page["url"] = RedactUrl(url);
-        }
         var status = failed && !response.HasStarted ? StatusCodes.Status500InternalServerError : response.StatusCode;
 
-        var buffer = new ArrayBufferWriter<byte>(4096);
+        // Sized for the captured page (written twice: the body and the prop values; none when it was too large to keep) and about 160 bytes
+        // of metadata per recorded path, so a large entry takes one buffer instead of growing through several.
+        var size = 4096L + 2L * (capture.PageJson?.Length ?? 0);
+        foreach (var path in capture.PropMetadata.Keys) size += path.Length + 160;
+        using var buffer = new PooledBufferWriter((int)Math.Min(size, Array.MaxLength));
         int summaryStart, summaryEnd;
         using (var writer = new Utf8JsonWriter(buffer))
         {
@@ -700,7 +722,7 @@ internal sealed partial class DevToolsRecorder
             WriteHeaders(writer, "requestHeaders", request.Headers);
             WriteHeaders(writer, "responseHeaders", response.Headers);
             WriteBody(writer, "requestBody", requestBody);
-            WriteBody(writer, "responseBody", page is not null ? Body.Json(page.DeepClone())
+            WriteBody(writer, "responseBody", page is not null ? Body.Page(capture.PageJson!)
                 : capture.PageBytes > capture.MaxPageBytes ? Body.Omitted("too-large")
                 : ReadResponseBody(response, capture));
             writer.WriteEndObject();
@@ -729,7 +751,7 @@ internal sealed partial class DevToolsRecorder
             writer.WriteEndObject();
         }
 
-        return (buffer.WrittenSpan.ToArray(), summaryStart..summaryEnd);
+        return (buffer.WrittenMemory.ToArray(), summaryStart..summaryEnd);
     }
 
     private static string? HeaderValue(StringValues value) => value.ToString() is { Length: > 0 } text ? text : null;
@@ -893,8 +915,12 @@ internal sealed partial class DevToolsRecorder
             At(path)["rescued"] = true;
         }
 
+        // A recorded path the page's own lists did not name (most of them: every nested value) is written as recorded, after the others.
         foreach (var (path, recorded) in capture.PropMetadata)
-            foreach (var (key, value) in recorded) At(path)[key] = value;
+        {
+            if (meta.TryGetValue(path, out var entry))
+                foreach (var (key, value) in recorded) entry[key] = value;
+        }
 
         // Initial scheduled props have not been delivered yet; resolved deferred deliveries use the recorded group.
         if (page?["deferredProps"] is JsonObject scheduled)
@@ -905,40 +931,49 @@ internal sealed partial class DevToolsRecorder
                     At(path)["deferGroup"] = group;
                 }
 
-        foreach (var entry in meta.Values)
-        {
-            foreach (var name in new[] { "inertiaType", "deferGroup", "mergeDirection" }) entry.TryAdd(name, null);
-            foreach (var name in new[] { "reset", "once", "live", "deepMerge", "shared", "rescued" }) entry.TryAdd(name, JsonValue.Create(false));
-        }
-
         writer.WriteStartObject("props");
-        foreach (var (path, entry) in meta)
+        foreach (var (path, entry) in meta) WritePropMetadata(writer, path, entry);
+        foreach (var (path, recorded) in capture.PropMetadata)
         {
-            writer.WritePropertyName(path);
-            writer.WriteStartObject();
-            foreach (var (name, value) in entry)
-            {
-                writer.WritePropertyName(name);
-                WriteNode(writer, value);
-            }
-
-            writer.WriteEndObject();
+            if (!meta.ContainsKey(path)) WritePropMetadata(writer, path, recorded);
         }
 
         writer.WriteEndObject();
 
         writer.WriteStartObject("propValues");
-        foreach (var (key, value) in props ?? [])
-        {
-            writer.WritePropertyName(key);
-            WriteNode(writer, IsSensitive(key) ? JsonValue.Create(Redacted) : Redact(value?.DeepClone()));
-        }
-
+        if (props is not null) WritePropValues(writer, capture.PageJson!);
         writer.WriteEndObject();
 
         static IEnumerable<string> Strings(JsonNode? node) =>
             node is JsonArray array ? array.Select(item => item?.GetValue<string>()).OfType<string>() : [];
 
+    }
+
+    private static readonly string[] NullByDefault = ["inertiaType", "deferGroup", "mergeDirection"];
+    private static readonly string[] FalseByDefault = ["reset", "once", "live", "deepMerge", "shared", "rescued"];
+
+    // An entry's own fields in order, then each field it lacks with its default.
+    private static void WritePropMetadata(Utf8JsonWriter writer, string path, Dictionary<string, JsonNode?> entry)
+    {
+        writer.WritePropertyName(path);
+        writer.WriteStartObject();
+        foreach (var (name, value) in entry)
+        {
+            writer.WritePropertyName(name);
+            WriteNode(writer, value);
+        }
+
+        foreach (var name in NullByDefault)
+        {
+            if (!entry.ContainsKey(name)) writer.WriteNull(name);
+        }
+
+        foreach (var name in FalseByDefault)
+        {
+            if (!entry.ContainsKey(name)) writer.WriteBoolean(name, false);
+        }
+
+        writer.WriteEndObject();
     }
 
     private void WriteHeaders(Utf8JsonWriter writer, string name, IHeaderDictionary headers)
@@ -1027,41 +1062,135 @@ internal sealed partial class DevToolsRecorder
         if (body.Status == "present")
         {
             writer.WritePropertyName("value");
-            WriteNode(writer, Redact(body.Node));
+            if (body.PageJson is { } json)
+            {
+                var reader = new Utf8JsonReader(json);
+                reader.Read();
+                CopyRedacted(ref reader, writer, pageUrl: true);
+            }
+            else WriteRedacted(writer, body.Node);
         }
 
         writer.WriteEndObject();
     }
 
-    // Replaces the values of sensitive keys anywhere in the tree, in place.
-    private JsonNode? Redact(JsonNode? node)
+    // The page's top-level props, each copied with sensitive values replaced (the whole value of a sensitive prop).
+    private void WritePropValues(Utf8JsonWriter writer, byte[] page)
+    {
+        var reader = new Utf8JsonReader(page);
+        while (reader.Read())
+        {
+            if (reader.CurrentDepth != 1 || reader.TokenType != JsonTokenType.PropertyName || !reader.ValueTextEquals("props"u8)) continue;
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return;
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+            {
+                var name = reader.GetString()!;
+                writer.WritePropertyName(name);
+                reader.Read();
+                if (IsSensitive(name))
+                {
+                    writer.WriteStringValue(Redacted);
+                    reader.Skip();
+                }
+                else CopyRedacted(ref reader, writer);
+            }
+
+            return;
+        }
+    }
+
+    // Copies the value the reader is on, as WriteRedacted writes the same value parsed: the values of sensitive keys replaced anywhere in it
+    // and, for the page itself, its own url redacted.
+    private void CopyRedacted(ref Utf8JsonReader reader, Utf8JsonWriter writer, bool pageUrl = false)
+    {
+        var depth = reader.CurrentDepth;
+        while (true)
+        {
+            switch (reader.TokenType)
+            {
+                case JsonTokenType.StartObject:
+                    writer.WriteStartObject();
+                    break;
+                case JsonTokenType.EndObject:
+                    writer.WriteEndObject();
+                    break;
+                case JsonTokenType.StartArray:
+                    writer.WriteStartArray();
+                    break;
+                case JsonTokenType.EndArray:
+                    writer.WriteEndArray();
+                    break;
+                case JsonTokenType.PropertyName:
+                    var name = reader.GetString()!;
+                    writer.WritePropertyName(name);
+                    reader.Read();
+                    if (IsSensitive(name))
+                    {
+                        writer.WriteStringValue(Redacted);
+                        reader.Skip();
+                        break;
+                    }
+
+                    if (pageUrl && reader.CurrentDepth == depth + 1 && reader.TokenType == JsonTokenType.String && name == "url")
+                    {
+                        writer.WriteStringValue(RedactUrl(reader.GetString()!));
+                        break;
+                    }
+
+                    continue; // the value: copied as it is reached
+                case JsonTokenType.String:
+                    if (reader.ValueIsEscaped) writer.WriteStringValue(reader.GetString());
+                    else writer.WriteStringValue(reader.ValueSpan);
+
+                    break;
+                case JsonTokenType.Number:
+                    writer.WriteRawValue(reader.ValueSpan, skipInputValidation: true);
+                    break;
+                case JsonTokenType.True:
+                    writer.WriteBooleanValue(true);
+                    break;
+                case JsonTokenType.False:
+                    writer.WriteBooleanValue(false);
+                    break;
+                default:
+                    writer.WriteNullValue();
+                    break;
+            }
+
+            if (reader.CurrentDepth == depth && reader.TokenType is not (JsonTokenType.StartObject or JsonTokenType.StartArray)) return;
+            reader.Read();
+        }
+    }
+
+    // Writes the tree with the values of sensitive keys replaced anywhere in it, without copying or changing the nodes.
+    private void WriteRedacted(Utf8JsonWriter writer, JsonNode? node)
     {
         switch (node)
         {
             case JsonObject obj:
-                foreach (var key in obj.Select(p => p.Key).ToList())
+                writer.WriteStartObject();
+                foreach (var (key, value) in obj)
                 {
-                    if (IsSensitive(key))
-                    {
-                        obj[key] = Redacted;
-                    }
-                    else
-                    {
-                        Redact(obj[key]);
-                    }
+                    writer.WritePropertyName(key);
+                    if (IsSensitive(key)) writer.WriteStringValue(Redacted);
+                    else WriteRedacted(writer, value);
                 }
 
+                writer.WriteEndObject();
                 break;
             case JsonArray array:
+                writer.WriteStartArray();
                 foreach (var item in array)
                 {
-                    Redact(item);
+                    WriteRedacted(writer, item);
                 }
 
+                writer.WriteEndArray();
+                break;
+            default:
+                WriteNode(writer, node);
                 break;
         }
-
-        return node;
     }
 
     private static void WriteNode(Utf8JsonWriter writer, JsonNode? node)
@@ -1100,8 +1229,10 @@ internal sealed partial class DevToolsRecorder
         internal long Size => Json.LongLength;
     }
 
-    private readonly record struct Body(string Status, string? Reason = null, JsonNode? Node = null)
+    private readonly record struct Body(string Status, string? Reason = null, JsonNode? Node = null, byte[]? PageJson = null)
     {
+        public static Body Page(byte[] json) => new("present", PageJson: json);
+
         public static Body Empty => new("empty");
 
         public static Body Omitted(string reason) => new("omitted", reason);

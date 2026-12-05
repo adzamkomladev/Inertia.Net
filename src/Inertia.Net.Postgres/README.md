@@ -22,6 +22,8 @@ builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Confi
 
 - One `UNLOGGED` table (default `inertia_cache`) holds a row per entry with its expiry and tags (`text[]`, GIN index).
   Eligible reads for several cached prop keys on the same page use one statement; expired rows are never read.
+- A page's cache writes run beside its render, each on its own pooled connection: a page with 64 missing cached props can use 65
+  connections at once. Size `Maximum Pool Size` for your busiest cold page.
 - The table is created on first use. With `AutoCreateTable = false`, run `InertiaPostgresCacheOptions.CreateTableSql()` from a migration.
 - A failing store is logged while a page renders, which then renders without the cache; `IInertiaCache` calls throw.
 

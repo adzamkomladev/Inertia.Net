@@ -337,6 +337,33 @@ public sealed class SsrOptions
         configure?.Invoke(NodeProcess);
         return this;
     }
+
+    /// <summary>Creates the in-process renderer set by an engine package; null when renders go to SSR servers.</summary>
+    internal Func<IServiceProvider, ISsrEngine>? EngineFactory { get; private set; }
+
+    /// <summary>The engine package's configuration method, for validation messages (for instance <c>UseQuickJs</c>).</summary>
+    internal string? EngineMethod { get; private set; }
+
+    /// <summary>Renders that the engine runs at once (its workers), which caps its render slots; null when only <see cref="SsrConcurrencyOptions.MaxActive"/> does.</summary>
+    internal int? EngineCapacity { get; private set; }
+
+    /// <summary>
+    /// Renders in the app's process with the engine <paramref name="factory"/> creates; sets <see cref="Mode"/> as <see cref="UseNodeProcess"/> does.
+    /// With <paramref name="capacity"/>, the engine's render slots are at most that many, so renders beyond it wait in the gateway's queue
+    /// (<see cref="SsrConcurrencyOptions.MaxQueued"/>, <see cref="SsrConcurrencyOptions.QueueTimeout"/>) instead of inside the engine.
+    /// </summary>
+    internal SsrOptions UseEngine(string method, Func<IServiceProvider, ISsrEngine> factory, int? capacity = null)
+    {
+        if (Mode == SsrMode.Disabled)
+        {
+            Mode = SsrMode.Preferred;
+        }
+
+        EngineMethod = method;
+        EngineFactory = factory;
+        EngineCapacity = capacity;
+        return this;
+    }
 }
 
 /// <summary>Limits on concurrent SSR renders, per SSR server and per app instance.</summary>
@@ -393,6 +420,23 @@ public sealed class SsrCacheOptions
     /// Per response: <see cref="InertiaResult.WithSsrCache(TimeSpan, TimeSpan)"/>.
     /// </summary>
     public TimeSpan StaleFor { get; set; }
+
+    /// <summary>
+    /// Whether a page with no cached render is rendered after its response instead of during it. In <see cref="SsrMode.Preferred"/> mode
+    /// the request that misses gets the client-rendered page at once, and the page is rendered and cached once that response has been
+    /// sent, like a stale refresh: one render per page and app instance at a time, within <see cref="RefreshMaxPendingBytes"/>. The
+    /// requests that follow get the cached render. <see cref="SsrMode.Required"/> pages always render during the request. Default false.
+    /// Per response: <see cref="InertiaResult.WithSsrCache(TimeSpan, TimeSpan, bool)"/>.
+    /// </summary>
+    public bool RenderBehind { get; set; }
+
+    /// <summary>
+    /// Paths (with an optional query, each starting with <c>/</c>) the app requests through its own pipeline once it has started and
+    /// its managed SSR processes are ready, so their renders are cached before the first visitor; see
+    /// <see cref="IInertiaSsrPrewarmer"/>, which also warms paths on demand. Each is requested as an anonymous visitor would, two at a
+    /// time: only pages whose JSON is the same for every anonymous visitor are then served from the cache. Empty by default.
+    /// </summary>
+    public IList<string> PrewarmPaths { get; } = [];
 
     /// <summary>
     /// The size in bytes of the default store's render cache (HTML head and body); the least recently used renders are evicted beyond

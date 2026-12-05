@@ -9,6 +9,57 @@ namespace Inertia.Net.Tests;
 /// <summary>The page envelope: key order, omission rules, shared props, errors, flash, $bigint and HTML-safe escaping.</summary>
 public class PageWriterTests
 {
+    // Recorded before unrequested plain props were skipped on "only" reloads. "flag": a plain page value replaces a shared Always;
+    // "notice.text": a dotted plain value replaces part of an Always parent.
+    private static readonly Dictionary<string, string> ExpectedOnlyPages = new()
+    {
+        ["a.x"] = """{"component":"TestComponent","props":{"errors":{},"a":{"x":1},"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["c"] = """{"component":"TestComponent","props":{"errors":{},"c":{"d":4,"e":5,"f":6},"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["missing"] = """{"component":"TestComponent","props":{"errors":{},"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["except:b,a"] = """{"component":"TestComponent","props":{"errors":{},"shared":1,"over":"page value","flag":"page flag","plain":{"x":1},"c":{"d":4,"e":5,"f":6},"lazy":7,"always":8,"notice":{"text":"replacement"}},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["b,c.d,a.x,plain,over,flag,lazy,always,missing"] = """{"component":"TestComponent","props":{"errors":{},"over":"page value","flag":"page flag","a":{"x":1},"plain":{"x":1},"b":3,"c":{"d":4},"lazy":7,"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["b"] = """{"component":"TestComponent","props":{"errors":{},"b":3,"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+        ["b,c.d"] = """{"component":"TestComponent","props":{"errors":{},"b":3,"c":{"d":4},"always":8},"url":"/","version":"","sharedProps":["errors","shared","over","flag"]}""",
+    };
+
+    [Theory]
+    [InlineData("b")]
+    [InlineData("b,c.d")]
+    [InlineData("a.x")]
+    [InlineData("c")]
+    [InlineData("missing")]
+    [InlineData("b,c.d,a.x,plain,over,flag,lazy,always,missing")]
+    [InlineData("except:b,a")]
+    public async Task Only_reloads_write_the_same_props_whatever_is_skipped(string only)
+    {
+        var harness = new Harness(o => o.Share("shared", 1).Share("over", "shared value").Share("flag", Inertia.Always("shared always")));
+        var page = await harness.PageAsync(new InertiaProps
+        {
+            ["a"] = new InertiaProps { ["x"] = Inertia.Always(1), ["y"] = 2 },
+            ["plain"] = new Dictionary<string, object?> { ["x"] = 1 },
+            ["b"] = 3,
+            ["c"] = new Dictionary<string, object?> { ["d"] = 4, ["e"] = 5 },
+            ["c.f"] = 6,
+            ["over"] = "page value",
+            ["flag"] = "page flag",
+            ["lazy"] = Inertia.Prop(() => 7),
+            ["always"] = Inertia.Always(8),
+            ["notice"] = Inertia.Always("original"),
+            ["notice.text"] = "replacement",
+        }, c => { if (only.StartsWith("except:", StringComparison.Ordinal)) c.AsPartial(except: only[7..]); else c.AsPartial(only); });
+        Assert.Equal(ExpectedOnlyPages[only], page.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_page_key_overrides_a_shared_key_and_a_mask_collision_is_not_an_override()
+    {
+        // "abc" and "aac" share a bit in the shared-key mask; only "abc" is a shared key.
+        var harness = new Harness(o => o.Share("abc", 1).Share("xyz", 2).Share("abc", 3));
+        var page = await harness.PageAsync(new InertiaProps { ["aac"] = 20, ["abc"] = 10, ["errors"] = "page" });
+        Assert.Equal("""{"errors":"page","abc":10,"xyz":2,"aac":20}""", page["props"]!.ToJsonString());
+        Assert.Equal("""["errors","abc","xyz"]""", page["sharedProps"]!.ToJsonString());
+    }
+
     [Fact]
     public async Task Minimal_page_has_only_the_required_keys()
     {
@@ -412,6 +463,97 @@ public class PageWriterTests
 
         await harness.PageAsync(props, c => c.AsPartial(only: "large", component: component), component);
         Assert.True(writer.InitialCapacity(component, partial: true) > 2 * 1024 * 1024);
+    }
+
+    [Fact]
+    public async Task An_oversized_hint_is_allocated_only_when_the_page_needs_it_and_bytes_are_unchanged()
+    {
+        const string component = "Sequence";
+        var harness = new Harness();
+        var writer = harness.Services.GetRequiredService<InertiaPageWriter>();
+        var large = new InertiaProps { ["data"] = Enumerable.Repeat(new string('x', 1024), 2048).ToArray() };
+        var small = new InertiaProps { ["text"] = "</script> Zoë 日本語 🚀 \"q\" \\", ["many"] = Enumerable.Range(0, 50).Select(i => $"<{i}>").ToArray() };
+        var huge = new InertiaProps { ["one"] = string.Concat(Enumerable.Repeat("é<🚀", 300_000)) };
+        async Task<string> Json(Harness on, InertiaProps props) => Harness.Body(await Run(on, props, c => c.AsInertia()));
+        async Task<string> Html(Harness on, InertiaProps props) => Harness.Body(await Run(on, props, null));
+        async Task<HttpContext> Run(Harness on, InertiaProps props, Action<HttpContext>? arrange)
+        {
+            var context = on.Context("/seq");
+            arrange?.Invoke(context);
+            await Inertia.Render(component, props).ExecuteAsync(context);
+            return context;
+        }
+
+        var fresh = new Harness();
+        var expected = new[] { await Json(fresh, small), await Html(fresh, small), await Json(fresh, huge), await Html(fresh, huge) };
+        foreach (var props in new[] { large, small, large, huge, small })
+            await Json(harness, props);
+        Assert.True(writer.InitialCapacity(component) > PooledBufferWriter.MaxPooledLength);
+
+        // A small page after a large one starts in a pooled block instead of allocating the large hint.
+        var context = harness.Context("/seq").AsInertia();
+        var request = new InertiaRequest(context.Request.Headers);
+        (await writer.WritePageAsync(context, component, small, request, htmlSafe: false)).Dispose(); // warm the pooled block
+        await Json(harness, large);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var task = writer.WritePageAsync(context, component, small, request, htmlSafe: false);
+        Assert.True(task.IsCompletedSuccessfully);
+        (await task).Dispose();
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 64 * 1024);
+
+        await Json(harness, large);
+        Assert.Equal(expected[0], await Json(harness, small));
+        await Json(harness, large);
+        Assert.Equal(expected[1], await Html(harness, small));
+        await Json(harness, large);
+        Assert.Equal(expected[2], await Json(harness, huge));
+        Assert.Equal(expected[3], await Html(harness, huge));
+    }
+
+    [Fact]
+    public async Task A_converter_failure_or_cancellation_with_an_oversized_hint_leaves_no_partial_page()
+    {
+        const string component = "Failing";
+        var harness = new Harness();
+        var writer = harness.Services.GetRequiredService<InertiaPageWriter>();
+        var large = new InertiaProps { ["data"] = new string('x', 2 * 1024 * 1024) };
+        await harness.PageAsync(large, c => c.AsInertia(), component);
+        Assert.True(writer.InitialCapacity(component) > PooledBufferWriter.MaxPooledLength);
+
+        var failing = harness.Context().AsInertia();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Inertia.Render(component, new InertiaProps { ["fill"] = new string('y', 20_000), ["bad"] = new ThrowingValue() }).ExecuteAsync(failing));
+        Assert.Equal(0, ((MemoryStream)failing.Response.Body).Length);
+
+        using var cancel = new CancellationTokenSource();
+        var cancelled = harness.Context().AsInertia();
+        cancelled.RequestAborted = cancel.Token;
+        var render = Inertia.Render(component, new InertiaProps
+        {
+            ["fill"] = new string('y', 20_000),
+            ["slow"] = Inertia.Prop(async ct => { await Task.Delay(Timeout.Infinite, ct); return 1; }),
+        }).ExecuteAsync(cancelled);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => render);
+        Assert.Equal(0, ((MemoryStream)cancelled.Response.Body).Length);
+
+        var page = await harness.PageAsync(new InertiaProps { ["ok"] = 1 }, c => c.AsInertia(), component);
+        Assert.Equal(1, (int)page["props"]!["ok"]!);
+    }
+
+    [System.Text.Json.Serialization.JsonConverter(typeof(ThrowingConverter))]
+    private sealed record ThrowingValue;
+
+    private sealed class ThrowingConverter : System.Text.Json.Serialization.JsonConverter<ThrowingValue>
+    {
+        public override ThrowingValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, ThrowingValue value, JsonSerializerOptions options)
+        {
+            writer.WriteStringValue(new string('z', 10_000));
+            throw new InvalidOperationException("converter failed");
+        }
     }
 
     [Fact]

@@ -5,9 +5,11 @@
   "scripts": {
     "dev": "vite",
     "types": "dotnet run -- --inertia-types",
-    //#if (ssr)
+    //#if (nodeSsr)
     "build": "tsc --noEmit && vite build && vite build --ssr",
     "ssr": "node ssr/ssr.js",
+    //#elseif (quickJsSsr)
+    "build": "tsc --noEmit && vite build && vite build -c vite.embedded.config.ts",
     //#else
     "build": "tsc --noEmit && vite build",
     //#endif
@@ -27,6 +29,9 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
+    //#if (quickJsSsr)
+    "core-js": "^3.51.0",
+    //#endif
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
     "typescript": "^7.0.2",

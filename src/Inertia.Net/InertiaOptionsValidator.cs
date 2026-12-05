@@ -35,6 +35,10 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
         Check(ssr.Cache.StaleFor >= TimeSpan.Zero, "Ssr.Cache.StaleFor must not be negative.");
         Check(ssr.Cache.MaxBytes > 0, "Ssr.Cache.MaxBytes must be positive.");
         Check(ssr.Cache.RefreshMaxPendingBytes is null or > 0, "Ssr.Cache.RefreshMaxPendingBytes must be positive or null.");
+        foreach (var path in ssr.Cache.PrewarmPaths)
+        {
+            Check(path is ['/', ..], $"Ssr.Cache.PrewarmPaths entries must start with '/': '{path}'.");
+        }
         foreach (var url in ssr.Urls)
         {
             Check(Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps),
@@ -52,6 +56,12 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
             "Ssr.Concurrency.QueueTimeout must be nonnegative and supported by CancellationTokenSource, or Timeout.InfiniteTimeSpan.");
         Check(ssr.CircuitBreaker.FailureThreshold >= 1, "Ssr.CircuitBreaker.FailureThreshold must be at least 1.");
         Check(ssr.CircuitBreaker.BreakDuration > TimeSpan.Zero, "Ssr.CircuitBreaker.BreakDuration must be positive.");
+        if (ssr.EngineMethod is { } engine)
+        {
+            Check(ssr.NodeProcess is null, $"Ssr.{engine}() renders in the app's process: remove Ssr.UseNodeProcess().");
+            Check(ssr.Urls.Count == 0, $"Ssr.Urls is not used with Ssr.{engine}(): it renders in the app's process.");
+        }
+
         if (ssr.NodeProcess is { } node)
         {
             Check(ssr.Urls.Count == 0, "Ssr.Urls is not used with Ssr.UseNodeProcess(): the managed instances listen on NodeProcess.BasePort and up.");

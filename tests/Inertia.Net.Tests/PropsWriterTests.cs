@@ -40,6 +40,47 @@ public class PropsWriterTests
     }
 
     [Fact]
+    public async Task Deferred_groups_are_written_in_first_seen_order_with_their_paths_in_order()
+    {
+        var page = await Page(new InertiaProps
+        {
+            ["a"] = Inertia.Defer(() => 1, "late"),
+            ["b"] = Inertia.Defer(() => 2),
+            ["nested"] = new InertiaProps { ["c"] = Inertia.Defer(() => 3, "late") },
+            ["d"] = Inertia.Defer(() => 4, "side"),
+            ["e"] = Inertia.Defer(() => 5),
+        });
+        Assert.Equal("""{"late":["a","nested.c"],"default":["b","e"],"side":["d"]}""", page["deferredProps"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Pooled_renders_carry_no_metadata_into_the_next_page()
+    {
+        for (var round = 0; round < 3; round++)
+        {
+            var full = await Page(new InertiaProps
+            {
+                ["merged"] = Inertia.Merge(new[] { round }),
+                ["prepended"] = Inertia.Merge(new[] { 1 }).Prepend(),
+                ["deep"] = Inertia.DeepMerge(new { a = 1 }),
+                ["matched"] = Inertia.Merge(new[] { new { id = 1 } }).MatchOn("id"),
+                ["deferred"] = Inertia.Defer(() => 1, "g" + round),
+                ["once"] = Inertia.Once(() => round),
+            });
+            Assert.Equal($$"""{"g{{round}}":["deferred"]}""", full["deferredProps"]!.ToJsonString());
+            Assert.Equal("""["merged","matched"]""", full["mergeProps"]!.ToJsonString());
+            Assert.Equal("""["prepended"]""", full["prependProps"]!.ToJsonString());
+            Assert.Equal("""["deep"]""", full["deepMergeProps"]!.ToJsonString());
+            Assert.Equal("""["matched.id"]""", full["matchPropsOn"]!.ToJsonString());
+            Assert.Equal("once", (string?)full["onceProps"]!["once"]!["prop"]);
+
+            var plain = await Page(new InertiaProps { ["title"] = "Plain" });
+            foreach (var key in new[] { "deferredProps", "mergeProps", "prependProps", "deepMergeProps", "matchPropsOn", "onceProps" })
+                JsonAssert.Missing(plain, key);
+        }
+    }
+
+    [Fact]
     public async Task A_loader_returning_a_prop_is_unwrapped_once()
     {
         var page = await Page(new InertiaProps

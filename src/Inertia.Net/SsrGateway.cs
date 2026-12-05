@@ -111,7 +111,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         _metrics = metrics;
         _refreshes = refreshes;
         _logger = logger;
-        _managed = _ssr.NodeProcess is not null;
+        _managed = _ssr.NodeProcess is not null || _ssr.EngineFactory is not null; // an engine is managed instance 0
         _bundles = new(static path => path, environment.IsDevelopment(), timeProvider);
         // Relative to the content root, or absolute (then used as it is).
         _bundlePath = _ssr.BundlePath is { Length: > 0 } bundle
@@ -128,9 +128,13 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     }
 
     /// <summary>The production SSR server base URLs: the managed instances, or <see cref="SsrOptions.Urls"/> (default <see cref="SsrOptions.DefaultUrl"/>).</summary>
-    internal static IEnumerable<string> EndpointUrls(SsrOptions ssr) => ssr.NodeProcess is { } node
-        ? Enumerable.Range(0, Math.Max(1, node.Instances)).Select(i => SsrNodeProcess.InstanceUrl(node.BasePort + i))
-        : ssr.Urls.Count > 0 ? ssr.Urls : [SsrOptions.DefaultUrl];
+    internal static IEnumerable<string> EndpointUrls(SsrOptions ssr) => ssr.EngineFactory is not null ? [EngineUrl]
+        : ssr.NodeProcess is { } node
+            ? Enumerable.Range(0, Math.Max(1, node.Instances)).Select(i => SsrNodeProcess.InstanceUrl(node.BasePort + i))
+            : ssr.Urls.Count > 0 ? ssr.Urls : [SsrOptions.DefaultUrl];
+
+    // The display URL of an engine's endpoint; never requested.
+    private const string EngineUrl = "embedded";
 
     internal IReadOnlyList<SsrEndpoint> Endpoints => _endpoints;
 
@@ -177,7 +181,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             var cacheDuration = devOrigin is null ? settings?.Duration ?? _ssr.Cache.Duration : TimeSpan.Zero;
             return cacheDuration <= TimeSpan.Zero
                 ? RenderOnServersAsync(mode, context.PageJson, endpoints, managed: devOrigin is null && _managed, http.RequestAborted)
-                : RenderCachedAsync(mode, context, cacheDuration, settings?.StaleFor ?? _ssr.Cache.StaleFor);
+                : RenderCachedAsync(mode, context, cacheDuration, settings?.StaleFor ?? _ssr.Cache.StaleFor, settings?.RenderBehind ?? _ssr.Cache.RenderBehind);
         }
         catch (Exception ex)
         {
@@ -185,7 +189,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         }
     }
 
-    private async ValueTask<SsrRender?> RenderCachedAsync(SsrMode mode, InertiaRootViewContext context, TimeSpan duration, TimeSpan staleFor)
+    private async ValueTask<SsrRender?> RenderCachedAsync(SsrMode mode, InertiaRootViewContext context, TimeSpan duration, TimeSpan staleFor, bool renderBehind)
     {
         var http = context.HttpContext;
         var key = InertiaCaching.SsrKey(_mount, context.PageJson.Span);
@@ -193,11 +197,20 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         {
             if (hit.IsStale)
             {
-                ScheduleRefresh(http, key, context.PageJson, duration, staleFor, hit.Stamp);
+                ScheduleRefresh(http, key, context.PageJson, duration, staleFor, hit.Stamp, behind: false);
             }
 
             _metrics.RecordOutcome("rendered", hit.IsStale ? "stale" : "cache", _mount);
             return new SsrRender(hit.Head, hit.Body);
+        }
+
+        if (renderBehind && mode == SsrMode.Preferred && http.Features.Get<InertiaPrewarmFeature>() is null)
+        {
+            // This request is rendered on the client; the page is rendered and cached once its response has been sent. A render already
+            // scheduled for the page, or a full refresh budget, leaves it to a later request.
+            ScheduleRefresh(http, key, context.PageJson, duration, staleFor, _caching.InvalidationStamp(key, InertiaCaching.SsrTags), behind: true);
+            _metrics.RecordOutcome("deferred", "render-behind", _mount);
+            return null;
         }
 
         return await FillRenderAsync(mode, context, key, duration, staleFor);
@@ -238,7 +251,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
         SsrRender Cached(CachedRender hit, bool scheduleRefresh = true)
         {
-            if (scheduleRefresh && hit.IsStale) ScheduleRefresh(http, key, context.PageJson, duration, staleFor, hit.Stamp);
+            if (scheduleRefresh && hit.IsStale) ScheduleRefresh(http, key, context.PageJson, duration, staleFor, hit.Stamp, behind: false);
             _metrics.RecordOutcome("rendered", hit.IsStale ? "stale" : "cache", _mount);
             return new SsrRender(hit.Head, hit.Body);
         }
@@ -310,8 +323,9 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     }
 
     // The first request to read a stale render renders the page again once its response has been sent; the others serve it meanwhile.
-    // The page JSON is copied: the response's buffer goes back to the pool when the response ends.
-    private void ScheduleRefresh(HttpContext http, InertiaCacheKey key, ReadOnlyMemory<byte> pageJson, TimeSpan duration, TimeSpan staleFor, long stamp)
+    // With behind, the same for a page with no render yet (render-behind). The page JSON is copied: the response's buffer goes back to the
+    // pool when the response ends.
+    private void ScheduleRefresh(HttpContext http, InertiaCacheKey key, ReadOnlyMemory<byte> pageJson, TimeSpan duration, TimeSpan staleFor, long stamp, bool behind)
     {
         if (!_caching.TryBeginRefresh(key, out var claim)) return;
         if (_refreshes.TryReserveSsr(pageJson.Length) is not { } reservation)
@@ -322,7 +336,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
         try
         {
-            OnCompleted(http, key, claim, pageJson.ToArray(), duration, staleFor, stamp, reservation);
+            OnCompleted(http, key, claim, pageJson.ToArray(), duration, staleFor, stamp, behind, reservation);
         }
         catch
         {
@@ -334,9 +348,9 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
     // Its own method: the closure would otherwise be allocated on every stale hit, refresh or not.
     private void OnCompleted(HttpContext http, InertiaCacheKey key, long claim, byte[] pageJson, TimeSpan duration, TimeSpan staleFor, long stamp,
-        InertiaRefreshQueue.SsrReservation reservation)
+        bool behind, InertiaRefreshQueue.SsrReservation reservation)
     {
-        Task Refresh(CancellationToken ct) => RefreshAsync(key, pageJson, duration, staleFor, stamp, ct);
+        Task Refresh(CancellationToken ct) => RefreshAsync(key, pageJson, duration, staleFor, stamp, behind, ct);
         var refresh = (Func<CancellationToken, Task>)Refresh;
         var work = new RefreshWork(ct => reservation.RunAsync(refresh, ct), () =>
         {
@@ -350,12 +364,21 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         });
     }
 
-    private async Task RefreshAsync(InertiaCacheKey key, byte[] pageJson, TimeSpan duration, TimeSpan staleFor, long stamp, CancellationToken cancellationToken)
+    private async Task RefreshAsync(InertiaCacheKey key, byte[] pageJson, TimeSpan duration, TimeSpan staleFor, long stamp, bool behind,
+        CancellationToken cancellationToken)
     {
+        // Render-behind fills the key as a request would: a request that misses meanwhile (Required, prewarm) waits for this render, and
+        // one already filling it is left to store its own.
+        TaskCompletionSource<byte[]?>? fill = null;
+        if (behind && !_caching.TryBeginFill(key, InertiaCaching.SsrTags, out fill)) return;
         try
         {
-            // As for props: a render stored fresh since this response read it stale needs no second render.
-            if (await _caching.GetRenderAsync(key, cancellationToken) is not { IsStale: true, Stamp: var current } || current != stamp)
+            // As for props: a render stored fresh since this response read it stale needs no second render. Render-behind: a render
+            // stored since the miss (a Required request, another instance) needs none either; a removal since then is caught by the stamp.
+            var stored = await _caching.GetRenderAsync(key, cancellationToken);
+            if (behind
+                    ? stored is not null || stamp != _caching.InvalidationStamp(key, InertiaCaching.SsrTags)
+                    : stored is not { IsStale: true, Stamp: var current } || current != stamp)
             {
                 return;
             }
@@ -363,7 +386,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             // Preferred: a failed refresh is logged like any fallback, and the stale render stays until it expires.
             if (await RenderOnServersAsync(SsrMode.Preferred, pageJson, _endpoints, _managed, cancellationToken) is { } render)
             {
-                (await StoreAsync(key, duration, staleFor, render, cancellationToken, stamp: stamp)).Dispose();
+                (await StoreAsync(key, duration, staleFor, render, cancellationToken, fill, stamp)).Dispose();
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -373,6 +396,10 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         catch (Exception ex)
         {
             _caching.LogRefreshFailure(ex, "an SSR render");
+        }
+        finally
+        {
+            if (fill is not null) _caching.EndFill(key, fill);
         }
     }
 
@@ -494,7 +521,9 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             Attempt attempt;
             try
             {
-                attempt = await SendAsync(endpoint, pageJson, deadline, aborted);
+                attempt = _ssr.EngineFactory is null || endpoint.Instance is null
+                    ? await SendAsync(endpoint, pageJson, deadline, aborted) // the dev server renders in Development
+                    : await RenderOnEngineAsync(pageJson, deadline, aborted);
             }
             finally
             {
@@ -652,6 +681,63 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             page.Dispose();
             return new Attempt(SsrFailure.InvalidResponse, "response", "The SSR server returned an empty or invalid response.");
         }
+    }
+
+    private async ValueTask<Attempt> RenderOnEngineAsync(ReadOnlyMemory<byte> pageJson, CancellationTokenSource deadline, CancellationToken aborted)
+    {
+        if (_nodeProcess.Engine is not { } engine)
+        {
+            return new Attempt(SsrFailure.Unknown, "unknown", "The embedded SSR renderer has not started.");
+        }
+
+        SsrEngineResult result;
+        try
+        {
+            result = await engine.RenderAsync(pageJson, deadline.Token);
+        }
+        catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException ex)
+        {
+            return new Attempt(SsrFailure.Timeout, "timeout", $"The {engine.Name} renderer did not finish within {_ssr.Timeout}.", Inner: ex);
+        }
+        catch (Exception ex)
+        {
+            return new Attempt(SsrFailure.Unknown, "unknown", $"The {engine.Name} renderer failed: {ex.Message}", Inner: ex);
+        }
+
+        if (aborted.IsCancellationRequested)
+        {
+            result.Render?.Dispose();
+            aborted.ThrowIfCancellationRequested();
+        }
+
+        if (result.Render is { } render)
+        {
+            _metrics.RecordResponseSize(render.Head.Length + render.Body.Length);
+            if (render.Head.Length + (long)render.Body.Length > _ssr.MaxResponseBytes)
+            {
+                render.Dispose();
+                var ex = new SsrResponseTooLargeException(_ssr.MaxResponseBytes);
+                return new Attempt(SsrFailure.ResponseTooLarge, "response-too-large", ex.Message, Inner: ex);
+            }
+
+            if (render.Body.Length > 0) return new Attempt(render);
+            render.Dispose();
+            return new Attempt(SsrFailure.InvalidResponse, "response", $"The {engine.Name} renderer returned an empty or invalid page.");
+        }
+
+        var message = result.Message ?? $"The {engine.Name} renderer failed.";
+        return result.Failure switch
+        {
+            SsrFailure.RenderError => new Attempt(SsrFailure.RenderError, "render", message,
+                Details: new SsrError(message, "render", null, null, null, result.Stack)),
+            SsrFailure.Timeout when deadline.IsCancellationRequested =>
+                new Attempt(SsrFailure.Timeout, "timeout", $"The {engine.Name} renderer did not finish within {_ssr.Timeout}."),
+            var failure => new Attempt(failure, failure.Name(), message),
+        };
     }
 
     // Exact for a declared length (plus one byte, so the final zero-length read does not grow the buffer); 16 KiB otherwise.

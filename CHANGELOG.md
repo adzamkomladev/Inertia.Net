@@ -7,6 +7,37 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-05
+
+### Added
+
+- SSR render-behind: with `SsrCacheOptions.RenderBehind` (or `WithSsrCache(duration, staleFor, renderBehind: true)`), a `Preferred` page with no cached render is served client-rendered and rendered after its response, once per page and app instance, within the refresh byte budget; the next requests get the cached render. `Required` pages still render during the request. Metric outcome `deferred`, reason `render-behind`.
+- SSR prewarm: `SsrCacheOptions.PrewarmPaths` lists pages requested through the app's own pipeline once it has started (after its managed SSR process is ready), two at a time, as anonymous HTML visits carrying `X-Inertia-Prewarm: 1`, so their server-rendered HTML is cached before the first visitor. `IInertiaSsrPrewarmer.WarmAsync` warms pages on demand, for instance after clearing the cache. A prewarm request renders during the request even with render-behind.
+- New package `Inertia.Net.Ssr.QuickJs`: `o.Ssr.UseQuickJs()` server-renders pages inside the app's process with QuickJS, with no Node.js sidecar. Renders run on worker threads (`Workers`, default half the processor count, 1–8) through the SSR gateway, so the render cache, render-behind, prewarm, `Ssr.Mode`, `Ssr.Timeout` (which interrupts the script), the circuit breaker, metrics and the health check all apply. Each worker replaces its runtime after `RecycleAfterRenders` renders, above `MaxHeapBytes`, or after an interrupted or out-of-memory render, or a failed one that left promise jobs queued, once the render's response is on its way. Loading the bundle at startup is bounded by `StartupTimeout` (default 10 seconds). With `Ssr.Concurrency.MaxActive = 0`, renders beyond the workers still wait in the gateway, within `Ssr.Timeout`. The bundle is a classic script that sets `globalThis.renderInertiaPage`, with `URL` from `core-js` and empty `File`, `Blob`, `FileList` and `FormData` classes for `@inertiajs/core` (see the package README). The package carries the native library for linux-x64/arm64 (glibc 2.28+), linux-musl-x64/arm64, osx-arm64 and win-x64, and supports Native AOT. On the React, Vue and Svelte fixtures, output matches the Node SSR server byte for byte. One worker over 5,000 renders: resident memory grew 1.5 MiB after render 1,000. CPU per render of a 25-row page on a loaded test VM: React 8.1–9.1 ms, Vue 2.7–3.3 ms, Svelte 1.3–1.4 ms.
+- Sample `samples/MinimalApi.React.QuickJs`: a React app server-rendered with `UseQuickJs`, with its embedded bundle config and a Playwright spec (server-rendered first visit, hydration, navigation, no console errors).
+- `dotnet new inertia --ssr-engine quickjs` (React, Vue and Svelte): the starter renders pages in its own process with `Inertia.Net.Ssr.QuickJs`. It includes the embedded entry, the Web API globals, `vite.embedded.config.ts`, and a `build` script that writes `ssr/embedded.js`. It also works with `--aot`. Without the option the generated files are unchanged.
+
+### Performance
+
+- Render Vite tags once for every path base when `Vite.AssetBaseUrl` points at a fixed CDN, instead of once per path base.
+- Allocate nothing when adding `Vary` to a response that has none.
+- Parse broadcast props once into an owned `JsonElement` instead of parsing a document and cloning its root.
+- Skip parsing request cookies when no `Cookie` header can hold the Inertia state or session cookie name.
+- Return a loaded Vite manifest and its hash without a clock read or candidate scan outside Development.
+- `UseInertia` skips the response-body and DevTools feature lookups for requests that are neither Inertia requests nor recorded.
+- Pooled props writers reuse their merge, deferred and once metadata lists, and top-level prop paths reuse the key string.
+- The SSE stream loop waits on its event queue alone; the idle ping goes through the queue, so delivering an event allocates nothing per subscriber.
+- Compute SSR render-cache keys with a per-thread hash and one string allocation.
+- A page whose size hint was learned from an earlier page above 1 MiB starts in a pooled 4 KiB buffer and allocates the large size only if it outgrows it.
+- DevTools writes redacted response bodies and prop values straight from the parsed page instead of cloning and redacting a copy.
+- Write string, integer and boolean props straight to the JSON writer when the built-in converters would write them (5–9% fewer instructions per render on flat pages).
+- Skip the shared-key scan for page props whose key cannot match a shared key (13–22% fewer instructions per render with 10–64 shared props).
+- Pool the async state machines of props that complete asynchronously (36–43% less allocation per render with yielding props).
+- Partial reloads with up to 8 `only` keys skip unrequested plain page props before writing (1 of 100 props: −47% instructions; 1 of 1,000: −64%).
+- A page's cache stores run together: a missing prop's loader runs at once, its store (with a read just before it, so a value another app instance wrote meanwhile is kept) is handed to the render, and the render awaits them all before it ends. A page with many missing props uses one store connection per prop at once (65 PostgreSQL connections for 64 props). A page of 16 missing props on Redis: 39–50 ms → 4.1–5.3 ms; on PostgreSQL: 55–57 ms → 8.5–10 ms (on a loaded test VM).
+- The Redis store reads a page's cached props with one `MGET` instead of a `GET` each (on Redis Cluster only when `KeyPrefix` has a hash tag; otherwise key by key as before), and a single read goes into a pooled buffer. 16 cached props: 16 commands → 1, client allocation 29.0 → 20.1 KB per page (−30%), p50 −9%, p90 −18% on a local server; at 4 props p50 was +9% and p90 −10%.
+- DevTools recording writes an entry in one pass over the page's bytes: nested values share one metadata record, the page and its prop values are copied with sensitive values replaced instead of parsed into a tree, and the entry buffer is sized up front. Recording an 88 KB page: 24.8 → 4.6 MB allocated and 55–81 → 7 ms CPU; 1 KB page: 293 → 47 KB. Stored entries are unchanged; recording off is unchanged (216 B).
+
 ## [1.11.0] - 2026-12-04
 
 ### Added

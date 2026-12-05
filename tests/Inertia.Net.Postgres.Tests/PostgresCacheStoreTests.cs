@@ -174,6 +174,51 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_page_of_sixteen_missing_props_stores_them_all_and_the_next_page_loads_none()
+    {
+        Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<Microsoft.Extensions.Hosting.IHostEnvironment>(new Microsoft.Extensions.Hosting.Internal.HostingEnvironment
+        {
+            EnvironmentName = "Production", ContentRootPath = Path.GetTempPath(),
+            ContentRootFileProvider = new Microsoft.Extensions.FileProviders.NullFileProvider(),
+        });
+        services.AddInertia();
+        services.AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = _table; });
+        _app = services.BuildServiceProvider();
+        var loads = 0;
+        InertiaProps Props()
+        {
+            var props = new InertiaProps();
+            for (var i = 0; i < 16; i++)
+            {
+                var index = i;
+                props[$"w{i}"] = Inertia.Prop(() => { Interlocked.Increment(ref loads); return index; }).Cache($"w{i}", TimeSpan.FromMinutes(1));
+            }
+
+            return props;
+        }
+
+        async Task<string> RenderAsync()
+        {
+            await using var scope = _app.CreateAsyncScope();
+            var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            context.Request.Method = "GET";
+            context.Request.Path = "/";
+            context.Request.Headers[InertiaHeaders.Inertia] = "true";
+            context.Response.Body = new MemoryStream();
+            await Inertia.Render("Test", Props()).ExecuteAsync(context);
+            return System.Text.Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
+        }
+
+        Assert.Contains("\"w15\":15", await RenderAsync(), StringComparison.Ordinal);
+        for (var i = 0; i < 16; i++) Assert.NotNull(await _app.GetRequiredService<IInertiaCacheStore>().GetAsync(Prop($"w{i}"), Ct));
+        Assert.Contains("\"w15\":15", await RenderAsync(), StringComparison.Ordinal);
+        Assert.Equal(16, loads);
+    }
+
+    [Fact]
     public async Task The_create_table_sql_is_idempotent_and_names_its_indexes_after_the_table()
     {
         Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");

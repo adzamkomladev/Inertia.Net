@@ -1,0 +1,17 @@
+#nullable enable
+Inertia.Net.QuickJsSsrExtensions
+Inertia.Net.QuickJsSsrOptions
+Inertia.Net.QuickJsSsrOptions.BundlePath.get -> string!
+Inertia.Net.QuickJsSsrOptions.BundlePath.set -> void
+Inertia.Net.QuickJsSsrOptions.MaxHeapBytes.get -> long
+Inertia.Net.QuickJsSsrOptions.MaxHeapBytes.set -> void
+Inertia.Net.QuickJsSsrOptions.MemoryLimitBytes.get -> long
+Inertia.Net.QuickJsSsrOptions.MemoryLimitBytes.set -> void
+Inertia.Net.QuickJsSsrOptions.QuickJsSsrOptions() -> void
+Inertia.Net.QuickJsSsrOptions.RecycleAfterRenders.get -> int
+Inertia.Net.QuickJsSsrOptions.RecycleAfterRenders.set -> void
+Inertia.Net.QuickJsSsrOptions.StartupTimeout.get -> System.TimeSpan
+Inertia.Net.QuickJsSsrOptions.StartupTimeout.set -> void
+Inertia.Net.QuickJsSsrOptions.Workers.get -> int
+Inertia.Net.QuickJsSsrOptions.Workers.set -> void
+static Inertia.Net.QuickJsSsrExtensions.UseQuickJs(this Inertia.Net.SsrOptions! ssr, System.Action<Inertia.Net.QuickJsSsrOptions!>? configure = null) -> Inertia.Net.SsrOptions!
