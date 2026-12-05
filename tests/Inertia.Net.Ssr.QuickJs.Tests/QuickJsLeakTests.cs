@@ -23,7 +23,7 @@ public sealed class QuickJsLeakTests
         }
 
         var growth = Resident() - baseline;
-        TestContext.Current.TestOutputHelper?.WriteLine($"RSS growth from render 1,000 to 5,000: {growth / 1024.0 / 1024:F1} MiB; {engine.Recycles} recycles");
+        TestContext.Current.TestOutputHelper?.WriteLine($"Native RSS growth from render 1,000 to 5,000: {growth / 1024.0 / 1024:F1} MiB; {engine.Recycles} recycles");
         Assert.InRange(growth, long.MinValue, 16L * 1024 * 1024);
         Assert.Equal(5, QuickJsEngineTests.Recycled(engine, 5));
     }
@@ -34,6 +34,7 @@ public sealed class QuickJsLeakTests
         GC.WaitForPendingFinalizers();
         GC.Collect();
         using var process = Process.GetCurrentProcess();
-        return process.WorkingSet64;
+        // Native memory only: the GC may keep more of its heap committed on one machine than another, which is not a QuickJS leak.
+        return process.WorkingSet64 - GC.GetGCMemoryInfo().TotalCommittedBytes;
     }
 }

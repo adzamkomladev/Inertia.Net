@@ -82,6 +82,9 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
         }
     }
 
+    /// <summary>The startup warm-up of <see cref="SsrCacheOptions.PrewarmPaths"/>; completed when there is none.</summary>
+    internal Task Warming => _warming ?? Task.CompletedTask;
+
     private HashSet<string> Mounts() => services.GetService<InertiaMounts>()?.Names ?? [Options.DefaultName];
 
     public void Dispose() => _stopping.Dispose();

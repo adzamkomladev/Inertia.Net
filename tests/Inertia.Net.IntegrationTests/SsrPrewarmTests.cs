@@ -97,15 +97,9 @@ public sealed class SsrPrewarmTests
         return (app, renderer, seen);
     }
 
-    private static async Task WaitForAsync(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (!condition())
-        {
-            if (DateTime.UtcNow > deadline) throw new TimeoutException("The prewarm did not finish.");
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-        }
-    }
+    // The renderer is called before the gateway caches its result, so tests wait for the whole warm-up instead.
+    private static Task WarmedAsync(WebApplication app) =>
+        app.Services.GetRequiredService<SsrPrewarmer>().Warming.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
     private static async Task<string> VisitAsync(WebApplication app, string path)
     {
@@ -121,7 +115,7 @@ public sealed class SsrPrewarmTests
     {
         var (app, renderer, _) = await StartAsync(["/", "/users?page=2"]);
         await using var _app = app;
-        await WaitForAsync(() => renderer.Total == 2);
+        await WarmedAsync(app);
 
         Assert.Contains("main render", await VisitAsync(app, "/"), StringComparison.Ordinal);
         Assert.Contains("main render", await VisitAsync(app, "/users?page=2"), StringComparison.Ordinal);
@@ -136,7 +130,7 @@ public sealed class SsrPrewarmTests
     {
         var (app, renderer, seen) = await StartAsync(["/"]);
         await using var _app = app;
-        await WaitForAsync(() => renderer.Total == 1);
+        await WarmedAsync(app);
 
         var prewarm = Assert.Single(seen, s => s.Prewarm);
         Assert.Equal("/", prewarm.Path);
@@ -149,7 +143,7 @@ public sealed class SsrPrewarmTests
     {
         var (app, renderer, seen) = await StartAsync(["/boom", "/missing", "/"]);
         await using var _app = app;
-        await WaitForAsync(() => renderer.Total == 1);
+        await WarmedAsync(app);
 
         Assert.Equal(3, seen.Count(s => s.Prewarm));
         Assert.Contains("main render 1", await VisitAsync(app, "/"), StringComparison.Ordinal);
@@ -160,7 +154,7 @@ public sealed class SsrPrewarmTests
     {
         var (app, renderer, _) = await StartAsync(["/"], spPaths: ["/dashboard"]);
         await using var _app = app;
-        await WaitForAsync(() => renderer.Total == 2);
+        await WarmedAsync(app);
 
         Assert.Contains("main render 1", await VisitAsync(app, "/"), StringComparison.Ordinal);
         Assert.Contains("sp render 1", await VisitAsync(app, "/dashboard"), StringComparison.Ordinal);
@@ -197,7 +191,7 @@ public sealed class SsrPrewarmTests
     {
         var (app, renderer, _) = await StartAsync(["/articles/caf%C3%A9"]);
         await using var _app = app;
-        await WaitForAsync(() => renderer.Total == 1);
+        await WarmedAsync(app);
     }
 
     [Fact]
