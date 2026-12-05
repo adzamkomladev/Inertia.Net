@@ -41,7 +41,7 @@ public sealed class InertiaRedisCacheOptions
 /// Errors are not swallowed: while a page renders, Inertia.Net logs a failing store and renders without the cache, and
 /// <see cref="IInertiaCache"/> reports a failed removal to its caller.
 /// </summary>
-internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IDisposable
+internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IDisposable
 {
     private const int RemoveBatch = 256;
     private const string Version = "v2:";
@@ -123,6 +123,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IDisposable
     private readonly IConnectionMultiplexer _connection;
     private readonly bool _ownsConnection;
     private readonly InertiaRedisCacheOptions _options;
+    private bool? _sharesSlots;
 
     public RedisInertiaCacheStore(IOptions<InertiaRedisCacheOptions> options, IServiceProvider services)
     {
@@ -146,18 +147,55 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IDisposable
     public async ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Decode((byte[]?)await Database.StringGetAsync(Prefix + key));
+        // A lease: the reply is read into a pooled buffer and copied once, into the exact array the caller keeps.
+        using var lease = await Database.StringGetLeaseAsync(Prefix + key);
+        return lease is null ? null : Decode(lease.Span);
     }
 
-    internal static byte[]? Decode(byte[]? stored)
+    // One MGET for a page's cached props instead of a GET each. On Redis Cluster the keys share a slot only through a hash tag in KeyPrefix;
+    // without one each key is read on its own (pipelined, as before).
+    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
     {
-        if (stored is not { Length: > 0 }) return null;
-        if (stored[0] == Raw) return stored.AsSpan(1).ToArray();
+        cancellationToken.ThrowIfCancellationRequested();
+        var names = new RedisKey[keys.Length];
+        for (var i = 0; i < keys.Length; i++) names[i] = Prefix + keys[i];
+        var database = Database;
+        RedisValue[] stored;
+        if (SharesSlots) stored = await database.StringGetAsync(names);
+        else
+        {
+            var reads = new Task<RedisValue>[names.Length];
+            for (var i = 0; i < names.Length; i++) reads[i] = database.StringGetAsync(names[i]);
+            stored = await Task.WhenAll(reads);
+        }
+
+        var values = new Dictionary<InertiaCacheKey, byte[]>(keys.Length);
+        for (var i = 0; i < keys.Length; i++)
+        {
+            if (Decode((byte[]?)stored[i]) is { } value) values[keys[i]] = value;
+        }
+
+        return values;
+    }
+
+    // Read once: a server is not switched between standalone and cluster mode under a running app.
+    private bool SharesSlots => _sharesSlots ??= HasHashTag(_options.KeyPrefix) || !_connection.GetServers().Any(server => server.ServerType == ServerType.Cluster);
+
+    // Redis hashes only the part between the first '{' and the next '}', when it is not empty.
+    internal static bool HasHashTag(string prefix) =>
+        prefix.IndexOf('{', StringComparison.Ordinal) is var open and >= 0 && prefix.IndexOf('}', open + 1) is var close && close > open + 1;
+
+    internal static byte[]? Decode(byte[]? stored) => stored is null ? null : Decode(stored.AsSpan());
+
+    internal static byte[]? Decode(ReadOnlySpan<byte> stored)
+    {
+        if (stored.Length == 0) return null;
+        if (stored[0] == Raw) return stored[1..].ToArray();
         if (stored[0] != Brotli || stored.Length < 5) return null; // not a format this version wrote: a miss
-        var length = BinaryPrimitives.ReadInt32LittleEndian(stored.AsSpan(1));
+        var length = BinaryPrimitives.ReadInt32LittleEndian(stored[1..]);
         if (length is < 0 or > MaxDecodedLength) return null;
         var value = new byte[length];
-        return BrotliDecoder.TryDecompress(stored.AsSpan(5), value, out var written) && written == value.Length ? value : null;
+        return BrotliDecoder.TryDecompress(stored[5..], value, out var written) && written == value.Length ? value : null;
     }
 
     internal static byte[] Encode(byte[] value, int? threshold)

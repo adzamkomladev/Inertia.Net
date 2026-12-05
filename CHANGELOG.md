@@ -30,6 +30,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - Pool the async state machines of props that complete asynchronously (36–43% less allocation per render with yielding props).
 - Partial reloads with up to 8 `only` keys skip unrequested plain page props before writing (1 of 100 props: −47% instructions; 1 of 1,000: −64%).
 - A page's cache stores run together: a missing prop's loader runs at once, its store (with a read just before it, so a value another app instance wrote meanwhile is kept) is handed to the render, and the render awaits them all before it ends. A page with many missing props uses one store connection per prop at once (65 PostgreSQL connections for 64 props). A page of 16 missing props on Redis: 39–50 ms → 4.1–5.3 ms; on PostgreSQL: 55–57 ms → 8.5–10 ms (on a loaded test VM).
+- The Redis store reads a page's cached props with one `MGET` instead of a `GET` each (on Redis Cluster only when `KeyPrefix` has a hash tag; otherwise key by key as before), and a single read goes into a pooled buffer. 16 cached props: 16 commands → 1, client allocation 29.0 → 20.1 KB per page (−30%), p50 −9%, p90 −18% on a local server; at 4 props p50 was +9% and p90 −10%.
 
 ## [1.11.0] - 2026-12-04
 
