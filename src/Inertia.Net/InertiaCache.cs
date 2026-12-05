@@ -203,6 +203,8 @@ internal sealed partial class InertiaCaching
     private int _refreshCount;
     // Removals and replacements, counted per key and per tag in a fixed table: two names that share a slot only cost a spare reload.
     private readonly long[] _invalidations = new long[1024];
+    private readonly long[] _written = new long[1024]; // per key slot: the write sequence number of its last completed store
+    private long _writeSequence;
     private long _nextFailureLog;
     private int _suppressedFailures;
 
@@ -378,6 +380,27 @@ internal sealed partial class InertiaCaching
         completion.TrySetResult(null);
     }
 
+    /// <summary>The number of writes marked so far: read before a render's lookups, then passed to <see cref="WrittenSince"/>.</summary>
+    public long WriteSequence => Volatile.Read(ref _writeSequence);
+
+    /// <summary>
+    /// Whether a store of <paramref name="key"/> by this app instance (a fill, a refresh, <see cref="IInertiaCache.SetPropAsync"/>)
+    /// finished after <paramref name="sequence"/> was read (a key sharing its slot counts too). A miss looked up after that read is
+    /// current at its claim unless this is true, as far as this instance knows: a store marked before had reached the store first.
+    /// </summary>
+    public bool WrittenSince(InertiaCacheKey key, long sequence) => Volatile.Read(ref _written[Slot(key)]) > sequence;
+
+    /// <summary>Marks a write of <paramref name="key"/> that has reached the store (or failed). Slots only move forward.</summary>
+    public void MarkWritten(InertiaCacheKey key)
+    {
+        var sequence = Interlocked.Increment(ref _writeSequence);
+        ref var slot = ref _written[Slot(key)];
+        long current;
+        while ((current = Volatile.Read(ref slot)) < sequence && Interlocked.CompareExchange(ref slot, sequence, current) != current)
+        {
+        }
+    }
+
     /// <summary>
     /// The removals and replacements made through <see cref="IInertiaCache"/> that reach an entry: those of its key and of each of its
     /// tags. A fill or refresh reads it before its loader runs and passes it to <see cref="SetAsync"/>, so a value loaded before such a
@@ -465,6 +488,7 @@ internal sealed partial class InertiaCaching
         }
         finally
         {
+            MarkWritten(key); // before a fill's claim ends: whoever claims the key next reads it
             _storing.TryRemove(storing, out _);
             storing.SetResult();
         }
@@ -547,6 +571,53 @@ internal sealed partial class InertiaCaching
 /// (a 4-byte length and JSON) and its JSON; a render with its head length (4 bytes), head and body. Anything else reads as a miss, so a
 /// shared store can outlive a format change.
 /// </summary>
+/// <summary>
+/// The cache stores a render started without waiting for them, so the stores of a page's cached props run together. The render awaits
+/// them all before it ends. Pooled with its props writer.
+/// </summary>
+internal sealed class PendingStores
+{
+    private readonly List<Task> _tasks = [];
+
+    private bool _cancelled;
+
+    /// <summary><see cref="InertiaCaching.WriteSequence"/> when the render began, before any of its lookups.</summary>
+    public long WriteSequence { get; set; }
+
+    /// <summary>A store was cancelled (the request is gone): the render that drains it must not end as if it succeeded.</summary>
+    public void MarkCancelled() => Volatile.Write(ref _cancelled, true);
+
+    public void Add(Task store)
+    {
+        lock (_tasks) _tasks.Add(store);
+    }
+
+    /// <summary>
+    /// Awaits every store added so far, including those added while waiting, and returns whether one was cancelled. The stores never fail.
+    /// </summary>
+    public async ValueTask<bool> DrainAsync()
+    {
+        while (true)
+        {
+            Task[] stores;
+            lock (_tasks)
+            {
+                if (_tasks.Count == 0)
+                {
+                    var cancelled = _cancelled;
+                    _cancelled = false;
+                    return cancelled;
+                }
+
+                stores = [.. _tasks];
+                _tasks.Clear();
+            }
+
+            await Task.WhenAll(stores);
+        }
+    }
+}
+
 internal static class CacheEntry
 {
     private const byte PropKind = 1, RenderKind = 2;
@@ -791,6 +862,13 @@ internal sealed class InertiaCache(InertiaCaching caching, InertiaPageWriter pag
         var entry = pages.CreateCacheEntry(typeof(T), value, (value as IProvidesScrollMetadata)?.GetScrollMetadata(), settings, key, out _);
         // A mutation like a removal: an older fill or refresh completing later must not overwrite this value or share its own.
         await caching.BeginMutationAsync(settings.StoreKey);
-        await caching.Store.SetAsync(settings.StoreKey, entry, new InertiaCacheEntryOptions(settings.Expiration, settings.Tags), cancellationToken);
+        try
+        {
+            await caching.Store.SetAsync(settings.StoreKey, entry, new InertiaCacheEntryOptions(settings.Expiration, settings.Tags), cancellationToken);
+        }
+        finally
+        {
+            caching.MarkWritten(settings.StoreKey); // a render that missed it meanwhile reads again before loading
+        }
     }
 }

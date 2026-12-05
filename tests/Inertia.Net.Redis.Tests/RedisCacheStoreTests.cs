@@ -350,6 +350,37 @@ public sealed class RedisCacheStoreTests
     }
 
     [Fact]
+    public async Task A_page_of_sixteen_missing_props_stores_them_all_and_the_next_page_loads_none()
+    {
+        await using var app = App();
+        var loads = 0;
+        InertiaProps Props()
+        {
+            var props = new InertiaProps();
+            for (var i = 0; i < 16; i++)
+            {
+                var index = i;
+                props[$"w{i}"] = Prop(() => { Interlocked.Increment(ref loads); return index; }).Cache($"w{i}", TimeSpan.FromMinutes(1), tags: ["dash"]);
+            }
+
+            return props;
+        }
+
+        var first = await RenderAsync(app, Props());
+        for (var i = 0; i < 16; i++)
+        {
+            Assert.Equal(i, (int?)first["props"]![$"w{i}"]);
+            Assert.NotNull(await Store(app).GetAsync(Key($"w{i}"), Ct)); // stored before the render ended
+        }
+
+        var second = await RenderAsync(app, Props());
+        Assert.Equal(15, (int?)second["props"]!["w15"]);
+        Assert.Equal(16, loads);
+        await app.GetRequiredService<IInertiaCache>().RemoveByTagAsync("dash", Ct);
+        Assert.Null(await Store(app).GetAsync(Key("w7"), Ct));
+    }
+
+    [Fact]
     public async Task A_server_that_cannot_be_reached_renders_without_the_cache_and_fails_invalidation()
     {
         await using var app = App("127.0.0.1:1,abortConnect=false,connectTimeout=200,syncTimeout=200,asyncTimeout=200");

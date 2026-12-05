@@ -402,6 +402,234 @@ public sealed class CachedPropsTests
         Assert.Equal(1, (int?)page["props"]!["b"]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_pages_missing_props_are_stored_together(bool parallel)
+    {
+        var store = new GatedStore();
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        InertiaProps Page()
+        {
+            var props = new InertiaProps();
+            for (var i = 0; i < 4; i++)
+            {
+                var index = i;
+                var prop = Prop(_ => { Interlocked.Increment(ref _loads); return ValueTask.FromResult(index); }).Cache($"w{i}", TimeSpan.FromMinutes(1));
+                props[$"w{i}"] = parallel ? prop.Parallel() : prop;
+            }
+
+            return props;
+        }
+
+        var page = harness.PageAsync(Page());
+        await store.WaitForWritesAsync(4);
+        Assert.False(page.IsCompleted); // the render ends with its stores
+        store.Release();
+        var rendered = await page.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        for (var i = 0; i < 4; i++) Assert.Equal(i, (int?)rendered["props"]![$"w{i}"]);
+        Assert.Equal(4, store.MaxWritesInFlight);
+
+        await harness.PageAsync(Page());
+        Assert.Equal(4, _loads);
+    }
+
+    [Fact]
+    public async Task A_request_that_joins_a_fill_gets_its_value_once_the_store_finishes()
+    {
+        var store = new GatedStore();
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        InertiaProps Page() => new() { ["value"] = Prop(() => Interlocked.Increment(ref _loads)).Cache("shared", TimeSpan.FromMinutes(1)) };
+        var first = harness.PageAsync(Page());
+        await store.WaitForWritesAsync(1);
+        var second = harness.PageAsync(Page());
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.False(second.IsCompleted);
+        store.Release();
+
+        Assert.Equal(1, (int?)(await first.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken))["props"]!["value"]);
+        Assert.Equal(1, (int?)(await second.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken))["props"]!["value"]);
+        Assert.Equal(1, _loads);
+    }
+
+    [Fact]
+    public async Task A_miss_looked_up_before_another_fill_ended_reads_again_instead_of_loading()
+    {
+        var store = new HeldMissStore();
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        InertiaProps Page() => new() { ["value"] = Prop(() => Interlocked.Increment(ref _loads)).Cache("shared", TimeSpan.FromMinutes(1)) };
+
+        var late = harness.PageAsync(Page()); // its lookup misses and is held there
+        await store.Held.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal(1, (int?)(await harness.PageAsync(Page()))["props"]!["value"]); // fills and ends meanwhile
+        store.Release.SetResult();
+
+        Assert.Equal(1, (int?)(await late.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken))["props"]!["value"]);
+        Assert.Equal(1, _loads);
+    }
+
+    [Fact]
+    public async Task A_miss_looked_up_before_a_set_value_was_written_reads_it_instead_of_loading()
+    {
+        var store = new HeldMissStore();
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        var late = harness.PageAsync(new InertiaProps { ["value"] = Prop(() => Interlocked.Increment(ref _loads)).Cache("shared", TimeSpan.FromMinutes(1)) });
+        await store.Held.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await harness.Services.GetRequiredService<IInertiaCache>().SetPropAsync("shared", 7, TimeSpan.FromMinutes(1), cancellationToken: TestContext.Current.CancellationToken);
+        store.Release.SetResult();
+
+        Assert.Equal(7, (int?)(await late.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken))["props"]!["value"]);
+        Assert.Equal(0, _loads);
+    }
+
+    [Fact]
+    public async Task A_value_another_app_instance_wrote_after_a_miss_is_not_overwritten()
+    {
+        var store = new HeldMissStore();
+        var first = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        var second = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        InertiaProps Page() => new() { ["value"] = Prop(() => Interlocked.Increment(ref _loads)).Cache("shared", TimeSpan.FromMinutes(1)) };
+        var late = first.PageAsync(Page());
+        await store.Held.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await second.Services.GetRequiredService<IInertiaCache>().SetPropAsync("shared", 7, TimeSpan.FromMinutes(1), cancellationToken: TestContext.Current.CancellationToken);
+        store.Release.SetResult();
+
+        // This instance cannot know of the other's write: it loads, but its store finds the value and keeps it.
+        Assert.Equal(1, (int?)(await late.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken))["props"]!["value"]);
+        Assert.Equal(7, (int?)(await first.PageAsync(Page()))["props"]!["value"]);
+        Assert.Equal(1, _loads);
+    }
+
+    [Fact]
+    public async Task A_retry_after_a_failed_fill_stores_before_the_next_prop_with_its_key()
+    {
+        var store = new GatedStore();
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failing = harness.PageAsync(new InertiaProps
+        {
+            ["value"] = Prop<int>(async ct =>
+            {
+                started.TrySetResult();
+                await fail.Task.WaitAsync(ct);
+                throw new InvalidOperationException("failed fill");
+            }).Rescue().Cache("shared", TimeSpan.FromMinutes(1)),
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        InertiaProp Value() => Prop(() => Interlocked.Increment(ref _loads)).Cache("shared", TimeSpan.FromMinutes(1));
+        var page = harness.PageAsync(new InertiaProps { ["a"] = Value(), ["b"] = Value() });
+        await Task.Delay(50, TestContext.Current.CancellationToken); // "a" waits on the failing fill
+        fail.SetResult();
+        await failing.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await store.WaitForWritesAsync(1); // the retry's store, without a claim
+        store.Release();
+
+        var rendered = await page.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal(1, (int?)rendered["props"]!["a"]);
+        Assert.Equal(1, (int?)rendered["props"]!["b"]);
+        Assert.Equal(1, _loads);
+    }
+
+    [Fact]
+    public async Task Missing_props_load_without_waiting_for_the_read_before_their_store()
+    {
+        var loaded = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>();
+        var heldReads = 0;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var counting = new CountingStore(new RecordingStore(), async key =>
+        {
+            // Lookups answer; a read after the key's load (the one before its store) waits.
+            if (loaded.ContainsKey(key.Value))
+            {
+                Interlocked.Increment(ref heldReads);
+                await release.Task;
+            }
+        });
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(counting));
+        InertiaProp Value(string key) => Prop(() => { loaded[key] = true; return Interlocked.Increment(ref _loads); }).Cache(key, TimeSpan.FromMinutes(1));
+        var page = harness.PageAsync(new InertiaProps { ["a"] = Value("a"), ["b"] = Value("b") });
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (Volatile.Read(ref _loads) < 2 && DateTime.UtcNow < deadline) await Task.Delay(5, TestContext.Current.CancellationToken);
+        Assert.Equal(2, _loads); // "b" loaded while the read before "a"'s store was still waiting
+        Assert.False(page.IsCompleted);
+        release.SetResult();
+
+        await page.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal(2, heldReads);
+        await harness.PageAsync(new InertiaProps { ["a"] = Value("a"), ["b"] = Value("b") });
+        Assert.Equal(2, _loads);
+    }
+
+    [Fact]
+    public async Task A_tag_removal_waits_for_a_store_still_under_way()
+    {
+        var store = new GatedStore();
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        InertiaProps Page() => new() { ["value"] = Prop(() => Interlocked.Increment(ref _loads)).Cache("orders", TimeSpan.FromMinutes(1), tags: ["user:ann"]) };
+        var page = harness.PageAsync(Page());
+        await store.WaitForWritesAsync(1);
+        var removal = harness.Services.GetRequiredService<IInertiaCache>().RemoveByTagAsync("user:ann", TestContext.Current.CancellationToken).AsTask();
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.False(removal.IsCompleted);
+        store.Release();
+        await removal.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await page;
+
+        Assert.Equal(2, (int?)(await harness.PageAsync(Page()))["props"]!["value"]);
+    }
+
+    [Fact]
+    public async Task A_store_that_fails_later_is_logged_and_the_next_request_loads_again()
+    {
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(new RecordingStore { FailWrites = true, Yield = true }));
+        InertiaProps Page() => new() { ["a"] = Stats("a"), ["b"] = Stats("b") };
+        var page = await harness.PageAsync(Page());
+        Assert.Equal("load 1", (string?)page["props"]!["a"]!["name"]);
+        await harness.PageAsync(Page());
+        Assert.Equal(4, _loads);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_aborted_request_fails_and_releases_its_claims_without_unobserved_failures(bool parallel)
+    {
+        var unobserved = 0;
+        void Count(object? sender, UnobservedTaskExceptionEventArgs e) => Interlocked.Increment(ref unobserved);
+        TaskScheduler.UnobservedTaskException += Count;
+        try
+        {
+            var store = new GatedStore();
+            var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+            InertiaProps Page()
+            {
+                var prop = Prop(_ => ValueTask.FromResult(Interlocked.Increment(ref _loads))).Cache("shared", TimeSpan.FromMinutes(1));
+                return new() { ["value"] = parallel ? prop.Parallel() : prop };
+            }
+
+            using var aborted = new CancellationTokenSource();
+            // Broadcast props write no response, so only the store's cancellation can fail them.
+            var context = harness.Context();
+            context.RequestAborted = aborted.Token;
+            var first = Inertia.BroadcastPropsAsync(context, Page()).AsTask();
+            await store.WaitForWritesAsync(1);
+            await aborted.CancelAsync();
+            // As before stores ran together: a request gone while its store was under way fails rather than ending as a success.
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+
+            store.Release();
+            Assert.Equal(2, (int?)(await harness.PageAsync(Page()).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken))["props"]!["value"]);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Assert.Equal(0, unobserved);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= Count;
+        }
+    }
+
     [Fact]
     public async Task Keys_are_separate_and_a_removed_key_reloads()
     {
@@ -1152,6 +1380,128 @@ public sealed class CachedPropsTests
     }
 
     /// <summary>A dictionary store that records what it is given, and can fail or answer asynchronously.</summary>
+    /// <summary>The first read that misses waits for <see cref="Release"/> after reading.</summary>
+    private sealed class HeldMissStore : IInertiaCacheStore
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<InertiaCacheKey, byte[]> _values = new();
+        private int _held;
+
+        public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+        {
+            var value = _values.GetValueOrDefault(key);
+            if (value is null && Interlocked.Exchange(ref _held, 1) == 0)
+            {
+                Held.SetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+
+            return value;
+        }
+
+        public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
+        {
+            _values[key] = value;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+        {
+            _values.TryRemove(key, out _);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+    }
+
+    private sealed class CountingStore(IInertiaCacheStore inner, Func<InertiaCacheKey, Task> read) : IInertiaCacheStore
+    {
+        public async ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+        {
+            await read(key);
+            return await inner.GetAsync(key, cancellationToken);
+        }
+
+        public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
+            inner.SetAsync(key, value, options, cancellationToken);
+
+        public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken) => inner.RemoveAsync(key, cancellationToken);
+
+        public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken) => inner.RemoveByTagAsync(tag, cancellationToken);
+    }
+
+    /// <summary>A store whose writes wait for <see cref="Release"/> (or their token), counting how many are under way together.</summary>
+    private sealed class GatedStore : IInertiaCacheStore
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<InertiaCacheKey, byte[]> _values = new();
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _inFlight;
+        private int _started;
+
+        public int MaxWritesInFlight;
+
+        public void Release() => _release.TrySetResult();
+
+        public int Started => Volatile.Read(ref _started);
+
+        public async Task WaitForWritesAsync(int count)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (Volatile.Read(ref _started) < count)
+            {
+                if (DateTime.UtcNow > deadline) throw new TimeoutException($"{_started} of {count} writes started");
+                await Task.Delay(5);
+            }
+        }
+
+        public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken) => ValueTask.FromResult(_values.GetValueOrDefault(key));
+
+        public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
+        {
+            var inFlight = Interlocked.Increment(ref _inFlight);
+            InterlockedMax(ref MaxWritesInFlight, inFlight);
+            Interlocked.Increment(ref _started);
+            try
+            {
+                await _release.Task.WaitAsync(cancellationToken);
+                _values[key] = value;
+                _tags[key] = options.Tags;
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _inFlight);
+            }
+        }
+
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<InertiaCacheKey, IReadOnlyList<string>> _tags = new();
+
+        public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+        {
+            _values.TryRemove(key, out _);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
+        {
+            foreach (var (key, tags) in _tags)
+            {
+                if (tags.Contains(tag)) _values.TryRemove(key, out _);
+            }
+
+            return ValueTask.CompletedTask;
+        }
+
+        private static void InterlockedMax(ref int target, int value)
+        {
+            int current;
+            while ((current = Volatile.Read(ref target)) < value && Interlocked.CompareExchange(ref target, value, current) != current) { }
+        }
+    }
+
+    // Thread-safe: a render's stores run beside its reads.
     internal sealed class RecordingStore : IInertiaCacheStore
     {
         public Dictionary<InertiaCacheKey, byte[]> Values { get; } = [];
@@ -1181,7 +1531,7 @@ public sealed class CachedPropsTests
             {
                 await Pause();
                 if (ReadDelay > TimeSpan.Zero) await Task.Delay(ReadDelay, cancellationToken);
-                return Values.GetValueOrDefault(key);
+                lock (Values) return Values.GetValueOrDefault(key);
             }
             finally
             {
@@ -1193,23 +1543,32 @@ public sealed class CachedPropsTests
         {
             await Pause();
             if (FailWrites) throw new InvalidOperationException("store write failed");
-            Values[key] = value;
-            Sets.Add((key, options));
-            if (AfterFirstWrite is { } after && Sets.Count == 1) await after();
+            bool first;
+            lock (Values)
+            {
+                Values[key] = value;
+                Sets.Add((key, options));
+                first = Sets.Count == 1;
+            }
+
+            if (AfterFirstWrite is { } after && first) await after();
         }
 
         public async ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
         {
             await Pause();
-            Values.Remove(key);
+            lock (Values) Values.Remove(key);
         }
 
         public async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
         {
             await Pause();
-            foreach (var (key, options) in Sets)
+            lock (Values)
             {
-                if (options.Tags.Contains(tag)) Values.Remove(key);
+                foreach (var (key, options) in Sets)
+                {
+                    if (options.Tags.Contains(tag)) Values.Remove(key);
+                }
             }
         }
 

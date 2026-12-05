@@ -58,6 +58,7 @@ internal sealed partial class PropsWriter
     private Dictionary<string, (string Prop, long? ExpiresAt)>? _onceProps;
     private List<(string Path, LiveSpec Spec)>? _liveProps; // kept across renders: cleared, not dropped
     private PropsPlanner? _planner;
+    private readonly PendingStores _stores = new();
     private IServiceProvider? _services;
 
     public PropsWriter(InertiaPageWriter owner) => _owner = owner;
@@ -136,6 +137,7 @@ internal sealed partial class PropsWriter
 
     public async ValueTask WritePropsAsync(List<PropEntry> props)
     {
+        _stores.WriteSequence = _owner.Caching.WriteSequence; // before any lookup of this render
         if (_plan)
         {
             Plan(props);
@@ -143,8 +145,15 @@ internal sealed partial class PropsWriter
 
         if (_planner is null)
         {
+            var cancelled = false;
             try { await WriteEntriesAsync(props); }
-            finally { await FinishBulkLookupAsync(); }
+            finally
+            {
+                cancelled = await _stores.DrainAsync();
+                await FinishBulkLookupAsync();
+            }
+
+            if (cancelled) _cancellationToken.ThrowIfCancellationRequested(); // as an awaited store would have
             return;
         }
 
@@ -152,6 +161,7 @@ internal sealed partial class PropsWriter
         {
             await WriteEntriesAsync(props);
             await _planner.DrainAsync(cancel: false);
+            if (await _stores.DrainAsync()) _cancellationToken.ThrowIfCancellationRequested(); // as an awaited store would have
         }
         catch (Exception ex)
         {
@@ -167,7 +177,11 @@ internal sealed partial class PropsWriter
         }
         finally
         {
-            try { await FinishBulkLookupAsync(); }
+            try
+            {
+                await _stores.DrainAsync(); // after a failure: before the planner's token goes with it
+                await FinishBulkLookupAsync();
+            }
             finally { _planner.Dispose(); }
         }
     }
@@ -391,7 +405,7 @@ internal sealed partial class PropsWriter
     }
 
     private void Prefetch(InertiaProp prop, string key, Task<CachedProp?>? lookup) =>
-        (_planner ??= new PropsPlanner(_owner, _services!, _cancellationToken)).Add(prop, _pathLength == key.Length ? key : new string(Path), lookup);
+        (_planner ??= new PropsPlanner(_owner, _services!, _stores, _cancellationToken)).Add(prop, _pathLength == key.Length ? key : new string(Path), lookup);
 
     /// <summary>
     /// Writes sharedProps through liveProps, in protocol order, omitting empty ones. The shared keys are the first
@@ -1068,7 +1082,7 @@ internal sealed partial class PropsWriter
             var cancellationToken = _planner?.Token ?? _cancellationToken;
             var value = await (_planner is not null && _planner.TryTake(prop, out var started)
                 ? new ValueTask<object?>(started)
-                : cached ? _owner.LoadCachedPropAsync(prop, _services, cancellationToken) : prop.ResolveAsync(_services, cancellationToken));
+                : cached ? _owner.LoadCachedPropAsync(prop, _services, _stores, cancellationToken) : prop.ResolveAsync(_services, cancellationToken));
             return value is InertiaPageWriter.RescuedCachedProp rescued ? Rescue(rescued.Exception) : (true, value);
         }
         catch (MissingPropServiceException ex)

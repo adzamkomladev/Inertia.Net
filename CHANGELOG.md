@@ -24,6 +24,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - Skip the shared-key scan for page props whose key cannot match a shared key (13–22% fewer instructions per render with 10–64 shared props).
 - Pool the async state machines of props that complete asynchronously (36–43% less allocation per render with yielding props).
 - Partial reloads with up to 8 `only` keys skip unrequested plain page props before writing (1 of 100 props: −47% instructions; 1 of 1,000: −64%).
+- A page's cache stores run together: a missing prop's loader runs at once, its store (with a read just before it, so a value another app instance wrote meanwhile is kept) is handed to the render, and the render awaits them all before it ends. A page with many missing props uses one store connection per prop at once (65 PostgreSQL connections for 64 props). A page of 16 missing props on Redis: 39–50 ms → 4.1–5.3 ms; on PostgreSQL: 55–57 ms → 8.5–10 ms (on a loaded test VM).
 
 ## [1.11.0] - 2026-12-04
 
