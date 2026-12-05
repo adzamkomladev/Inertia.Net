@@ -395,6 +395,15 @@ public sealed class SsrCacheOptions
     public TimeSpan StaleFor { get; set; }
 
     /// <summary>
+    /// Whether a page with no cached render is rendered after its response instead of during it. In <see cref="SsrMode.Preferred"/> mode
+    /// the request that misses gets the client-rendered page at once, and the page is rendered and cached once that response has been
+    /// sent, like a stale refresh: one render per page and app instance at a time, within <see cref="RefreshMaxPendingBytes"/>. The
+    /// requests that follow get the cached render. <see cref="SsrMode.Required"/> pages always render during the request. Default false.
+    /// Per response: <see cref="InertiaResult.WithSsrCache(TimeSpan, TimeSpan, bool)"/>.
+    /// </summary>
+    public bool RenderBehind { get; set; }
+
+    /// <summary>
     /// The size in bytes of the default store's render cache (HTML head and body); the least recently used renders are evicted beyond
     /// it. Default 64 MiB. Another <see cref="IInertiaCacheStore"/> sets its own limits.
     /// </summary>

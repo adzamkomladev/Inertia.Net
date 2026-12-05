@@ -177,7 +177,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             var cacheDuration = devOrigin is null ? settings?.Duration ?? _ssr.Cache.Duration : TimeSpan.Zero;
             return cacheDuration <= TimeSpan.Zero
                 ? RenderOnServersAsync(mode, context.PageJson, endpoints, managed: devOrigin is null && _managed, http.RequestAborted)
-                : RenderCachedAsync(mode, context, cacheDuration, settings?.StaleFor ?? _ssr.Cache.StaleFor);
+                : RenderCachedAsync(mode, context, cacheDuration, settings?.StaleFor ?? _ssr.Cache.StaleFor, settings?.RenderBehind ?? _ssr.Cache.RenderBehind);
         }
         catch (Exception ex)
         {
@@ -185,7 +185,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         }
     }
 
-    private async ValueTask<SsrRender?> RenderCachedAsync(SsrMode mode, InertiaRootViewContext context, TimeSpan duration, TimeSpan staleFor)
+    private async ValueTask<SsrRender?> RenderCachedAsync(SsrMode mode, InertiaRootViewContext context, TimeSpan duration, TimeSpan staleFor, bool renderBehind)
     {
         var http = context.HttpContext;
         var key = InertiaCaching.SsrKey(_mount, context.PageJson.Span);
@@ -193,11 +193,20 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         {
             if (hit.IsStale)
             {
-                ScheduleRefresh(http, key, context.PageJson, duration, staleFor, hit.Stamp);
+                ScheduleRefresh(http, key, context.PageJson, duration, staleFor, hit.Stamp, behind: false);
             }
 
             _metrics.RecordOutcome("rendered", hit.IsStale ? "stale" : "cache", _mount);
             return new SsrRender(hit.Head, hit.Body);
+        }
+
+        if (renderBehind && mode == SsrMode.Preferred)
+        {
+            // This request is rendered on the client; the page is rendered and cached once its response has been sent. A render already
+            // scheduled for the page, or a full refresh budget, leaves it to a later request.
+            ScheduleRefresh(http, key, context.PageJson, duration, staleFor, _caching.InvalidationStamp(key, InertiaCaching.SsrTags), behind: true);
+            _metrics.RecordOutcome("deferred", "render-behind", _mount);
+            return null;
         }
 
         return await FillRenderAsync(mode, context, key, duration, staleFor);
@@ -238,7 +247,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
         SsrRender Cached(CachedRender hit, bool scheduleRefresh = true)
         {
-            if (scheduleRefresh && hit.IsStale) ScheduleRefresh(http, key, context.PageJson, duration, staleFor, hit.Stamp);
+            if (scheduleRefresh && hit.IsStale) ScheduleRefresh(http, key, context.PageJson, duration, staleFor, hit.Stamp, behind: false);
             _metrics.RecordOutcome("rendered", hit.IsStale ? "stale" : "cache", _mount);
             return new SsrRender(hit.Head, hit.Body);
         }
@@ -310,8 +319,9 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     }
 
     // The first request to read a stale render renders the page again once its response has been sent; the others serve it meanwhile.
-    // The page JSON is copied: the response's buffer goes back to the pool when the response ends.
-    private void ScheduleRefresh(HttpContext http, InertiaCacheKey key, ReadOnlyMemory<byte> pageJson, TimeSpan duration, TimeSpan staleFor, long stamp)
+    // With behind, the same for a page with no render yet (render-behind). The page JSON is copied: the response's buffer goes back to the
+    // pool when the response ends.
+    private void ScheduleRefresh(HttpContext http, InertiaCacheKey key, ReadOnlyMemory<byte> pageJson, TimeSpan duration, TimeSpan staleFor, long stamp, bool behind)
     {
         if (!_caching.TryBeginRefresh(key, out var claim)) return;
         if (_refreshes.TryReserveSsr(pageJson.Length) is not { } reservation)
@@ -322,7 +332,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
         try
         {
-            OnCompleted(http, key, claim, pageJson.ToArray(), duration, staleFor, stamp, reservation);
+            OnCompleted(http, key, claim, pageJson.ToArray(), duration, staleFor, stamp, behind, reservation);
         }
         catch
         {
@@ -334,9 +344,9 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
     // Its own method: the closure would otherwise be allocated on every stale hit, refresh or not.
     private void OnCompleted(HttpContext http, InertiaCacheKey key, long claim, byte[] pageJson, TimeSpan duration, TimeSpan staleFor, long stamp,
-        InertiaRefreshQueue.SsrReservation reservation)
+        bool behind, InertiaRefreshQueue.SsrReservation reservation)
     {
-        Task Refresh(CancellationToken ct) => RefreshAsync(key, pageJson, duration, staleFor, stamp, ct);
+        Task Refresh(CancellationToken ct) => RefreshAsync(key, pageJson, duration, staleFor, stamp, behind, ct);
         var refresh = (Func<CancellationToken, Task>)Refresh;
         var work = new RefreshWork(ct => reservation.RunAsync(refresh, ct), () =>
         {
@@ -350,12 +360,17 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         });
     }
 
-    private async Task RefreshAsync(InertiaCacheKey key, byte[] pageJson, TimeSpan duration, TimeSpan staleFor, long stamp, CancellationToken cancellationToken)
+    private async Task RefreshAsync(InertiaCacheKey key, byte[] pageJson, TimeSpan duration, TimeSpan staleFor, long stamp, bool behind,
+        CancellationToken cancellationToken)
     {
         try
         {
-            // As for props: a render stored fresh since this response read it stale needs no second render.
-            if (await _caching.GetRenderAsync(key, cancellationToken) is not { IsStale: true, Stamp: var current } || current != stamp)
+            // As for props: a render stored fresh since this response read it stale needs no second render. Render-behind: a render
+            // stored since the miss (a Required request, another instance) needs none either; a removal since then is caught by the stamp.
+            var stored = await _caching.GetRenderAsync(key, cancellationToken);
+            if (behind
+                    ? stored is not null || stamp != _caching.InvalidationStamp(key, InertiaCaching.SsrTags)
+                    : stored is not { IsStale: true, Stamp: var current } || current != stamp)
             {
                 return;
             }

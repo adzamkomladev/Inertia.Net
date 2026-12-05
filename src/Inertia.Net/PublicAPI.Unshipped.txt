@@ -111,3 +111,6 @@ static Inertia.Net.InertiaEndpointConventionExtensions.WithInertiaLazyShare<TBui
 Inertia.Net.SsrCacheOptions.RefreshMaxPendingBytes.get -> long?
 Inertia.Net.SsrCacheOptions.RefreshMaxPendingBytes.set -> void
 Inertia.Net.InertiaHead.Alternate(string! language, string! href) -> Inertia.Net.InertiaHead!
+Inertia.Net.InertiaResult.WithSsrCache(System.TimeSpan duration, System.TimeSpan staleFor, bool renderBehind) -> Inertia.Net.InertiaResult!
+Inertia.Net.SsrCacheOptions.RenderBehind.get -> bool
+Inertia.Net.SsrCacheOptions.RenderBehind.set -> void

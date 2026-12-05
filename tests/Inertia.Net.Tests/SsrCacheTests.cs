@@ -528,6 +528,115 @@ public sealed class SsrCacheTests
         Assert.Equal(0, none.Pending);
     }
 
+    private static Task<string> RenderBehindAsync(Harness harness, out CompletingResponseFeature completion, SsrMode? mode = null, bool perResponse = false)
+    {
+        var result = Render("Home", new InertiaProps { ["value"] = 1 });
+        if (perResponse) result.WithSsrCache(TimeSpan.FromMinutes(1), TimeSpan.Zero, renderBehind: true);
+        if (mode is { } ssr) result.WithSsr(ssr);
+        var context = harness.Context();
+        completion = CompletingResponseFeature.On(context);
+        return Harness.ExecuteAsync(context, result);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Render_behind_serves_a_miss_on_the_client_and_renders_after_the_response(bool perResponse)
+    {
+        var (harness, handler) = Create(c =>
+        {
+            c.Duration = perResponse ? TimeSpan.Zero : TimeSpan.FromMinutes(1);
+            c.RenderBehind = !perResponse;
+        });
+
+        var miss = await RenderBehindAsync(harness, out var completion, perResponse: perResponse);
+        Assert.DoesNotContain("data-server-rendered", miss, StringComparison.Ordinal);
+        Assert.Contains("data-page", miss, StringComparison.Ordinal);
+        Assert.Equal(0, handler.Calls);
+        Assert.Equal(1, completion.Pending);
+
+        await harness.CompleteRefreshAsync(completion);
+        Assert.Equal(1, handler.Calls);
+        Assert.Contains("render 1", await RenderBehindAsync(harness, out var hit, perResponse: perResponse), StringComparison.Ordinal);
+        Assert.Equal(0, hit.Pending);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task Render_behind_renders_a_page_once_for_concurrent_misses()
+    {
+        var (harness, handler) = Create(c =>
+        {
+            c.Duration = TimeSpan.FromMinutes(1);
+            c.RenderBehind = true;
+        });
+
+        var completions = new List<CompletingResponseFeature>();
+        var pages = new List<Task<string>>();
+        for (var i = 0; i < 32; i++)
+        {
+            pages.Add(RenderBehindAsync(harness, out var completion));
+            completions.Add(completion);
+        }
+
+        Assert.All(await Task.WhenAll(pages), page => Assert.DoesNotContain("data-server-rendered", page, StringComparison.Ordinal));
+        Assert.Equal(1, completions.Sum(c => c.Pending));
+        foreach (var completion in completions) await harness.CompleteRefreshAsync(completion);
+        Assert.Equal(1, handler.Calls);
+        Assert.Contains("render 1", await RenderBehindAsync(harness, out _), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Render_behind_leaves_required_pages_rendered_during_the_request()
+    {
+        var (harness, handler) = Create(c =>
+        {
+            c.Duration = TimeSpan.FromMinutes(1);
+            c.RenderBehind = true;
+        });
+
+        Assert.Contains("render 1", await RenderBehindAsync(harness, out var completion, SsrMode.Required), StringComparison.Ordinal);
+        Assert.Equal(0, completion.Pending);
+        Assert.Contains("render 1", await RenderBehindAsync(harness, out _), StringComparison.Ordinal);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
+    public async Task A_render_behind_cleared_while_queued_is_not_rendered_or_stored()
+    {
+        var (harness, handler) = Create(c =>
+        {
+            c.Duration = TimeSpan.FromMinutes(1);
+            c.RenderBehind = true;
+        });
+
+        await RenderBehindAsync(harness, out var completion);
+        await harness.Services.GetRequiredService<IInertiaCache>().ClearSsrAsync(TestContext.Current.CancellationToken);
+        await harness.CompleteRefreshAsync(completion);
+        Assert.Equal(0, handler.Calls);
+
+        // Still a miss: the next request schedules the render again.
+        Assert.DoesNotContain("data-server-rendered", await RenderBehindAsync(harness, out var next), StringComparison.Ordinal);
+        Assert.Equal(1, next.Pending);
+    }
+
+    [Fact]
+    public async Task Render_behind_past_the_refresh_budget_is_dropped()
+    {
+        var (harness, handler) = Create(c =>
+        {
+            c.Duration = TimeSpan.FromMinutes(1);
+            c.RenderBehind = true;
+            c.RefreshMaxPendingBytes = 1;
+        });
+
+        Assert.DoesNotContain("data-server-rendered", await RenderBehindAsync(harness, out var completion), StringComparison.Ordinal);
+        Assert.Equal(0, completion.Pending);
+        Assert.DoesNotContain("data-server-rendered", await RenderBehindAsync(harness, out var again), StringComparison.Ordinal);
+        Assert.Equal(0, again.Pending);
+        Assert.Equal(0, handler.Calls);
+    }
+
     [Fact]
     public async Task A_custom_store_holds_the_renders_under_their_hash()
     {

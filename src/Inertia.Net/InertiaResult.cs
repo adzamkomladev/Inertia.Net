@@ -125,6 +125,19 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
     }
 
     /// <summary>
+    /// Reuses this page's server-rendered HTML like <see cref="WithSsrCache(TimeSpan, TimeSpan)"/>; with <paramref name="renderBehind"/>,
+    /// a request that finds no cached render gets the client-rendered page and the page is rendered after its response, overriding
+    /// <see cref="SsrCacheOptions.RenderBehind"/>.
+    /// </summary>
+    public InertiaResult WithSsrCache(TimeSpan duration, TimeSpan staleFor, bool renderBehind)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(duration, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(staleFor, TimeSpan.Zero);
+        _ssrCache = new SsrCaching(duration, staleFor, renderBehind);
+        return this;
+    }
+
+    /// <summary>
     /// Sets head tags for this page (see <see cref="InertiaHead"/>); they replace the request's shared tags
     /// (<c>HttpContext.Inertia().Head</c>) with the same key: <c>.WithHead(h =&gt; h.Title(post.Title).Meta("description", post.Summary))</c>.
     /// </summary>

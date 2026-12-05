@@ -176,8 +176,11 @@ internal class PropCaching
     }
 }
 
-/// <summary>A response's <see cref="InertiaResult.WithSsrCache(TimeSpan)"/> settings; a null stale time follows <see cref="SsrCacheOptions.StaleFor"/>.</summary>
-internal sealed record SsrCaching(TimeSpan Duration, TimeSpan? StaleFor);
+/// <summary>
+/// A response's <see cref="InertiaResult.WithSsrCache(TimeSpan)"/> settings; a null stale time or render-behind follows
+/// <see cref="SsrCacheOptions"/>.
+/// </summary>
+internal sealed record SsrCaching(TimeSpan Duration, TimeSpan? StaleFor, bool? RenderBehind = null);
 
 /// <summary>A cached prop as the walk writes it: its HTML-safe JSON, whether that is an array, a scroll prop's paging metadata.</summary>
 internal readonly record struct CachedProp(ReadOnlyMemory<byte> Json, bool IsArray, ScrollMetadata? Scroll, bool IsStale, long Stamp = 0);
