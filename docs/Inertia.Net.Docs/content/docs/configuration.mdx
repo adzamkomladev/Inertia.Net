@@ -86,7 +86,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `Cache.RenderBehind` | `false` | Serve a `Preferred` page without a cached render client-rendered, and render it after the response. |
 | `Cache.PrewarmPaths` | empty | Pages requested once the app has started, so their renders are cached first. |
 | `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes. Sets `Mode = Preferred` when the mode is `Disabled`. |
-| `UseQuickJs(configure?)` | off | Render in the app's process with QuickJS ([`Inertia.Net.Ssr.QuickJs`](/docs/ssr-quickjs)). Sets `Mode = Preferred` when the mode is `Disabled`. |
+| `UseQuickJs(configure?)` | off | [Embedded SSR](/docs/embedded-ssr): render in the app's process with QuickJS (`Inertia.Net.Ssr.QuickJs`). Sets `Mode = Preferred` when the mode is `Disabled`. |
 
 To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr()`. The full SSR options are in [Server-side rendering](/docs/server-side-rendering).
 

@@ -1,7 +1,10 @@
 # Inertia.Net.Ssr.QuickJs
 
-Server-side rendering for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net) inside the app's process, with
-[QuickJS](https://bellard.org/quickjs/): no Node.js sidecar to install, start, supervise or call over HTTP.
+Embedded server-side rendering for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net): full page loads are
+rendered inside the app's own process by [QuickJS](https://bellard.org/quickjs/), a small JavaScript engine made for embedding. There is
+no Node.js or Bun server to install, start, supervise or call over HTTP, so you deploy one app. QuickJS interprets bytecode and has no JIT
+compiler, so rendering is usually slower than on Node.js: pair it with the response cache. The
+[Embedded SSR docs](https://inertia-dotnet.temtem.dev/docs/embedded-ssr) explain when to choose it and how it works.
 
 ```csharp
 builder.Services.AddInertia(o => o.Ssr.UseQuickJs(q =>

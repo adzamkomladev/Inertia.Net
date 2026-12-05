@@ -1,7 +1,7 @@
 # MinimalApi.React.QuickJs
 
-Server-side rendering inside the .NET process with [`Inertia.Net.Ssr.QuickJs`](../../src/Inertia.Net.Ssr.QuickJs/README.md):
-a Minimal API app with a React 19 client whose pages are rendered by QuickJS. No Node.js runs in production. The sample has two pages
+This Minimal API sample uses React 19 and [`Inertia.Net.Ssr.QuickJs`](../../src/Inertia.Net.Ssr.QuickJs/README.md) for embedded SSR:
+its pages are rendered inside the .NET app by QuickJS. No Node.js runs in production. The sample has two pages
 (`/` and `/users`); the full sample contract lives in [MinimalApi.React](../MinimalApi.React/README.md).
 
 - `Program.cs`: `o.Ssr.UseQuickJs(q => q.Workers = 2)`. That is the whole server side of SSR.

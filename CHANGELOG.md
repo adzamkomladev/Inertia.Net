@@ -7,6 +7,12 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+### Documentation
+
+- Renamed "SSR with QuickJS" to "Embedded SSR" in the docs and READMEs, to describe rendering inside the .NET app. The page still covers QuickJS, the engine used today. The old `/docs/ssr-quickjs` URL redirects to `/docs/embedded-ssr`.
+- The Server-side rendering and Embedded SSR pages are rewritten for newcomers: what SSR does and when it helps, the two places renders can run, what each mode means, and how fallbacks keep pages working.
+- The docs site serves its favicon, touch icon and social preview image again (`og.png`): the container image left them out.
+
 ## [1.12.0] - 2026-12-05
 
 ### Added

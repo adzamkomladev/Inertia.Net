@@ -1179,10 +1179,15 @@
       "slug": "server-side-rendering",
       "url": "/docs/server-side-rendering",
       "title": "Server-side rendering",
-      "description": "Render the first visit on Bun, Node or QuickJS in the app's process, cache renders, and fall back safely.",
+      "description": "Send finished HTML on full page loads, rendered by a Node.js or Bun server or inside the app, with caching and safe fallbacks.",
       "section": "Production",
       "order": 1,
       "headings": [
+        {
+          "id": "where-renders-run",
+          "text": "Where renders run",
+          "depth": 2
+        },
         {
           "id": "1-build-the-ssr-bundle",
           "text": "1. Build the SSR bundle",
@@ -1254,33 +1259,38 @@
           "depth": 3
         },
         {
-          "id": "connection-timeout-and-cached-renders",
-          "text": "Connection timeout and cached renders",
-          "depth": 2
-        },
-        {
-          "id": "budget-memory-for-stale-render-refreshes",
-          "text": "Budget memory for stale render refreshes",
+          "id": "10-timeouts-and-stale-refreshes",
+          "text": "10. Timeouts and stale refreshes",
           "depth": 2
         }
       ]
     },
     {
-      "slug": "ssr-quickjs",
-      "url": "/docs/ssr-quickjs",
-      "title": "SSR with QuickJS",
-      "description": "Render pages inside the .NET process with Inertia.Net.Ssr.QuickJs, with no Node.js sidecar to install, start or call.",
+      "slug": "embedded-ssr",
+      "url": "/docs/embedded-ssr",
+      "title": "Embedded SSR",
+      "description": "Server-render pages inside your .NET app, with no Node.js or Bun server to install or run. The engine today is QuickJS.",
       "section": "Production",
       "order": 1.5,
       "headings": [
         {
-          "id": "choose-a-renderer",
-          "text": "Choose a renderer",
+          "id": "how-it-works",
+          "text": "How it works",
           "depth": 2
         },
         {
-          "id": "build-the-bundle",
-          "text": "Build the bundle",
+          "id": "embedded-ssr-or-a-nodejs-or-bun-server",
+          "text": "Embedded SSR or a Node.js or Bun server?",
+          "depth": 2
+        },
+        {
+          "id": "about-quickjs",
+          "text": "About QuickJS",
+          "depth": 2
+        },
+        {
+          "id": "set-it-up",
+          "text": "Set it up",
           "depth": 2
         },
         {
@@ -1294,8 +1304,8 @@
           "depth": 2
         },
         {
-          "id": "limits-and-recycling",
-          "text": "Limits and recycling",
+          "id": "options-limits-and-recycling",
+          "text": "Options, limits and recycling",
           "depth": 2
         },
         {
@@ -1304,8 +1314,8 @@
           "depth": 2
         },
         {
-          "id": "platforms-containers-and-native-aot",
-          "text": "Platforms, containers and Native AOT",
+          "id": "containers-and-native-aot",
+          "text": "Containers and Native AOT",
           "depth": 2
         },
         {
@@ -1549,8 +1559,8 @@
           "depth": 2
         },
         {
-          "id": "9-ssr-with-quickjs",
-          "text": "9. SSR with QuickJS",
+          "id": "9-embedded-ssr",
+          "text": "9. Embedded SSR",
           "depth": 2
         }
       ]
@@ -2229,8 +2239,8 @@
           "depth": 2
         },
         {
-          "id": "quickjs-url-is-not-defined-or-formdata-is-not-defined",
-          "text": "QuickJS: 'URL' is not defined or 'FormData' is not defined",
+          "id": "embedded-ssr-url-is-not-defined-or-formdata-is-not-defined",
+          "text": "Embedded SSR: 'URL' is not defined or 'FormData' is not defined",
           "depth": 2
         },
         {

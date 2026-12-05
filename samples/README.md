@@ -5,7 +5,7 @@
 | `MinimalApi.React` | Minimal API | React 19 | 5101 | 5173 |
 | `Mvc.Vue` | MVC controllers | Vue 3 | 5102 | 5174 |
 | `FastEndpoints.Svelte` | FastEndpoints | Svelte 5 | 5103 | 5175 |
-| `MinimalApi.React.QuickJs` | Minimal API, SSR in process with QuickJS | React 19 | 5104 | 5176 |
+| `MinimalApi.React.QuickJs` | Minimal API, embedded SSR with QuickJS | React 19 | 5104 | 5176 |
 
 All samples implement **exactly** the contract below, so the one Playwright suite in
 [`tests/e2e`](../tests/e2e) (`specs/sample.spec.ts`) runs unchanged against each of them:

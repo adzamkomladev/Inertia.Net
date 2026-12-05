@@ -71,6 +71,8 @@ app.MapGet("/", (HttpContext http) => Render("Home").WithHead(Seo.Tags(http,
     .WithName("home");
 app.MapGet("/health", () => Results.Ok("ok"));
 app.MapMethods("/docs", ["GET", "HEAD"], () => Results.Redirect("/docs/introduction"));
+// The 1.12.0 package READMEs link the page under its first name.
+app.MapMethods("/docs/ssr-quickjs", ["GET", "HEAD"], () => Results.Redirect("/docs/embedded-ssr", permanent: true));
 app.MapGet("/docs/{**slug}", (string slug, HttpContext http, IWebHostEnvironment environment) =>
     DocsCatalog.Find(environment, slug) is { } doc
         ? Render("Docs/Show", new InertiaProps { ["slug"] = slug })

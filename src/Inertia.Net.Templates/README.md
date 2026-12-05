@@ -8,7 +8,7 @@ dotnet new inertia -n MyApp                       # React (default)
 dotnet new inertia -n MyApp --framework vue       # or svelte
 dotnet new inertia -n MyApp --auth                # with cookie sign-in
 dotnet new inertia -n MyApp --ssr                 # with server-side rendering
-dotnet new inertia -n MyApp --ssr-engine quickjs  # server-side rendering in the app's process, without Node.js
+dotnet new inertia -n MyApp --ssr-engine quickjs  # embedded SSR, no separate JavaScript server in production
 dotnet new inertia -n MyApp --live sse            # the Todos list as a live prop (or --live signalr)
 dotnet new inertia -n MyApp --aot                 # publish with Native AOT
 cd MyApp
@@ -48,7 +48,7 @@ With `--ssr` the app renders first visits on the server. `ClientApp/ssr` is the 
 renders the pages. Identical pages share a render for a minute (`o.Ssr.Cache.Duration`). Publishing copies the bundle with
 `package.json` and the lock file: install the production dependencies where the app runs.
 
-With `--ssr-engine quickjs` (which implies `--ssr`) pages are rendered inside the app's process by QuickJS (`o.Ssr.UseQuickJs()`, from
+With `--ssr-engine quickjs` (which implies `--ssr`) the app uses embedded SSR: in production, pages are rendered inside the app's process by QuickJS (`o.Ssr.UseQuickJs()`, from
 `Inertia.Net.Ssr.QuickJs`), so no Node.js runs where the app runs. The `build` script also writes `ssr/embedded.js` from
 `ClientApp/embedded` (`vite.embedded.config.ts`), and publishing copies that one file. `ClientApp/embedded-globals.ts` adds the Web
 APIs that `@inertiajs/core` uses while rendering and QuickJS lacks. In Development Vite renders the pages, as with `--ssr`. It works
