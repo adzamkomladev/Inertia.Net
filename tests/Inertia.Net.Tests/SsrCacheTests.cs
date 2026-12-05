@@ -613,6 +613,35 @@ public sealed class SsrCacheTests
     }
 
     [Fact]
+    public async Task A_required_request_waits_for_a_render_behind_in_progress()
+    {
+        var (harness, handler) = Create(c =>
+        {
+            c.Duration = TimeSpan.FromMinutes(1);
+            c.RenderBehind = true;
+        });
+        var rendering = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        handler.BeforeSend = async (_, ct) =>
+        {
+            rendering.TrySetResult();
+            await release.Task.WaitAsync(ct);
+        };
+
+        await RenderBehindAsync(harness, out var completion);
+        var behind = harness.CompleteRefreshAsync(completion);
+        await rendering.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var required = RenderBehindAsync(harness, out _, SsrMode.Required);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.False(required.IsCompleted);
+
+        release.SetResult();
+        await behind;
+        Assert.Contains("render 1", await required.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        Assert.Equal(1, handler.Calls);
+    }
+
+    [Fact]
     public async Task A_render_behind_cleared_while_queued_is_not_rendered_or_stored()
     {
         var (harness, handler) = Create(c =>

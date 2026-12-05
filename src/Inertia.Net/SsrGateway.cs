@@ -363,6 +363,10 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     private async Task RefreshAsync(InertiaCacheKey key, byte[] pageJson, TimeSpan duration, TimeSpan staleFor, long stamp, bool behind,
         CancellationToken cancellationToken)
     {
+        // Render-behind fills the key as a request would: a request that misses meanwhile (Required, prewarm) waits for this render, and
+        // one already filling it is left to store its own.
+        TaskCompletionSource<byte[]?>? fill = null;
+        if (behind && !_caching.TryBeginFill(key, InertiaCaching.SsrTags, out fill)) return;
         try
         {
             // As for props: a render stored fresh since this response read it stale needs no second render. Render-behind: a render
@@ -378,7 +382,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             // Preferred: a failed refresh is logged like any fallback, and the stale render stays until it expires.
             if (await RenderOnServersAsync(SsrMode.Preferred, pageJson, _endpoints, _managed, cancellationToken) is { } render)
             {
-                (await StoreAsync(key, duration, staleFor, render, cancellationToken, stamp: stamp)).Dispose();
+                (await StoreAsync(key, duration, staleFor, render, cancellationToken, fill, stamp)).Dispose();
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -388,6 +392,10 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         catch (Exception ex)
         {
             _caching.LogRefreshFailure(ex, "an SSR render");
+        }
+        finally
+        {
+            if (fill is not null) _caching.EndFill(key, fill);
         }
     }
 

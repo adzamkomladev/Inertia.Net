@@ -585,7 +585,27 @@ internal sealed class PendingStores
     private bool _cancelled;
 
     /// <summary><see cref="InertiaCaching.WriteSequence"/> when the render began, before any of its lookups.</summary>
-    public long WriteSequence { get; set; }
+    public long WriteSequence { get; private set; }
+
+    private readonly Dictionary<InertiaCacheKey, CachedProp> _written = [];
+
+    /// <summary>
+    /// The value this render wrote first for <paramref name="key"/>, or <paramref name="value"/> when it is the first: props sharing a key
+    /// show one value even when one was loaded and another read after a write of another app instance. Called by the writer only.
+    /// </summary>
+    public CachedProp Settle(InertiaCacheKey key, CachedProp value)
+    {
+        ref var first = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_written, key, out var exists);
+        if (!exists) first = value;
+        return first;
+    }
+
+    /// <summary>Starts a render: its first <see cref="InertiaCaching.WriteSequence"/> and no values written yet.</summary>
+    public void Begin(long writeSequence)
+    {
+        WriteSequence = writeSequence;
+        _written.Clear();
+    }
 
     /// <summary>A store was cancelled (the request is gone): the render that drains it must not end as if it succeeded.</summary>
     public void MarkCancelled() => Volatile.Write(ref _cancelled, true);

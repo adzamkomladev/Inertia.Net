@@ -19,8 +19,8 @@ namespace Inertia.Net;
 /// <remarks>
 /// Each path is requested as an anonymous visitor would: an HTML <c>GET</c> with no cookies, carrying the header
 /// <c>X-Inertia-Prewarm: 1</c>, two at a time. It renders during the request even with <see cref="SsrCacheOptions.RenderBehind"/>.
-/// Only pages whose JSON is the same for every anonymous visitor are then served from the cache. A failing path is logged and the
-/// others still run.
+/// Only pages whose JSON is the same for every anonymous visitor are then served from the cache. A path that fails or redirects is
+/// logged and the others still run.
 /// </remarks>
 public interface IInertiaSsrPrewarmer
 {
@@ -127,39 +127,53 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
 
         var pipeline = _pipeline ?? throw new InvalidOperationException("The app has not built its request pipeline yet: warm pages once it has started.");
         var contexts = services.GetRequiredService<IHttpContextFactory>();
-        var host = Host();
-        return Parallel.ForEachAsync(list, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = cancellationToken }, async (path, token) =>
+        var (scheme, host) = Origin();
+
+        // Not in the caller's execution context: creating a request context would replace the caller's IHttpContextAccessor.HttpContext.
+        using (ExecutionContext.SuppressFlow())
         {
-            try
+            return Task.Run(() => Parallel.ForEachAsync(list, new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = cancellationToken }, async (path, token) =>
             {
-                var status = await RequestAsync(pipeline, contexts, host, path, token);
-                if (status >= 400) LogWarmFailed(logger, null, path, status);
-            }
-            catch (Exception ex) when (!token.IsCancellationRequested)
-            {
-                LogWarmFailed(logger, ex, path, null);
-            }
-        });
+                try
+                {
+                    // A redirect (HTTPS redirection, a login page) renders nothing either.
+                    var status = await RequestAsync(pipeline, contexts, scheme, host, path, token);
+                    if (status >= 300) LogWarmFailed(logger, null, path, status);
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    LogWarmFailed(logger, ex, path, null);
+                }
+            }), cancellationToken);
+        }
     }
 
-    // The first address the server listens on, so host filtering and absolute URLs see the app's own host.
-    private string Host()
+    // An address the server listens on, HTTPS first (HTTPS redirection would redirect an HTTP request), so host filtering and absolute
+    // URLs see the app's own origin. shortcut: behind a TLS-terminating proxy with HTTPS redirection and no HTTPS listener, prewarm
+    // requests are redirected (and logged); add an origin option if that comes up.
+    private (string Scheme, string Host) Origin()
     {
-        var addresses = services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses;
-        return addresses?.Select(address => Uri.TryCreate(address.Replace("://+", "://localhost").Replace("://*", "://localhost"), UriKind.Absolute, out var uri) ? uri.Authority : null)
-            .FirstOrDefault(authority => authority is not null) ?? "localhost";
+        var addresses = services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses ?? [];
+        var origins = addresses
+            .Select(address => Uri.TryCreate(address.Replace("://+", "://localhost").Replace("://*", "://localhost"), UriKind.Absolute, out var uri) ? uri : null)
+            .OfType<Uri>()
+            .ToArray();
+        var origin = origins.FirstOrDefault(uri => uri.Scheme == Uri.UriSchemeHttps) ?? origins.FirstOrDefault();
+        return origin is null ? ("http", "localhost") : (origin.Scheme, origin.Authority);
     }
 
-    private static async Task<int> RequestAsync(RequestDelegate pipeline, IHttpContextFactory contexts, string host, string path, CancellationToken cancellationToken)
+    private static async Task<int> RequestAsync(RequestDelegate pipeline, IHttpContextFactory contexts, string scheme, string host, string path,
+        CancellationToken cancellationToken)
     {
         var query = path.IndexOf('?', StringComparison.Ordinal);
         var request = new HttpRequestFeature
         {
             Method = HttpMethods.Get,
-            Scheme = "http",
+            Scheme = scheme,
             Protocol = "HTTP/1.1",
-            Path = query < 0 ? path : path[..query],
+            Path = PathString.FromUriComponent(query < 0 ? path : path[..query]).Value!, // decoded, as a server sets it
             QueryString = query < 0 ? "" : path[query..],
+            RawTarget = path,
         };
         request.Headers.Host = host;
         request.Headers.Accept = "text/html";
@@ -207,24 +221,40 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
 
         public void OnCompleted(Func<object, Task> callback, object state) => (_completed ??= []).Add((callback, state));
 
+        // Every completion callback runs (one disposes the request's services) even when a starting or another completion callback
+        // throws; the first failure is rethrown afterwards.
         public async Task CompleteAsync()
         {
+            Exception? failure = null;
             if (!HasStarted)
             {
                 HasStarted = true;
-                await RunAsync(_starting);
+                failure = await RunAsync(_starting, stopOnFailure: true);
             }
 
-            await RunAsync(_completed);
+            var completed = await RunAsync(_completed, stopOnFailure: false);
+            failure ??= completed;
+            if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
 
         // Last registered first, as servers do.
-        private static async Task RunAsync(List<(Func<object, Task> Callback, object State)>? callbacks)
+        private static async Task<Exception?> RunAsync(List<(Func<object, Task> Callback, object State)>? callbacks, bool stopOnFailure)
         {
+            Exception? failure = null;
             for (var i = (callbacks?.Count ?? 0) - 1; i >= 0; i--)
             {
-                await callbacks![i].Callback(callbacks[i].State);
+                try
+                {
+                    await callbacks![i].Callback(callbacks[i].State);
+                }
+                catch (Exception ex)
+                {
+                    failure ??= ex;
+                    if (stopOnFailure) break;
+                }
             }
+
+            return failure;
         }
     }
 }

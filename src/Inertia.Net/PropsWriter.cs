@@ -137,7 +137,7 @@ internal sealed partial class PropsWriter
 
     public async ValueTask WritePropsAsync(List<PropEntry> props)
     {
-        _stores.WriteSequence = _owner.Caching.WriteSequence; // before any lookup of this render
+        _stores.Begin(_owner.Caching.WriteSequence); // before any lookup of this render
         if (_plan)
         {
             Plan(props);
@@ -778,6 +778,7 @@ internal sealed partial class PropsWriter
             hit = (CachedProp)value!;
         }
 
+        hit = _stores.Settle(caching.StoreKey, hit.Value);
         if (hit.Value.IsStale && !_owner.Caching.IsRefreshing(caching.StoreKey))
         {
             ((_uncommon ??= new()).Refreshes ??= new PropRefreshes(_owner)).Add(prop, new string(Path), hit.Value.Stamp);
@@ -949,6 +950,7 @@ internal sealed partial class PropsWriter
                 hit = (CachedProp)loaded!;
             }
 
+            hit = _stores.Settle(caching.StoreKey, hit.Value);
             if (hit.Value.IsStale && !_owner.Caching.IsRefreshing(caching.StoreKey))
             {
                 ((_uncommon ??= new()).Refreshes ??= new PropRefreshes(_owner)).Add(lazy.Source, new string(Path), hit.Value.Stamp);

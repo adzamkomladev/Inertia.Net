@@ -30,6 +30,8 @@ public sealed class SsrPrewarmTests
 
     private sealed record Seen(string Path, bool Prewarm, int Cookies, string? Accept);
 
+    private static readonly ConcurrentQueue<string> Completed = new();
+
     private static async Task<(WebApplication App, Renderer Renderer, ConcurrentQueue<Seen> Seen)> StartAsync(string[] paths, string[]? spPaths = null)
     {
         var renderer = new Renderer();
@@ -39,6 +41,7 @@ public sealed class SsrPrewarmTests
         File.WriteAllText(Path.Join(root, "app.html"), "<html><body>@inertia</body></html>");
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = root, EnvironmentName = Environments.Production });
         builder.WebHost.UseTestServer();
+        builder.Services.AddHttpContextAccessor();
         builder.Services.AddHttpClient(SsrGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => renderer);
         void Configure(InertiaOptions o, string server, string[] warm)
         {
@@ -57,6 +60,17 @@ public sealed class SsrPrewarmTests
         {
             seen.Enqueue(new Seen(http.Request.Path + http.Request.QueryString, http.Request.Headers.ContainsKey("X-Inertia-Prewarm"),
                 http.Request.Cookies.Count, http.Request.Headers.Accept));
+            if (http.Request.Path == "/callbacks")
+            {
+                http.Response.OnCompleted(() =>
+                {
+                    Completed.Enqueue("done");
+                    return Task.CompletedTask;
+                });
+                http.Response.OnStarting(() => throw new InvalidOperationException("starting failed"));
+                return Task.CompletedTask;
+            }
+
             return next(http);
         });
         if (spPaths is not null)
@@ -73,6 +87,12 @@ public sealed class SsrPrewarmTests
         app.MapGet("/", () => Render("Home"));
         app.MapGet("/users", (string? page) => Render("Users", new InertiaProps { ["page"] = page }));
         app.MapGet("/boom", IResult () => throw new InvalidOperationException("boom"));
+        app.MapGet("/articles/{slug}", (string slug) => slug == "café" ? Render("Article") : Results.NotFound());
+        app.MapGet("/warm", async (HttpContext http, IHttpContextAccessor accessor, IInertiaSsrPrewarmer prewarmer) =>
+        {
+            await prewarmer.WarmAsync(["/"], http.RequestAborted);
+            return ReferenceEquals(accessor.HttpContext, http) ? "kept" : "lost";
+        });
         await app.StartAsync(TestContext.Current.CancellationToken);
         return (app, renderer, seen);
     }
@@ -160,5 +180,35 @@ public sealed class SsrPrewarmTests
         Assert.Contains("main render", await VisitAsync(app, "/users?page=5"), StringComparison.Ordinal);
         Assert.Equal(2, renderer.Total);
         await Assert.ThrowsAsync<ArgumentException>(() => prewarmer.WarmAsync(["users"], TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Warming_from_a_request_keeps_its_http_context()
+    {
+        var (app, renderer, _) = await StartAsync([]);
+        await using var _app = app;
+
+        Assert.Equal("kept", await app.GetTestClient().GetStringAsync("/warm", TestContext.Current.CancellationToken));
+        Assert.Equal(1, renderer.Total);
+    }
+
+    [Fact]
+    public async Task Encoded_paths_are_routed_decoded()
+    {
+        var (app, renderer, _) = await StartAsync(["/articles/caf%C3%A9"]);
+        await using var _app = app;
+        await WaitForAsync(() => renderer.Total == 1);
+    }
+
+    [Fact]
+    public async Task Completion_callbacks_run_when_a_starting_callback_throws()
+    {
+        var (app, _, seen) = await StartAsync([]);
+        await using var _app = app;
+        var before = Completed.Count;
+
+        await app.Services.GetRequiredService<IInertiaSsrPrewarmer>().WarmAsync(["/callbacks"], TestContext.Current.CancellationToken);
+        Assert.Contains(seen, s => s.Path == "/callbacks" && s.Prewarm);
+        Assert.Equal(before + 1, Completed.Count);
     }
 }

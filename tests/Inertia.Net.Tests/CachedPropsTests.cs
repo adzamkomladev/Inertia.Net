@@ -501,6 +501,23 @@ public sealed class CachedPropsTests
     }
 
     [Fact]
+    public async Task Props_with_one_key_show_one_value_when_another_app_instance_wrote_it_after_a_miss()
+    {
+        var store = new HeldMissStore();
+        var first = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        var second = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        InertiaProp Value() => Prop(() => Interlocked.Increment(ref _loads)).Cache("shared", TimeSpan.FromMinutes(1));
+        var late = first.PageAsync(new InertiaProps { ["a"] = Value(), ["b"] = Value() });
+        await store.Held.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await second.Services.GetRequiredService<IInertiaCache>().SetPropAsync("shared", 7, TimeSpan.FromMinutes(1), cancellationToken: TestContext.Current.CancellationToken);
+        store.Release.SetResult();
+
+        var page = await late.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal((int?)page["props"]!["a"], (int?)page["props"]!["b"]);
+        Assert.Equal(1, _loads);
+    }
+
+    [Fact]
     public async Task A_retry_after_a_failed_fill_stores_before_the_next_prop_with_its_key()
     {
         var store = new GatedStore();
