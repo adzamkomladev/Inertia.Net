@@ -141,7 +141,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         {
             // By row version, as the expiry sweep: a render refreshed while the sweep runs is a new row version and survives it.
             sweeps.Add(($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE starts_with(key, 'inertia:ssr:') "
-                + $"ORDER BY expires_at DESC OFFSET {max}))", 1L << 32));
+                + $"ORDER BY expires_at DESC OFFSET {max} FOR UPDATE SKIP LOCKED))", 1L << 32)); // a locked row is left for the next sweep
         }
 
         if (options.AutoRemoveExpired)

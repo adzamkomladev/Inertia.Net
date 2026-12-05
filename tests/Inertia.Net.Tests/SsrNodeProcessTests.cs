@@ -245,6 +245,7 @@ public sealed class SsrNodeProcessTests
     [Theory]
     [InlineData("", false)]
     [InlineData("   ", false)]
+    [InlineData("started\nready", false)]
     [InlineData(null, true)]
     [InlineData("ready", true)]
     public void A_blank_ready_line_is_rejected(string? readyOutput, bool valid)

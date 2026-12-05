@@ -131,9 +131,11 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     [Fact]
     public async Task A_sweep_removes_more_expired_rows_than_one_cadence_of_writes()
     {
-        var store = Store();
-        await store.SetAsync(Prop("seed"), [1], Entry(), Ct); // creates the table
+        // The table and its backlog exist, and old1 is locked, before the store's first write (which sweeps) can run.
+        Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
         await using var source = NpgsqlDataSource.Create(Url!);
+        await using (var create = source.CreateCommand(InertiaPostgresCacheOptions.CreateTableSql(_table)))
+            await create.ExecuteNonQueryAsync(Ct);
         await using (var backlog = source.CreateCommand(
             $"INSERT INTO {_table} (key, value, expires_at, tags) SELECT 'old' || i, '\\x01', now() - interval '1 minute', '{{}}' FROM generate_series(1, 3000) i"))
         {
@@ -144,10 +146,8 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         await using (var locked = new NpgsqlCommand($"SELECT key FROM {_table} WHERE key = 'old1' FOR UPDATE", connection, transaction))
             await locked.ExecuteScalarAsync(Ct);
-        for (var i = 1; i < 1024; i++) // the seed swept on the first write; the 1,025th write sweeps again
-            await store.SetAsync(Prop("k" + i), [1], Entry(), Ct);
         // The triggering write completes while a row is locked; the sweep skips that row instead of waiting for it.
-        await store.SetAsync(Prop("last"), [1], Entry(), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        await Store().SetAsync(Prop("first"), [1], Entry(), Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
         await using var expired = source.CreateCommand($"SELECT count(*) FROM {_table} WHERE expires_at < now()");
         for (var attempt = 0; attempt < 100 && (long)(await expired.ExecuteScalarAsync(Ct))! != 1; attempt++)
             await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);

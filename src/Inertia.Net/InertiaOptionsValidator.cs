@@ -72,8 +72,8 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
             Check(IsDeadline(node.StartupTimeout, allowZero: false), "Ssr.NodeProcess.StartupTimeout must be positive and supported by CancellationTokenSource.");
             Check(node.LivenessInterval > TimeSpan.Zero && node.LivenessInterval.TotalMilliseconds <= uint.MaxValue - 1, "Ssr.NodeProcess.LivenessInterval must be positive.");
             Check(node.LivenessFailureThreshold >= 1, "Ssr.NodeProcess.LivenessFailureThreshold must be at least 1.");
-            Check(node.ReadyOutput is null || !string.IsNullOrWhiteSpace(node.ReadyOutput),
-                "Ssr.NodeProcess.ReadyOutput must be the line the SSR server prints once it listens, or null to trust any answer on /health.");
+            Check(node.ReadyOutput is null || (!string.IsNullOrWhiteSpace(node.ReadyOutput) && node.ReadyOutput.AsSpan().IndexOfAny('\r', '\n') < 0),
+                "Ssr.NodeProcess.ReadyOutput must be the single line the SSR server prints once it listens, or null to trust any answer on /health.");
         }
 
         return failures is null ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
