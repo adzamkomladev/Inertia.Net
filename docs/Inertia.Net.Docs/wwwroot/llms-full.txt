@@ -5427,13 +5427,13 @@ builder.Services.AddInertia(o =>
 
 QuickJS interprets JavaScript, so a render costs more CPU than on a JIT. One worker of the shipped package, best of 5 rounds on a loaded 8-core test VM, rendering a page with a 25-row table:
 
-| Framework | CPU per render |
-|---|---|
-| React 19 | 8.1–9.1 ms |
-| Vue 3 | 2.7–3.3 ms |
-| Svelte 5 | 1.3–1.4 ms |
+| Framework | CPU per render | On a GitHub-hosted runner |
+|---|---|---|
+| React 19 | 8.1–9.1 ms | 4.95 ms |
+| Vue 3 | 2.7–3.3 ms | 1.56 ms |
+| Svelte 5 | 1.3–1.4 ms | 0.81 ms |
 
-`tests/Inertia.Net.Benchmarks -- --quickjs-probe <fixtures>` measures it on your hardware. Svelte and Vue compile templates to string concatenation, which an interpreter runs well. React's server renderer does more work per element. With the response cache, a page that many visitors share is rendered once, whatever the renderer.
+The last column is the CI run of the same probe on `ubuntu-latest`; CI fails a change above 10 ms for React or 1.5 ms for Svelte. `tests/Inertia.Net.Benchmarks -- --quickjs-probe <fixtures>` measures it on your hardware. Svelte and Vue compile templates to string concatenation, which an interpreter runs well. React's server renderer does more work per element. With the response cache, a page that many visitors share is rendered once, whatever the renderer.
 
 ## Build the bundle
 
@@ -5575,7 +5575,7 @@ The gateway's render slots for QuickJS are the smaller of `Ssr.Concurrency.MaxAc
 
 `Ssr.Timeout` interrupts a running script, and so does a request the client aborts. The worker then replaces its runtime, since a script stopped halfway can leave state behind. `Ssr.MaxResponseBytes` applies to the rendered JSON. A render whose promise never settles fails at once instead of waiting for the deadline. Promise jobs a render queues run within that render; a failed render that leaves some behind gets a fresh runtime, so they never run during another request.
 
-In the leak test of the package, one worker rendered a 25-row React page 5,000 times: resident memory grew 1.5 MiB between render 1,000 and render 5,000, across 5 runtime recycles. Budget about `Workers × MaxHeapBytes` for the runtimes in the worst case. Typical pages use a few MiB per runtime.
+In the leak test of the package, one worker renders a 25-row React page 5,000 times, across 5 runtime recycles, and native memory grew a median 0.02–0.07 MiB per 500 renders (the test fails above 2 MiB). Over 20,000 renders, resident memory rose once by about 17 MiB, then stayed flat across 16 more recycles: the native heap grows once, not per render. Budget about `Workers × MaxHeapBytes` for the runtimes in the worst case. Typical pages use a few MiB per runtime.
 
 ## Failures and fallbacks
 
@@ -5589,7 +5589,7 @@ The [health check](/docs/server-side-rendering#7-health-check) reports the rende
 
 ## Platforms, containers and Native AOT
 
-The package carries the library for `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` (Alpine), `osx-arm64` and `win-x64`. The glibc builds need glibc 2.28 or later. The package supports [Native AOT](/docs/native-aot): the library is published next to the executable. A container image needs no Node.js layer.
+The package carries the library for `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` (Alpine), `osx-arm64` and `win-x64`. The glibc builds need glibc 2.28 or later. All but `osx-arm64`, `win-x64` and `linux-musl-arm64` are built with profile-guided optimization. The package supports [Native AOT](/docs/native-aot): the library is published next to the executable. A container image needs no Node.js layer.
 
 ## Troubleshooting
 

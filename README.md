@@ -2764,7 +2764,7 @@ The bundle is a classic script (an IIFE) that sets `globalThis.renderInertiaPage
 `{"head": [...], "body": "..."}`. QuickJS has no Web APIs, so the entry first imports `URL` and `URLSearchParams` from `core-js`
 and defines empty `File`, `Blob`, `FileList` and `FormData` classes for `@inertiajs/core`. QuickJS interprets JavaScript without a
 JIT: one worker rendered a 25-row page in 8.1–9.1 ms CPU with React, 2.7–3.3 ms with Vue and 1.3–1.4 ms with Svelte (on a loaded
-test VM), so pair it with the response cache. The package carries the native library for linux-x64/arm64 (glibc 2.28+),
+test VM; 4.95, 1.56 and 0.81 ms on a GitHub-hosted runner), so pair it with the response cache. The package carries the native library for linux-x64/arm64 (glibc 2.28+),
 linux-musl-x64/arm64, osx-arm64 and win-x64, and supports Native AOT. `dotnet new inertia --ssr-engine quickjs` scaffolds it, and
 [the docs](https://inertia-dotnet.temtem.dev/docs/ssr-quickjs) cover the bundle for React, Vue and Svelte, sizing and limits.
 
