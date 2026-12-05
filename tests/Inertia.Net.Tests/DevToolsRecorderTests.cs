@@ -184,6 +184,43 @@ public sealed class DevToolsRecorderTests
         {"__meta":{"method":"POST","url":":///","status":200,"requestType":"navigate","component":"Account","tabUuid":null,"batchId":null,"responseBytes":215},"http":{"requestBody":{"status":"present","value":{"email":"a@b.c","password":"[REDACTED]","nested":[{"token":"[REDACTED]","keep":[1,{"secret":"[REDACTED]"}]}]}},"responseBody":{"status":"present","value":{"component":"Account","props":{"errors":{},"user":{"name":"Ann","password":"[REDACTED]","keys":[{"apiKey":"[REDACTED]","label":"main"},null,3.5]},"password":"[REDACTED]","list":[1,2]},"url":"/","version":"","sharedProps":["errors"]}}},"props":{"errors":{"shared":true,"inertiaType":"always","deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"rescued":false},"user":{"inertiaType":null,"deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"shared":false,"rescued":false},"password":{"inertiaType":null,"deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"shared":false,"rescued":false},"list":{"inertiaType":null,"deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"shared":false,"rescued":false},"user.name":{"inertiaType":null,"deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"shared":false,"rescued":false},"user.password":{"inertiaType":null,"deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"shared":false,"rescued":false},"user.keys":{"inertiaType":null,"deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"shared":false,"rescued":false},"user.keys.0":{"inertiaType":null,"deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"shared":false,"rescued":false},"user.keys.0.apiKey":{"inertiaType":null,"deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"shared":false,"rescued":false},"user.keys.0.label":{"inertiaType":null,"deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"shared":false,"rescued":false},"user.keys.1":{"inertiaType":null,"deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"shared":false,"rescued":false},"user.keys.2":{"inertiaType":null,"deferGroup":null,"once":false,"live":false,"reset":false,"mergeDirection":null,"deepMerge":false,"shared":false,"rescued":false}},"propValues":{"errors":{},"user":{"name":"Ann","password":"[REDACTED]","keys":[{"apiKey":"[REDACTED]","label":"main"},null,3.5]},"password":"[REDACTED]","list":[1,2]},"propValueBytes":{"errors":2,"list":5},"route":{"uri":"","name":null,"action":null},"componentPath":null}
         """;
 
+    [Fact]
+    public async Task The_page_is_copied_into_the_entry_with_its_escapes_and_number_text_and_only_its_own_url_redacted()
+    {
+        var harness = Recording();
+        var recorder = harness.Services.GetRequiredService<DevToolsRecorder>();
+        var context = harness.Context("/report?token=abc&page=2").AsInertia();
+        var capture = recorder.Begin(context)!;
+        var raw = """{"n":1.50,"big":1E+30,"s":"a\"b\u2028<\u00e9","url":"/x?token=keep-me","nested":{"apiToken":{"deep":[1]}}}""";
+        var body = await Harness.ExecuteAsync(context, Inertia.Render("Report", new InertiaProps { ["raw"] = JsonNode.Parse(raw), ["n"] = 0.1 }));
+        await recorder.CompleteAsync(context, capture, failed: false);
+        var entry = await ReadEntryAsync(harness, capture.Id);
+        var text = entry.ToJsonString();
+
+        var page = JsonNode.Parse(body)!;
+        var expected = page["props"]!["raw"]!.DeepClone();
+        expected["nested"]!["apiToken"] = "[REDACTED]";
+        Assert.True(JsonNode.DeepEquals(expected, entry["propValues"]!["raw"]));
+        Assert.True(JsonNode.DeepEquals(expected, entry["http"]!["responseBody"]!["value"]!["props"]!["raw"]));
+        Assert.Contains("1.50", text, StringComparison.Ordinal);
+        Assert.Contains("1E+30", text, StringComparison.Ordinal);
+        Assert.Equal("/report?token=%5BREDACTED%5D&page=2", (string?)entry["http"]!["responseBody"]!["value"]!["url"]);
+        Assert.Equal("/x?token=keep-me", (string?)entry["propValues"]!["raw"]!["url"]); // a prop named url is data, not the page's url
+    }
+
+    [Fact]
+    public void A_duration_on_a_plain_path_does_not_change_the_other_plain_paths()
+    {
+        var capture = new DevToolsCapture("id", 0);
+        var request = new InertiaRequest(new HeaderDictionary());
+        capture.RecordProp("a", null, request);
+        capture.RecordProp("b", null, request);
+        capture.RecordDuration("a", TimeSpan.FromMilliseconds(5));
+
+        Assert.Equal(5, (double)capture.PropMetadata["a"]["durationMs"]!);
+        Assert.DoesNotContain("durationMs", capture.PropMetadata["b"].Keys);
+    }
+
     private static Harness Recording(Action<InertiaDevToolsOptions>? configure = null) =>
         new(environment: "Development", configureServices: services => services.AddInertiaDevTools(configure));
 
