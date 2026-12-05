@@ -29,6 +29,12 @@ public sealed class InertiaRedisCacheOptions
     /// several times, in Redis memory and on the network. Default 1024; null stores every value as it is.
     /// </summary>
     public int? CompressionThreshold { get; set; } = 1024;
+
+    /// <summary>
+    /// The most SSR renders kept at once. The render key includes the page URL with its query string, so without a cap any visitor can
+    /// add entries until Redis runs out of memory. Past the cap, the renders closest to expiring are removed. Default 10,000; null for no cap.
+    /// </summary>
+    public int? MaxSsrEntries { get; set; } = 10_000;
 }
 
 /// <summary>
@@ -44,6 +50,7 @@ public sealed class InertiaRedisCacheOptions
 internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IDisposable
 {
     private const int RemoveBatch = 256;
+    private const string SsrIndex = "ssr-index"; // never matches a kind's SCAN pattern (inertia:ssr:*)
     private const string Version = "v2:";
     private const byte Raw = 0, Brotli = 1; // the first byte of every stored value
     private const int MaxDecodedLength = 512 * 1024 * 1024; // Redis's own string limit; a corrupt length past it is a miss
@@ -67,8 +74,32 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
             redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
           end
           redis.call('UNLINK', entry, index)
+          redis.call('ZREM', ARGV[1] .. 'ssr-index', member)
         end
         return #KEYS
+        """);
+
+    // KEYS: SSR index (a sorted set of SSR members scored by expiry). ARGV: prefix, entry ttl (ms), member, cap. Records the SSR entry,
+    // drops expired members, and removes the entries closest to expiring past the cap, with their tag memberships (as RemoveMany does).
+    private static readonly LuaScript CapSsr = LuaScript.Prepare("""
+        local time = redis.call('TIME')
+        local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+        local ttl = tonumber(ARGV[2])
+        redis.call('ZADD', KEYS[1], now + ttl, ARGV[3])
+        redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+        if redis.call('PTTL', KEYS[1]) < ttl then redis.call('PEXPIRE', KEYS[1], ttl) end
+        local over = redis.call('ZCARD', KEYS[1]) - tonumber(ARGV[4])
+        if over <= 0 then return 0 end
+        local popped = redis.call('ZPOPMIN', KEYS[1], over)
+        for i = 1, #popped, 2 do
+          local member = popped[i]
+          local index = ARGV[1] .. 'tags:' .. member
+          for _, tag in ipairs(redis.call('SMEMBERS', index)) do
+            redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
+          end
+          redis.call('UNLINK', ARGV[1] .. member, index)
+        end
+        return over
         """);
 
     // KEYS: entry, tag index, tag sets. ARGV: value, entry ttl (ms), prefix, tag set ttl (ms), tags (one per tag set).
@@ -100,6 +131,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         for _, tag in ipairs(redis.call('SMEMBERS', KEYS[2])) do
           redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
         end
+        redis.call('ZREM', ARGV[1] .. 'ssr-index', member)
         return redis.call('UNLINK', KEYS[1], KEYS[2])
         """);
 
@@ -115,6 +147,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
               redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
             end
             redis.call('UNLINK', ARGV[1] .. member, index)
+            redis.call('ZREM', ARGV[1] .. 'ssr-index', member)
           end
         end
         return #members
@@ -287,9 +320,18 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         if (tags.Count == 0)
         {
             await Database.ScriptEvaluateAsync(SetUntagged.ExecutableScript, [Prefix + member, Prefix + "tags:" + member], [stored, ttl, Prefix]);
-            return;
+        }
+        else
+        {
+            await SetTaggedAsync(member, stored, ttl, tags);
         }
 
+        if (key.Kind == InertiaCacheEntryKind.Ssr && _options.MaxSsrEntries is { } max)
+            await Database.ScriptEvaluateAsync(CapSsr.ExecutableScript, [Prefix + SsrIndex], [Prefix, ttl, member, max]);
+    }
+
+    private async Task SetTaggedAsync(string member, byte[] stored, long ttl, IReadOnlyList<string> tags)
+    {
         var keys = new RedisKey[tags.Count + 2];
         var args = new RedisValue[tags.Count + 4];
         keys[0] = Prefix + member;

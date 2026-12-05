@@ -46,6 +46,7 @@ public class RequestTests
             o.Pagination.PageName = "p";
             o.Pagination.PerPageName = "size";
             o.Pagination.CursorName = "c";
+            o.Pagination.MaxPage = null; // a bound request carries it, and these expected values have none
         });
         var defaults = harness.Context("/posts");
         Assert.Equal(new PageRequest(1, 7) { PageName = "p" }, await PageRequest.BindAsync(defaults));

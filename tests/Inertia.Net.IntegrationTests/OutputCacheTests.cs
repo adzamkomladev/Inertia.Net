@@ -73,6 +73,33 @@ public sealed class OutputCacheTests
         await app.StopAsync(TestContext.Current.CancellationToken);
     }
 
+    // Encrypted history pages hold the visitor's data, whether the flag is set per request or globally.
+    [Fact]
+    public async Task Pages_are_not_stored_when_history_encryption_is_on_globally()
+    {
+        var calls = 0;
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = Path.GetTempPath() });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddInertia(o => { o.Version = "1"; o.EncryptHistory = true; });
+        builder.Services.AddOutputCache();
+        await using var app = builder.Build();
+        app.UseInertia();
+        app.UseOutputCache();
+        app.MapGet("/about", () => { calls++; return Inertia.Render("About"); }).CacheInertiaOutput(TimeSpan.FromMinutes(1));
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        var client = app.GetTestClient();
+        for (var i = 0; i < 2; i++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/about");
+            request.Headers.Add(InertiaHeaders.Inertia, "true");
+            request.Headers.Add(InertiaHeaders.Version, "1");
+            (await client.SendAsync(request, TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
+        }
+
+        Assert.Equal(2, calls);
+        await app.StopAsync(TestContext.Current.CancellationToken);
+    }
+
     [Fact]
     public async Task Metrics_distinguish_lookup_and_storage_policy_vetoes()
     {

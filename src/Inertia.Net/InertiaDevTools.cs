@@ -386,8 +386,11 @@ internal sealed partial class DevToolsRecorder
     private static bool IsLocal(HttpContext httpContext)
     {
         var remote = httpContext.Connection.RemoteIpAddress;
-        if (remote is not null && !IPAddress.IsLoopback(remote)) return false;
+        // No address (a Unix socket or named pipe, often behind a proxy) is not proof of this machine.
+        if (remote is null || !IPAddress.IsLoopback(remote)) return false;
         var headers = httpContext.Request.Headers;
+        // A page on another site fetching the entries through the developer's browser.
+        if (string.Equals(headers["Sec-Fetch-Site"], "cross-site", StringComparison.OrdinalIgnoreCase)) return false;
         if (headers.ContainsKey("X-Forwarded-For") || headers.ContainsKey("Forwarded") || headers.ContainsKey("X-Forwarded-Host")
             || headers.ContainsKey("X-Real-IP") || headers.ContainsKey("Via")) return false;
         var host = httpContext.Request.Host.Host;

@@ -20,6 +20,29 @@ public class StateStoreTests
         Assert.IsType<SessionInertiaStateStore>(new Harness(o => o.State.UseSession()).Services.GetRequiredService<IInertiaStateStore>());
     }
 
+    // A captured state cookie must not stay valid for ever.
+    [Fact]
+    public async Task State_cookies_expire_after_their_lifetime()
+    {
+        var protector = new EphemeralDataProtectionProvider().CreateProtector("Inertia.Net.State.v3").ToTimeLimitedDataProtector();
+        var store = new CookieInertiaStateStore(new FixedProvider(protector), Microsoft.Extensions.Options.Options.Create(new InertiaOptions()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<CookieInertiaStateStore>.Instance);
+        var fresh = _harness.Context();
+        fresh.Request.Headers.Cookie = ".Inertia.State=" + Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(protector.Protect([1, 2], TimeSpan.FromHours(1)));
+        var loaded = await store.LoadAsync(fresh);
+        Assert.Equal(new byte[] { 1, 2 }, loaded);
+        var expired = _harness.Context();
+        expired.Request.Headers.Cookie = ".Inertia.State=" + Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(protector.Protect([1, 2], DateTimeOffset.UtcNow.AddSeconds(-1)));
+        var stale = await store.LoadAsync(expired);
+        Assert.Equal(Array.Empty<byte>(), stale); // unreadable, as a tampered cookie is
+        Assert.Equal(TimeSpan.FromDays(1), CookieInertiaStateStore.Lifetime);
+    }
+
+    private sealed class FixedProvider(IDataProtector protector) : IDataProtectionProvider
+    {
+        public IDataProtector CreateProtector(string purpose) => protector;
+    }
+
     [Fact]
     public async Task State_round_trips_through_the_cookie_into_the_next_page()
     {

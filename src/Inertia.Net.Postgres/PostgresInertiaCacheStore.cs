@@ -24,10 +24,17 @@ public sealed class InertiaPostgresCacheOptions
     public bool AutoCreateTable { get; set; } = true;
 
     /// <summary>
-    /// Removes expired entries in the background after every 1,024 successful writes. Disable when database maintenance
+    /// Removes expired entries in the background after every 1,024 successful writes (the same sweep applies <see cref="MaxSsrEntries"/>). Disable when database maintenance
     /// already deletes expired rows. Expiration on reads applies either way.
     /// </summary>
     public bool AutoRemoveExpired { get; set; } = true;
+
+    /// <summary>
+    /// The most SSR renders kept at once. The render key includes the page URL with its query string, so without a cap any visitor can
+    /// add rows until the disk fills. The background sweep (every 1,024 writes) removes the renders closest to expiring past the cap, so
+    /// the table can briefly hold up to 1,024 more. Default 10,000; null for no cap.
+    /// </summary>
+    public int? MaxSsrEntries { get; set; } = 10_000;
 
     /// <summary>
     /// The SQL that creates the cache table and its indexes, for a migration when <see cref="AutoCreateTable"/> is off
@@ -89,7 +96,8 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
     private readonly NpgsqlDataSource _source;
     private readonly bool _ownsSource;
     private readonly InertiaPostgresCacheOptions _options;
-    private readonly string _get, _getMany, _set, _remove, _removeTag, _clearKind, _sweep;
+    private readonly string _get, _getMany, _set, _remove, _removeTag, _clearKind;
+    private readonly string[] _sweeps;
     private readonly SemaphoreSlim _tableGate = new(1, 1);
     private volatile bool _tableReady;
     private int _writes;
@@ -124,9 +132,18 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         _remove = $"DELETE FROM {table} WHERE key = $1";
         _removeTag = $"DELETE FROM {table} WHERE tags @> ARRAY[$1]";
         _clearKind = $"DELETE FROM {table} WHERE starts_with(key, $1) OR tags @> ARRAY[$2]";
-        _sweep = $"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch}))";
-        _table = table;
+        List<string> sweeps = [];
         if (options.AutoRemoveExpired)
+            sweeps.Add($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE expires_at < now() LIMIT {SweepBatch}))");
+        if (options.MaxSsrEntries is { } max)
+        {
+            sweeps.Add($"DELETE FROM {table} WHERE key IN (SELECT key FROM {table} WHERE starts_with(key, 'inertia:ssr:') "
+                + $"ORDER BY expires_at DESC OFFSET {Math.Max(max, 0)})");
+        }
+
+        _sweeps = [.. sweeps];
+        _table = table;
+        if (_sweeps.Length > 0)
         {
             _sweepRequests = Channel.CreateBounded<byte>(new BoundedChannelOptions(1) { SingleReader = true });
             _stopping = new CancellationTokenSource();
@@ -216,8 +233,11 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
                     gate.Parameters.Add(new NpgsqlParameter<string> { TypedValue = _table });
                     if (await gate.ExecuteScalarAsync(stopping).ConfigureAwait(false) is not true) continue;
 
-                    await using var sweep = new NpgsqlCommand(_sweep, connection, transaction);
-                    await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
+                    foreach (var sql in _sweeps)
+                    {
+                        await using var sweep = new NpgsqlCommand(sql, connection, transaction);
+                        await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
+                    }
                     await transaction.CommitAsync(stopping).ConfigureAwait(false);
                 }
                 catch (Exception ex)
@@ -230,7 +250,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The PostgreSQL Inertia cache could not remove expired entries.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The PostgreSQL Inertia cache could not remove expired or surplus SSR entries.")]
     private static partial void LogSweepFailed(ILogger logger, Exception exception);
 
     public async ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)

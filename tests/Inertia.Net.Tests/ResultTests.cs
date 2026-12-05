@@ -278,6 +278,24 @@ public class ResultTests
         Assert.False(plain.Response.Headers.ContainsKey(InertiaHeaders.Location));
     }
 
+    // The client does window.location = url, so only http(s) and relative URLs may reach X-Inertia-Location.
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData(" JavaScript:alert(1)")]
+    [InlineData("java\tscript:alert(1)")]
+    [InlineData("data:text/html,<script>alert(1)</script>")]
+    [InlineData("file:///etc/passwd")]
+    public void Location_rejects_other_schemes(string url) => Assert.Throws<ArgumentException>(() => Inertia.Location(url));
+
+    [Theory]
+    [InlineData("/users/1")]
+    [InlineData("users?next=a:b")]
+    [InlineData("//example.com/x")]
+    [InlineData("HTTPS://example.com")]
+    [InlineData("http://example.com/x")]
+    [InlineData("#top")]
+    public void Location_accepts_http_and_relative_urls(string url) => Assert.Equal(url, Inertia.Location(url).Url);
+
     [Fact]
     public async Task Parallel_requests_do_not_share_per_request_state()
     {

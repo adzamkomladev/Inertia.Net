@@ -9,9 +9,9 @@ public sealed class PaginationOptions
     public int MaxPerPage { get; set; } = 100;
     /// <summary>
     /// The last numbered page a bound <see cref="PageRequest"/> may fetch. A page beyond it is empty and runs no query or count.
-    /// Default <c>null</c>: no ceiling. Must be positive.
+    /// Default 10,000, so <c>?page=21474836</c> cannot make the database skip billions of rows; <c>null</c> for no ceiling. Must be positive.
     /// </summary>
-    public int? MaxPage { get; set; }
+    public int? MaxPage { get; set; } = 10_000;
     /// <summary>Numbered page parameter name.</summary>
     public string PageName { get; set; } = "page";
     /// <summary>Page size parameter name.</summary>

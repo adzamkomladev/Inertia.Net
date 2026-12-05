@@ -20,5 +20,10 @@ This policy covers the packages published from `src/` (`Inertia.Net` and its `.M
 
 This policy does not cover the samples, the docs site, or the Inertia client packages (`@inertiajs/*`). Report vulnerabilities in
 those client packages to [inertiajs/inertia](https://github.com/inertiajs/inertia/security).
-The app trusts its own SSR bundle and cache store (Redis) by design. It writes their output into pages without escaping it.
-The app also trusts senders and readers on its configured Redis or PostgreSQL live backplane.
+The app trusts its own SSR bundle and cache store (Redis or PostgreSQL) by design. It writes their output into pages without escaping it.
+The app also trusts senders and readers on its configured Redis or PostgreSQL live backplane. On PostgreSQL, any role that can connect to the
+database can `NOTIFY` on the live channel, so restrict database access.
+
+The managed Node SSR sidecar's `/render` and `/shutdown` are unauthenticated on loopback. The app trusts the sidecar only after its own
+process prints the ready line (`SsrNodeProcessOptions.ReadyOutput`), so a process another local user started on the port is not used.
+Use an absolute `Executable` path in production.

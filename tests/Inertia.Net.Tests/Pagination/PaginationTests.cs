@@ -1,8 +1,20 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Inertia.Net.Tests;
 
 public sealed class PaginationTests
 {
     private static readonly int[] Items = Enumerable.Range(1, 25).ToArray();
+
+    [Fact]
+    public async Task Pages_past_ten_thousand_are_empty_by_default()
+    {
+        var harness = new Harness();
+        Assert.Equal(10_000, harness.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<InertiaOptions>>().Value.Pagination.MaxPage);
+        var beyond = (await PageRequest.BindAsync(harness.Context("/?page=21474836")))!;
+        var page = Pagination.Paginate(Items, beyond);
+        Assert.Empty(page.Data);
+    }
 
     [Fact]
     public async Task A_page_beyond_the_configured_ceiling_is_empty_and_runs_no_query()

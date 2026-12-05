@@ -9,7 +9,7 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.12.0** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.12.1** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
 See the [changelog](CHANGELOG.md) for release history.
 
@@ -47,7 +47,7 @@ See the [changelog](CHANGELOG.md) for release history.
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.12.0
+dotnet new install Inertia.Net.Templates@1.12.1
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -261,7 +261,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.12.0
+dotnet new install Inertia.Net.Templates@1.12.1
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -446,21 +446,21 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.12.0
-dotnet add package Inertia.Net.Mvc --version 1.12.0 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.12.0 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.12.0 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.12.0 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.12.0 # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.12.0 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.12.0 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.12.0 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.12.0 # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.12.0 # SSR in the app's process
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.12.0 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.12.1
+dotnet add package Inertia.Net.Mvc --version 1.12.1 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.12.1 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.12.1 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.12.1 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.12.1 # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.12.1 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.12.1 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.12.1 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.12.1 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.12.1 # SSR in the app's process
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.12.1 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.12.0` for all Inertia.Net packages. Inertia.Net 1.12.0 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.12.1` for all Inertia.Net packages. Inertia.Net 1.12.1 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 
@@ -1209,7 +1209,8 @@ or clear them on deploy.
 
 `Inertia.Net.Postgres` has a cache store too, for apps that already run PostgreSQL and do not want Redis only for the cache:
 `services.AddInertiaPostgresCache(o => o.ConnectionString = pg)`. Entries live in one `UNLOGGED` table (default `inertia_cache`) with
-their expiry and tags. Eligible reads for several keys on one page use a single query, and expired rows are swept in the background. See the
+their expiry and tags. Eligible reads for several keys on one page use a single query, and expired rows are swept in the background. SSR cache keys include the page URL with its query string, so every query string makes an entry:
+`MaxSsrEntries` (default 10,000; `null` for no cap) deletes the renders closest to expiring in that sweep. See the
 [package README](src/Inertia.Net.Postgres/README.md#cache-store).
 
 To see whether prop caching saves work, collect `inertia.cache.prop.lookups` and `inertia.cache.prop.lookup.duration`
@@ -1232,7 +1233,9 @@ builder.Services.AddInertiaRedisCache(o =>
 Storing an entry is a single script, and so is removing an entry, so an entry and its tag sets never disagree. An entry without tags
 of its own is a short script around one `SET`, and values of 1 KB or more are stored Brotli-compressed (`CompressionThreshold`; `null` turns it off). Removing a tag works
 in batches, so a tag on every entry does not block the server. When the Redis server cannot be reached, renders run their loaders
-(the failure is logged and counts as a miss) and `IInertiaCache` removals throw. See the [package README](src/Inertia.Net.Redis/README.md).
+(the failure is logged and counts as a miss) and `IInertiaCache` removals throw. SSR cache keys include the page URL with its query string, so
+`/page?x=<random>` makes one entry per value. `MaxSsrEntries` (default 10,000; `null` for no cap) removes the renders closest to expiring past the cap.
+See the [package README](src/Inertia.Net.Redis/README.md).
 
 ### What each prop produces
 
@@ -1844,7 +1847,8 @@ createInertiaApp({ live: sse() })
 The same `ILiveChannelAuthorizer` serves both transports: its `HubCallerContext` wraps the stream request (`User`, `UserIdentifier`,
 `ConnectionId`). The channels are part of the stream URL, so the stream reopens when a page joins or leaves a channel. A stream from
 another origin gets a 403, a stream ends when its sign-in cookie expires (the client reconnects and is authorized again), and a client
-too slow to keep up is disconnected and reloads its live props when it reconnects. See the
+too slow to keep up is disconnected and reloads its live props when it reconnects. Each open stream or hub connection holds a
+server connection: limit them with Kestrel connection limits (`Limits.MaxConcurrentConnections`) or a rate limiter. See the
 [package README](src/Inertia.Net.Live.Sse/README.md) for the options and the wire format.
 
 ### Live props at scale
@@ -2125,7 +2129,7 @@ Inertia forms keep their input on the client after `Back().WithErrors(...)`, so 
 
 **Where state is kept.** The state is the flash data, the errors, `clearHistory` and `preserveFragment` that are set during a request. When that request ends in a redirect, or in a `Location()` or fragment `409`, Inertia.Net saves the state in an `IInertiaStateStore` and loads it at the start of the next request. If the next request redirects again, the state is carried on. This means that `Back()` to a URL that itself redirects still shows the flash. Otherwise, the response of the next request consumes the state. The state is also kept when the response is the version-mismatch `409`, and by a prefetch (`Purpose: prefetch`): a prefetched page renders without flash and with empty errors, and the visit that follows gets them.
 
-- **Default: an encrypted cookie** (`.Inertia.State`). The cookie is protected with ASP.NET Core Data Protection, and is HttpOnly and SameSite=Lax. It works without sessions and under Native AOT. Cookies that were tampered with or cannot be decrypted are ignored and deleted. Inertia.Net logs a warning when the cookie is larger than about 4 KB, because browsers drop larger cookies.
+- **Default: an encrypted cookie** (`.Inertia.State`). The cookie is protected with ASP.NET Core Data Protection, and is HttpOnly and SameSite=Lax. It works without sessions and under Native AOT. Cookies that were tampered with or cannot be decrypted are ignored and deleted. The cookie expires after 1 day. Inertia.Net logs a warning when the cookie is larger than about 4 KB, because browsers drop larger cookies.
 - **Session store (opt in):** call `o.State.UseSession()`, with `services.AddSession()` and `app.UseSession()` before `app.UseInertia()`.
 - **TempData store (MVC package):** `AddInertiaMvc(o => o.UseTempDataStateStore())` keeps the state in MVC TempData, so the state follows your TempData provider. That provider is the default cookie provider, or `AddSessionStateTempDataProvider()` with `AddSession()` and `app.UseSession()` before `app.UseInertia()`. This store works for Minimal API endpoints too, because the store saves TempData itself. This store is not Native AOT compatible.
 - **Your own store:** implement `IInertiaStateStore` and register it before `AddInertia`. Its methods are `LoadAsync`, `SaveAsync` and `ClearAsync`, and all of them move opaque bytes.
@@ -2154,7 +2158,7 @@ The `UseInertia()` middleware does the following for Inertia requests:
 | 302 for PUT, PATCH, DELETE or QUERY | changed to **303 See Other**, so the browser follows with a GET |
 | Redirect to another origin (scheme, host or port), and the request is not a prefetch | `409` with `X-Inertia-Location: <url>`: the client makes a full visit instead of following it with XHR, which the browser would block. Turn it off with `o.ConvertExternalRedirects = false`. |
 | Redirect whose `Location` contains `#`, and the request is not a prefetch | `409` with `X-Inertia-Redirect: <url>` (the client performs a full visit that keeps the fragment) |
-| `Location(url)` | `409` with `X-Inertia-Location: <url>` for Inertia requests, a plain `302` otherwise |
+| `Location(url)` | `409` with `X-Inertia-Location: <url>` for Inertia requests, a plain `302` otherwise. The URL must be relative or `http(s)`; anything else (`javascript:`, `data:`) throws `ArgumentException`, because the client sets `window.location` to it. |
 | An empty `200` response | redirect back (302, or 303 for PUT/PATCH/DELETE/QUERY), using the same previous-URL and app-root fallback as `Back()` |
 | `Back()` | `302` to the `Referer` when it is an http(s) URL with the request's own host and port, otherwise the opt-in previous URL, then the fallback (default `~/`, the app root including `PathBase`) |
 
@@ -2620,7 +2624,7 @@ o.Ssr.UseNodeProcess();          // also sets Mode = Preferred when it is Disabl
 o.Ssr.UseNodeProcess(n =>
 {
     n.BundlePath = "ssr/ssr.js";                 // default: Ssr.BundlePath, else the first of ssr/ssr.{js,mjs}, bootstrap/ssr/ssr.{js,mjs}, dist/ssr.{js,mjs}
-    n.Executable = "node";                       // default, looked up on PATH
+    n.Executable = "node";                       // default, looked up on PATH; use an absolute path in production
     n.Arguments.Add("--enable-source-maps");     // Node options, passed before the bundle path
     n.Environment["NODE_OPTIONS"] = "--max-old-space-size=512";
     n.WorkingDirectory = null;                   // default: the content root
@@ -2634,7 +2638,7 @@ o.Ssr.UseNodeProcess(n =>
 });
 ```
 
-When the app starts, a hosted service runs `node {bundle}` once per instance, without a shell. Occupied ports are refused before anything is spawned. The service waits up to `StartupTimeout` for every instance to answer `GET /health`.
+When the app starts, a hosted service runs `node {bundle}` once per instance, without a shell. Occupied ports are refused before anything is spawned. The service waits up to `StartupTimeout` for every instance to answer `GET /health`. An instance is trusted only after its own process prints `Inertia SSR server started.` on stdout (`SsrNodeProcessOptions.ReadyOutput`), the line `createServer` from `@inertiajs/*/server` prints once it listens. An answer on `/health` before that is ignored, because another local user could have bound the port first and would receive every page's props. A warning naming the option is logged if `/health` answers for 10 s without the line. A custom SSR server must print the line, or set `ReadyOutput = null` to turn the check off.
 
 The service logs each instance's stdout at Information level and its stderr at Warning level, under the `Inertia.Net.Ssr` category. Each line is cut to 2 KB.
 
@@ -2654,6 +2658,7 @@ Shutdown cancels supervision and stops the owned process trees without requestin
   the instance's port. If the instance answers there, Inertia.Net stops it, does not restart it, and logs an error
   (`Stopped the SSR server: it also accepts connections on ...`). With `AllowNetworkExposure = true`, the instance keeps running and a
   warning is logged.
+- **Unauthenticated endpoints.** `/render` and `/shutdown` are open to every local user on loopback. The `ReadyOutput` check keeps the app from sending pages to a process that is not its own child.
 - **Orphans.** A graceful shutdown (Ctrl+C, SIGTERM, `docker stop`, IIS recycle) stops Node. If the .NET process is killed outright or crashes hard, the OS does not stop Node with it. The next start of the app then rejects the occupied port. Use a process manager or a container to clean up after a hard crash.
 
 ### 3. Development
@@ -3040,7 +3045,7 @@ app.UseInertia();
 ```
 
 `Map` sets the path base, so page URLs, `Back()` fallbacks and asset URLs stay under `/dashboard`. Startup fails when
-`UseInertia(name)` names a mount that is not registered, or when two mounts share a cookie name. The encrypted state cookie is bound to its issuing mount. Upgrading from the shared protection purpose discards pending encrypted-cookie flash, validation errors and history flags once. All mounts share the cache, live
+`UseInertia(name)` names a mount that is not registered, or when two mounts share a cookie name. The encrypted state cookie is bound to its issuing mount. Upgrading from the shared protection purpose discards pending encrypted-cookie flash, validation errors and history flags once. Upgrading to 1.12.1 does the same, because the state cookie's protector purpose is now `Inertia.Net.State.v3`. All mounts share the cache, live
 props, metrics, DevTools and antiforgery. Named mounts add an `inertia.mount` tag to the metrics.
 `healthChecks.AddInertiaSsrForMount(name)` checks the SSR servers of one mount. The page protocol does not change.
 
@@ -3360,7 +3365,8 @@ request counts as coming from that machine when all of these are true:
 Any other request gets a `404`. This rule stops two things from reading other users' entries: an app that runs as Development on a
 server by accident, and a DNS-rebinding page in the developer's browser. Set `Authorize` to read entries from a container or from
 another machine. A reverse proxy on the same machine that adds none of those headers makes a remote request look local, so set
-`Authorize` in that case too.
+`Authorize` in that case too. A request with no remote IP address (a Unix socket or named pipe, as behind a proxy) or with
+`Sec-Fetch-Site: cross-site` is refused as well; set `Authorize` in those setups.
 
 Outside Development, nothing is recorded unless `Enabled = true`, and the read API answers only requests that `Authorize` accepts. Any
 other request gets a `404`. When `Pages.Directory` is set, each entry links the component to its file.
@@ -3624,7 +3630,7 @@ configuration too, because build-time generation cannot run an arbitrary runtime
 |---|---|---|
 | `DefaultPerPage` | `20` | Default page size. |
 | `MaxPerPage` | `100` | Maximum page size. Must be below `int.MaxValue` to allow over-fetching. The default page size must be between 1 and this value. |
-| `MaxPage` | `null` | The last numbered page that a bound `PageRequest` may fetch. A page beyond it is empty and runs no query or count. `null` means no ceiling. |
+| `MaxPage` | `10000` | The last numbered page that a bound `PageRequest` may fetch. A page beyond it is empty and runs no query or count. `null` means no ceiling. |
 | `PageName` | `"page"` | Numbered-page query parameter. |
 | `PerPageName` | `"perPage"` | Page-size query parameter. |
 | `CursorName` | `"cursor"` | Cursor query parameter. |
@@ -3678,7 +3684,8 @@ To set the SSR mode for one response, use `Render(...).WithSsr(SsrMode)` or `.Wi
 | Option | Default | Description |
 |---|---|---|
 | `BundlePath` | `Ssr.BundlePath`, else probed | Bundle to run, relative to the content root. Probes `ssr/ssr.{js,mjs}`, `bootstrap/ssr/ssr.{js,mjs}`, `dist/ssr.{js,mjs}`. |
-| `Executable` | `"node"` | Node executable (path, or name on `PATH`). |
+| `Executable` | `"node"` | Node executable (path, or name on `PATH`). Use an absolute path in production. |
+| `ReadyOutput` | `"Inertia SSR server started."` | Stdout line that marks an instance ready; `/health` answers before it are ignored. `null` turns the check off. |
 | `Arguments` | empty | Node options, passed before the bundle path. |
 | `Environment` | empty | Extra environment variables. The process inherits the app's environment, and `INERTIA_SSR_PORT` and `NODE_ENV=production` are added. |
 | `WorkingDirectory` | content root | Process working directory. |
@@ -3741,8 +3748,8 @@ To set the SSR mode for one response, use `Render(...).WithSsr(SsrMode)` or `.Wi
 | `cookieOptions.UseInertiaRedirects()` | Cookie authentication: login and access-denied redirects that Inertia visits follow (see [Authentication](#authentication-and-rate-limiting)). |
 | `InertiaRateLimiting.OnRejected(flashKey = "error", message = ...)` | A rate limiter `OnRejected` that redirects back with a flash message instead of a bare `429`. |
 | `services.AddInertiaLive().AddSignalR(o => ...)` / `app.MapInertiaLiveHub(pattern = "/inertia-live")` | [Live props over SignalR](#signalr). Options: `AuthorizePublicChannels` (false), `MaxSubscriptionsPerConnection` (64), `MaxChannelNameLength` (200), `AllowedOrigins`, `Authorize<T>()`. |
-| `services.AddInertiaPostgresCache(o => ...)` | [PostgreSQL store](#postgresql) for cached props and the SSR render cache: `ConnectionString`, `TableName`, `AutoCreateTable`. |
-| `services.AddInertiaRedisCache(o => ...)` | [Redis store](#redis) for cached props and the SSR render cache: `Configuration`, `Database`, `KeyPrefix`, `CompressionThreshold`. |
+| `services.AddInertiaPostgresCache(o => ...)` | [PostgreSQL store](#postgresql) for cached props and the SSR render cache: `ConnectionString`, `TableName`, `AutoCreateTable`, `AutoRemoveExpired`, `MaxSsrEntries`. |
+| `services.AddInertiaRedisCache(o => ...)` | [Redis store](#redis) for cached props and the SSR render cache: `Configuration`, `Database`, `KeyPrefix`, `CompressionThreshold`, `MaxSsrEntries`. |
 | `config.ConfigureInertia(configure?)` | FastEndpoints: validation redirect and Precognition (`app.UseFastEndpoints(c => ...)`). |
 | `Render(component, props?)` / `Render<TPage>(page)` | `InertiaResult`: `.WithHead(h => ...)`, `.WithStatusCode(int)`, `.WithRootView(string)`, `.WithViewData(key, value)`, `.WithSsr(SsrMode)`, `.WithoutSsr()`, `.WithSsrCache(TimeSpan[, staleFor])`. |
 | `Location(url)` | `InertiaLocationResult`. |

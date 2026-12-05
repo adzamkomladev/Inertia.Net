@@ -25,6 +25,9 @@ builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Confi
 - A page's cache writes run beside its render, each on its own pooled connection: a page with 64 missing cached props can use 65
   connections at once. Size `Maximum Pool Size` for your busiest cold page.
 - The table is created on first use. With `AutoCreateTable = false`, run `InertiaPostgresCacheOptions.CreateTableSql()` from a migration.
+- SSR cache keys include the page URL with its query string, so every query string makes a row. `MaxSsrEntries` (default 10,000; `null` for no
+  cap) limits them: the background sweep (every 1,024 writes) deletes SSR rows past the cap, closest to expiring first, so the table can briefly
+  hold up to 1,024 more. The sweep runs when `AutoRemoveExpired` or `MaxSsrEntries` is set.
 - A failing store is logged while a page renders, which then renders without the cache; `IInertiaCache` calls throw.
 
 ## Setup
@@ -77,6 +80,7 @@ on rollback, and each message carries a unique id so PostgreSQL never folds two 
   its live connections, and the clients reconnect and reload their live props.
 - A large message whose row was already swept is delivered without values.
 - `LISTEN` has no permissions: any role that can connect to the database receives inline values. Treat the database as the
-  trust boundary, or publish without values.
+  trust boundary, or publish without values. The write side is open too: any role that can connect can `NOTIFY` on the channel and
+  make every instance deliver or reload a prop. Restrict who can connect to the database.
 
 See [Live props at scale](https://inertia-dotnet.temtem.dev/docs/live-props-at-scale) for the permissions, metrics and troubleshooting.

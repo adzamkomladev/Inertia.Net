@@ -20,7 +20,7 @@ app.MapGet("/posts", (PageRequest request) => Render("Posts/Index", new InertiaP
 }));
 ```
 
-A visit to `/posts?page=2&perPage=5` returns the second group in `posts.data`. The default page size is 20 and the maximum is 100. Configure both in [Pagination options](/docs/configuration#opagination-paginationoptions). To stop at a last page, set `MaxPage` there. A page beyond `MaxPage` is empty and runs no query or count. For infinite scroll, wrap the page value in `Scroll(...)` and render it with `InfiniteScroll`, as shown in [Infinite scroll](/docs/infinite-scroll).
+A visit to `/posts?page=2&perPage=5` returns the second group in `posts.data`. The default page size is 20 and the maximum is 100. Configure both in [Pagination options](/docs/configuration#opagination-paginationoptions). `MaxPage` defaults to 10,000; set it lower to stop at a last page, or to `null` for no ceiling. A page beyond `MaxPage` is empty and runs no query or count. For infinite scroll, wrap the page value in `Scroll(...)` and render it with `InfiniteScroll`, as shown in [Infinite scroll](/docs/infinite-scroll).
 
 `Pagination` creates page values. `Scroll` adds infinite-scroll metadata and merging. Use a page directly for a classic pager.
 
@@ -145,7 +145,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.12.0
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.12.1
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -213,7 +213,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.12.0
+dotnet add package Inertia.Net.MongoDB --version 1.12.1
 ```
 
 ```csharp

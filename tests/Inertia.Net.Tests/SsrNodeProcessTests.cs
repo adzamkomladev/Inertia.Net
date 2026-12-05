@@ -33,7 +33,8 @@ public sealed class SsrNodeProcessTests
             return res.end(JSON.stringify({ head: ['<title>fixture</title>', port], body: `<div data-server-rendered="true" id="app">${page.component}</div>` }))
           }
           res.end('{"status":"OK"}')
-        }).listen(Number(process.env.INERTIA_SSR_PORT), process.env.FIXTURE_HOST ?? '127.0.0.1')
+        }).listen(Number(process.env.INERTIA_SSR_PORT), process.env.FIXTURE_HOST ?? '127.0.0.1',
+          () => { if (!process.env.FIXTURE_SILENT) console.log('Inertia SSR server started.') })
         """;
 
     internal static readonly bool NodeAvailable = CheckNode();
@@ -223,6 +224,31 @@ public sealed class SsrNodeProcessTests
             Assert.Equal(!stopped, ssr.IsReady);
             Assert.Equal(!stopped, IsServerRendered(await RenderAsync(harness)));
             Assert.Single(harness.Logs.Entries, e => e.Message.StartsWith("Started the Node SSR process", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await ssr.StopAsync(CancellationToken.None);
+        }
+    }
+
+    // A server that answers /health without our process printing ReadyOutput may be another local user's listener on the port.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Takes_no_renders_until_the_process_prints_its_ready_line(bool checkReadyOutput)
+    {
+        Assert.SkipUnless(NodeAvailable, "node is not on PATH");
+        var (harness, ssr, _) = Create(configure: o =>
+        {
+            o.Ssr.NodeProcess!.Environment["FIXTURE_SILENT"] = "1";
+            o.Ssr.NodeProcess.StartupTimeout = TimeSpan.FromSeconds(checkReadyOutput ? 2 : 15);
+            if (!checkReadyOutput) o.Ssr.NodeProcess.ReadyOutput = null;
+        });
+        try
+        {
+            await ssr.StartAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(!checkReadyOutput, ssr.IsReady);
+            Assert.Equal(!checkReadyOutput, IsServerRendered(await RenderAsync(harness)));
         }
         finally
         {

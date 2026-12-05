@@ -66,6 +66,15 @@ public class InertiaRequestTests
     }
 
     [Fact]
+    public void Lists_longer_than_the_limit_are_ignored()
+    {
+        var atLimit = string.Join(',', Enumerable.Range(0, InertiaRequest.MaxListEntries).Select(i => "p" + i));
+        Assert.Equal(InertiaRequest.MaxListEntries, Parse(InertiaHeaders.PartialData, atLimit).Only!.Length);
+        Assert.Null(Parse(InertiaHeaders.PartialData, atLimit + ",extra").Only);
+        Assert.Null(Parse(InertiaHeaders.ExceptOnceProps, new StringValues([atLimit, "extra"])).ExceptOnceProps);
+    }
+
+    [Fact]
     public void Repeated_header_lines_are_combined()
     {
         Assert.Equal(new[] { "a", "b", "c" }, Parse(InertiaHeaders.PartialData, new StringValues(["a", "b,c"])).Only);

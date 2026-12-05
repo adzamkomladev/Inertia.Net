@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -31,6 +32,7 @@ internal sealed partial class SsrNodeProcess(
     private static readonly TimeSpan MaxRestartDelay = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ShutdownGrace = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan LivenessTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan UnannouncedWarning = TimeSpan.FromSeconds(10);
 
     private readonly ILogger _logger = loggers.CreateLogger("Inertia.Net.Ssr");
     private readonly CancellationTokenSource _stopping = new();
@@ -441,11 +443,29 @@ internal sealed partial class SsrNodeProcess(
     private async Task<string> RunAsync(Instance instance, Process process, SsrNodeProcessOptions node, CancellationToken stopping)
     {
         var url = InstanceUrl(instance.Port);
+        StrongBox<bool> announced;
+        lock (_gate) announced = instance.Announced;
+        long? unannounced = null; // when /health first answered before our process printed ReadyOutput
+        var warned = false;
         while (!process.HasExited && !IsInstanceReady(instance.Index))
         {
             stopping.ThrowIfCancellationRequested();
             if (await PingAsync(url, TimeSpan.FromSeconds(1), stopping).ConfigureAwait(false))
             {
+                // Anything may answer on the port (another local user who bound it first); only our own process's start line counts.
+                if (node.ReadyOutput is { Length: > 0 } && !Volatile.Read(ref announced.Value))
+                {
+                    unannounced ??= Stopwatch.GetTimestamp();
+                    if (!warned && Stopwatch.GetElapsedTime(unannounced.Value) >= UnannouncedWarning)
+                    {
+                        warned = true;
+                        LogUnannounced(_logger, url, node.ReadyOutput);
+                    }
+
+                    await Task.Delay(100, stopping).ConfigureAwait(false);
+                    continue;
+                }
+
                 // Checked before the instance takes renders: an exposed instance never serves a page.
                 if (await FindExposedAddressAsync(instance.Port, stopping).ConfigureAwait(false) is { } exposed)
                 {
@@ -515,8 +535,15 @@ internal sealed partial class SsrNodeProcess(
         if (_disposed || _stopRequested) return false;
         var startInfo = instance.StartInfo;
         var process = new Process { StartInfo = startInfo };
+        var announced = new StrongBox<bool>(); // per process, so a late line from an old process never vouches for a new one
+        var readyOutput = options.Value.Ssr.NodeProcess?.ReadyOutput;
         process.OutputDataReceived += (_, e) =>
         {
+            if (e.Data is { } data && readyOutput is { Length: > 0 } && data.Contains(readyOutput, StringComparison.Ordinal))
+            {
+                Volatile.Write(ref announced.Value, true);
+            }
+
             if (e.Data is { } line && _logger.IsEnabled(LogLevel.Information))
             {
                 var text = SsrGateway.Truncate(line)!;
@@ -546,6 +573,7 @@ internal sealed partial class SsrNodeProcess(
         process.BeginErrorReadLine();
         instance.Process?.Dispose();
         instance.Process = process;
+        instance.Announced = announced;
         instance.Ready = false;
         if (_logger.IsEnabled(LogLevel.Information))
         {
@@ -658,6 +686,7 @@ internal sealed partial class SsrNodeProcess(
         public ProcessStartInfo StartInfo { get; } = startInfo;
         public Process? Process { get; set; }
         public bool Ready { get; set; }
+        public StrongBox<bool> Announced { get; set; } = new();
         public Task Supervisor { get; set; } = Task.CompletedTask;
     }
 
@@ -681,6 +710,9 @@ internal sealed partial class SsrNodeProcess(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Stopped the SSR server: it also accepts connections on {Address}:{Port} and serves unauthenticated /render and /shutdown endpoints. Bind it to loopback with inertia({{ ssr: {{ host: '127.0.0.1' }} }}) in the Vite config, or set NodeProcess.AllowNetworkExposure. Pages render on the client.")]
     private static partial void LogExposedStopped(ILogger logger, string address, int port);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Something answers at {Url}/health, but the Node SSR process has not printed \"{ReadyOutput}\", so it takes no renders. A custom SSR server must print that line once it listens (or set NodeProcess.ReadyOutput to the line it prints); otherwise another process holds the port.")]
+    private static partial void LogUnannounced(ILogger logger, string url, string readyOutput);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The SSR server at {Url} did not become healthy within {Timeout}; pages render on the client until it does.")]
     private static partial void LogStartupTimeout(ILogger logger, string url, TimeSpan timeout);

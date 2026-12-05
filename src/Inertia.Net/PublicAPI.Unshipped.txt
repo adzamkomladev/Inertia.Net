@@ -117,3 +117,5 @@ Inertia.Net.SsrCacheOptions.RenderBehind.set -> void
 Inertia.Net.IInertiaSsrPrewarmer
 Inertia.Net.IInertiaSsrPrewarmer.WarmAsync(System.Collections.Generic.IEnumerable<string!>! paths, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Inertia.Net.SsrCacheOptions.PrewarmPaths.get -> System.Collections.Generic.IList<string!>!
+Inertia.Net.SsrNodeProcessOptions.ReadyOutput.get -> string?
+Inertia.Net.SsrNodeProcessOptions.ReadyOutput.set -> void

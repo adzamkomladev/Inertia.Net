@@ -219,6 +219,9 @@ public readonly struct InertiaRequest
         return string.IsNullOrEmpty(value) ? null : value;
     }
 
+    // Matching costs paths x filters, so a longer list (no client sends one) is ignored as if absent.
+    internal const int MaxListEntries = 256;
+
     // Two passes (count, then copy) so the result is allocated once at its exact size.
     private static string[]? ParseList(StringValues values)
     {
@@ -233,14 +236,14 @@ public readonly struct InertiaRequest
 
             var countWithHead = value.AsSpan(0, comma).Trim().IsEmpty ? 0 : 1;
             countWithHead = CopyTokens(value.AsSpan(comma + 1), null, countWithHead);
-            if (countWithHead == 0) return null;
+            if (countWithHead is 0 or > MaxListEntries) return null;
             var tokens = new string[countWithHead];
             CopyTokens(value, tokens, 0);
             return tokens;
         }
 
         var count = ParseList(values, null);
-        if (count == 0)
+        if (count is 0 or > MaxListEntries)
         {
             return null;
         }

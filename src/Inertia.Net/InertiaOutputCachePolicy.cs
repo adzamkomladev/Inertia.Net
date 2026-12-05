@@ -72,8 +72,10 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
         // A handler that marks its response private or no-store has said it is not for every visitor.
         var personal = CacheControlHeaderValue.TryParse(http.Response.Headers.CacheControl.ToString(), out var cacheControl)
             && (cacheControl.NoStore || cacheControl.Private);
+        // The page writer's own rule: the per-request flag, else the global EncryptHistory option.
+        var encrypted = feature?.HistoryEncrypted ?? (writer ??= InertiaMountServices.PageWriter(http))?.Options.EncryptHistory ?? false;
         var reason = feature is { HasState: true } ? "response-state"
-            : feature is { HistoryEncrypted: true } ? "history-encryption"
+            : encrypted ? "history-encryption"
             : htmlWithNonce ? "csp-nonce"
             : personal ? "cache-control" : null;
         if (reason is not null)

@@ -15,10 +15,10 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private IInertiaCacheStore Store()
+    private IInertiaCacheStore Store(Action<InertiaPostgresCacheOptions>? configure = null)
     {
         Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
-        _app ??= new ServiceCollection().AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = _table; }).BuildServiceProvider();
+        _app ??= new ServiceCollection().AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = _table; configure?.Invoke(o); }).BuildServiceProvider();
         return _app.GetRequiredService<IInertiaCacheStore>();
     }
 
@@ -36,6 +36,29 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     private static InertiaCacheKey Ssr(string key) => new(InertiaCacheEntryKind.Ssr, key);
 
     private static InertiaCacheEntryOptions Entry(TimeSpan? ttl = null, params string[] tags) => new(ttl ?? TimeSpan.FromMinutes(1), tags);
+
+    // Each query string makes its own SSR render: the sweep keeps the renders closest to expiring from piling up, and leaves props alone.
+    [Fact]
+    public async Task Sweep_removes_ssr_entries_past_the_cap_closest_to_expiring_first()
+    {
+        var store = Store(o => { o.MaxSsrEntries = 10; o.AutoRemoveExpired = false; });
+        await store.SetAsync(Prop("prop"), [1], Entry(TimeSpan.FromSeconds(30)), Ct);
+        for (var i = 0; i < 1023; i++) // the 1,024th write triggers the sweep
+            await store.SetAsync(Ssr("page" + i), [1], Entry(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(i)), Ct);
+
+        await using var source = NpgsqlDataSource.Create(Url!);
+        await using var count = source.CreateCommand($"SELECT count(*) FROM {_table} WHERE starts_with(key, 'inertia:ssr:')");
+        var started = DateTime.UtcNow;
+        while ((long)(await count.ExecuteScalarAsync(Ct))! > 10)
+        {
+            Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(15), "The sweep did not cap the SSR entries.");
+            await Task.Delay(100, Ct);
+        }
+
+        Assert.NotNull(await store.GetAsync(Ssr("page1022"), Ct));
+        Assert.Null(await store.GetAsync(Ssr("page1012"), Ct));
+        Assert.NotNull(await store.GetAsync(Prop("prop"), Ct));
+    }
 
     [Fact]
     public async Task Values_are_stored_replaced_removed_and_expire()
