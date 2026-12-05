@@ -169,11 +169,18 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
             await backlog.ExecuteNonQueryAsync(Ct);
         }
 
+        // A locked row among the victims leaves a batch short; the sweep goes on with the rest.
+        await using var connection = await source.OpenConnectionAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await using (var locked = new NpgsqlCommand($"SELECT key FROM {_table} WHERE key = 'inertia:ssr:old1' FOR UPDATE", connection, transaction))
+            await locked.ExecuteScalarAsync(Ct);
+
         await Store(o => { o.MaxSsrEntries = 10; o.AutoRemoveExpired = false; }).SetAsync(Prop("first"), [1], Entry(), Ct);
         await using var count = source.CreateCommand($"SELECT count(*) FROM {_table} WHERE starts_with(key, 'inertia:ssr:')");
-        for (var attempt = 0; attempt < 200 && (long)(await count.ExecuteScalarAsync(Ct))! > 10; attempt++)
+        for (var attempt = 0; attempt < 200 && (long)(await count.ExecuteScalarAsync(Ct))! > 11; attempt++)
             await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
-        Assert.Equal(10L, await count.ExecuteScalarAsync(Ct));
+        Assert.InRange((long)(await count.ExecuteScalarAsync(Ct))!, 10L, 11L); // 10, plus old1 if it was a victim
+        await transaction.CommitAsync(Ct);
     }
 
     [Fact]

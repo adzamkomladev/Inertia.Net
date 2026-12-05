@@ -14,6 +14,7 @@ public sealed class PaginationTests
         var beyond = (await PageRequest.BindAsync(harness.Context("/?page=21474836")))!;
         var page = Pagination.Paginate(Items, beyond);
         Assert.Empty(page.Data);
+        Assert.Equal(10_000, page.GetScrollMetadata().PreviousPage); // the last page served, not another empty one
     }
 
     // The page at the ceiling is the last one navigation may offer, whatever the total.

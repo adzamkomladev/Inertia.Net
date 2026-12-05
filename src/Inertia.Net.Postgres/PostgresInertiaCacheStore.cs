@@ -250,7 +250,8 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
                         await using var sweep = new NpgsqlCommand(sql, connection, transaction);
                         var removed = await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
                         await transaction.CommitAsync(stopping).ConfigureAwait(false);
-                        if (removed >= SweepBatch) _sweepRequests!.Writer.TryWrite(0); // a full batch: more is left, so sweep again
+                        // More may be left: after a full expiry batch, or after any SSR pruning (a locked victim can leave a batch short).
+                        if (removed >= SweepBatch || (slot != 0 && removed > 0)) _sweepRequests!.Writer.TryWrite(0);
                     }
                     catch (Exception ex)
                     {

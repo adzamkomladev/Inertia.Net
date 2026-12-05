@@ -49,5 +49,10 @@ public sealed record Page<T> : IProvidesScrollMetadata, IPaginatedValue
     /// <summary>The page query parameter name.</summary>
     public string PageName { get; init; }
     /// <inheritdoc />
-    public ScrollMetadata GetScrollMetadata() => ScrollMetadata.FromPage(CurrentPage, HasMore && CurrentPage < int.MaxValue, PageName);
+    public ScrollMetadata GetScrollMetadata()
+    {
+        var metadata = ScrollMetadata.FromPage(CurrentPage, HasMore && CurrentPage < int.MaxValue, PageName);
+        // Past the ceiling every page is empty: the previous page worth loading is the last one served.
+        return CurrentPage > MaxPage ? metadata with { PreviousPage = MaxPage } : metadata;
+    }
 }

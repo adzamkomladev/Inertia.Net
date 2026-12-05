@@ -20,7 +20,8 @@ table, so a deployment that already has PostgreSQL needs no Redis:
 builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Configuration.GetConnectionString("Db"));
 ```
 
-- One `UNLOGGED` table (default `inertia_cache`) holds a row per entry with its expiry and tags (`text[]`, GIN index).
+- One `UNLOGGED` table (default `inertia_cache`) holds a row per entry with its expiry and tags (`text[]`, GIN index). Do not partition it: the
+  background sweeps delete by row version (`ctid`), which is unique only within one physical table.
   Eligible reads for several cached prop keys on the same page use one statement; expired rows are never read.
 - A page's cache writes run beside its render, each on its own pooled connection: a page with 64 missing cached props can use 65
   connections at once. Size `Maximum Pool Size` for your busiest cold page.
