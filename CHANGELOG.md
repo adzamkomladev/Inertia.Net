@@ -10,6 +10,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 ### Added
 
 - SSR render-behind: with `SsrCacheOptions.RenderBehind` (or `WithSsrCache(duration, staleFor, renderBehind: true)`), a `Preferred` page with no cached render is served client-rendered and rendered after its response, once per page and app instance, within the refresh byte budget; the next requests get the cached render. `Required` pages still render during the request. Metric outcome `deferred`, reason `render-behind`.
+- SSR prewarm: `SsrCacheOptions.PrewarmPaths` lists pages requested through the app's own pipeline once it has started (after its managed SSR process is ready), two at a time, as anonymous HTML visits carrying `X-Inertia-Prewarm: 1`, so their server-rendered HTML is cached before the first visitor. `IInertiaSsrPrewarmer.WarmAsync` warms pages on demand, for instance after clearing the cache. A prewarm request renders during the request even with render-behind.
 
 ### Performance
 

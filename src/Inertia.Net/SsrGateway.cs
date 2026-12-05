@@ -200,7 +200,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             return new SsrRender(hit.Head, hit.Body);
         }
 
-        if (renderBehind && mode == SsrMode.Preferred)
+        if (renderBehind && mode == SsrMode.Preferred && http.Features.Get<InertiaPrewarmFeature>() is null)
         {
             // This request is rendered on the client; the page is rendered and cached once its response has been sent. A render already
             // scheduled for the page, or a full refresh budget, leaves it to a later request.

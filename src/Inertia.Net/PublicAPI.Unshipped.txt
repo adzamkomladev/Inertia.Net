@@ -114,3 +114,6 @@ Inertia.Net.InertiaHead.Alternate(string! language, string! href) -> Inertia.Net
 Inertia.Net.InertiaResult.WithSsrCache(System.TimeSpan duration, System.TimeSpan staleFor, bool renderBehind) -> Inertia.Net.InertiaResult!
 Inertia.Net.SsrCacheOptions.RenderBehind.get -> bool
 Inertia.Net.SsrCacheOptions.RenderBehind.set -> void
+Inertia.Net.IInertiaSsrPrewarmer
+Inertia.Net.IInertiaSsrPrewarmer.WarmAsync(System.Collections.Generic.IEnumerable<string!>! paths, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Inertia.Net.SsrCacheOptions.PrewarmPaths.get -> System.Collections.Generic.IList<string!>!

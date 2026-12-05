@@ -362,6 +362,17 @@ public sealed class SsrCacheTests
         Assert.Contains("Ssr.Cache.StaleFor must not be negative.", result.Failures!);
         Assert.Contains("Ssr.Cache.MaxBytes must be positive.", result.Failures!);
         Assert.Throws<ArgumentOutOfRangeException>(() => Render("Home").WithSsrCache(TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(-1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Render("Home").WithSsrCache(TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(-1), renderBehind: true));
+    }
+
+    [Fact]
+    public void Prewarm_paths_must_start_with_a_slash()
+    {
+        var options = new InertiaOptions();
+        options.Ssr.Cache.PrewarmPaths.Add("/ok?x=1");
+        options.Ssr.Cache.PrewarmPaths.Add("users");
+        var result = new InertiaOptionsValidator().Validate(null, options);
+        Assert.Equal(["Ssr.Cache.PrewarmPaths entries must start with '/': 'users'."], result.Failures!);
     }
 
     [Fact]
