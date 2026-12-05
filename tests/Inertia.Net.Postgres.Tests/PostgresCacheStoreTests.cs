@@ -155,6 +155,27 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
         await transaction.CommitAsync(Ct);
     }
 
+    // An uncapped store upgraded with a large backlog: the cap deletes it a batch per transaction, sweeping again after each full batch.
+    [Fact]
+    public async Task An_ssr_backlog_larger_than_a_batch_is_pruned_in_batches()
+    {
+        Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
+        await using var source = NpgsqlDataSource.Create(Url!);
+        await using (var create = source.CreateCommand(InertiaPostgresCacheOptions.CreateTableSql(_table)))
+            await create.ExecuteNonQueryAsync(Ct);
+        await using (var backlog = source.CreateCommand(
+            $"INSERT INTO {_table} (key, value, expires_at, tags) SELECT 'inertia:ssr:old' || i, '\\x01', now() + interval '1 hour', '{{}}' FROM generate_series(1, 9000) i"))
+        {
+            await backlog.ExecuteNonQueryAsync(Ct);
+        }
+
+        await Store(o => { o.MaxSsrEntries = 10; o.AutoRemoveExpired = false; }).SetAsync(Prop("first"), [1], Entry(), Ct);
+        await using var count = source.CreateCommand($"SELECT count(*) FROM {_table} WHERE starts_with(key, 'inertia:ssr:')");
+        for (var attempt = 0; attempt < 200 && (long)(await count.ExecuteScalarAsync(Ct))! > 10; attempt++)
+            await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
+        Assert.Equal(10L, await count.ExecuteScalarAsync(Ct));
+    }
+
     [Fact]
     public async Task Tags_and_kinds_remove_their_entries_only()
     {

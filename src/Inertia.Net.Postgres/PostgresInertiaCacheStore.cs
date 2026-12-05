@@ -139,9 +139,12 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         List<(string, long)> sweeps = [];
         if (options.MaxSsrEntries is { } max)
         {
-            // By row version, as the expiry sweep: a render refreshed while the sweep runs is a new row version and survives it.
-            sweeps.Add(($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE starts_with(key, 'inertia:ssr:') "
-                + $"ORDER BY expires_at DESC OFFSET {max} FOR UPDATE SKIP LOCKED))", 1L << 32)); // a locked row is left for the next sweep
+            // By row version, as the expiry sweep: a render refreshed while the sweep runs is a new row version and survives it. The victims
+            // are chosen first (FOR UPDATE would also lock every row OFFSET skips), a batch at a time, and a row another transaction holds is
+            // left for the next sweep.
+            sweeps.Add(($"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE ctid = ANY(ARRAY("
+                + $"SELECT ctid FROM {table} WHERE starts_with(key, 'inertia:ssr:') ORDER BY expires_at DESC OFFSET {max} LIMIT {SweepBatch})) "
+                + "FOR UPDATE SKIP LOCKED))", 1L << 32));
         }
 
         if (options.AutoRemoveExpired)
@@ -245,8 +248,9 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
                         if (await gate.ExecuteScalarAsync(stopping).ConfigureAwait(false) is not true) continue; // another instance runs this one
 
                         await using var sweep = new NpgsqlCommand(sql, connection, transaction);
-                        await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
+                        var removed = await sweep.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
                         await transaction.CommitAsync(stopping).ConfigureAwait(false);
+                        if (removed >= SweepBatch) _sweepRequests!.Writer.TryWrite(0); // a full batch: more is left, so sweep again
                     }
                     catch (Exception ex)
                     {

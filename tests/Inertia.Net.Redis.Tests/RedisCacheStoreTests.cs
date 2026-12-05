@@ -82,8 +82,9 @@ public sealed class RedisCacheStoreTests
     {
         await using var app = App(configure: o => o.MaxSsrEntries = 3);
         var store = Store(app);
-        await store.SetAsync(Key("prop"), [1], Entry(TimeSpan.FromSeconds(1)), Ct);
-        await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "tagged"), [1], Entry(TimeSpan.FromSeconds(2), "t"), Ct);
+        // Long, staggered TTLs: the test measures eviction, never natural expiry.
+        await store.SetAsync(Key("prop"), [1], Entry(TimeSpan.FromMinutes(10)), Ct);
+        await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "tagged"), [1], Entry(TimeSpan.FromSeconds(30), "t"), Ct);
         for (var i = 0; i < 6; i++)
             await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "page" + i), [1], Entry(TimeSpan.FromMinutes(i + 1)), Ct);
 
@@ -99,7 +100,7 @@ public sealed class RedisCacheStoreTests
             Assert.Equal(3, await db.SortedSetLengthAsync(_prefix + "v2:ssr-index"));
 
             // At the cap, a render closer to expiring than every other one is the one dropped: nothing is stored.
-            await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "short"), [1], Entry(TimeSpan.FromSeconds(5)), Ct);
+            await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "short"), [1], Entry(TimeSpan.FromSeconds(40)), Ct);
             Assert.Null(await store.GetAsync(new(InertiaCacheEntryKind.Ssr, "short"), Ct));
             Assert.Equal(3, await db.SortedSetLengthAsync(_prefix + "v2:ssr-index"));
             Assert.False(await db.SetContainsAsync(_prefix + "v2:tag:t", "inertia:ssr:tagged")); // its tag membership went with it
