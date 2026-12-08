@@ -22,6 +22,12 @@ ENGINES = ("bare", "off", "precomputed", "quickjs", "clearscript", "v8", "v8-rus
 URL = "http://127.0.0.1:29438/"
 
 
+class ShutdownError(RuntimeError):
+    def __init__(self, cmd, status):
+        super().__init__(cmd, status)
+        self.status = status
+
+
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("framework", choices=FRAMEWORKS)
@@ -204,7 +210,7 @@ def run(args, mode, variant, workers, dotnet, fxr):
                 raise RuntimeError("Child process list changed during measurement")
             server.stdin.close()
             if server.wait(timeout=15):
-                raise RuntimeError((cmd, server.returncode))
+                raise ShutdownError(cmd, server.returncode)
             allocated_per_request = round((after[0] - before[0]) / measured[0], 1)
             pause_ms = round((after[5] - before[5]) / 10_000, 2)
             return [len(expected), ready, *measured, cpu_ms, allocated_per_request,
@@ -227,7 +233,7 @@ def main():
     writer = csv.writer(sys.stdout, lineterminator="\n")
     columns = ("framework page workers round mode engine rate bytes ready_mib requests rps p50_ms p95_ms p99_ms "
                "median_mib peak_mib samples host_peak_mib sidecar_peak_mib deadline_aborts cpu_ms "
-               "managed_bytes_per_request managed_heap_mib gen0 gen1 gen2 gc_pause_ms html_sha256")
+               "managed_bytes_per_request managed_heap_mib gen0 gen1 gen2 gc_pause_ms html_sha256 retries")
     writer.writerow(columns.split())
     configs = list(itertools.product(args.workers, args.modes, args.engines))
     for n in range(args.rounds):
@@ -235,8 +241,17 @@ def main():
         shift = n * len(order) // args.rounds
         for workers, mode, variant in order[shift:] + order[:shift]:
             print(n + 1, workers, mode, variant, file=sys.stderr, flush=True)
+            for attempt in range(3):
+                try:
+                    values = run(args, mode, variant, workers, dotnet, fxr)
+                    break
+                except ShutdownError as error:
+                    if (mode, variant, error.status) != ("aot", "clearscript", -signal.SIGSEGV) or attempt == 2:
+                        raise
+                    print(f"Discarded ClearScript Native AOT round after teardown SIGSEGV. "
+                          f"Retrying in a fresh process ({attempt + 1}/2).", file=sys.stderr, flush=True)
             writer.writerow([args.framework, args.page, workers, n + 1, mode, variant, args.rate,
-                             *run(args, mode, variant, workers, dotnet, fxr)])
+                             *values, attempt])
             sys.stdout.flush()
 
 

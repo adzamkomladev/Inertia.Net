@@ -142,7 +142,8 @@ jobs:
           DOCKER
           docker run --rm --network none --cpus=2 --memory=512m --memory-swap=512m \
             --volume "$GITHUB_WORKSPACE:/src:ro" --volume "$RUNNER_TEMP/v8-app:/app:ro" inertia-v8-soak \
-            python3 /src/tests/Inertia.Net.V8Smoke/smoke.py --soak-seconds "$((SOAK_MINUTES * 60))" --rate 100 \
+            python3 /src/tests/Inertia.Net.V8Smoke/smoke.py --soak-only --soak-seconds "$((SOAK_MINUTES * 60))" \
+            --idle-seconds 300 --rate 100 \
             aot /app/Inertia.Net.V8Smoke | tee "$RUNNER_TEMP/v8-soak.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.mode == 'aot' && env.SOAK_MINUTES != '0'

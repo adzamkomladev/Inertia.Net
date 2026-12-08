@@ -1,0 +1,28 @@
+# Native V8 preview build
+
+The bridge builds on Linux x64 with glibc, Clang 22, GNU binutils, Python 3, curl, tar and the Rust 1.91.0 toolchain. The preview uses Ubuntu 24.04 for build and package verification.
+
+```sh
+rustup toolchain install 1.91.0 --profile minimal
+CXX=clang++-22 bash eng/v8/build-native.sh
+```
+
+The build writes `artifacts/native/linux-x64/libinertia_v8.so` and `inertia_v8_notices.txt`. Set `INERTIA_V8_CACHE` to reuse downloads across builds. The build checks the ELF SONAME and exported symbols. The native verification creates an isolate and exercises both Intl and Temporal before staging the library. The [preview workflow](../../.github/workflows/v8-preview.yml) packages it and exercises the regular .NET entry points in JIT and Native AOT.
+
+The shared object uses the position-independent Linux x64 archive and matching source headers from [Rusty V8 158.1.0](https://github.com/denoland/rusty_v8/releases/tag/v158.1.0), which report V8 15.8.62.23. The earlier benchmark used a different V8 build with executable-local TLS. This preview has the upstream release's default pointer and sandbox settings. It needs no Node.js, Go or ClearScript runtime.
+
+The hashes in the build script identify the archive, headers and ICU 78 data. The Rust archive build uses `temporal_capi` 0.2.3 with `zoneinfo64` and the versions from the upstream release's Cargo lockfile. Rust resolves the Temporal symbols at link time. The ICU data is embedded in the shared object to keep the library independent of the application directory. The notices file contains the pinned upstream texts and notices from the Cargo sources.
+
+For a native dependency update, select the new upstream release, pin its V8 headers and archive, verify the bundled ICU data and Temporal dependency against the upstream build, and refresh the license notices and version assertion. Run the preview workflow and compare package size, RSS, throughput and failure recovery against the previous release.
+
+## Packaging measurements
+
+An [Ubuntu 24.04 build and clean-runner install](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48159916082) produced a 68,470,928-byte stripped library and an approximately 25 MiB NuGet package. The native build took about 26 seconds after installing the toolchain. Both managed consumers passed the SSR smoke. The reported publish directories were approximately 68 MiB for JIT and 120 MiB for Native AOT, including debug symbols and all application files. Dynamic library dependencies were glibc, libm and libgcc_s.
+
+## Native worker contract
+
+See [bridge.h](bridge.h) for ABI version 1. The managed worker creates, loads, renders and frees its isolate on the same dedicated thread. Cancellation requests an interrupt from another thread. A failed isolate can be discarded and recreated once all interrupt callbacks have finished. The output pointer belongs to the native worker and the managed caller copies or parses it before the worker can render again.
+
+The configurable heap budget applies to V8's JavaScript heap. The near-limit callback requests termination and raises the limit to give the current allocation and stack room to unwind. The worker must be discarded after this signal. The same byte budget also limits ArrayBuffer stores routed through the isolate allocator. Code, other V8 allocations, worker stacks and the .NET host add to process RSS. These controls cannot protect the process from every operating system or native allocation failure. Use trusted bundles.
+
+An optional `INERTIA_V8_PUMP_FOREGROUND=1` build processes one nonblocking V8 foreground task on the worker thread between renders. Use it for matched measurements of heap growth and latency. Normal builds use the default V8 128 profile when the application leaves its heap option unset.

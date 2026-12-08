@@ -97,11 +97,16 @@ The `preview` workflow builds the native package asset and an additional JIT and
 probe with `BenchmarkV8Preview=true`. It compares SSR off, the 128 MiB prototype and the
 preview package's 128 MiB engine on the same VM for each framework's Home fixture. The
 preview runs under the ordinary .NET host and loads its native library as an application
-dependency. Runner files record hashes for both native builds.
+dependency. The preview uses the Rusty V8 archives and the prototype uses v8go's archives,
+so those results include differences in native builds as well as the managed integration.
+Runner files record hashes for both native builds.
 
 The GitHub Actions workflow has `smoke`, `http`, `matched`, `gateway`, `tuning` and `preview` suites. Each job
 uploads per-round CSVs, logs, CPU and memory metadata, fixture hashes and V8 heap samples
-when applicable. Existing [HTTP results](../ssr-memory-results/README.md) used a prior
+when applicable. Use the framework and page filters to rerun a single failed case. The
+HTTP runner discards the known intermittent ClearScript Native AOT teardown SIGSEGV
+and allows up to two fresh retries for that exact failure. CSVs record retries, and an
+exhausted retry or another failure fails the job. Existing [HTTP results](../ssr-memory-results/README.md) used a prior
 runner with fewer controls and independent VMs per worker count. Retain them with their
 original method when publishing updated figures.
 

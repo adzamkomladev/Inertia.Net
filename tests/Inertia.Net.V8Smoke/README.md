@@ -17,4 +17,10 @@ The runner starts a new process on a loopback port assigned by the OS. It compar
 
 To run the same app against a packed preview, add `-p:V8PreviewPackageVersion=<version>` and `-p:RestoreAdditionalProjectSources=<local-feed>` to each publish. The feed must contain the V8 package and its matching Inertia.Net dependency.
 
-For a longer run, add `--soak-seconds 1800 --rate 100` before the positional arguments. The soak sends Vue requests with changing props at a target rate, validates each rendered response, and samples RSS every ten seconds. Run the app and load generator in a constrained Linux runner or container when testing a deployment budget.
+For a longer run, add `--soak-seconds 1800 --rate 100 --idle-seconds 300` before the positional arguments. The soak sends Vue requests with changing props, validates responses, and samples RSS. It reports p99, achieved request rate and RSS for the final two five-minute windows. Shorter soaks use thirds of the run, with the first third for warm-up. The idle interval measures how much RSS the process retains without traffic. On cgroup v2 the report includes the group peak and limit when available.
+
+Run the soak in a constrained Linux service or container. After the smoke suite passes, use `--soak-only` for the constrained run so startup and fault injection in other smoke processes cannot influence the group's peak.
+
+## Assess memory stability
+
+Choose the deployment's maximum memory, burst reserve, target throughput and latency objective before the run. Compare the cgroup peak with the deployment limit minus its desired reserve. Compare the two final loaded RSS medians and their sampled ranges across repeats at the same achieved request rate. Investigate a consistent increase larger than the observed run-to-run variation before promotion. Idle RSS helps distinguish a retained heap from memory that is released as traffic subsides. These measurements are reported for review.

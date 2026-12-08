@@ -29,6 +29,7 @@ def summarize(path):
         if len({row["html_sha256"] for row in configs}) != 1:
             raise ValueError(f"Different response HTML for {group} in {path}")
         medians[group] = {key: round(statistics.median(float(row[key]) for row in configs), 4) for key in metrics}
+        medians[group]["retries"] = sum(int(row.get("retries", 0)) for row in configs)
     for group, measured in sorted(medians.items()):
         baseline = medians.get((*group[:-1], "off"))
         deltas = {f"delta_{key}": round(measured[key] - baseline[key], 4) if baseline else ""

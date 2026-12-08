@@ -3,12 +3,15 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 import json
+import math
 import os
 from pathlib import Path
 import re
 import shutil
 import signal
+from statistics import median
 import subprocess
 import tempfile
 import time
@@ -112,6 +115,7 @@ def check_application(command, mode):
             status, html = get(url + "/" + framework + "/")
             assert status == 200, (framework, status, read_log())
             check_page(html, framework)
+        check_healthy(url, "12,345.5", "Intl")
 
         cases = {
             "Loop": "timeout",
@@ -131,6 +135,12 @@ def check_application(command, mode):
             assert "SSR failure " + kind in read_log()[previous:], (component, read_log())
             # There is one fault-fixture worker. Its replacement must lose the old mark.
             check_healthy(url, "after-" + component, "Probe")
+
+        check_healthy(url, "before-request-cancellation", "Mark")
+        before = time.monotonic()
+        status, html = get(url + "/abort-render")
+        assert status == 499 and not html and time.monotonic() - before < 4, (status, html, read_log())
+        check_healthy(url, "after-request-cancellation", "Probe")
 
         # Different prop values must stay bound to their own response across queued requests.
         with ThreadPoolExecutor(max_workers=4) as clients:
@@ -168,48 +178,129 @@ def check_required_render(command):
         check_healthy(url, "after-required-failure")
 
 
-def soak(command, duration, rate):
+def rss_mib(pid):
+    memory = Path(f"/proc/{pid}/status").read_text()
+    return int(re.search(r"^VmRSS:\s+(\d+)", memory, re.MULTILINE)[1]) / 1024
+
+
+def report_cgroup(pid):
+    # The soak runner and app share the configured systemd or container limit.
+    for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
+        hierarchy, _, group = line.split(":", 2)
+        if hierarchy != "0":
+            continue
+        directory = Path("/sys/fs/cgroup") / group.lstrip("/")
+        try:
+            limit = (directory / "memory.max").read_text().strip()
+            peak = int((directory / "memory.peak").read_text()) / 2**20
+        except (FileNotFoundError, PermissionError):
+            return
+        limit_mib = "unlimited" if limit == "max" else f"{int(limit)/2**20:.1f} MiB"
+        print(f"Cgroup peak={peak:.1f} MiB limit={limit_mib}", flush=True)
+        return
+
+
+@dataclass
+class LoadWindow:
+    begin: float
+    end: float
+    latencies: list[float] = field(default_factory=list)
+    rss: list[float] = field(default_factory=list)
+
+    def contains(self, elapsed):
+        return self.begin <= elapsed < self.end
+
+    def report(self):
+        if not self.latencies or not self.rss:
+            print(f"Loaded window {self.begin:.1f}s–{self.end:.1f}s has insufficient samples", flush=True)
+            return
+        latencies = sorted(self.latencies)
+        p99 = latencies[math.ceil(len(latencies) * .99) - 1]
+        rate = len(latencies) / (self.end - self.begin)
+        print(
+            f"Loaded window {self.begin:.1f}s–{self.end:.1f}s "
+            f"responses={len(latencies)} rate={rate:.1f}/s p99={p99:.2f} ms "
+            f"rss_samples={len(self.rss)} rss_median={median(self.rss):.1f} MiB "
+            f"rss_min={min(self.rss):.1f} MiB rss_peak={max(self.rss):.1f} MiB",
+            flush=True,
+        )
+
+
+def soak(command, mode, duration, rate, idle_seconds):
     with launch(command) as (proc, read_log):
         url = wait_ready(proc, read_log)
+        print(f"Ready RSS={rss_mib(proc.pid):.1f} MiB", flush=True)
+        assert get(url + "/health") == (200, mode)
         start = time.monotonic()
         done = 0
         peak = 0
         samples = 0
         next_sample = start
+        window_seconds = min(300, duration / 3)
+        middle = duration - window_seconds
+        windows = [LoadWindow(middle - window_seconds, middle), LoadWindow(middle, duration)]
+        sample_interval = min(10, window_seconds / 5)
         while time.monotonic() - start < duration:
             label = f"Vue-{done}"
+            request_started = time.monotonic()
             status, html = get(url + "/vue/soak/" + label)
+            received = time.monotonic()
             script = PAGE.search(html)
             assert status == 200 and script and 'data-server-rendered="true"' in html, (status, read_log())
             assert json.loads(script[1])["props"]["appName"] == label and f"{label} hosting probe" in html, html
             done += 1
+            for window in windows:
+                if window.contains(received - start):
+                    window.latencies.append((received - request_started) * 1000)
             now = time.monotonic()
             if now >= next_sample:
-                memory = Path(f"/proc/{proc.pid}/status").read_text()
-                rss = int(re.search(r"^VmRSS:\s+(\d+)", memory, re.MULTILINE)[1])
+                rss = rss_mib(proc.pid)
                 peak = max(peak, rss)
                 samples += 1
-                print(f"{now-start:.1f}s requests={done} rss={rss/1024:.1f} MiB", flush=True)
-                next_sample = now + 10
-            time.sleep(max(0, start + done / rate - time.monotonic()))
-        print(f"Soak complete: {done} successful responses, {samples} RSS samples, sampled peak {peak/1024:.1f} MiB")
+                for window in windows:
+                    if window.contains(now - start):
+                        window.rss.append(rss)
+                print(f"{now-start:.1f}s requests={done} rss={rss:.1f} MiB", flush=True)
+                next_sample = now + sample_interval
+            time.sleep(max(0, start + min(done / rate, duration) - time.monotonic()))
+        elapsed = time.monotonic() - start
+        print(f"Soak complete. {done} responses at {done/elapsed:.1f}/s, {samples} RSS samples, sampled peak {peak:.1f} MiB", flush=True)
+        for window in windows:
+            window.report()
+        if all(window.rss for window in windows):
+            shift = median(windows[1].rss) - median(windows[0].rss)
+            print(f"Change in median RSS between loaded windows {shift:+.1f} MiB", flush=True)
+        if idle_seconds:
+            idle_start = time.monotonic()
+            while True:
+                elapsed = time.monotonic() - idle_start
+                print(f"Idle {elapsed:.1f}s rss={rss_mib(proc.pid):.1f} MiB", flush=True)
+                if elapsed >= idle_seconds:
+                    break
+                time.sleep(min(10, idle_seconds - elapsed))
+        report_cgroup(proc.pid)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soak-seconds", type=int, default=0)
     parser.add_argument("--rate", type=int, default=100, help="target requests per second during a soak")
+    parser.add_argument("--idle-seconds", type=int, default=0, help="measure RSS at idle following a soak")
+    parser.add_argument("--soak-only", action="store_true", help="skip the smoke suite before the soak")
     parser.add_argument("mode", choices=("jit", "aot"))
     parser.add_argument("command", nargs="+")
     args = parser.parse_args()
-    if args.soak_seconds < 0 or args.rate < 1:
-        parser.error("soak duration must be nonnegative and rate must be positive")
-    check_application(args.command, args.mode)
-    check_startup(args.command)
-    check_required_render(args.command)
-    print(f"V8 SSR {args.mode} smoke passed")
+    if args.soak_seconds < 0 or args.idle_seconds < 0 or args.rate < 1:
+        parser.error("soak and idle durations must be nonnegative and rate must be positive")
+    if (args.idle_seconds or args.soak_only) and not args.soak_seconds:
+        parser.error("--idle-seconds and --soak-only require --soak-seconds")
+    if not args.soak_only:
+        check_application(args.command, args.mode)
+        check_startup(args.command)
+        check_required_render(args.command)
+        print(f"V8 SSR {args.mode} smoke passed")
     if args.soak_seconds:
-        soak(args.command, args.soak_seconds, args.rate)
+        soak(args.command, args.mode, args.soak_seconds, args.rate, args.idle_seconds)
 
 
 if __name__ == "__main__":

@@ -59,6 +59,26 @@ foreach (var framework in frameworks)
 app.UseInertia();
 app.UseRouting();
 app.MapGet("/health", () => RuntimeFeature.IsDynamicCodeCompiled ? "jit" : "aot");
+app.MapGet("/abort-render", (RequestDelegate)(async context =>
+{
+    var requestAborted = context.RequestAborted;
+    using var abort = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
+    context.RequestAborted = abort.Token;
+    abort.CancelAfter(TimeSpan.FromMilliseconds(250));
+    try
+    {
+        await Render("Loop").ExecuteAsync(context);
+    }
+    catch (OperationCanceledException) when (abort.IsCancellationRequested && !requestAborted.IsCancellationRequested)
+    {
+        // Surface the simulated disconnect to the test client while that connection remains open.
+        context.Response.StatusCode = 499;
+    }
+    finally
+    {
+        context.RequestAborted = requestAborted;
+    }
+}));
 app.MapGet("/{component}/{label}", (string component, string label) => Render(component,
     new InertiaProps { ["label"] = label }));
 try

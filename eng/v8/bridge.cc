@@ -42,11 +42,16 @@ public:
         used_.fetch_sub(length, std::memory_order_relaxed);
     }
 
+    bool limit_exceeded() const { return limit_exceeded_.load(std::memory_order_relaxed); }
+
 private:
     void* allocate(size_t length, bool zero) {
         auto current = used_.load(std::memory_order_relaxed);
         do {
-            if (length > limit_ - current) return nullptr;
+            if (length > limit_ - current) {
+                limit_exceeded_.store(true, std::memory_order_relaxed);
+                return nullptr;
+            }
         } while (!used_.compare_exchange_weak(current, current + length, std::memory_order_relaxed));
         auto* data = zero ? allocator_->Allocate(length) : allocator_->AllocateUninitialized(length);
         if (!data) used_.fetch_sub(length, std::memory_order_relaxed);
@@ -55,6 +60,7 @@ private:
 
     size_t limit_;
     std::atomic<size_t> used_{0};
+    std::atomic<bool> limit_exceeded_{false};
     std::unique_ptr<v8::ArrayBuffer::Allocator> allocator_{v8::ArrayBuffer::Allocator::NewDefaultAllocator()};
 };
 
@@ -68,7 +74,7 @@ struct Worker {
     std::string output;
 
     int failure(int fallback) const {
-        if (heap_limited) return IV8_HEAP_LIMIT;
+        if (heap_limited || allocator->limit_exceeded()) return IV8_HEAP_LIMIT;
         return interrupted.load(std::memory_order_acquire) ? IV8_INTERRUPTED : fallback;
     }
 
@@ -93,8 +99,9 @@ extern "C" int iv8_abi_version(void) { return 1; }
 extern "C" const char* iv8_version(void) { return v8::V8::GetVersion(); }
 
 extern "C" void* iv8_create(uint64_t heap_limit) {
-    if (heap_limit < 16 * mib || heap_limit > 1024 * mib || !initialize()) return nullptr;
+    if (heap_limit < 16 * mib || heap_limit > 1024 * mib) return nullptr;
     try {
+        if (!initialize()) return nullptr;
         auto worker = std::make_unique<Worker>();
         worker->allocator = std::make_shared<BackingStoreAllocator>(heap_limit);
         v8::Isolate::CreateParams params;
@@ -214,6 +221,7 @@ extern "C" const uint8_t* iv8_render(void* handle, const uint8_t* page, int leng
 
 extern "C" void iv8_interrupt(void* handle) {
     auto* worker = static_cast<Worker*>(handle);
+    if (!worker) return;
     worker->interrupted.store(true, std::memory_order_release);
     worker->isolate->TerminateExecution();
 }

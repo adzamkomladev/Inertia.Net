@@ -84,6 +84,7 @@ readelf --dynamic libinertia_v8.so | grep -F '(SONAME)' | grep -F '[libinertia_v
 strip --strip-unneeded libinertia_v8.so
 diff -u <(printf '%s\n' iv8_abi_version iv8_create iv8_free iv8_interrupt iv8_load iv8_render iv8_version) \
   <(nm -D --defined-only libinertia_v8.so | awk '{print $NF}' | LC_ALL=C sort)
+python3 "$repo/eng/v8/verify-native.py" libinertia_v8.so
 
 # Preserve notices from the pinned source distribution. Include a source
 # manifest so a package consumer can trace the binary back to its inputs.

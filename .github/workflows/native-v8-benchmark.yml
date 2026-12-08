@@ -8,6 +8,16 @@ on:
         type: choice
         default: smoke
         options: [smoke, http, matched, gateway, tuning, preview]
+      framework:
+        description: Framework filter
+        type: choice
+        default: all
+        options: [all, react, vue, svelte]
+      page:
+        description: Page filter
+        type: choice
+        default: all
+        options: [all, home, todos-25, todos-100]
   push:
     branches: [codex/native-v8-benchmark]
     paths:
@@ -25,7 +35,9 @@ jobs:
     timeout-minutes: 65
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON((inputs.suite == 'http' || inputs.suite == 'matched' || inputs.suite == 'gateway') && '{"framework":["react","vue","svelte"],"page":["home","todos-25","todos-100"]}' || inputs.suite == 'preview' && '{"framework":["react","vue","svelte"],"page":["home"]}' || '{"framework":["vue"],"page":["home"]}') }}
+      matrix:
+        framework: ${{ fromJSON(contains(fromJSON('["react","vue","svelte"]'), inputs.framework) && format('["{0}"]', inputs.framework) || contains(fromJSON('["http","matched","gateway","preview"]'), inputs.suite) && '["react","vue","svelte"]' || '["vue"]') }}
+        page: ${{ fromJSON(contains(fromJSON('["home","todos-25","todos-100"]'), inputs.page) && format('["{0}"]', inputs.page) || contains(fromJSON('["http","matched","gateway"]'), inputs.suite) && '["home","todos-25","todos-100"]' || '["home"]') }}
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true

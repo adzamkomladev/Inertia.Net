@@ -26,6 +26,9 @@ globalThis.renderInertiaPage = async function (json) {
         case 'Probe':
             if (marked) label = 'stale-' + label;
             break;
+        case 'Intl':
+            label = new Intl.NumberFormat('en-US').format(12345.5);
+            break;
     }
     return JSON.stringify({
         head: ['<title>V8 smoke</title>'],
