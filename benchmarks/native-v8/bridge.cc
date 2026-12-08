@@ -11,12 +11,15 @@
 
 using namespace v8;
 
+static Platform* foreground_platform;
+
 struct Worker {
     std::unique_ptr<ArrayBuffer::Allocator> allocator{ArrayBuffer::Allocator::NewDefaultAllocator()};
     Isolate* isolate;
     Global<Context> context;
     Global<Function> render;
     std::string output;
+    bool pump_foreground = false;
 
     Worker() {
         Isolate::CreateParams params;
@@ -25,6 +28,7 @@ struct Worker {
             params.constraints.ConfigureDefaultsFromHeapSize(0, 128ull << 20);
             if (std::string(profile) == "small")
                 params.constraints.set_max_young_generation_size_in_bytes(4ull << 20);
+            pump_foreground = std::string(profile) == "pump";
         }
         isolate = Isolate::New(params);
         isolate->SetMicrotasksPolicy(MicrotasksPolicy::kExplicit);
@@ -39,6 +43,7 @@ struct Worker {
 
 extern "C" const char* bench_init() {
     static auto platform = platform::NewDefaultPlatform();
+    foreground_platform = platform.get();
     V8::InitializePlatform(platform.get());
     V8::Initialize();
     return V8::GetVersion();
@@ -77,6 +82,8 @@ extern "C" Worker* bench_new(const char* source, int length) {
 extern "C" const char* bench_render(Worker* w, const char* page, int length, int* size) {
     auto iso = w->isolate;
     Isolate::Scope entered(iso);
+    if (w->pump_foreground)
+        platform::PumpMessageLoop(foreground_platform, iso, platform::MessageLoopBehavior::kDoNotWait);
     HandleScope handles(iso);
     auto ctx = w->context.Get(iso);
     Context::Scope active(ctx);

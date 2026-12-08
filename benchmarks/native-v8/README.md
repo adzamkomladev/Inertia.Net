@@ -51,6 +51,54 @@ dotnet build-server shutdown
 python3 run.py --frameworks react --workers 1 4 10 --rounds 3 --seconds 5 > linux.csv
 ```
 
+## HTTP comparisons
+
+Install the pinned oha version listed in the [benchmark workflow](../../.github/workflows/native-v8-benchmark.yml).
+Run these commands from this directory after publishing the probe:
+
+```sh
+python3 http_memory.py vue 1 --rounds 1 --seconds 3 > http-smoke.csv
+python3 http_memory.py vue 1 4 10 --page home > http.csv
+python3 http_memory.py vue 1 4 10 --page home --rate 100 > matched.csv
+```
+
+The HTTP runner tests React, Vue and Svelte on Home, Todos with 25 rows and Todos with 100 rows.
+It includes bare Kestrel, Inertia with SSR off, a precomputed HTML response through the SSR
+gateway, QuickJS, ClearScript, V8 defaults, V8 with the Laravel PR's 128 MiB heap setting,
+V8 with the smaller young generation, Node and Bun. JIT and Native AOT are measured separately.
+Bare Kestrel and SSR off serve the same client-rendered HTML, while precomputed and the real
+engines serve the same server-rendered HTML. The probe verifies that body and checks a 404
+before warm-up. Successful responses must have the expected total bytes, and each SSR render
+must match the golden output.
+
+Each case starts fresh. The default HTTP settings match Laravel Rust PR #838's load shape.
+There are 64 concurrent clients, three seconds of warm-up, ten seconds of measured load,
+100 ms RSS sampling and three rounds. One workflow job runs all worker counts for the selected
+framework and page on the same VM. Results include per-round throughput, latency percentiles,
+CPU ms/request, managed allocation bytes/request, final managed heap size, collection counts
+and GC pause time. RSS includes the .NET host and renderer children. The per-process peaks
+can occur at different times. Use the simultaneous total for comparisons.
+
+In the matched-rate test, every renderer and control must sustain the selected request rate
+within 10%. Select a rate below the slowest renderer's measured capacity. Keep the page,
+worker count, .NET mode and rate fixed when comparing memory deltas. The fixed-rate test
+uses oha latency correction to include time waiting for a request slot.
+
+For a longer instance check, set `--seconds 1800 --rounds 1 --rate 100 --normal-health`
+and select the applicable cases with `--engines`. Record failures and restarts independently
+of throughput. A short run with the benchmark's 30-second liveness interval primarily measures rendering.
+
+The `tuning` suite compares the V8 128 reference to `v8-pump`, which also runs at most
+one nonblocking V8 foreground task before each render. Both profiles run on the same
+VM for every Vue Home worker count. Reproduce this comparison locally with
+`python3 http_memory.py vue 1 4 10 --engines v8-rust v8-pump`.
+
+The GitHub Actions workflow has `smoke`, `http`, `matched`, `gateway` and `tuning` suites. Each job
+uploads per-round CSVs, logs, CPU and memory metadata, fixture hashes and V8 heap samples
+when applicable. Existing [HTTP results](../ssr-memory-results/README.md) used a prior
+runner with fewer controls and independent VMs per worker count. Retain them with their
+original method when publishing updated figures.
+
 The build script verifies the two pinned V8 archives by SHA-256. It uses the standalone
 headers and static libraries distributed by [v8go](https://github.com/tommie/v8go/tree/v0.45.0).
 The inputs stay under obj/v8 unless V8_CACHE is set. Do not distribute the resulting

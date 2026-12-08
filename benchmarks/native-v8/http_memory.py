@@ -32,7 +32,7 @@ def arguments():
     parser.add_argument("--warmup", default=3, type=int)
     parser.add_argument("--rate", default=0, type=int, help="Fixed requests/s. Zero runs at saturation.")
     parser.add_argument("--modes", nargs="+", choices=("jit", "aot"), default=("jit", "aot"))
-    parser.add_argument("--engines", nargs="+", choices=ENGINES, default=ENGINES)
+    parser.add_argument("--engines", nargs="+", choices=(*ENGINES, "v8-pump"), default=ENGINES)
     parser.add_argument("--normal-health", action="store_true", help="Use normal sidecar liveness checks.")
     parser.add_argument("--fixtures", type=Path, default=Path(os.getenv(
         "FIXTURES", "../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures")))
