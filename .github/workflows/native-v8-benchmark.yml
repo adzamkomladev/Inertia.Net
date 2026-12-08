@@ -7,7 +7,7 @@ on:
         description: Benchmark suite
         type: choice
         default: smoke
-        options: [smoke, http, matched, gateway, tuning, preview, sidecars, sidecar-pool]
+        options: [smoke, http, matched, gateway, tuning, preview, sidecars]
       framework:
         description: Framework filter
         type: choice
@@ -181,12 +181,6 @@ jobs:
             rows=7
             profiles=()
             extra+=(--seconds 60 --normal-health --keep-going --engines node bun bun-long-idle)
-          elif [[ "$SUITE" == sidecar-pool ]]; then
-            workers=(1)
-            rounds=1
-            rows=5
-            profiles=()
-            extra+=(--seconds 60 --normal-health --keep-going --engines bun bun-isolated-health)
           fi
           fixtures=../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
           echo 'profile,renders,stage,used,physical,limit,external' > heap.csv
