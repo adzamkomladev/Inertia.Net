@@ -13,7 +13,7 @@ dotnet publish tests/Inertia.Net.V8Smoke -c Release -r linux-x64 \
 python3 tests/Inertia.Net.V8Smoke/smoke.py aot artifacts/v8-smoke/aot/Inertia.Net.V8Smoke
 ```
 
-The runner starts a new process on a loopback port assigned by the OS. It compares the rendered markup with the React, Vue and Svelte goldens, then checks component and prop data separately from generated page URLs. It checks timeouts, pending and rejected promises, malformed and oversized responses, heap pressure, and a good render following each failure. It also tests concurrent requests with different props, missing native assets, Preferred and Required mode, and graceful shutdown. All fixtures are controlled test inputs.
+The runner starts a new process on a loopback port assigned by the OS. It records launch to listener readiness with 50 ms polling and records the first verified React Home render after the health check. It compares the rendered markup with the React, Vue and Svelte goldens, then checks component and prop data separately from generated page URLs. It checks timeouts, pending and rejected promises, malformed and oversized responses, heap pressure, and a good render following each failure. It also tests concurrent requests with different props, missing native assets, Preferred and Required mode, and graceful shutdown. All fixtures are controlled test inputs.
 
 To run the same app against a packed preview, add `-p:V8PreviewPackageVersion=<version>` and `-p:RestoreAdditionalProjectSources=<local-feed>` to each publish. The feed must contain the V8 package and its matching Inertia.Net dependency.
 

@@ -108,13 +108,24 @@ def check_healthy(url, label, component="Good"):
 
 
 def check_application(command, mode):
+    launched = time.perf_counter()
     with launch(command) as (proc, read_log):
         url = wait_ready(proc, read_log)
+        ready = time.perf_counter()
+        print(f"V8 SSR {mode} launch to listener {(ready-launched)*1000:.1f} ms", flush=True)
         assert get(url + "/health") == (200, mode)
         for framework in ("react", "vue", "svelte"):
+            request = time.perf_counter()
             status, html = get(url + "/" + framework + "/")
             assert status == 200, (framework, status, read_log())
             check_page(html, framework)
+            if framework == "react":
+                verified = time.perf_counter()
+                print(
+                    f"V8 SSR {mode} first verified SSR response (React Home) "
+                    f"{(verified-request)*1000:.1f} ms after request, {(verified-launched)*1000:.1f} ms after launch",
+                    flush=True,
+                )
         check_healthy(url, "12,345.5", "Intl")
 
         cases = {
