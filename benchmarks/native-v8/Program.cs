@@ -123,6 +123,13 @@ internal static class Program
                 default: throw new ArgumentException(engine);
             }
         });
+        if (Environment.GetEnvironmentVariable("BENCH_ISOLATE_HEALTH") == "1")
+        {
+            // Diagnostic only. Give loopback liveness probes their own transport
+            // while retaining the renderer's normal client and connection pool.
+            builder.Services.AddHttpClient(SsrGateway.HttpClientName)
+                .AddHttpMessageHandler(services => new SeparateHealthProbeHandler(SsrHttpTransport.Create(services)));
+        }
         if (web is not null)
         {
             web.WebHost.UseUrls(url!);
@@ -223,6 +230,25 @@ internal static class Program
             return ValueTask.FromResult(SsrEngineResult.Rendered(new SsrRender(head, body)));
         }
         public void Dispose() => IsReady = false;
+    }
+
+    private sealed class SeparateHealthProbeHandler(HttpMessageHandler transport) : DelegatingHandler
+    {
+        private readonly HttpMessageInvoker _probes = new(transport);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get && request.Headers.ConnectionClose == true &&
+                request.RequestUri is { IsLoopback: true, AbsolutePath: "/health" })
+                return _probes.SendAsync(request, cancellationToken);
+            return base.SendAsync(request, cancellationToken);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _probes.Dispose();
+            base.Dispose(disposing);
+        }
     }
 }
 

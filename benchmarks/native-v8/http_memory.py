@@ -39,7 +39,8 @@ def arguments():
     parser.add_argument("--warmup", default=3, type=int)
     parser.add_argument("--rate", default=0, type=int, help="Fixed requests/s. Zero runs at saturation.")
     parser.add_argument("--modes", nargs="+", choices=("jit", "aot"), default=("jit", "aot"))
-    parser.add_argument("--engines", nargs="+", choices=(*ENGINES, "v8-pump", "v8-preview", "bun-long-idle"), default=ENGINES)
+    extra_engines = ("v8-pump", "v8-preview", "bun-long-idle", "bun-isolated-health")
+    parser.add_argument("--engines", nargs="+", choices=(*ENGINES, *extra_engines), default=ENGINES)
     parser.add_argument("--normal-health", action="store_true", help="Use normal sidecar liveness checks.")
     parser.add_argument("--keep-going", action="store_true", help="Measure remaining cases after a failure, then exit nonzero.")
     parser.add_argument("--fixtures", type=Path, default=Path(os.getenv(
@@ -176,13 +177,14 @@ def run(args, mode, variant, workers, dotnet, fxr):
     if variant.startswith("v8-") and variant != "v8-preview":
         engine, _, heap = variant.partition("-")
     else:
-        engine, heap = ("bun" if variant == "bun-long-idle" else variant), ""
+        engine, heap = ("bun" if variant in ("bun-long-idle", "bun-isolated-health") else variant), ""
     env = dict(os.environ, BENCH_URL=URL, DOTNET_ROOT=str(dotnet.parent), BENCH_HOSTFXR=str(fxr))
     env.pop("BENCH_HEAP", None)
     if heap:
         env["BENCH_HEAP"] = heap
     env["BENCH_NORMAL_HEALTH"] = str(int(args.normal_health))
     env["BENCH_BUN_LONG_IDLE"] = str(int(variant == "bun-long-idle"))
+    env["BENCH_ISOLATE_HEALTH"] = str(int(variant == "bun-isolated-health"))
     flavor = {"v8": "DIRECT", "clearscript": "CLEAR_ONLY"}.get(engine, "BASIC")
     app = "Inertia.Net.Benchmarks"
     if variant == "v8-preview":

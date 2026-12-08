@@ -91,6 +91,9 @@ The `sidecars` suite exercises Vue Home for one minute in each .NET mode with No
 one worker each and normal five-second liveness checks. It compares Bun's default
 idle timeout to the 60-second timeout used in the other suites. The suite runs the
 remaining cases after a failure, preserves verified rows and exits nonzero.
+The `sidecar-pool` suite keeps the same checks and default Bun idle timeout. It moves
+only the health probes onto a dedicated connection pool in one test case. The fixture
+serves and verifies all renders in the ordinary way.
 
 The `tuning` suite compares the V8 128 reference to `v8-pump`, which also runs at most
 one nonblocking V8 foreground task before each render. Both profiles run on the same

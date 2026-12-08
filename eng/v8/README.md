@@ -21,6 +21,8 @@ An [Ubuntu 24.04 build and clean-runner install](https://github.com/adzamkomlade
 
 Both clean runners installed the package from the workflow feed and passed the SSR smoke using their standard application entry point. The reported publish directories were approximately 68 MiB for JIT and 120 MiB for Native AOT, including debug symbols and all application files.
 
+A [timed package smoke](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48162917319) observed the JIT app listening after 302 ms and returning its first verified React response in 81 ms. The Native AOT app listened after 101 ms and served that response in 6 ms. Each figure is one observation from its own runner. Listener detection polls every 50 ms.
+
 The packaged ELF requires **glibc 2.39 or later**. Its highest libc symbol version is `GLIBC_2.39` for `pidfd_spawnp` and `pidfd_getpid`. It also uses `libm.so.6`, `libgcc_s.so.1` and the normal glibc loader. Ubuntu 24.04 is the verified target.
 
 ## Native worker contract

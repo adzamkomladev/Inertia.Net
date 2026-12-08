@@ -1,6 +1,6 @@
 # SSR engine plan and recommended roadmap
 
-8 December 2026 · Proposed · Applies to Inertia.Net, MVC and FastEndpoints
+8 December 2026 · Linux x64 preview · Applies to Inertia.Net, MVC and FastEndpoints
 
 ## Decision
 
@@ -99,3 +99,10 @@ Roll out to a small share of traffic with a known-good renderer ready for rollba
 ## What to do first
 
 Open the deployment experiment and the matched-load benchmark as independent changes. At the first review, bring a normal .NET launch command for each mode, a clean-machine install result, a Vue memory breakdown at equal throughput and a list of unresolved recovery risks. Use those results to decide whether to fund the production bridge. No application migration is needed now.
+
+## Preview implementation
+
+- The Linux x64 shared library is built from pinned V8, ICU and Temporal inputs. Ubuntu 24.04 is the verified baseline and the library requires glibc 2.39. Clean JIT and Native AOT consumers used the packed dependency with their normal .NET entry points. [Native build and measurements](../eng/v8/README.md)
+- The opt-in `UseV8` package uses the existing SSR gateway. Affected isolates are replaced after interruptions and heap-limit failures. The smoke suite checks startup and render failure behavior, request cancellation, separate mounts, clean teardown and render equivalence for all three frameworks. [Preview guide](embedded-v8-preview.md) · [Package verification](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48162917319)
+- The package keeps the 128 MiB profile and one worker as defaults. Vue at four Native AOT workers reached 90% of ten-worker throughput on the same runner, using 249 MiB versus 493 MiB at peak. Foreground tasks lowered peak RSS, with a one-worker JIT throughput cost above the proposed threshold. [Package comparison](../benchmarks/ssr-memory-results/preview.md) · [Foreground experiment](../benchmarks/ssr-memory-results/foreground.md)
+- The preview workflow produces a local NuGet feed and supports a constrained soak. Stable release and new runtime identifiers follow the rollout and support criteria above. [Preview workflow](../.github/workflows/v8-preview.yml)
