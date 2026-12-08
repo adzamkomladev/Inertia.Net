@@ -9,6 +9,7 @@ internal sealed partial class ReloadingSsrEngine : ISsrEngine
     private readonly string _bundlePath;
     private readonly Func<ISsrEngine> _create;
     private readonly ILogger _logger;
+    private readonly CancellationTokenSource _shutdown = new();
     private Generation? _current;
     private BundleStamp? _lastAttempt;
     private Task _reload = Task.CompletedTask;
@@ -49,13 +50,16 @@ internal sealed partial class ReloadingSsrEngine : ISsrEngine
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         Generation? initial;
+        CancellationTokenSource linked;
         lock (_gate)
         {
-            _lastAttempt = ReadStamp();
             initial = Borrow();
+            if (initial is null) return;
+            _lastAttempt = ReadStamp();
+            linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         }
-        if (initial is null) return;
-        try { await initial.Engine.StartAsync(cancellationToken).ConfigureAwait(false); }
+        using var lifetime = linked;
+        try { await initial.Engine.StartAsync(lifetime.Token).ConfigureAwait(false); }
         finally
         {
             lock (_gate) _initialAttempted = true;
@@ -66,19 +70,22 @@ internal sealed partial class ReloadingSsrEngine : ISsrEngine
     public async ValueTask<SsrEngineResult> RenderAsync(ReadOnlyMemory<byte> pageJson, CancellationToken cancellationToken)
     {
         Task pending;
+        CancellationTokenSource linked;
         lock (_gate)
         {
             if (_current is null) return Stopped();
             ScheduleReload();
             pending = _reload;
+            linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         }
 
         // Cancelling a particular request does not cancel the shared reload.
-        await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
+        using var lifetime = linked;
+        await pending.WaitAsync(lifetime.Token).ConfigureAwait(false);
         Generation? selected;
         lock (_gate) selected = Borrow();
         if (selected is null) return Stopped();
-        try { return await selected.Engine.RenderAsync(pageJson, cancellationToken).ConfigureAwait(false); }
+        try { return await selected.Engine.RenderAsync(pageJson, lifetime.Token).ConfigureAwait(false); }
         finally { selected.Release(); }
     }
 
@@ -161,10 +168,16 @@ internal sealed partial class ReloadingSsrEngine : ISsrEngine
         lock (_gate)
         {
             retired = _current;
+            if (retired is null) return;
             _current = null;
             _reloadCancellation?.Cancel();
         }
-        retired?.Release();
+        try { _shutdown.Cancel(); }
+        finally
+        {
+            _shutdown.Dispose();
+            retired.Release();
+        }
     }
 
     private static SsrEngineResult Stopped() =>

@@ -34,6 +34,31 @@ public sealed class ReloadingSsrEngineTests
         }
     }
 
+    [Fact]
+    public async Task Stopping_the_reload_wrapper_cancels_an_active_render_without_a_request_deadline()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var file = Path.GetTempFileName();
+        var renderer = new Renderer("current", wait: true);
+        try
+        {
+            using var engine = ReloadingSsrEngine.Create(file, AppContext.BaseDirectory, reload: true, () => renderer, NullLogger.Instance);
+            await engine.StartAsync(cancellation);
+            var active = engine.RenderAsync(ReadOnlyMemory<byte>.Empty, CancellationToken.None).AsTask();
+            await renderer.Rendering.Task.WaitAsync(cancellation);
+
+            engine.Dispose();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => active.WaitAsync(TimeSpan.FromSeconds(5), cancellation));
+            Assert.True(renderer.Disposed);
+        }
+        finally
+        {
+            renderer.Finish.TrySetResult();
+            File.Delete(file);
+        }
+    }
+
     private sealed class Renderer(string version, bool wait = false) : ISsrEngine
     {
         public string Name => "test";
