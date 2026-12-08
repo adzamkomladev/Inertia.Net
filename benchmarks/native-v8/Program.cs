@@ -74,6 +74,8 @@ internal static class Program
                     {
                         n.BundlePath = Path.GetFullPath(engine == "bun" ? "bun.mjs" : "server.mjs");
                         n.Executable = engine;
+                        // Avoid a connection-closing health request during the timed interval.
+                        n.LivenessInterval = TimeSpan.FromSeconds(30);
                         n.Instances = workers;
                         n.BasePort = 27283;
                         n.ReadyOutput = "fixture ready";

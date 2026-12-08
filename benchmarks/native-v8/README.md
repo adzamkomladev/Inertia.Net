@@ -25,7 +25,9 @@ The harness checks RuntimeFeature.IsDynamicCodeCompiled in every process.
 
 QuickJS uses the repository's engine and normal recycling defaults. Node and Bun use the
 repository's managed process supervisor and HTTP gateway, with one loopback server
-per worker. Node uses node:http and Bun uses Bun.serve. Each entry serves the same checked-in production fixture
+per worker. After startup both use a 30-second liveness interval to keep the
+connection-closing health request outside the timed window. Bun's idle timeout
+is 60 seconds. Node uses node:http and Bun uses Bun.serve. Each entry serves the same checked-in production fixture
 bundle as the embedded engines. This controls the JavaScript workload, but does not
 measure a separately optimized Node bundle or the stock Inertia HTTP server.
 
