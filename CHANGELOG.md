@@ -11,6 +11,10 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 - An opt-in Linux x64 V8 SSR preview with one isolate by default, a configurable per-isolate heap budget, and worker replacement after an interrupted or failed render. The preview is built by its own verification workflow.
 
+### Fixed
+
+- Keep managed SSR health probes on separate connections from renders. This prevents Bun response interruptions observed when its health probes shared the render pool.
+
 ## [1.12.1] - 2026-12-05
 
 This patch release adds three options (`InertiaRedisCacheOptions.MaxSsrEntries`, `InertiaPostgresCacheOptions.MaxSsrEntries` and `SsrNodeProcessOptions.ReadyOutput`) and changes defaults and behavior in the items marked below (M2, L1, L4, L5, L6). It is a security hardening release.

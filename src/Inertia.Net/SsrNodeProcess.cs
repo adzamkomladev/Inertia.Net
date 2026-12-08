@@ -633,7 +633,8 @@ internal sealed partial class SsrNodeProcess(
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, $"{url}/health");
-            // Not kept for renders: a connection made while something else may hold the port must not outlive the probe.
+            // Use a dedicated pool and close the socket. The port can belong to another process while our renderer starts.
+            request.Options.Set(SsrHttpTransport.OwnedHealthProbeKey, true);
             request.Headers.ConnectionClose = true;
             if (options.Value.Mount is { } mount) request.Options.Set(SsrHttpTransport.MountKey, mount);
             using var response = await httpClients.CreateClient(SsrGateway.HttpClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);

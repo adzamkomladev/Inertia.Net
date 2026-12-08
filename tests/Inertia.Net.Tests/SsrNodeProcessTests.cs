@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -312,6 +313,44 @@ public sealed class SsrNodeProcessTests
             }
 
             throw new InvalidOperationException("Shutdown must target the owned process, not a URL.");
+        }
+    }
+
+    [Fact]
+    public async Task Health_and_render_requests_keep_the_named_client_customizations()
+    {
+        Assert.SkipUnless(NodeAvailable, "node is not on PATH");
+        var primary = new ConcurrentQueue<(string Path, bool Probe, bool Close, bool CustomHeader)>();
+        var delegating = new ConcurrentQueue<(string Path, bool Probe, bool Close, bool CustomHeader)>();
+        var (harness, ssr, _) = Create(configureServices: services =>
+            services.AddHttpClient(InertiaSsr.HttpClientName, client => client.DefaultRequestHeaders.Add("X-Renderer", "custom"))
+                .AddHttpMessageHandler(() => new RecordingHandler(delegating))
+                .ConfigurePrimaryHttpMessageHandler(() => new RecordingHandler(primary)
+                {
+                    InnerHandler = new SocketsHttpHandler { UseProxy = false },
+                }));
+        using (ssr)
+        {
+            await ssr.StartAsync(TestContext.Current.CancellationToken);
+            Assert.Contains("data-server-rendered", await RenderAsync(harness), StringComparison.Ordinal);
+            foreach (var requests in new[] { primary, delegating })
+            {
+                Assert.Contains(("/health", true, true, true), requests);
+                Assert.Contains(("/render", false, false, true), requests);
+            }
+        }
+    }
+
+    private sealed class RecordingHandler(ConcurrentQueue<(string Path, bool Probe, bool Close, bool CustomHeader)> requests)
+        : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            requests.Enqueue((request.RequestUri!.AbsolutePath,
+                request.Options.TryGetValue(SsrHttpTransport.OwnedHealthProbeKey, out var health) && health,
+                request.Headers.ConnectionClose == true,
+                request.Headers.TryGetValues("X-Renderer", out var values) && values.Contains("custom")));
+            return base.SendAsync(request, cancellationToken);
         }
     }
 
