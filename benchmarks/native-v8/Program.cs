@@ -1,9 +1,12 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Inertia.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -41,17 +44,27 @@ internal static class Program
         var page = File.ReadAllBytes(Path.Join(fixtures, "pages", fixture + ".json"));
         var expected = File.ReadAllText(Path.Join(fixtures, framework, fixture + ".html")).TrimEnd('\r', '\n');
         var component = JsonDocument.Parse(page).RootElement.GetProperty("component").GetString()!;
-        var builder = Host.CreateApplicationBuilder();
+        var url = Environment.GetEnvironmentVariable("BENCH_URL");
+        var web = url is null ? null : WebApplication.CreateSlimBuilder();
+        IHostApplicationBuilder builder = web is null ? Host.CreateApplicationBuilder() : web;
         builder.Logging.ClearProviders();
         builder.Logging.AddSimpleConsole(o => o.SingleLine = true).SetMinimumLevel(LogLevel.Warning);
         builder.Services.AddInertia(o =>
         {
             var ssr = o.Ssr;
             ssr.Mode = SsrMode.Required;
-            ssr.Timeout = TimeSpan.FromSeconds(15);
+            ssr.Timeout = TimeSpan.FromSeconds(web is null ? 15 : 5);
+            if (web is not null)
+            {
+                ssr.Concurrency.MaxQueued = 128;
+                ssr.Concurrency.QueueTimeout = TimeSpan.FromSeconds(5);
+            }
             ssr.Concurrency.MaxActive = 1;
             switch (engine)
             {
+                case "off" when web is not null:
+                    ssr.Mode = SsrMode.Disabled;
+                    break;
                 case "quickjs":
                     ssr.Concurrency.MaxActive = workers;
                     ssr.UseQuickJs(q => { q.Workers = workers; q.BundlePath = bundle; });
@@ -86,7 +99,40 @@ internal static class Program
                 default: throw new ArgumentException(engine);
             }
         });
-        using var host = builder.Build();
+        if (web is not null)
+        {
+            web.WebHost.UseUrls(url!);
+            await using var app = web.Build();
+            var gateway = app.Services.GetRequiredService<SsrGateway>();
+            var parts = expected.Split("\n<!--inertia-body-->\n");
+            var head = Encoding.UTF8.GetBytes(parts[0]);
+            var body = Encoding.UTF8.GetBytes(parts[1]);
+            var client = Encoding.UTF8.GetBytes("<script data-page=\"app\" type=\"application/json\">" +
+                Encoding.UTF8.GetString(page) + "</script><div id=\"app\"></div>");
+            app.Run(async http =>
+            {
+                var context = new InertiaRootViewContext(http, component, "app",
+                    InertiaRootViewContext.EmptyViewData, page, "app");
+                using var rendered = engine == "off" ? null : await gateway.RenderAsync(context);
+                if (engine != "off" && (rendered is null || !rendered.Head.Span.SequenceEqual(head)
+                    || !rendered.Body.Span.SequenceEqual(body)))
+                    throw new InvalidOperationException("SSR output changed or fell back");
+                http.Response.ContentType = "text/html; charset=utf-8";
+                var writer = http.Response.BodyWriter;
+                writer.Write("<!doctype html><html><head>"u8);
+                if (rendered is not null) writer.Write(rendered.Head.Span);
+                writer.Write("</head><body>"u8);
+                writer.Write((rendered?.Body ?? client).Span);
+                writer.Write("</body></html>"u8);
+                await writer.FlushAsync();
+            });
+            await app.StartAsync();
+            Console.WriteLine("READY");
+            await Console.In.ReadLineAsync();
+            await app.StopAsync();
+            return;
+        }
+        using var host = ((HostApplicationBuilder)builder).Build();
         await host.StartAsync();
         try
         {

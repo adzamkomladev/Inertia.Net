@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         framework: [react, vue, svelte]
-        page: [todos-25, home, todos-100]
+        workers: [1, 4, 10]
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
@@ -65,29 +65,35 @@ jobs:
           dotnet build-server shutdown
           bun --version
           ls -l bin/*/Inertia.Net.Benchmarks bin/DIRECT/Inertia.Net.Benchmarks.so
-      - name: Check JIT and AOT output before timing
-        id: check
+      - name: Run HTTP memory experiment
         working-directory: benchmarks/native-v8
         run: |
           set -o pipefail
           ulimit -c 0
-          python3 -u run.py --rounds 1 --seconds 0 --workers 1 --frameworks ${{ matrix.framework }} --pages ${{ matrix.page }} 2>&1 | tee check.log
-      - name: Measure each engine sequentially on the same host
-        working-directory: benchmarks/native-v8
-        run: |
-          set -o pipefail
-          { git rev-parse HEAD; uname -a; lscpu; nproc; free -h; dotnet --info; node -p 'process.versions'; bun --version; clang++-22 --version; } | tee runner.txt
-          ulimit -c 0
-          python3 -u run.py --rounds 3 --seconds 5 --workers 1 4 10 \
-            --frameworks ${{ matrix.framework }} --pages ${{ matrix.page }} 2> >(tee diagnostic.log >&2) | tee linux.csv
-          test "$(wc -l < linux.csv)" = 91
-          { echo '### Uncached SSR'; echo '```csv'; cat linux.csv; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          curl -fsSL --retry 3 https://github.com/hatoo/oha/releases/download/v1.17.0/oha-linux-amd64 -o /tmp/oha
+          echo "85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2  /tmp/oha" | sha256sum -c -
+          chmod +x /tmp/oha
+          export PATH="/tmp:$PATH"
+          { git rev-parse HEAD; uname -a; lscpu; nproc; free -h; dotnet --info; oha --version; } > runner.txt
+          framework=${{ matrix.framework }}
+          if [[ "${{ matrix.workers }}" == 1 ]]; then
+            fixtures=../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
+            echo 'profile,renders,stage,used,physical,limit,external' > heap.csv
+            for profile in default rust small; do
+              unset BENCH_HEAP
+              if [[ "$profile" != default ]]; then export BENCH_HEAP="$profile"; fi
+              ./bench-v8 --heap "$fixtures/$framework/embedded.js" "$fixtures/pages/home.json" | sed "s/^/$profile,/" >> heap.csv
+            done
+            unset BENCH_HEAP
+          fi
+          python3 -u http_memory.py "$framework" ${{ matrix.workers }} 2> >(tee diagnostic.log >&2) | tee linux.csv
+          test "$(wc -l < linux.csv)" = 37
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: native-v8-${{ matrix.framework }}-${{ matrix.page }}
+          name: memory-${{ matrix.framework }}-${{ matrix.workers }}
           path: |
             benchmarks/native-v8/runner.txt
             benchmarks/native-v8/linux.csv
-            benchmarks/native-v8/check.log
+            benchmarks/native-v8/heap.csv
             benchmarks/native-v8/diagnostic.log

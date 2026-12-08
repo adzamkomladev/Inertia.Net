@@ -6,6 +6,8 @@
 #include <dlfcn.h>
 #include <memory>
 #include <string>
+#include <fstream>
+#include <iterator>
 
 using namespace v8;
 
@@ -19,6 +21,11 @@ struct Worker {
     Worker() {
         Isolate::CreateParams params;
         params.array_buffer_allocator = allocator.get();
+        if (auto profile = std::getenv("BENCH_HEAP")) {
+            params.constraints.ConfigureDefaultsFromHeapSize(0, 128ull << 20);
+            if (std::string(profile) == "small")
+                params.constraints.set_max_young_generation_size_in_bytes(4ull << 20);
+        }
         isolate = Isolate::New(params);
         isolate->SetMicrotasksPolicy(MicrotasksPolicy::kExplicit);
     }
@@ -103,6 +110,39 @@ extern "C" void bench_free(Worker* worker) { delete worker; }
 // The prebuilt V8 archive uses executable-local TLS. Host .NET in this
 // executable and resolve the four exported C entry points from it.
 int main(int argc, char** argv) {
+    if (argc == 4 && std::string(argv[1]) == "--heap") {
+        auto read = [](const char* path) {
+            std::ifstream file(path);
+            return std::string(std::istreambuf_iterator<char>(file), {});
+        };
+        auto bundle = read(argv[2]), page = read(argv[3]);
+        bench_init();
+        std::unique_ptr<Worker> worker(bench_new(bundle.data(), bundle.size()));
+        if (!worker || page.empty()) return 1;
+        auto iso = worker->isolate;
+        Isolate::Scope entered(iso);
+        std::string golden;
+        auto stats = [&](int count, const char* stage) {
+            HeapStatistics h;
+            iso->GetHeapStatistics(&h);
+            std::printf("%d,%s,%zu,%zu,%zu,%zu\n", count, stage, h.used_heap_size(),
+                        h.total_physical_size(), h.heap_size_limit(), h.external_memory());
+        };
+        stats(0, "init");
+        for (int i = 1; i <= 4000; ++i) {
+            int size = 0;
+            auto result = bench_render(worker.get(), page.data(), page.size(), &size);
+            if (!result || !size) return 1;
+            if (i == 1) golden.assign(result, size);
+            if (golden.compare(0, golden.size(), result, size)) return 1;
+            if (i % 100 == 0) stats(i, "render");
+            if (i % 2000 == 0) {
+                iso->LowMemoryNotification();
+                stats(i, "collected");
+            }
+        }
+        return 0;
+    }
     if (argc == 9 && std::string(argv[8]) == "aot") {
         auto library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
         if (!library) { std::fprintf(stderr, "%s\n", dlerror()); return 2; }
