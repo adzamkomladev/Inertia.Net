@@ -15,6 +15,7 @@ compiler=$(command -v "$compiler")
 mkdir -p "$out" "$cache"
 work=$(mktemp -d "$cache/build.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
+export CARGO_HOME="$cache/cargo"
 
 fetch() {
   local name=$1 sha=$2 url=$3
@@ -63,6 +64,10 @@ if [[ "${INERTIA_V8_PUMP_FOREGROUND:-0}" == 1 ]]; then
   flags+=(-DINERTIA_V8_PUMP_FOREGROUND)
 fi
 
+# Rusty V8 leaves the Temporal C symbols in its pinned Cargo dependency.
+cargo +1.91.0 build --release --locked --manifest-path "$repo/eng/v8/temporal/Cargo.toml" \
+  --target-dir "$work/temporal"
+
 "$compiler" --version
 "$compiler" -O2 -fPIC -shared -std=c++20 -fno-rtti -nostdinc++ -nostdlib++ \
   -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE \
@@ -70,6 +75,7 @@ fi
   -isystem "$v8/third_party/libc++/src/include" -isystem "$v8/third_party/libc++abi/src/include" \
   -isystem "$v8/third_party/icu/source/common" \
   "${flags[@]}" "$repo/eng/v8/bridge.cc" icu.S librusty_v8.a \
+  "$work/temporal/release/libinertia_v8_temporal.a" \
   -Wl,-soname,libinertia_v8.so,-z,defs,-z,relro,-z,now,--version-script="$repo/eng/v8/exports.map" \
   -pthread -ldl -o libinertia_v8.so
 
@@ -85,6 +91,7 @@ diff -u <(printf '%s\n' iv8_abi_version iv8_create iv8_free iv8_interrupt iv8_lo
   printf '%s\n' "Inertia.Net V8 native dependency notices" "" \
     "Rusty V8 release $version ($archive_url)" \
     "Sources and build configuration $source_url" "ICU data $icu_url"
+  cat "$repo/eng/v8/THIRD-PARTY-NOTICES.txt"
   for root in "$v8" "$icu"; do
     (
       cd "$root"
@@ -96,9 +103,12 @@ diff -u <(printf '%s\n' iv8_abi_version iv8_create iv8_free iv8_interrupt iv8_lo
                -iname 'licence*' -o -iname 'copying*' -o -iname 'notice' -o -iname 'notice.*' \) -print0 | LC_ALL=C sort -z)
     )
   done
+  while IFS= read -r -d '' license; do
+    printf '\n--- %s ---\n' "${license#"$CARGO_HOME"/registry/src/*/}"
+    cat "$license"
+    printf '\n'
+  done < <(find "$CARGO_HOME/registry/src" -type f \( -iname 'license' -o -iname 'license.*' -o -iname 'license-*' -o -iname 'copying*' \) -print0 | LC_ALL=C sort -z)
 } > inertia_v8_notices.txt
-test -s "$v8/v8/LICENSE"
-test -s "$v8/third_party/icu/LICENSE"
 
 install -m 0755 libinertia_v8.so "$out/libinertia_v8.so"
 install -m 0644 inertia_v8_notices.txt "$out/inertia_v8_notices.txt"

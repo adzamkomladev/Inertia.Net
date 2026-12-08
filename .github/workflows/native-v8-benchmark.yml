@@ -75,6 +75,7 @@ jobs:
       - name: Build V8 preview probe
         if: env.SUITE == 'preview'
         run: |
+          rustup toolchain install 1.91.0 --profile minimal
           CXX=clang++-22 bash eng/v8/build-native.sh
           cd benchmarks/native-v8
           dotnet publish Probe.csproj -c Release -p:BenchmarkV8Preview=true -o bin/preview-jit

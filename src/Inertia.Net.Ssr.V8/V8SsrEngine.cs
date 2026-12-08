@@ -48,7 +48,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
                 foreach (var worker in _workers) worker.Start();
             }
 
-            await Task.WhenAll(_workers.Select(static worker => worker.Started)).ConfigureAwait(false);
+            await Task.WhenAll(_workers.Select(static worker => worker.Started)).WaitAsync(startup.Token).ConfigureAwait(false);
             startup.Token.ThrowIfCancellationRequested();
             lock (_lifecycle)
             {

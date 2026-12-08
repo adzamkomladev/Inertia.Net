@@ -1,0 +1,11 @@
+[package]
+name = "inertia-v8-temporal"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+temporal_capi = { version = "=0.2.3", features = ["zoneinfo64"] }
