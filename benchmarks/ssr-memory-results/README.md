@@ -1,5 +1,7 @@
 # Vue memory and HTTP SSR on .NET 10
 
+The [packaged V8 preview comparison](preview.md) measures the normal .NET host against the launcher prototype on all three frameworks.
+
 [Interactive comparison with dark mode](comparison.html) · [All nine tables](tables.md) · [Summary](summary.csv) · [324 rounds](rounds.csv) · [GitHub Actions](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48139776171)
 
 Follow-up study on one runner applies the 128 MiB profile and compares the effect of servicing V8 foreground tasks. [Foreground task results](foreground.md)
