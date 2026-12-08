@@ -53,6 +53,11 @@ jobs:
           bash eng/quickjs/build-native.sh linux-x64
           dotnet build Inertia.Net.slnx -c Release -warnaserror
           dotnet test --solution Inertia.Net.slnx -c Release --no-build
+          dotnet pack Inertia.Net.slnx -c Release --no-build -warnaserror -o "$RUNNER_TEMP/solution-pack"
+          if compgen -G "$RUNNER_TEMP/solution-pack/Inertia.Net.Ssr.V8.*.nupkg"; then
+            echo "V8 must be packed explicitly through the preview workflow." >&2
+            exit 1
+          fi
           bash eng/aot-smoke.sh
 
   pack:

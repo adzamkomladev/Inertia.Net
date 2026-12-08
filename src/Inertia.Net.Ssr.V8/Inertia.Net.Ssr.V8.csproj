@@ -19,7 +19,7 @@
     <None Include="../../artifacts/native/linux-x64/inertia_v8_notices.txt"
           Pack="true" PackagePath="/" Condition="Exists('../../artifacts/native/linux-x64/inertia_v8_notices.txt')" />
   </ItemGroup>
-  <Target Name="_CheckV8NativeAsset" BeforeTargets="GenerateNuspec">
+  <Target Name="_CheckV8NativeAsset" BeforeTargets="GenerateNuspec" Condition="'$(IsPackable)' == 'true'">
     <Error Condition="!Exists('$(_V8Library)')" Text="Build the native V8 library with eng/v8/build-native.sh before packing." />
     <Error Condition="!Exists('$(MSBuildThisFileDirectory)../../artifacts/native/linux-x64/inertia_v8_notices.txt')" Text="The V8 third-party notices are missing." />
   </Target>
