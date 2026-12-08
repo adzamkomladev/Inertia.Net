@@ -33,7 +33,8 @@ internal static partial class EmbeddedSsrConsole
             if (level != LogLevel.None && logger.IsEnabled(level))
             {
                 component ??= ReadComponent(pageJson);
-                LogMessage(logger, level, engine, component, SingleLine(Encoding.UTF8.GetString(records[..length])));
+                var message = SingleLine(Encoding.UTF8.GetString(records[..length]));
+                LogMessage(logger, level, engine, component, message);
             }
             records = records[length..];
         }
@@ -79,6 +80,6 @@ internal static partial class EmbeddedSsrConsole
 
     private static bool NeedsReplacement(char c) => char.IsControl(c) || c is '\u2028' or '\u2029';
 
-    [LoggerMessage(Message = "{Engine} SSR console ({Component}) {Message}")]
+    [LoggerMessage(Message = "{Engine} SSR console ({Component}) {Message}", SkipEnabledCheck = true)]
     private static partial void LogMessage(ILogger logger, LogLevel level, string engine, string component, string message);
 }
