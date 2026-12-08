@@ -178,9 +178,9 @@ jobs:
           elif [[ "$SUITE" == sidecars ]]; then
             workers=(1)
             rounds=1
-            rows=5
+            rows=7
             profiles=()
-            extra+=(--seconds 60 --normal-health --engines node bun)
+            extra+=(--seconds 60 --normal-health --keep-going --engines node bun bun-long-idle)
           fi
           fixtures=../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
           echo 'profile,renders,stage,used,physical,limit,external' > heap.csv

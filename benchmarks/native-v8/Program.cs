@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Console;
 
 internal static class Program
 {
@@ -52,6 +53,7 @@ internal static class Program
         IHostApplicationBuilder builder = web is null ? Host.CreateApplicationBuilder() : web;
         builder.Logging.ClearProviders();
         builder.Logging.AddSimpleConsole(o => o.SingleLine = true).SetMinimumLevel(LogLevel.Warning);
+        builder.Services.Configure<ConsoleLoggerOptions>(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
         if (engine != "bare") builder.Services.AddInertia(o =>
         {
             var ssr = o.Ssr;
@@ -114,6 +116,8 @@ internal static class Program
                         n.Environment["NODE_ENV"] = "production";
                         n.Environment["BENCH_BUNDLE"] = bundle;
                         n.Environment["BENCH_NORMAL_HEALTH"] = normalHealth ? "1" : "0";
+                        if (Environment.GetEnvironmentVariable("BENCH_BUN_LONG_IDLE") == "1")
+                            n.Environment["BENCH_BUN_LONG_IDLE"] = "1";
                     });
                     break;
                 default: throw new ArgumentException(engine);

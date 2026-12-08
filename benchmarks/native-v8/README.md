@@ -88,7 +88,9 @@ For a longer instance check, set `--seconds 1800 --rounds 1 --rate 100 --normal-
 and select the applicable cases with `--engines`. Record failures and restarts independently
 of throughput. A short run with the benchmark's 30-second liveness interval primarily measures rendering.
 The `sidecars` suite exercises Vue Home for one minute in each .NET mode with Node and Bun,
-one worker each, normal five-second liveness checks and Bun's default idle timeout.
+one worker each and normal five-second liveness checks. It compares Bun's default
+idle timeout to the 60-second timeout used in the other suites. The suite runs the
+remaining cases after a failure, preserves verified rows and exits nonzero.
 
 The `tuning` suite compares the V8 128 reference to `v8-pump`, which also runs at most
 one nonblocking V8 foreground task before each render. Both profiles run on the same

@@ -35,7 +35,7 @@ At startup, Preferred mode allows the app to serve the client shell if the rende
 
 ## Size and operate the worker pool
 
-Start with the default of one isolate per mount. Measure worker count against p99 latency, CPU availability and container memory under expected traffic. Each isolate has its own JavaScript heap. The configured budget governs V8's heap and permits temporary recovery headroom. Resident memory also includes V8 native allocations, compiled code, .NET and ASP.NET Core. Use the RSS and container memory from a representative soak to size deployments.
+Start with the default of one isolate per mount. Measure worker count against p99 latency, CPU availability and container memory under expected traffic. Each isolate has its own JavaScript heap. The configured budget governs V8's heap and permits temporary recovery headroom. ArrayBuffer backing stores have a separate limit of the same size. Resident memory includes both, along with compiled code, other native allocations and the .NET host. Use the RSS and container memory from a representative soak to size deployments.
 
 Native AOT typically reduces host memory while V8 continues to compile JavaScript. Check your deployment's executable-memory support. Use only trusted application bundles. Each worker can reuse its JavaScript context across requests. Keep request state local to the render function. Select the managed Node sidecar when SSR needs its own process boundary.
 

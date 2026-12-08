@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 FRAMEWORKS = ("react", "vue", "svelte")
 FIXTURES = ("home", "todos-25", "todos-100")
@@ -38,8 +39,9 @@ def arguments():
     parser.add_argument("--warmup", default=3, type=int)
     parser.add_argument("--rate", default=0, type=int, help="Fixed requests/s. Zero runs at saturation.")
     parser.add_argument("--modes", nargs="+", choices=("jit", "aot"), default=("jit", "aot"))
-    parser.add_argument("--engines", nargs="+", choices=(*ENGINES, "v8-pump", "v8-preview"), default=ENGINES)
+    parser.add_argument("--engines", nargs="+", choices=(*ENGINES, "v8-pump", "v8-preview", "bun-long-idle"), default=ENGINES)
     parser.add_argument("--normal-health", action="store_true", help="Use normal sidecar liveness checks.")
+    parser.add_argument("--keep-going", action="store_true", help="Measure remaining cases after a failure, then exit nonzero.")
     parser.add_argument("--fixtures", type=Path, default=Path(os.getenv(
         "FIXTURES", "../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures")))
     args = parser.parse_args()
@@ -171,12 +173,16 @@ def check_http(expected):
 
 
 def run(args, mode, variant, workers, dotnet, fxr):
-    engine, _, heap = variant.partition("-") if variant != "v8-preview" else (variant, "", "")
+    if variant.startswith("v8-") and variant != "v8-preview":
+        engine, _, heap = variant.partition("-")
+    else:
+        engine, heap = ("bun" if variant == "bun-long-idle" else variant), ""
     env = dict(os.environ, BENCH_URL=URL, DOTNET_ROOT=str(dotnet.parent), BENCH_HOSTFXR=str(fxr))
     env.pop("BENCH_HEAP", None)
     if heap:
         env["BENCH_HEAP"] = heap
     env["BENCH_NORMAL_HEALTH"] = str(int(args.normal_health))
+    env["BENCH_BUN_LONG_IDLE"] = str(int(variant == "bun-long-idle"))
     flavor = {"v8": "DIRECT", "clearscript": "CLEAR_ONLY"}.get(engine, "BASIC")
     app = "Inertia.Net.Benchmarks"
     if variant == "v8-preview":
@@ -225,6 +231,17 @@ def run(args, mode, variant, workers, dotnet, fxr):
                 pass
 
 
+def measure_round(args, mode, variant, workers, dotnet, fxr):
+    for attempt in range(3):
+        try:
+            return run(args, mode, variant, workers, dotnet, fxr), attempt
+        except ShutdownError as error:
+            if (mode, variant, error.status) != ("aot", "clearscript", -signal.SIGSEGV) or attempt == 2:
+                raise
+            print(f"Discarded ClearScript Native AOT round after teardown SIGSEGV. "
+                  f"Retrying in a fresh process ({attempt + 1}/2).", file=sys.stderr, flush=True)
+
+
 def main():
     args = arguments()
     dotnet = Path(shutil.which("dotnet")).resolve()
@@ -236,23 +253,25 @@ def main():
                "managed_bytes_per_request managed_heap_mib gen0 gen1 gen2 gc_pause_ms html_sha256 retries")
     writer.writerow(columns.split())
     configs = list(itertools.product(args.workers, args.modes, args.engines))
+    failures = []
     for n in range(args.rounds):
         order = configs if n % 2 == 0 else configs[::-1]
         shift = n * len(order) // args.rounds
         for workers, mode, variant in order[shift:] + order[:shift]:
             print(n + 1, workers, mode, variant, file=sys.stderr, flush=True)
-            for attempt in range(3):
-                try:
-                    values = run(args, mode, variant, workers, dotnet, fxr)
-                    break
-                except ShutdownError as error:
-                    if (mode, variant, error.status) != ("aot", "clearscript", -signal.SIGSEGV) or attempt == 2:
-                        raise
-                    print(f"Discarded ClearScript Native AOT round after teardown SIGSEGV. "
-                          f"Retrying in a fresh process ({attempt + 1}/2).", file=sys.stderr, flush=True)
+            try:
+                values, retries = measure_round(args, mode, variant, workers, dotnet, fxr)
+            except Exception:
+                if not args.keep_going:
+                    raise
+                failures.append((n + 1, workers, mode, variant))
+                traceback.print_exc(file=sys.stderr)
+                continue
             writer.writerow([args.framework, args.page, workers, n + 1, mode, variant, args.rate,
-                             *values, attempt])
+                             *values, retries])
             sys.stdout.flush()
+    if failures:
+        raise SystemExit(f"Failed configurations: {failures}")
 
 
 if __name__ == "__main__":
