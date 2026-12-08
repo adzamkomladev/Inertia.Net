@@ -2,6 +2,7 @@
 
 The [packaged V8 preview comparison](preview.md) measures the normal .NET host against the launcher prototype on all three frameworks.
 The [constrained Vue soak](soak.md) records 30 minutes of Native AOT rendering and five subsequent idle minutes.
+The [matched-rate comparison](matched.md) holds throughput steady across bare Kestrel, SSR off, precomputed HTML and the real engines. The [sidecar diagnostics](sidecars.md) document the Bun health-probe issue and its verification.
 
 [Interactive comparison with dark mode](comparison.html) · [All nine tables](tables.md) · [Summary](summary.csv) · [324 rounds](rounds.csv) · [GitHub Actions](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48139776171)
 

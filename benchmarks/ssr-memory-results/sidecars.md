@@ -46,3 +46,13 @@ python3 http_memory.py vue 1 --rounds 1 --seconds 60 --normal-health --keep-goin
 [Pool isolation workflow at ea66ec8](https://github.com/adzamkomladev/Inertia.Net/blob/ea66ec86d45f72ebf8e1eda67c0f91e583b7b4b8/.github/workflows/native-v8-benchmark.yml) · [Timeout workflow at 3e024eb](https://github.com/adzamkomladev/Inertia.Net/blob/3e024eb465d90a5a948131f7ad46dcf19d4d1f85/.github/workflows/native-v8-benchmark.yml)
 
 [Pool isolation run and diagnostic logs](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48165464002) · [Verified rounds with run provenance](sidecars-verified.csv)
+
+## Production transport verification
+
+The ordinary `sidecars` suite passed with the production transport isolation at commit
+`8a17088`. Each mode exercised Node, Bun with its default idle timeout and Bun with a
+60-second timeout. All six one-minute rounds used five-second health checks and verified
+a combined 2,642,771 completed HTTP responses with zero HTTP errors. The archived
+diagnostic handler was absent from this run.
+
+[Production transport run](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48167843657) · [Verified rounds with run provenance](sidecars-verified.csv)
