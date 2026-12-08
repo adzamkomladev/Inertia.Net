@@ -2,6 +2,12 @@ name: Native V8 SSR benchmark
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Benchmark suite
+        type: choice
+        default: smoke
+        options: [smoke, http, matched, gateway]
   push:
     branches: [codex/native-v8-benchmark]
     paths:
@@ -16,15 +22,16 @@ permissions:
 jobs:
   benchmark:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 65
     strategy:
       fail-fast: false
-      matrix:
-        framework: [react, vue, svelte]
-        workers: [1, 4, 10]
+      matrix: ${{ fromJSON((inputs.suite == 'http' || inputs.suite == 'matched' || inputs.suite == 'gateway') && '{"framework":["react","vue","svelte"],"page":["home","todos-25","todos-100"]}' || '{"framework":["vue"],"page":["home"]}') }}
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
+      SUITE: ${{ inputs.suite || 'smoke' }}
+      FRAMEWORK: ${{ matrix.framework }}
+      PAGE: ${{ matrix.page }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,7 +72,33 @@ jobs:
           dotnet build-server shutdown
           bun --version
           ls -l bin/*/Inertia.Net.Benchmarks bin/DIRECT/Inertia.Net.Benchmarks.so
-      - name: Run HTTP memory experiment
+      - name: Record environment
+        working-directory: benchmarks/native-v8
+        run: |
+          fixtures=../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
+          {
+            git rev-parse HEAD
+            uname -a
+            lscpu
+            nproc
+            free -h
+            dotnet --info
+            node --version
+            bun --version
+            sha256sum bench-v8
+            sha256sum "$fixtures/$FRAMEWORK/embedded.js" "$fixtures/pages/$PAGE.json" "$fixtures/$FRAMEWORK/$PAGE.html"
+            cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max
+          } > runner.txt
+      - name: Run gateway study
+        if: env.SUITE == 'gateway'
+        working-directory: benchmarks/native-v8
+        run: |
+          ulimit -c 0
+          python3 -u run.py --frameworks "$FRAMEWORK" --pages "$PAGE" \
+            --rounds 3 --seconds 5 --workers 1 4 10 > gateway.csv 2> diagnostic.log
+          test "$(wc -l < gateway.csv)" = 91
+      - name: Run HTTP study
+        if: env.SUITE != 'gateway'
         working-directory: benchmarks/native-v8
         run: |
           set -o pipefail
@@ -74,26 +107,36 @@ jobs:
           echo "85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2  /tmp/oha" | sha256sum -c -
           chmod +x /tmp/oha
           export PATH="/tmp:$PATH"
-          { git rev-parse HEAD; uname -a; lscpu; nproc; free -h; dotnet --info; oha --version; } > runner.txt
-          framework=${{ matrix.framework }}
-          if [[ "${{ matrix.workers }}" == 1 ]]; then
-            fixtures=../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
-            echo 'profile,renders,stage,used,physical,limit,external' > heap.csv
-            for profile in default rust small; do
-              unset BENCH_HEAP
-              if [[ "$profile" != default ]]; then export BENCH_HEAP="$profile"; fi
-              ./bench-v8 --heap "$fixtures/$framework/embedded.js" "$fixtures/pages/home.json" | sed "s/^/$profile,/" >> heap.csv
-            done
-            unset BENCH_HEAP
+          oha --version >> runner.txt
+          workers=(1 4 10)
+          rounds=3
+          rows=181
+          extra=()
+          if [[ "$SUITE" == smoke ]]; then
+            workers=(1)
+            rounds=1
+            rows=21
+            extra+=(--seconds 3)
+          elif [[ "$SUITE" == matched ]]; then
+            extra+=(--rate 100)
           fi
-          python3 -u http_memory.py "$framework" ${{ matrix.workers }} 2> >(tee diagnostic.log >&2) | tee linux.csv
-          test "$(wc -l < linux.csv)" = 37
+          fixtures=../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
+          echo 'profile,renders,stage,used,physical,limit,external' > heap.csv
+          for profile in default rust small; do
+            if [[ "$profile" == default ]]; then unset BENCH_HEAP; else export BENCH_HEAP="$profile"; fi
+            ./bench-v8 --heap "$fixtures/$FRAMEWORK/embedded.js" "$fixtures/pages/$PAGE.json" | sed "s/^/$profile,/" >> heap.csv
+          done
+          unset BENCH_HEAP
+          python3 -u http_memory.py "$FRAMEWORK" "${workers[@]}" --page "$PAGE" --rounds "$rounds" "${extra[@]}" \
+            > http.csv 2> diagnostic.log
+          test "$(wc -l < http.csv)" = "$rows"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: memory-${{ matrix.framework }}-${{ matrix.workers }}
+          name: ssr-${{ env.SUITE }}-${{ matrix.framework }}-${{ matrix.page }}
           path: |
             benchmarks/native-v8/runner.txt
-            benchmarks/native-v8/linux.csv
+            benchmarks/native-v8/gateway.csv
+            benchmarks/native-v8/http.csv
             benchmarks/native-v8/heap.csv
             benchmarks/native-v8/diagnostic.log

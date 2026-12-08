@@ -43,13 +43,16 @@ internal static class Program
         var bundle = Path.Join(fixtures, framework, "embedded.js");
         var page = File.ReadAllBytes(Path.Join(fixtures, "pages", fixture + ".json"));
         var expected = File.ReadAllText(Path.Join(fixtures, framework, fixture + ".html")).TrimEnd('\r', '\n');
+        var parts = expected.Split("\n<!--inertia-body-->\n");
+        var goldenHead = Encoding.UTF8.GetBytes(parts[0]);
+        var goldenBody = Encoding.UTF8.GetBytes(parts[1]);
         var component = JsonDocument.Parse(page).RootElement.GetProperty("component").GetString()!;
         var url = Environment.GetEnvironmentVariable("BENCH_URL");
         var web = url is null ? null : WebApplication.CreateSlimBuilder();
         IHostApplicationBuilder builder = web is null ? Host.CreateApplicationBuilder() : web;
         builder.Logging.ClearProviders();
         builder.Logging.AddSimpleConsole(o => o.SingleLine = true).SetMinimumLevel(LogLevel.Warning);
-        builder.Services.AddInertia(o =>
+        if (engine != "bare") builder.Services.AddInertia(o =>
         {
             var ssr = o.Ssr;
             ssr.Mode = SsrMode.Required;
@@ -64,6 +67,10 @@ internal static class Program
             {
                 case "off" when web is not null:
                     ssr.Mode = SsrMode.Disabled;
+                    break;
+                case "precomputed" when web is not null:
+                    ssr.Concurrency.MaxActive = workers;
+                    ssr.UseEngine("Precomputed", _ => new PrecomputedEngine(goldenHead, goldenBody), workers);
                     break;
                 case "quickjs":
                     ssr.Concurrency.MaxActive = workers;
@@ -87,8 +94,8 @@ internal static class Program
                     {
                         n.BundlePath = Path.GetFullPath(engine == "bun" ? "bun.mjs" : "server.mjs");
                         n.Executable = engine;
-                        // Avoid a connection-closing health request during the timed interval.
-                        n.LivenessInterval = TimeSpan.FromSeconds(30);
+                        if (Environment.GetEnvironmentVariable("BENCH_NORMAL_HEALTH") != "1")
+                            n.LivenessInterval = TimeSpan.FromSeconds(30);
                         n.Instances = workers;
                         n.BasePort = 27283;
                         n.ReadyOutput = "fixture ready";
@@ -103,19 +110,23 @@ internal static class Program
         {
             web.WebHost.UseUrls(url!);
             await using var app = web.Build();
-            var gateway = app.Services.GetRequiredService<SsrGateway>();
-            var parts = expected.Split("\n<!--inertia-body-->\n");
-            var head = Encoding.UTF8.GetBytes(parts[0]);
-            var body = Encoding.UTF8.GetBytes(parts[1]);
+            var gateway = engine == "bare" ? null : app.Services.GetRequiredService<SsrGateway>();
             var client = Encoding.UTF8.GetBytes("<script data-page=\"app\" type=\"application/json\">" +
                 Encoding.UTF8.GetString(page) + "</script><div id=\"app\"></div>");
             app.Run(async http =>
             {
-                var context = new InertiaRootViewContext(http, component, "app",
-                    InertiaRootViewContext.EmptyViewData, page, "app");
-                using var rendered = engine == "off" ? null : await gateway.RenderAsync(context);
-                if (engine != "off" && (rendered is null || !rendered.Head.Span.SequenceEqual(head)
-                    || !rendered.Body.Span.SequenceEqual(body)))
+                if (!HttpMethods.IsGet(http.Request.Method) || http.Request.Path != "/")
+                {
+                    http.Response.StatusCode = StatusCodes.Status404NotFound;
+                    return;
+                }
+                using var rendered = engine == "off" || gateway is null
+                    ? null
+                    : await gateway.RenderAsync(new InertiaRootViewContext(http, component, "app",
+                        InertiaRootViewContext.EmptyViewData, page, "app"));
+                if (gateway is not null && engine != "off" &&
+                    (rendered is null || !rendered.Head.Span.SequenceEqual(goldenHead)
+                        || !rendered.Body.Span.SequenceEqual(goldenBody)))
                     throw new InvalidOperationException("SSR output changed or fell back");
                 http.Response.ContentType = "text/html; charset=utf-8";
                 var writer = http.Response.BodyWriter;
@@ -128,7 +139,12 @@ internal static class Program
             });
             await app.StartAsync();
             Console.WriteLine("READY");
-            await Console.In.ReadLineAsync();
+            while (await Console.In.ReadLineAsync() == "STATS")
+            {
+                long[] counters = [GC.GetTotalAllocatedBytes(precise: true), GC.GetGCMemoryInfo().HeapSizeBytes,
+                    GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), GC.GetTotalPauseDuration().Ticks];
+                Console.WriteLine("STATS " + JsonSerializer.Serialize(counters, ProbeJson.Default.Int64Array));
+            }
             await app.StopAsync();
             return;
         }
@@ -174,7 +190,25 @@ internal static class Program
         }
         finally { await host.StopAsync(); }
     }
+
+    private sealed class PrecomputedEngine(byte[] head, byte[] body) : ISsrEngine
+    {
+        public string Name => "precomputed";
+        public bool IsReady { get; private set; }
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            IsReady = true;
+            return Task.CompletedTask;
+        }
+        public ValueTask<SsrEngineResult> RenderAsync(ReadOnlyMemory<byte> pageJson, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(SsrEngineResult.Rendered(new SsrRender(head, body)));
+        }
+        public void Dispose() => IsReady = false;
+    }
 }
 
 [System.Text.Json.Serialization.JsonSerializable(typeof(double[]))]
+[System.Text.Json.Serialization.JsonSerializable(typeof(long[]))]
 internal partial class ProbeJson : System.Text.Json.Serialization.JsonSerializerContext;
