@@ -2766,9 +2766,11 @@ pages whose JSON is the same for every anonymous visitor are then served from th
 ### Embedded SSR
 
 Embedded SSR renders pages inside the app's own process, so there is no Node.js or Bun server to install, start, supervise or call.
-You deploy one app. The engine comes from a separate package: today that is `Inertia.Net.Ssr.QuickJs`, which embeds
+You deploy one app. The `Inertia.Net.Ssr.QuickJs` package embeds
 [QuickJS](https://bellard.org/quickjs/), a small JavaScript engine made for embedding. The gateway, the cache, render-behind, prewarm
 and the fallbacks above all apply.
+
+The direct V8 preview uses the same embedded bundle contract and supports ordinary JIT and Native AOT applications on Linux x64 with glibc 2.39 or later. [V8 preview guide](docs/embedded-v8-preview.md)
 
 ```csharp
 builder.Services.AddInertia(o => o.Ssr.UseQuickJs()); // ssr/embedded.js; Workers default to half the processor count, 1 to 8

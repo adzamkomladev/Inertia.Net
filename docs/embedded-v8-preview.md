@@ -4,7 +4,7 @@
 
 ## Configure the renderer
 
-Download the `v8-preview-feed` artifact and unzip both packages into a local NuGet source. To build your own feed, build the bridge on Linux x64 and pack both managed projects with the same prerelease version. [Verified GitHub build](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48160965793) · [Native build instructions](../eng/v8/README.md)
+Download the `v8-preview-feed` artifact and unzip both packages into a local NuGet source. To build your own feed, build the bridge on Linux x64 and pack both managed projects with the same prerelease version. [Verified GitHub build](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48167768756) · [Native build instructions](../eng/v8/README.md)
 
 ```sh
 version=1.12.1-preview.1
