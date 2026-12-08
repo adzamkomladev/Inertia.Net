@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "../embedded-console.h"
 
 #include <libplatform/libplatform.h>
 #include <v8.h>
@@ -72,6 +73,7 @@ struct Worker {
     std::atomic<bool> interrupted{false};
     bool heap_limited = false;
     std::string output;
+    inertia_console console{};
 
     int failure(int fallback) const {
         if (heap_limited || allocator->limit_exceeded()) return IV8_HEAP_LIMIT;
@@ -85,6 +87,50 @@ struct Worker {
         isolate->Dispose();
     }
 };
+
+template<uint8_t Level>
+void console_write(const v8::FunctionCallbackInfo<v8::Value>& args) {
+    auto* isolate = args.GetIsolate();
+    auto* worker = static_cast<Worker*>(isolate->GetData(0));
+    if (!inertia_console_begin(&worker->console, Level)) return;
+    for (int i = 0; i < args.Length() && i < 8; ++i) {
+        if (i) inertia_console_append(&worker->console, " ", 1);
+        const auto value = args[i];
+        if (!value->IsString() && !value->IsNumber() && !value->IsBoolean() &&
+            !value->IsNullOrUndefined()) {
+            inertia_console_append(&worker->console, "[value]", 7);
+            continue;
+        }
+        v8::Local<v8::String> text;
+        if (!value->ToString(isolate->GetCurrentContext()).ToLocal(&text)) break;
+        if (text->Length() > 512) {
+            inertia_console_append(&worker->console, "[long string]", 13);
+            continue;
+        }
+        char bytes[512];
+        auto size = text->WriteUtf8(isolate, bytes, sizeof bytes, v8::String::WriteFlags::kReplaceInvalidUtf8);
+        inertia_console_append(&worker->console, bytes, size);
+    }
+    inertia_console_end(&worker->console);
+}
+
+bool install_console(v8::Isolate* isolate, v8::Local<v8::Context> context) {
+    const char* names[] = {"log", "info", "warn", "error", "debug"};
+    const v8::FunctionCallback callbacks[] = {console_write<0>, console_write<1>, console_write<2>,
+                                             console_write<3>, console_write<4>};
+    const auto key = v8::String::NewFromUtf8Literal(isolate, "console");
+    v8::Local<v8::Value> existing;
+    if (!context->Global()->Get(context, key).ToLocal(&existing)) return false;
+    auto console = existing->IsObject() ? existing.As<v8::Object>() : v8::Object::New(isolate);
+    for (size_t i = 0; i < sizeof names / sizeof *names; ++i) {
+        v8::Local<v8::String> name;
+        v8::Local<v8::Function> method;
+        if (!v8::String::NewFromUtf8(isolate, names[i]).ToLocal(&name) ||
+            !v8::Function::New(context, callbacks[i]).ToLocal(&method) ||
+            !console->Set(context, name, method).FromMaybe(false)) return false;
+    }
+    return existing->IsObject() || context->Global()->Set(context, key, console).FromMaybe(false);
+}
 
 size_t near_heap_limit(void* data, size_t current, size_t) {
     auto* worker = static_cast<Worker*>(data);
@@ -110,6 +156,7 @@ extern "C" void* iv8_create(uint64_t heap_limit) {
         auto* isolate = v8::Isolate::New(params);
         if (!isolate) return nullptr;
         worker->isolate = isolate;
+        isolate->SetData(0, worker.get());
         isolate->SetMicrotasksPolicy(v8::MicrotasksPolicy::kExplicit);
         isolate->AddNearHeapLimitCallback(near_heap_limit, worker.get());
         return worker.release();
@@ -128,6 +175,7 @@ extern "C" int iv8_load(void* handle, const uint8_t* bundle, int length) {
     auto context = v8::Context::New(isolate);
     v8::Context::Scope active(context);
     v8::TryCatch errors(isolate);
+    if (!install_console(isolate, context)) return worker->failure(IV8_EXECUTION_ERROR);
     v8::Local<v8::String> text;
     v8::Local<v8::Script> script;
     v8::Local<v8::Value> function;
@@ -149,6 +197,7 @@ extern "C" const uint8_t* iv8_render(void* handle, const uint8_t* page, int leng
                                     int max_response_bytes, int* output_length, int* status) {
     *output_length = 0;
     auto* worker = static_cast<Worker*>(handle);
+    if (worker) inertia_console_reset(&worker->console);
     if (!worker || !page || length <= 0 || max_response_bytes <= 0 || worker->function.IsEmpty()) {
         *status = IV8_EXECUTION_ERROR;
         return nullptr;
@@ -227,3 +276,11 @@ extern "C" void iv8_interrupt(void* handle) {
 }
 
 extern "C" void iv8_free(void* handle) { delete static_cast<Worker*>(handle); }
+
+extern "C" void iv8_console_enable(void* handle) { static_cast<Worker*>(handle)->console.enabled = 1; }
+
+extern "C" const uint8_t* iv8_console_read(void* handle, int* length) {
+    auto& console = static_cast<Worker*>(handle)->console;
+    *length = static_cast<int>(console.length);
+    return console.bytes;
+}

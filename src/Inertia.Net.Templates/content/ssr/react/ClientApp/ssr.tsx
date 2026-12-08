@@ -1,7 +1,7 @@
 import { createInertiaApp } from '@inertiajs/react'
 
-//#if (quickJsSsr)
-// Development only: while Vite runs, Inertia.Net renders pages through this entry. Otherwise QuickJS renders ssr/embedded.js.
+//#if (embeddedSsr)
+// Vite uses this entry for development SSR. The production bundle uses ClientApp/embedded.tsx.
 //#else
 // The SSR entry: @inertiajs/vite wraps this call with the SSR server bootstrap in `vite build --ssr`.
 //#endif

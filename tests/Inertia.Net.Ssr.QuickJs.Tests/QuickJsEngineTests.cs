@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Inertia.Net.Ssr.QuickJs.Tests;
@@ -77,6 +78,50 @@ public sealed class QuickJsEngineTests : IDisposable
         using var engine = await StartAsync(Bundle("""globalThis.renderInertiaPage = (json) => JSON.stringify({ head: ["<title>t</title>"], body: "<div>" + JSON.parse(json).component + "</div>" })"""));
         using var render = (await RenderAsync(engine, """{"component":"Sync"}"""u8.ToArray())).Render!;
         Assert.Equal("<title>t</title>\n<!--inertia-body-->\n<div>Sync</div>", Normalize(render));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_render_can_capture_bounded_console_messages_for_its_component(bool enabled)
+    {
+        Native.Require();
+        var script = Bundle("""
+            globalThis.renderInertiaPage = json => {
+              if (JSON.parse(json).component === "Logging") {
+                console.warn("first\nline", { toString() { throw new Error("must not inspect values") } });
+                for (let i = 0; i < 100; i++) console.error("x".repeat(510));
+              }
+              return JSON.stringify({ head: [], body: "<p>ok</p>" });
+            };
+            """);
+        var logger = new ConsoleLogger();
+        var options = new QuickJsSsrOptions { BundlePath = script, Workers = 1, LogJavaScriptConsole = enabled };
+        using var engine = new QuickJsEngine(options, new SsrOptions(), _root, logger);
+        await engine.StartAsync(TestContext.Current.CancellationToken);
+        using var logged = Assert.IsType<SsrRender>((await RenderAsync(engine, """{"component":"Logging","props":{"token":"unused-private-marker"}}"""u8.ToArray())).Render);
+        var messages = logger.Events.Where(item => item.Message.Contains("SSR console", StringComparison.Ordinal)).ToArray();
+        if (enabled)
+        {
+            Assert.Contains((LogLevel.Warning, "quickjs SSR console (Logging) first line [value]"), messages);
+            Assert.InRange(messages.Length, 2, 16);
+            Assert.InRange(messages.Sum(item => Encoding.UTF8.GetByteCount(item.Message.Split(") ", 2)[1])), 1, 2048);
+            Assert.DoesNotContain(messages, item => item.Message.Contains("unused-private-marker", StringComparison.Ordinal));
+        }
+        else Assert.Empty(messages);
+
+        var before = logger.Events.Count;
+        using var next = Assert.IsType<SsrRender>((await RenderAsync(engine, """{"component":"Silent"}"""u8.ToArray())).Render);
+        Assert.Equal(before, logger.Events.Count);
+    }
+
+    private sealed class ConsoleLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message)> Events { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Events.Add((logLevel, formatter(state, exception)));
     }
 
     [Fact]

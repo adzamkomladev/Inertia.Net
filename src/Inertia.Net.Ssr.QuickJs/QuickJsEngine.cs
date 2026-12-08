@@ -285,6 +285,7 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         {
             var runtime = NewRuntime(_engine._options.MemoryLimitBytes);
             lock (_runtimeLock) _runtime = runtime;
+            if (_engine._options.LogJavaScriptConsole) QuickJsNative.qb_console_enable(runtime);
             if (cancellationToken.IsCancellationRequested) Interrupt(); // cancelled before the runtime could be reached
             fixed (byte* bytecode = _engine._bytecode)
             fixed (byte* function = RenderFunction)
@@ -342,23 +343,29 @@ internal sealed partial class QuickJsEngine : ISsrEngine
 
             recycle = ++_renders >= _engine._options.RecycleAfterRenders;
             SsrEngineResult result;
-            if (output is null)
+            try
             {
-                var error = QuickJsNative.LastError(_runtime);
-                // Jobs a failed render left behind would run in another request's render, so its context is discarded with them.
-                recycle |= failure is QuickJsNative.Interrupted or QuickJsNative.OutOfMemory or QuickJsNative.Stuck
-                    || QuickJsNative.qb_jobs_pending(_runtime) != 0;
-                result = failure switch
+                if (_engine._options.LogJavaScriptConsole)
                 {
-                    QuickJsNative.Interrupted => SsrEngineResult.Failed(SsrFailure.Timeout, "The QuickJS render was interrupted."),
-                    QuickJsNative.OutOfMemory => SsrEngineResult.Failed(SsrFailure.RenderError,
-                        $"The render needed more than QuickJsSsrOptions.MemoryLimitBytes ({_engine._options.MemoryLimitBytes} bytes)."),
-                    _ => Failed(error),
-                };
-            }
-            else
-            {
-                try
+                    var console = QuickJsNative.qb_console_read(_runtime, out var consoleLength);
+                    if (console is not null && consoleLength > 0)
+                        EmbeddedSsrConsole.Write(_engine._logger, _engine.Name, job.Page.Span, new ReadOnlySpan<byte>(console, consoleLength));
+                }
+                if (output is null)
+                {
+                    var error = QuickJsNative.LastError(_runtime);
+                    // Jobs a failed render left behind would run in another request's render, so its context is discarded with them.
+                    recycle |= failure is QuickJsNative.Interrupted or QuickJsNative.OutOfMemory or QuickJsNative.Stuck
+                        || QuickJsNative.qb_jobs_pending(_runtime) != 0;
+                    result = failure switch
+                    {
+                        QuickJsNative.Interrupted => SsrEngineResult.Failed(SsrFailure.Timeout, "The QuickJS render was interrupted."),
+                        QuickJsNative.OutOfMemory => SsrEngineResult.Failed(SsrFailure.RenderError,
+                            $"The render needed more than QuickJsSsrOptions.MemoryLimitBytes ({_engine._options.MemoryLimitBytes} bytes)."),
+                        _ => Failed(error),
+                    };
+                }
+                else
                 {
                     var bytes = new ReadOnlySpan<byte>(output, checked((int)length));
                     if (bytes.Length > _engine._ssr.MaxResponseBytes)
@@ -373,11 +380,8 @@ internal sealed partial class QuickJsEngine : ISsrEngine
                             : SsrEngineResult.Failed(SsrFailure.InvalidResponse, "renderInertiaPage did not return the JSON text of {\"head\": [...], \"body\": \"...\"}.");
                     }
                 }
-                finally
-                {
-                    QuickJsNative.qb_release(_context, output);
-                }
             }
+            finally { if (output is not null) QuickJsNative.qb_release(_context, output); }
 
             if (!recycle && _renders % HeapCheckInterval == 0) recycle = QuickJsNative.qb_memory(_runtime) > _engine._options.MaxHeapBytes;
             return result;

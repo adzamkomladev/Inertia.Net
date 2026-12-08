@@ -8,7 +8,8 @@ dotnet new inertia -n MyApp                       # React (default)
 dotnet new inertia -n MyApp --framework vue       # or svelte
 dotnet new inertia -n MyApp --auth                # with cookie sign-in
 dotnet new inertia -n MyApp --ssr                 # with server-side rendering
-dotnet new inertia -n MyApp --ssr-engine quickjs  # embedded SSR, no separate JavaScript server in production
+dotnet new inertia -n MyApp --ssr-engine quickjs  # embedded QuickJS
+dotnet new inertia -n MyApp --ssr-engine v8       # embedded V8 on supported Linux x64
 dotnet new inertia -n MyApp --live sse            # the Todos list as a live prop (or --live signalr)
 dotnet new inertia -n MyApp --aot                 # publish with Native AOT
 cd MyApp
@@ -48,11 +49,16 @@ With `--ssr` the app renders first visits on the server. `ClientApp/ssr` is the 
 renders the pages. Identical pages share a render for a minute (`o.Ssr.Cache.Duration`). Publishing copies the bundle with
 `package.json` and the lock file: install the production dependencies where the app runs.
 
-With `--ssr-engine quickjs` (which implies `--ssr`) the app uses embedded SSR: in production, pages are rendered inside the app's process by QuickJS (`o.Ssr.UseQuickJs()`, from
-`Inertia.Net.Ssr.QuickJs`), so no Node.js runs where the app runs. The `build` script also writes `ssr/embedded.js` from
-`ClientApp/embedded` (`vite.embedded.config.ts`), and publishing copies that one file. `ClientApp/embedded-globals.ts` adds the Web
-APIs that `@inertiajs/core` uses while rendering and QuickJS lacks. In Development Vite renders the pages, as with `--ssr`. It works
-with `--aot`.
+Both `--ssr-engine quickjs` and `--ssr-engine v8` enable embedded SSR and work with `--aot`. QuickJS uses `o.Ssr.UseQuickJs()` from
+`Inertia.Net.Ssr.QuickJs`. V8 uses `o.Ssr.UseV8()` from `Inertia.Net.Ssr.V8` and requires Linux x64 with glibc 2.39 or later.
+The application runs the chosen engine in its own process in production. In Development, Vite handles SSR through `ClientApp/ssr`.
+
+The `build` script runs `vite build --mode embedded-ssr` through the existing `vite.config.ts`. It writes `ssr/embedded.js` from
+`ClientApp/embedded`. The shared embedded runtime reads the page JSON, revives opted-in BigInt props and exposes `renderInertiaPage`.
+The same generated bundle can also run in a Node sidecar. Publishing includes the optional `ssr-embedded.mjs` adapter, which runs with
+`npm run ssr:embedded` from the project directory or `node ssr-embedded.mjs` from the publish directory. Configure
+`o.Ssr.UseNodeProcess(n => n.BundlePath = "ssr-embedded.mjs")` in place of the embedded engine registration to let the app supervise
+the sidecar.
 
 With `--live sse` or `--live signalr` the Todos list is a live prop: the endpoints that change it publish `TodosChanged` through an
 endpoint filter (`AppEvents` in `Program.cs`), and every other open tab reloads it. The option adds `Inertia.Net.Live.Sse` or

@@ -28,6 +28,9 @@ const uint8_t* iv8_render(void* worker, const uint8_t* page, int length,
                           int max_response_bytes, int* output_length, int* status);
 void iv8_interrupt(void* worker);
 void iv8_free(void* worker);
+void iv8_console_enable(void* worker);
+// Read once after a render, before the next render or free, on the owning thread.
+const uint8_t* iv8_console_read(void* worker, int* length);
 
 #ifdef __cplusplus
 }

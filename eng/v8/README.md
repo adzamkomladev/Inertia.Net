@@ -1,4 +1,4 @@
-# Native V8 preview build
+# Native V8 build
 
 The bridge builds on Linux x64 with glibc, Clang 22, GNU binutils, Python 3, curl, tar and the Rust 1.91.0 toolchain. The preview uses Ubuntu 24.04 for build and package verification.
 

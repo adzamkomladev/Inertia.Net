@@ -23,6 +23,12 @@ internal static partial class V8Native
     [LibraryImport(Library, EntryPoint = "iv8_create")]
     internal static partial nint Create(ulong heapLimit);
 
+    [LibraryImport(Library, EntryPoint = "iv8_console_enable")]
+    internal static partial void EnableConsole(nint worker);
+
+    [LibraryImport(Library, EntryPoint = "iv8_console_read")]
+    internal static unsafe partial byte* ReadConsole(nint worker, out int length);
+
     [LibraryImport(Library, EntryPoint = "iv8_load")]
     internal static unsafe partial Status Load(nint worker, byte* script, int length);
 

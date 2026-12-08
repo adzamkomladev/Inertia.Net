@@ -18,13 +18,13 @@ app.UseStaticFiles();
 app.UseInertia();
 
 app.MapGet("/", () => Render("Home")).WithName("home");
-app.MapGet("/users", () => Render("Users/Index", new UsersPage(Users.All))).WithName("users.index");
+app.MapGet("/users", () => Render("Users/Index", new UsersPage(Users.All)).PreserveBigIntegers()).WithName("users.index");
 
 app.Run();
 
 namespace MinimalApi.React.QuickJs
 {
-    internal sealed record User(int Id, string Name, string Email);
+    internal sealed record User(long Id, string Name, string Email);
 
     internal sealed record UsersPage(User[] Users);
 
@@ -32,7 +32,7 @@ namespace MinimalApi.React.QuickJs
     {
         public static readonly User[] All =
         [
-            new(1, "Ada Lovelace", "ada@example.com"),
+            new(9_007_199_254_740_993, "Ada Lovelace", "ada@example.com"),
             new(2, "Grace Hopper", "grace@example.com"),
             new(3, "Alan Turing", "alan@example.com"),
         ];

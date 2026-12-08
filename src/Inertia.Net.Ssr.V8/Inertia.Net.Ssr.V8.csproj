@@ -3,9 +3,8 @@
     <RootNamespace>Inertia.Net</RootNamespace>
     <IsAotCompatible>true</IsAotCompatible>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Version>$(Version)-preview.1</Version>
-    <IsPackable Condition="'$(PackV8Preview)' != 'true'">false</IsPackable>
-    <Description>Preview embedded V8 server-side rendering for Inertia.Net on Linux x64.</Description>
+    <IsPackable Condition="'$(PackV8)' != 'true'">false</IsPackable>
+    <Description>Embedded V8 server-side rendering for Inertia.Net on Linux x64.</Description>
     <PackageTags>$(PackageTags) ssr v8</PackageTags>
     <_V8Library>$(MSBuildThisFileDirectory)../../artifacts/native/linux-x64/libinertia_v8.so</_V8Library>
   </PropertyGroup>

@@ -109,3 +109,7 @@ Open the deployment experiment and the matched-load benchmark as independent cha
 - The matched-rate study completed 1,620 accepted runs. On Vue Home at 100 requests/s, one Native AOT worker added 17.2 MiB with QuickJS, 45.9 MiB with the V8 128 prototype and 127.7 MiB with ClearScript. Precomputed SSR through the gateway added 0.5 MiB. [Matched-rate comparison](../benchmarks/ssr-memory-results/matched.md)
 - Managed sidecar health probes now use a separate connection pool. Node and Bun passed the post-fix HTTP verification in JIT and Native AOT with the normal five-second liveness checks. [Sidecar diagnostics](../benchmarks/ssr-memory-results/sidecars.md)
 - The preview workflow produces a local NuGet feed and supports a constrained soak. Stable release and new runtime identifiers follow the rollout and support criteria above. [Preview workflow](../.github/workflows/v8-preview.yml)
+
+## Deferred 24-hour soak
+
+The 24-hour validation is a follow-up on a separate Linux machine. Keep the v1.13.0 package version, page mix, memory limit, CPU quota and target rate with the results. Use the published Native AOT smoke host to exercise Vue with changing props for 86,400 seconds and sample the following five minutes at idle. Run the shorter correctness smoke first, then use `--soak-only --soak-seconds 86400 --rate 100 --idle-seconds 300` with the soak runner. Preserve the RSS samples, final-window p99, achieved request rate, cgroup peak and any failed renders. [Smoke test instructions](../tests/Inertia.Net.V8Smoke/README.md)

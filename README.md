@@ -9,7 +9,7 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.12.1** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.13.0** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
 See the [changelog](CHANGELOG.md) for release history.
 
@@ -47,7 +47,7 @@ See the [changelog](CHANGELOG.md) for release history.
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.12.1
+dotnet new install Inertia.Net.Templates@1.13.0
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -261,7 +261,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.12.1
+dotnet new install Inertia.Net.Templates@1.13.0
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -286,6 +286,7 @@ Add these options to `dotnet new inertia` when you need them:
   process the app starts and supervises outside Development (`o.Ssr.UseNodeProcess()`), and a one-minute SSR response cache. In
   Development the Vite dev server renders the pages. Publishing copies the bundle, `package.json` and the lock file; install the
   production dependencies where the app runs.
+- `--ssr-engine quickjs` or `--ssr-engine v8` uses [embedded SSR](#embedded-ssr). Both options build `ssr/embedded.js` through the main Vite config and include it when publishing. The V8 option supports Linux x64 with glibc 2.39 or newer.
 - `--live sse` or `--live signalr` makes the Todos list a [live prop](#live-props): the endpoints that change it publish
   `TodosChanged`, and every other open tab reloads it. It adds the transport package, its endpoint and `live: sse()` or
   `live: signalr()` in `ClientApp/app`.
@@ -348,7 +349,7 @@ When adding an `s` gives the wrong plural, pass it: `--entity Category --plural 
 first restore, then follow the comment at the top of the C# file: register `ProductStore`, call `app.MapProducts()` and add the three
 types to `AppJsonContext`. The next Development start (or `npm run types`) writes their TypeScript types and routes.
 
-For a production build, run the build command from the row for your package manager, then `dotnet publish -c Release`. Deploy the built frontend assets with the published app. SSR (server-side rendering) is optional and requires a Node server at runtime. Ordinary client rendering does not require a Node server at runtime.
+For a production build, run the build command from the row for your package manager, then `dotnet publish -c Release`. Deploy the built frontend assets with the published app. The managed Node SSR option needs Node.js at runtime. The embedded options ship their runtime as a native library.
 
 ## Sample apps
 
@@ -441,26 +442,28 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Redis`](https://www.nuget.org/packages/Inertia.Net.Redis) | you share cached props and SSR renders across app instances (`AddInertiaRedisCache`), or carry live props across them (`AddRedisBackplane`) |
 | [`Inertia.Net.Postgres`](https://www.nuget.org/packages/Inertia.Net.Postgres) | you carry [live props across instances](#live-props-at-scale) and workers over PostgreSQL `LISTEN`/`NOTIFY` (`AddPostgresBackplane`), with publish on commit, or keep cached props and SSR renders in PostgreSQL (`AddInertiaPostgresCache`) |
 | [`Inertia.Net.Ssr.QuickJs`](https://www.nuget.org/packages/Inertia.Net.Ssr.QuickJs) | you use [embedded SSR](#embedded-ssr): pages rendered in the app's process with QuickJS (`o.Ssr.UseQuickJs()`), with no Node.js where the app runs |
+| [`Inertia.Net.Ssr.V8`](https://www.nuget.org/packages/Inertia.Net.Ssr.V8) | you use [embedded SSR](#embedded-ssr) with V8 on Linux x64 with glibc 2.39 or newer |
 | [`Inertia.Net.Testing`](https://www.nuget.org/packages/Inertia.Net.Testing) | in your test project: fluent assertions over Inertia responses, `FakeBackplane` |
-| [`Inertia.Net.Templates`](https://www.nuget.org/packages/Inertia.Net.Templates) | `dotnet new install Inertia.Net.Templates`: `dotnet new inertia` starts an app (React, Vue or Svelte; `--ssr`, `--ssr-engine quickjs`, `--live`, `--aot`), `dotnet new inertia-page` adds a page, `dotnet new inertia-crud` adds list, create, edit and delete pages |
+| [`Inertia.Net.Templates`](https://www.nuget.org/packages/Inertia.Net.Templates) | `dotnet new install Inertia.Net.Templates`: `dotnet new inertia` starts an app (React, Vue or Svelte; `--ssr`, `--ssr-engine quickjs`, `--ssr-engine v8`, `--live`, `--aot`), `dotnet new inertia-page` adds a page, `dotnet new inertia-crud` adds list, create, edit and delete pages |
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.12.1
-dotnet add package Inertia.Net.Mvc --version 1.12.1 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.12.1 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.12.1 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.12.1 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.12.1 # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.12.1 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.12.1 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.12.1 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.12.1 # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.12.1 # SSR in the app's process
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.12.1 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.13.0
+dotnet add package Inertia.Net.Mvc --version 1.13.0 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.13.0 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.0 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.13.0 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.13.0 # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.13.0 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.13.0 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.13.0 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.13.0 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.0 # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.13.0      # V8 SSR on Linux x64
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.0 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.12.1` for all Inertia.Net packages. Inertia.Net 1.12.1 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.13.0` for all Inertia.Net packages. Inertia.Net 1.13.0 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 
@@ -927,7 +930,7 @@ a published app serves the built assets.
 
 Open the ASP.NET Core URL printed by `dotnet watch` (for example `http://localhost:5180`), **not** the Vite URL (`http://localhost:5173`). Vite only serves assets and hot-reload updates to the page that ASP.NET Core renders, so the Vite address shows a blank page. The first visit to `/` should display "Hello from .NET". If you started with `dotnet new web`, make sure the launch profile sets `ASPNETCORE_ENVIRONMENT=Development` so that the adapter reads the Vite hot file.
 
-For production, run your package manager's `build` script (see [Start a new app](#start-a-new-app)), then `dotnet publish -c Release`. Deploy `wwwroot/build` and `app.html` with the published app. You need Node.js to build the assets. At runtime you need Node.js only if you enable SSR. Samples for each framework are in [samples/](samples/).
+For production, run your package manager's `build` script (see [Start a new app](#start-a-new-app)), then `dotnet publish -c Release`. Deploy `wwwroot/build` and `app.html` with the published app. You need Node.js to build the assets. At runtime you need Node.js for the managed Node renderer. QuickJS and V8 use the embedded bundle and native library. Samples for each framework are in [samples/](samples/).
 
 ---
 
@@ -2770,7 +2773,9 @@ You deploy one app. The `Inertia.Net.Ssr.QuickJs` package embeds
 [QuickJS](https://bellard.org/quickjs/), a small JavaScript engine made for embedding. The gateway, the cache, render-behind, prewarm
 and the fallbacks above all apply.
 
-The direct V8 preview uses the same embedded bundle contract and supports ordinary JIT and Native AOT applications on Linux x64 with glibc 2.39 or later. [V8 preview guide](docs/embedded-v8-preview.md)
+The V8 package uses the same embedded bundle and supports JIT and Native AOT applications on Linux x64 with glibc 2.39 or newer. Generate either engine with `dotnet new inertia --ssr-engine quickjs` or `dotnet new inertia --ssr-engine v8`. The generated Vite build produces `ssr/embedded.js`. [V8 guide](docs/embedded-v8-preview.md)
+
+The generated runtime revives tagged `bigint` values for pages that opt in to `PreserveBigIntegers`, adds the supported Web API shims, and can run the same bundle through the optional Node adapter. `LogJavaScriptConsole` enables bounded logs with component context. `ReloadBundleOnChange` enables bundle reload while debugging in Development. [Embedded SSR docs](https://inertia-dotnet.temtem.dev/docs/embedded-ssr)
 
 ```csharp
 builder.Services.AddInertia(o => o.Ssr.UseQuickJs()); // ssr/embedded.js; Workers default to half the processor count, 1 to 8

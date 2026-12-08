@@ -1,18 +1,17 @@
-# Embedded V8 preview
+# Embedded V8
 
-`Inertia.Net.Ssr.V8` is an optional renderer for Linux x64 with glibc 2.39 or newer. Ubuntu 24.04 is the verified baseline. It runs a trusted classic-script bundle inside the app process. The preview targets .NET 10 and .NET 11 with JIT and Native AOT host builds.
+`Inertia.Net.Ssr.V8` is an optional renderer for Linux x64 with glibc 2.39 or newer. Ubuntu 24.04 is the verified baseline. It runs a trusted classic-script bundle inside the app process. The package targets .NET 10 and .NET 11 with JIT and Native AOT host builds.
 
 ## Configure the renderer
 
-Download the `v8-preview-feed` artifact and unzip both packages into a local NuGet source. To build your own feed, build the bridge on Linux x64 and pack both managed projects with the same prerelease version. [Verified GitHub build](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48167768756) · [Native build instructions](../eng/v8/README.md)
+Start with the template or add the package to an existing Inertia.Net 1.13.0 project.
 
 ```sh
-version=1.12.1-preview.1
-dotnet pack src/Inertia.Net -c Release -p:Version="$version" -o artifacts/v8-feed
-dotnet pack src/Inertia.Net.Ssr.V8 -c Release -p:Version="$version" -p:PackV8Preview=true -o artifacts/v8-feed
+dotnet new install Inertia.Net.Templates@1.13.0
+dotnet new inertia --framework vue --ssr-engine v8
 ```
 
-Add the directory as a NuGet source alongside your usual sources. Install `Inertia.Net.Ssr.V8` with `dotnet add package Inertia.Net.Ssr.V8 --version 1.12.1-preview.1`. The engine uses the matching Inertia.Net preview from the same feed. [V8 smoke instructions](../tests/Inertia.Net.V8Smoke/README.md)
+For an existing app, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.0`. To build from source, run the native build and pack the project with `-p:PackV8=true`. [Native build instructions](../eng/v8/README.md)
 
 Add the renderer to your Inertia registration.
 
@@ -30,6 +29,8 @@ builder.Services.AddInertia(options =>
 ```
 
 Relative bundle paths resolve from the app's content root. Include the bundle in published output. The bundle assigns `globalThis.renderInertiaPage` to a function accepting the page JSON string and returning or resolving to JSON with `head` and `body` fields. Promises need to settle while V8 drains its microtask queue. Use Node for bundles that need Node's built-in modules or host APIs. [Build an embedded SSR bundle](Inertia.Net.Docs/content/docs/embedded-ssr.mdx)
+
+Both embedded engines share the generated JavaScript helpers and the Vite `embedded-ssr` build mode. To debug embedded rendering in Development, stop the Vite dev server, turn on `ReloadBundleOnChange`, and rebuild the bundle in watch mode. Turn on `LogJavaScriptConsole` to capture bounded JavaScript console output with component context. [Embedded development and same-bundle Node setup](Inertia.Net.Docs/content/docs/embedded-ssr.mdx)
 
 At startup, Preferred mode allows the app to serve the client shell if the renderer cannot load. Required mode makes renderer startup failure fatal. During requests, the existing SSR policy controls queue limits, the circuit breaker, render deadlines and fallback. A renderer interruption or heap-limit failure discards the affected isolate before that worker handles another request.
 

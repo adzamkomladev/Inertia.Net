@@ -1,4 +1,7 @@
 import fs from 'node:fs'
+//#if (embeddedSsr)
+import { createRequire } from 'node:module'
+//#endif
 import path from 'node:path'
 import inertia from '@inertiajs/vite'
 import react from '@vitejs/plugin-react'
@@ -49,21 +52,38 @@ export default defineConfig(({ command, isSsrBuild }) => ({
         rolldownOptions: { input: 'ClientApp/app.tsx' },
       },
 }))
-//#elseif (quickJsSsr)
-export default defineConfig(({ command }) => ({
-  // Dev: assets come from the Vite origin; build: from the app's /build/ path.
-  base: command === 'build' ? '/build/' : '/',
-  publicDir: false,
-  // In Development Vite renders pages through ClientApp/ssr.tsx. The build script writes ssr/embedded.js for QuickJS (vite.embedded.config.ts).
-  plugins: [react(), inertia({ ssr: { entry: 'ClientApp/ssr.tsx' } }), hotFile()],
-  server: { port: 5173, strictPort: true },
-  build: {
-    outDir: 'wwwroot/build',
-    emptyOutDir: true,
-    manifest: true,
-    rolldownOptions: { input: 'ClientApp/app.tsx' },
-  },
-}))
+//#elseif (embeddedSsr)
+export default defineConfig(({ command, mode }) => {
+  if (command === 'build' && mode === 'embedded-ssr') {
+    // Both embedded engines load the same self-contained classic script.
+    // React's legacy string renderer works in an environment without Web Streams.
+    const reactDom = path.dirname(createRequire(import.meta.url).resolve('react-dom/package.json'))
+    return {
+      publicDir: false,
+      plugins: [react()],
+      resolve: { alias: { 'react-dom/server': path.join(reactDom, 'cjs/react-dom-server-legacy.browser.production.js') } },
+      define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+      build: {
+        lib: { entry: 'ClientApp/embedded.tsx', formats: ['iife'], name: 'InertiaSsr', fileName: () => 'embedded.js' },
+        outDir: 'ssr',
+        emptyOutDir: true,
+      },
+    }
+  }
+
+  return {
+    base: command === 'build' ? '/build/' : '/',
+    publicDir: false,
+    plugins: [react(), inertia({ ssr: { entry: 'ClientApp/ssr.tsx' } }), hotFile()],
+    server: { port: 5173, strictPort: true },
+    build: {
+      outDir: 'wwwroot/build',
+      emptyOutDir: true,
+      manifest: true,
+      rolldownOptions: { input: 'ClientApp/app.tsx' },
+    },
+  }
+})
 //#else
 export default defineConfig(({ command }) => ({
   // Dev: assets come from the Vite origin; build: from the app's /build/ path.

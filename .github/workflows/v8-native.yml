@@ -1,0 +1,36 @@
+name: v8-native
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the native build toolchain
+        run: |
+          if ! command -v clang++-22; then
+            curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.asc
+            gpg --show-keys --with-colons /tmp/llvm.asc | grep -q '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
+            echo 'deb [signed-by=/tmp/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' | sudo tee /etc/apt/sources.list.d/llvm22.list
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends clang-22
+          fi
+          rustup toolchain install 1.91.0 --profile minimal
+      - name: Build and verify the shared library
+        run: CXX=clang++-22 bash eng/v8/build-native.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: v8-native-linux-x64
+          path: |
+            artifacts/native/linux-x64/libinertia_v8.so
+            artifacts/native/linux-x64/inertia_v8_notices.txt
+          if-no-files-found: error
+          retention-days: 7

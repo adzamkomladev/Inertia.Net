@@ -48,15 +48,31 @@ if it exits and stops it with the app, so Node.js and the production `node_modul
 render falls back to the client, and identical pages share a render for a minute (`o.Ssr.Cache.Duration`). To run the server
 yourself, start the `ssr` script and replace `o.Ssr.UseNodeProcess()` with `o.Ssr.Mode = SsrMode.Preferred`.
 
-<!--#elseif (quickJsSsr) -->
+<!--#elseif (embeddedSsr) -->
 ## Server-side rendering
 
-The first visit to a page is rendered on the server, inside the app's process, by QuickJS (`o.Ssr.UseQuickJs()`, from the
-`Inertia.Net.Ssr.QuickJs` package): no Node.js is needed where the app runs. The `build` script also writes `ssr/embedded.js`
-(`vite.embedded.config.ts`, entry `ClientApp/embedded`), a classic script that sets `globalThis.renderInertiaPage`, and publishing
-copies it. QuickJS has no Web APIs: `ClientApp/embedded-globals.ts` adds the ones `@inertiajs/core` uses while rendering. In
-Development, Vite renders the pages while `dotnet watch` runs (`ClientApp/ssr`). A failed render falls back to the client, and
-identical pages share a render for a minute (`o.Ssr.Cache.Duration`).
+<!--#if (quickJsSsr) -->
+QuickJS renders the first visit to a page inside the app's process. The engine is configured by `o.Ssr.UseQuickJs()`.
+<!--#else -->
+V8 renders the first visit to a page inside the app's process. The engine is configured by `o.Ssr.UseV8()`. The native package
+runs on Linux x64 with glibc 2.39 or later.
+<!--#endif -->
+
+The `build` script uses the `embedded-ssr` mode in `vite.config.ts` to write `ssr/embedded.js` from `ClientApp/embedded`.
+Publishing copies the bundle. `ClientApp/embedded-runtime.ts` supplies the shared renderer entry point and revives BigInt props
+when the page opts in.
+
+In Development, Vite renders through `ClientApp/ssr` while `dotnet watch` runs. A failed render falls back to the client and
+identical pages share a render for a minute.
+
+To debug the embedded engine directly, stop Vite's dev server and turn off `o.Vite.StartDevServer`. Build the initial bundle
+with `npx vite build --mode embedded-ssr`, then run the same command with `--watch` in a separate terminal. Set
+`engine.ReloadBundleOnChange = true` in the embedded engine's options callback. Development reloads keep the last working bundle
+if a rebuild fails. Set `engine.LogJavaScriptConsole = true` to capture bounded JavaScript logs with the component name.
+
+To try the same bundle in Node.js, replace the embedded engine registration with
+`o.Ssr.UseNodeProcess(n => n.BundlePath = "ssr-embedded.mjs")`. The app will start the published adapter, which loads the existing
+`ssr/embedded.js`. Run `npm run ssr:embedded` to start the adapter manually from the project directory.
 
 <!--#endif -->
 <!--#if (liveProps) -->

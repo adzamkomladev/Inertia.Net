@@ -27,10 +27,13 @@ public static class V8SsrExtensions
         if (options.StartupTimeout <= TimeSpan.Zero || options.StartupTimeout.TotalMilliseconds > uint.MaxValue - 1)
             throw new ArgumentException("V8SsrOptions.StartupTimeout must be a positive timer duration.", nameof(configure));
 
-        return ssr.UseEngine(nameof(UseV8), services => new V8SsrEngine(
-            options,
-            ssr,
-            services.GetRequiredService<IHostEnvironment>().ContentRootPath,
-            services.GetRequiredService<ILoggerFactory>().CreateLogger("Inertia.Net.Ssr.V8")), capacity: options.Workers);
+        return ssr.UseEngine(nameof(UseV8), services =>
+        {
+            var environment = services.GetRequiredService<IHostEnvironment>();
+            var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Inertia.Net.Ssr.V8");
+            return ReloadingSsrEngine.Create(options.BundlePath, environment.ContentRootPath,
+                options.ReloadBundleOnChange && environment.IsDevelopment(),
+                () => new V8SsrEngine(options, ssr, environment.ContentRootPath, logger), logger);
+        }, capacity: options.Workers);
     }
 }

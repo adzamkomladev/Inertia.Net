@@ -94,6 +94,57 @@ public sealed class QuickJsPipelineTests : IDisposable
         Assert.Contains("Probe", html, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(Environments.Development, true)]
+    [InlineData(Environments.Production, false)]
+    public async Task Bundle_reload_is_development_only_and_keeps_the_last_valid_bundle(string environment, bool reloads)
+    {
+        var bundle = Path.Join(_root, "reload.js");
+        WriteBundle("original-bundle");
+        await using var app = await StartAsync(o =>
+        {
+            o.Ssr.UseQuickJs(q =>
+            {
+                q.BundlePath = bundle;
+                q.Workers = 1;
+                q.ReloadBundleOnChange = true;
+            });
+            o.Ssr.Cache.Duration = TimeSpan.FromMinutes(5);
+        }, services => services.AddSingleton<IHostEnvironment>(new TestEnvironment(_root) { EnvironmentName = environment }));
+
+        Assert.Equal(reloads, app.GetRequiredService<SsrNodeProcess>().Engine!.ReloadsBundle);
+        Assert.Contains("original-bundle", await GetAsync(app), StringComparison.Ordinal);
+        WriteBundle("new-bundle");
+        var current = reloads ? "new-bundle" : "original-bundle";
+        Assert.Contains(current, await GetAsync(app), StringComparison.Ordinal);
+        File.WriteAllText(bundle, "invalid syntax ! ?");
+        Assert.Contains(current, await GetAsync(app), StringComparison.Ordinal);
+        WriteBundle("repaired-bundle");
+        Assert.Contains(reloads ? "repaired-bundle" : "original-bundle", await GetAsync(app), StringComparison.Ordinal);
+
+        void WriteBundle(string marker) => File.WriteAllText(bundle,
+            $$"""globalThis.renderInertiaPage = () => JSON.stringify({ head: [], body: "<p>{{marker}}</p>" });""");
+    }
+
+    [Fact]
+    public async Task A_development_preferred_mount_recovers_when_its_missing_bundle_is_created()
+    {
+        var bundle = Path.Join(_root, "built-later.js");
+        await using var app = await StartAsync(o => o.Ssr.UseQuickJs(q =>
+        {
+            q.BundlePath = bundle;
+            q.Workers = 1;
+            q.ReloadBundleOnChange = true;
+        }), services => services.AddSingleton<IHostEnvironment>(new TestEnvironment(_root) { EnvironmentName = Environments.Development }));
+
+        Assert.DoesNotContain("data-server-rendered", await GetAsync(app), StringComparison.Ordinal);
+        File.WriteAllText(bundle, """globalThis.renderInertiaPage = () => JSON.stringify({ head: [], body: "<p>built-later</p>" });""");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!(await GetAsync(app)).Contains("<p>built-later</p>", StringComparison.Ordinal))
+            await Task.Delay(25, timeout.Token);
+    }
+
     [Fact]
     public async Task A_page_the_bundle_cannot_render_falls_back_to_the_client()
     {

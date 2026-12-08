@@ -8,18 +8,22 @@ builder.Logging.SetMinimumLevel(LogLevel.Warning);
 builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(10));
 
 var bundle = Environment.GetEnvironmentVariable("V8_SMOKE_BUNDLE") ?? "faults.js";
+var reloadBundle = Environment.GetEnvironmentVariable("V8_SMOKE_RELOAD") == "1";
 builder.Services.AddInertia(options =>
 {
     options.Ssr.UseV8(v8 =>
     {
         v8.BundlePath = bundle;
         v8.HeapLimitBytes = 32L * 1024 * 1024;
+        v8.ReloadBundleOnChange = reloadBundle;
+        v8.LogJavaScriptConsole = reloadBundle;
         if (bundle == "startup-loop.js")
             v8.StartupTimeout = TimeSpan.FromSeconds(2);
     });
     options.Ssr.Mode = Environment.GetEnvironmentVariable("V8_SMOKE_REQUIRED") == "1" ? SsrMode.Required : SsrMode.Preferred;
     options.Ssr.Timeout = TimeSpan.FromSeconds(4);
     options.Ssr.MaxResponseBytes = 1024 * 1024;
+    if (reloadBundle) options.Ssr.Cache.Duration = TimeSpan.FromMinutes(5);
     // Keep the circuit breaker from obscuring the separate recovery checks.
     options.Ssr.CircuitBreaker.Enabled = false;
     options.Ssr.OnRenderFailed = failure => Console.WriteLine("SSR failure " + failure.Type);

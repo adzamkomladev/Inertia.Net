@@ -249,6 +249,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
             }
 
             using var cancellation = cancellationToken.UnsafeRegister(static state => ((Worker)state!).Interrupt(), this);
+            if (_engine.LogJavaScriptConsole) V8Native.EnableConsole(worker);
             fixed (byte* source = _engine._source)
             {
                 var status = V8Native.Load(worker, source, _engine._source.Length);
@@ -280,6 +281,13 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
                     output = V8Native.Render(_native, input, job.Page.Length, _engine.MaxResponseBytes, out length, out status);
             }
 
+            if (_engine.LogJavaScriptConsole)
+            {
+                var console = V8Native.ReadConsole(_native, out var consoleLength);
+                if (console is not null && consoleLength > 0)
+                    EmbeddedSsrConsole.Write(_engine.Logger, _engine.Name, job.Page.Span, new ReadOnlySpan<byte>(console, consoleLength));
+            }
+
             replace = status != Status.Ok;
             if (job.Token.IsCancellationRequested || status == Status.Interrupted)
             {
@@ -304,6 +312,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
     private TimeSpan StartupTimeout => options.StartupTimeout;
     private long HeapLimitBytes => options.HeapLimitBytes;
     private int MaxResponseBytes => (int)Math.Min(ssr.MaxResponseBytes, int.MaxValue);
+    private bool LogJavaScriptConsole => options.LogJavaScriptConsole;
     private ILogger Logger => logger;
 
     [LoggerMessage(Level = LogLevel.Error, Message = "V8 SSR startup failed. {Reason}")]

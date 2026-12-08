@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["ClientApp", "vite.config.ts", "vite.embedded.config.ts"]
+  "include": ["ClientApp", "vite.config.ts"]
 }

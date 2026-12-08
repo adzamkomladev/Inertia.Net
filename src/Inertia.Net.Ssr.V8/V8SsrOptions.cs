@@ -9,6 +9,12 @@ public sealed class V8SsrOptions
     /// </summary>
     public string BundlePath { get; set; } = "ssr/embedded.js";
 
+    /// <summary>Logs bounded JavaScript console messages with the component name. Defaults to false. Bundles should avoid logging sensitive values.</summary>
+    public bool LogJavaScriptConsole { get; set; }
+
+    /// <summary>In Development, reloads a changed bundle before the next render and bypasses the render cache. Defaults to false.</summary>
+    public bool ReloadBundleOnChange { get; set; }
+
     /// <summary>Number of dedicated V8 isolates and rendering threads. Defaults to one.</summary>
     public int Workers { get; set; } = 1;
 

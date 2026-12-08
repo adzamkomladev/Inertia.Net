@@ -49,21 +49,37 @@ export default defineConfig(({ command, isSsrBuild }) => ({
         rolldownOptions: { input: 'ClientApp/app.ts' },
       },
 }))
-//#elseif (quickJsSsr)
-export default defineConfig(({ command }) => ({
-  // Dev: assets come from the Vite origin; build: from the app's /build/ path.
-  base: command === 'build' ? '/build/' : '/',
-  publicDir: false,
-  // In Development Vite renders pages through ClientApp/ssr.ts. The build script writes ssr/embedded.js for QuickJS (vite.embedded.config.ts).
-  plugins: [vue(), inertia({ ssr: { entry: 'ClientApp/ssr.ts' } }), hotFile()],
-  server: { port: 5173, strictPort: true },
-  build: {
-    outDir: 'wwwroot/build',
-    emptyOutDir: true,
-    manifest: true,
-    rolldownOptions: { input: 'ClientApp/app.ts' },
-  },
-}))
+//#elseif (embeddedSsr)
+export default defineConfig(({ command, mode }) => {
+  if (command === 'build' && mode === 'embedded-ssr') {
+    // Both embedded engines load the same self-contained classic script.
+    return {
+      publicDir: false,
+      plugins: [vue()],
+      ssr: { noExternal: true, target: 'webworker' },
+      define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+      build: {
+        ssr: 'ClientApp/embedded.ts',
+        outDir: 'ssr',
+        emptyOutDir: true,
+        rolldownOptions: { output: { format: 'iife', entryFileNames: 'embedded.js' } },
+      },
+    }
+  }
+
+  return {
+    base: command === 'build' ? '/build/' : '/',
+    publicDir: false,
+    plugins: [vue(), inertia({ ssr: { entry: 'ClientApp/ssr.ts' } }), hotFile()],
+    server: { port: 5173, strictPort: true },
+    build: {
+      outDir: 'wwwroot/build',
+      emptyOutDir: true,
+      manifest: true,
+      rolldownOptions: { input: 'ClientApp/app.ts' },
+    },
+  }
+})
 //#else
 export default defineConfig(({ command }) => ({
   // Dev: assets come from the Vite origin; build: from the app's /build/ path.

@@ -5,11 +5,12 @@ its pages are rendered inside the .NET app by QuickJS. No Node.js runs in produc
 (`/` and `/users`); the full sample contract lives in [MinimalApi.React](../MinimalApi.React/README.md).
 
 - `Program.cs`: `o.Ssr.UseQuickJs(q => q.Workers = 2)`. That is the whole server side of SSR.
-- `ClientApp/embedded.tsx`: the SSR entry QuickJS runs. It sets `globalThis.renderInertiaPage(json)`.
-- `ClientApp/embedded-globals.ts`: the Web APIs that `@inertiajs/core` uses while rendering and QuickJS lacks: `URL` and
-  `URLSearchParams` from `core-js`, and empty `File`, `Blob`, `FileList` and `FormData` classes for its `instanceof` checks.
-- `vite.embedded.config.ts`: builds `ssr/embedded.js` as a classic script (IIFE), with `react-dom/server` pointing at React's legacy
-  string renderer, which needs no Web streams.
+- `ClientApp/embedded.tsx` registers the React renderer with the shared scaffold runtime. The runtime revives integer markers when the
+  page opts into `PreserveBigIntegers`. The `/users` page demonstrates rendering an identifier larger than JavaScript's safe integer range.
+- The [shared globals](../../src/Inertia.Net.Templates/content/quickjs/common/ClientApp/embedded-globals.ts) provide URL parsing, base64,
+  microtasks, and cloning supported values through `core-js`. File and form checks work with plain page props. Creating browser file or
+  form objects requires an environment with those APIs.
+- `vite.config.ts` builds the client normally and writes the classic `ssr/embedded.js` bundle in `embedded-ssr` mode.
 - `ClientApp/ssr.tsx`: development only. While the Vite dev server runs, pages render through it, not through QuickJS.
 
 ## Run
@@ -20,6 +21,7 @@ The QuickJS native library comes with the NuGet package. From this repository's 
 ```bash
 npm install
 npm run build        # wwwroot/build (client) and ssr/embedded.js (QuickJS)
+npm run test:ssr     # checks the same bundle in a minimal V8 context and in the Node sidecar
 dotnet run           # http://localhost:5104
 ```
 

@@ -39,6 +39,7 @@ def launch(command, expected_exit=0, **settings):
         "V8_SMOKE_BUNDLE": "faults.js",
         "V8_SMOKE_REQUIRED": "0",
         "V8_SMOKE_CORE_ONLY": "0",
+        "V8_SMOKE_RELOAD": "0",
         **settings,
     }
     with tempfile.TemporaryFile() as output:
@@ -189,6 +190,47 @@ def check_required_render(command):
         check_healthy(url, "after-required-failure")
 
 
+def check_bundle_reload_and_console(command):
+    with tempfile.TemporaryDirectory() as directory:
+        bundle = Path(directory) / "reload.js"
+
+        def write(marker):
+            updated = bundle.with_suffix(".tmp")
+            updated.write_text(
+                "globalThis.renderInertiaPage = () => {"
+                "console.warn('message\\nfor ' + " + json.dumps(marker) + ", { toString() { throw new Error('object inspected') } });"
+                "return JSON.stringify({ head: [], body: " + json.dumps(f"<p>{marker}</p>") + " });"
+                "};",
+                encoding="utf-8",
+            )
+            updated.replace(bundle)
+
+        write("original")
+        with launch(command, DOTNET_ENVIRONMENT="Development", ASPNETCORE_ENVIRONMENT="Development",
+                    V8_SMOKE_CORE_ONLY="1", V8_SMOKE_RELOAD="1", V8_SMOKE_BUNDLE=str(bundle)) as (proc, read_log):
+            url = wait_ready(proc, read_log)
+
+            def check(marker):
+                status, body = get(url + "/Reload/unused-private-value")
+                expected = TEMPLATE.replace("@inertiaHead", "").replace("@inertia", f"<p>{marker}</p>")
+                assert (status, body.strip()) == (200, expected), (status, body, read_log())
+
+            check("original")
+            write("updated-bundle")
+            check("updated-bundle")
+            bundle.write_text("invalid syntax ! ?", encoding="utf-8")
+            check("updated-bundle")
+            write("repaired-bundle")
+            check("repaired-bundle")
+            expected_log = "v8 SSR console (Reload) message for repaired-bundle [value]"
+            for _ in range(50):
+                if expected_log in read_log():
+                    break
+                time.sleep(.02)
+            assert expected_log in read_log(), read_log()
+            assert "unused-private-value" not in read_log(), read_log()
+
+
 def rss_mib(pid):
     memory = Path(f"/proc/{pid}/status").read_text()
     return int(re.search(r"^VmRSS:\s+(\d+)", memory, re.MULTILINE)[1]) / 1024
@@ -309,6 +351,7 @@ def main():
         check_application(args.command, args.mode)
         check_startup(args.command)
         check_required_render(args.command)
+        check_bundle_reload_and_console(args.command)
         print(f"V8 SSR {args.mode} smoke passed")
     if args.soak_seconds:
         soak(args.command, args.mode, args.soak_seconds, args.rate, args.idle_seconds)

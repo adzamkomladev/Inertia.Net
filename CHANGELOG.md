@@ -7,9 +7,14 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-08
+
 ### Added
 
-- An opt-in Linux x64 V8 SSR preview with one isolate by default, a configurable per-isolate heap budget, and worker replacement after an interrupted or failed render. The preview is built by its own verification workflow.
+- `Inertia.Net.Ssr.V8` brings in-process V8 SSR to Linux x64 with glibc 2.39 or newer. It defaults to one isolate with a 128 MiB heap budget and replaces workers after recoverable faults. It supports JIT and Native AOT.
+- Templates can select QuickJS or V8 with `--ssr-engine`. Both use the main Vite config to build one classic bundle and include an optional Node adapter for that same file.
+- Shared JavaScript helpers revive opt-in BigInt props and add Web API shims for embedded rendering.
+- `LogJavaScriptConsole` enables bounded component-aware JavaScript logging in both embedded engines. `ReloadBundleOnChange` lets a Development host load a rebuilt bundle.
 
 ### Fixed
 
