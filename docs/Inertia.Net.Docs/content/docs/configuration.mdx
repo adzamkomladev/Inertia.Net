@@ -87,6 +87,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `Cache.PrewarmPaths` | empty | Pages requested once the app has started, so their renders are cached first. |
 | `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes. Sets `Mode = Preferred` when the mode is `Disabled`. `Executable` defaults to `node` (use an absolute path in production). `ReadyOutput` (default `Inertia SSR server started.`) is the stdout line that marks an instance ready; `null` turns the check off. |
 | `UseQuickJs(configure?)` | off | [Embedded SSR](/docs/embedded-ssr): render in the app's process with QuickJS (`Inertia.Net.Ssr.QuickJs`). Sets `Mode = Preferred` when the mode is `Disabled`. |
+| `UseV8(configure?)` | off | Render in the app process with `Inertia.Net.Ssr.V8` on Linux x64 with glibc 2.39 or newer. Defaults to one worker with a 128 MiB heap budget. Sets `Mode = Preferred` when the mode is `Disabled`. |
 
 To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr()`. The full SSR options are in [Server-side rendering](/docs/server-side-rendering).
 

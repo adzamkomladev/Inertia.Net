@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Inertia.Net;
 
-/// <summary>Configures the Linux x64 preview of embedded V8 server-side rendering.</summary>
+/// <summary>Configures embedded V8 server-side rendering on Linux x64 with glibc 2.39 or newer.</summary>
 public static class V8SsrExtensions
 {
     /// <summary>

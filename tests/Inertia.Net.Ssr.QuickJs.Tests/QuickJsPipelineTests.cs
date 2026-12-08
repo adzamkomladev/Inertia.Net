@@ -95,10 +95,11 @@ public sealed class QuickJsPipelineTests : IDisposable
     }
 
     [Theory]
-    [InlineData(Environments.Development, true)]
-    [InlineData(Environments.Production, false)]
-    public async Task Bundle_reload_is_development_only_and_keeps_the_last_valid_bundle(string environment, bool reloads)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Bundle_reload_is_development_only_and_keeps_the_last_valid_bundle(bool reloads)
     {
+        var environment = reloads ? Environments.Development : Environments.Production;
         var bundle = Path.Join(_root, "reload.js");
         WriteBundle("original-bundle");
         await using var app = await StartAsync(o =>

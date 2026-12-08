@@ -26,7 +26,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
     {
         if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
         {
-            LogStartupFailure(logger, "The embedded V8 preview requires Linux x64.", null);
+            LogStartupFailure(logger, "The embedded V8 engine requires Linux x64 with glibc 2.39 or newer.", null);
             return;
         }
 
