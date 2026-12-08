@@ -76,6 +76,17 @@ internal static class Program
                     ssr.Concurrency.MaxActive = workers;
                     ssr.UseQuickJs(q => { q.Workers = workers; q.BundlePath = bundle; });
                     break;
+#if V8_PREVIEW
+                case "v8-preview":
+                    ssr.Concurrency.MaxActive = workers;
+                    ssr.UseV8(v =>
+                    {
+                        v.Workers = workers;
+                        v.BundlePath = bundle;
+                        v.HeapLimitBytes = 128L * 1024 * 1024;
+                    });
+                    break;
+#endif
 #if !BASIC && !CLEAR_ONLY
                 case "v8":
                     ssr.Concurrency.MaxActive = workers;

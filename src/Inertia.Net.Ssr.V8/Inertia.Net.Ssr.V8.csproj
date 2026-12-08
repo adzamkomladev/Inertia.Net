@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Inertia.Net</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>$(Version)-preview.1</Version>
+    <IsPackable Condition="'$(PackV8Preview)' != 'true'">false</IsPackable>
+    <Description>Preview embedded V8 server-side rendering for Inertia.Net on Linux x64.</Description>
+    <PackageTags>$(PackageTags) ssr v8</PackageTags>
+    <_V8Library>$(MSBuildThisFileDirectory)../../artifacts/native/linux-x64/libinertia_v8.so</_V8Library>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Inertia.Net/Inertia.Net.csproj" />
+    <InternalsVisibleTo Include="Inertia.Net.Benchmarks" />
+    <None Include="$(_V8Library)" Link="libinertia_v8.so" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="runtimes/linux-x64/native/" Visible="false"
+          Condition="Exists('$(_V8Library)')" />
+    <None Include="../../artifacts/native/linux-x64/inertia_v8_notices.txt"
+          Pack="true" PackagePath="/" Condition="Exists('../../artifacts/native/linux-x64/inertia_v8_notices.txt')" />
+  </ItemGroup>
+  <Target Name="_CheckV8NativeAsset" BeforeTargets="GenerateNuspec">
+    <Error Condition="!Exists('$(_V8Library)')" Text="Build the native V8 library with eng/v8/build-native.sh before packing." />
+    <Error Condition="!Exists('$(MSBuildThisFileDirectory)../../artifacts/native/linux-x64/inertia_v8_notices.txt')" Text="The V8 third-party notices are missing." />
+  </Target>
+</Project>

@@ -11,6 +11,12 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Inertia.Net.Ssr.QuickJs/Inertia.Net.Ssr.QuickJs.csproj" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(BenchmarkV8Preview)' == 'true'">
+    <DefineConstants>$(DefineConstants);V8_PREVIEW</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BenchmarkV8Preview)' == 'true'">
+    <ProjectReference Include="../../src/Inertia.Net.Ssr.V8/Inertia.Net.Ssr.V8.csproj" />
+  </ItemGroup>
   <ItemGroup Condition="'$(Flavor)' == 'BASIC'">
     <Compile Remove="V8Engine.cs" />
   </ItemGroup>

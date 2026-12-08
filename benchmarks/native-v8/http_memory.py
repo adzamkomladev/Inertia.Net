@@ -32,7 +32,7 @@ def arguments():
     parser.add_argument("--warmup", default=3, type=int)
     parser.add_argument("--rate", default=0, type=int, help="Fixed requests/s. Zero runs at saturation.")
     parser.add_argument("--modes", nargs="+", choices=("jit", "aot"), default=("jit", "aot"))
-    parser.add_argument("--engines", nargs="+", choices=(*ENGINES, "v8-pump"), default=ENGINES)
+    parser.add_argument("--engines", nargs="+", choices=(*ENGINES, "v8-pump", "v8-preview"), default=ENGINES)
     parser.add_argument("--normal-health", action="store_true", help="Use normal sidecar liveness checks.")
     parser.add_argument("--fixtures", type=Path, default=Path(os.getenv(
         "FIXTURES", "../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures")))
@@ -75,7 +75,7 @@ def cpu(pids):
     return ticks / os.sysconf("SC_CLK_TCK")
 
 
-def load(pids, duration, size, rate):
+def load(pids, duration, size, rate, *, verify_rate=True):
     samples = []
     command = ["oha", "--no-tui", "--output-format", "json", "-z", f"{duration}s", "-c", "64"]
     if rate:
@@ -109,7 +109,7 @@ def load(pids, duration, size, rate):
         raise RuntimeError((summary, codes, data["errorDistribution"], size, len(samples)))
     # A low actual rate makes matched-load RSS comparisons misleading.
     rps = count / summary["total"]
-    if rate and not .90 * rate <= rps <= 1.10 * rate:
+    if rate and verify_rate and not .90 * rate <= rps <= 1.10 * rate:
         raise RuntimeError(f"Requested {rate} requests/s, achieved {rps:.1f}. Retry at a lower common rate.")
     host, sidecars, total = zip(*samples)
     latencies = data["latencyPercentiles"]
@@ -165,7 +165,7 @@ def check_http(expected):
 
 
 def run(args, mode, variant, workers, dotnet, fxr):
-    engine, _, heap = variant.partition("-")
+    engine, _, heap = variant.partition("-") if variant != "v8-preview" else (variant, "", "")
     env = dict(os.environ, BENCH_URL=URL, DOTNET_ROOT=str(dotnet.parent), BENCH_HOSTFXR=str(fxr))
     env.pop("BENCH_HEAP", None)
     if heap:
@@ -173,7 +173,10 @@ def run(args, mode, variant, workers, dotnet, fxr):
     env["BENCH_NORMAL_HEALTH"] = str(int(args.normal_health))
     flavor = {"v8": "DIRECT", "clearscript": "CLEAR_ONLY"}.get(engine, "BASIC")
     app = "Inertia.Net.Benchmarks"
-    if mode == "jit":
+    if variant == "v8-preview":
+        output_dir = Path(f"bin/preview-{mode}").resolve()
+        host = [dotnet, output_dir / f"{app}.dll"] if mode == "jit" else [output_dir / app]
+    elif mode == "jit":
         host = [Path("bench-v8").resolve() if engine == "v8" else dotnet, Path(f"bin/jit/{app}.dll").resolve()]
     elif engine == "v8":
         host = [Path("bench-v8").resolve(), Path(f"bin/DIRECT/{app}.so").resolve()]
@@ -191,7 +194,7 @@ def run(args, mode, variant, workers, dotnet, fxr):
                 raise RuntimeError(f"Expected {nchildren} child processes, found {pids[1:]}")
             ready = round(rss(pids), 1)
             check_http(expected)
-            load(pids, args.warmup, len(expected), args.rate)
+            load(pids, args.warmup, len(expected), args.rate, verify_rate=False)
             before = counters(server)
             cpu_before = cpu(pids)
             measured = load(pids, args.seconds, len(expected), args.rate)
@@ -228,10 +231,9 @@ def main():
     writer.writerow(columns.split())
     configs = list(itertools.product(args.workers, args.modes, args.engines))
     for n in range(args.rounds):
-        if n % 2:
-            configs.reverse()
-        shift = n * len(configs) // args.rounds
-        for workers, mode, variant in configs[shift:] + configs[:shift]:
+        order = configs if n % 2 == 0 else configs[::-1]
+        shift = n * len(order) // args.rounds
+        for workers, mode, variant in order[shift:] + order[:shift]:
             print(n + 1, workers, mode, variant, file=sys.stderr, flush=True)
             writer.writerow([args.framework, args.page, workers, n + 1, mode, variant, args.rate,
                              *run(args, mode, variant, workers, dotnet, fxr)])

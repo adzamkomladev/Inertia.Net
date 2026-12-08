@@ -1,0 +1,23 @@
+# Inertia.Net.Ssr.V8 preview
+
+Embedded V8 renders Inertia pages inside an ASP.NET Core app. The optional preview targets .NET 10 and .NET 11 on glibc Linux x64, with JIT and Native AOT host builds.
+
+```csharp
+builder.Services.AddInertia(options =>
+{
+    options.Ssr.UseV8(v8 =>
+    {
+        v8.BundlePath = "ssr/embedded.js";
+        v8.Workers = 1;
+        v8.HeapLimitBytes = 128L * 1024 * 1024;
+    });
+});
+```
+
+Publish a trusted Vite classic-script SSR bundle with the app. The script must assign `globalThis.renderInertiaPage`. The function accepts a page JSON string and returns or resolves to JSON text containing a `head` array and a `body` string. Use the same embedded bundle contract as QuickJS. The V8 host does not provide Node.js APIs.
+
+The gateway applies the existing SSR timeout, queue, cache, circuit breaker and fallback policy. A native interruption or heap-limit error retires the isolate and attempts to replace it before the worker accepts more renders. The heap budget is per isolate. Provision additional memory for native allocations, backing stores, recovery headroom and .NET.
+
+Start with one worker per mount. Monitor process memory, p99, SSR outcomes, queue wait and the `inertia.ssr.v8.worker.replacements` counter on the `Inertia.Net.Ssr.V8` meter. Keep a tested QuickJS or Node configuration for rollback.
+
+See the [preview guide](https://github.com/adzamkomladev/Inertia.Net/blob/codex/native-v8-benchmark/docs/embedded-v8-preview.md) for bundle and rollout guidance.

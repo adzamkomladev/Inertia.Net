@@ -7,7 +7,7 @@ on:
         description: Benchmark suite
         type: choice
         default: smoke
-        options: [smoke, http, matched, gateway, tuning]
+        options: [smoke, http, matched, gateway, tuning, preview]
   push:
     branches: [codex/native-v8-benchmark]
     paths:
@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 65
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON((inputs.suite == 'http' || inputs.suite == 'matched' || inputs.suite == 'gateway') && '{"framework":["react","vue","svelte"],"page":["home","todos-25","todos-100"]}' || '{"framework":["vue"],"page":["home"]}') }}
+      matrix: ${{ fromJSON((inputs.suite == 'http' || inputs.suite == 'matched' || inputs.suite == 'gateway') && '{"framework":["react","vue","svelte"],"page":["home","todos-25","todos-100"]}' || inputs.suite == 'preview' && '{"framework":["react","vue","svelte"],"page":["home"]}' || '{"framework":["vue"],"page":["home"]}') }}
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
@@ -72,6 +72,17 @@ jobs:
           dotnet build-server shutdown
           bun --version
           ls -l bin/*/Inertia.Net.Benchmarks bin/DIRECT/Inertia.Net.Benchmarks.so
+      - name: Build V8 preview probe
+        if: env.SUITE == 'preview'
+        run: |
+          CXX=clang++-22 bash eng/v8/build-native.sh
+          cd benchmarks/native-v8
+          dotnet publish Probe.csproj -c Release -p:BenchmarkV8Preview=true -o bin/preview-jit
+          dotnet publish Probe.csproj -c Release -r linux-x64 -p:Flavor=BASIC \
+            -p:BenchmarkV8Preview=true -o bin/preview-aot
+          test -f bin/preview-jit/libinertia_v8.so
+          test -f bin/preview-aot/libinertia_v8.so
+          dotnet build-server shutdown
       - name: Record environment
         working-directory: benchmarks/native-v8
         run: |
@@ -86,6 +97,9 @@ jobs:
             node --version
             bun --version
             sha256sum bench-v8
+            if [[ "$SUITE" == preview ]]; then
+              sha256sum bin/preview-{jit,aot}/libinertia_v8.so
+            fi
             sha256sum "$fixtures/$FRAMEWORK/embedded.js" "$fixtures/pages/$PAGE.json" "$fixtures/$FRAMEWORK/$PAGE.html"
             quota() {
               if [[ -r "$1" ]]; then
@@ -145,6 +159,9 @@ jobs:
             rows=37
             profiles+=(pump)
             extra+=(--engines v8-rust v8-pump)
+          elif [[ "$SUITE" == preview ]]; then
+            rows=55
+            extra+=(--engines off v8-rust v8-preview)
           fi
           fixtures=../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
           echo 'profile,renders,stage,used,physical,limit,external' > heap.csv

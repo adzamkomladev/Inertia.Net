@@ -75,7 +75,7 @@ Each case starts fresh. The default HTTP settings match Laravel Rust PR #838's l
 There are 64 concurrent clients, three seconds of warm-up, ten seconds of measured load,
 100 ms RSS sampling and three rounds. One workflow job runs all worker counts for the selected
 framework and page on the same VM. Results include per-round throughput, latency percentiles,
-CPU ms/request, managed allocation bytes/request, final managed heap size, collection counts
+CPU ms/request, managed allocation bytes/request, heap size at the last managed collection, collection counts
 and GC pause time. RSS includes the .NET host and renderer children. The per-process peaks
 can occur at different times. Use the simultaneous total for comparisons.
 
@@ -93,7 +93,13 @@ one nonblocking V8 foreground task before each render. Both profiles run on the 
 VM for every Vue Home worker count. Reproduce this comparison locally with
 `python3 http_memory.py vue 1 4 10 --engines v8-rust v8-pump`.
 
-The GitHub Actions workflow has `smoke`, `http`, `matched`, `gateway` and `tuning` suites. Each job
+The `preview` workflow builds the native package asset and an additional JIT and Native AOT
+probe with `BenchmarkV8Preview=true`. It compares SSR off, the 128 MiB prototype and the
+preview package's 128 MiB engine on the same VM for each framework's Home fixture. The
+preview runs under the ordinary .NET host and loads its native library as an application
+dependency. Runner files record hashes for both native builds.
+
+The GitHub Actions workflow has `smoke`, `http`, `matched`, `gateway`, `tuning` and `preview` suites. Each job
 uploads per-round CSVs, logs, CPU and memory metadata, fixture hashes and V8 heap samples
 when applicable. Existing [HTTP results](../ssr-memory-results/README.md) used a prior
 runner with fewer controls and independent VMs per worker count. Retain them with their

@@ -1,0 +1,221 @@
+#include "bridge.h"
+
+#include <libplatform/libplatform.h>
+#include <v8.h>
+#include <unicode/udata.h>
+
+#include <algorithm>
+#include <atomic>
+#include <memory>
+#include <string>
+
+extern "C" const unsigned char iv8_icu_data[];
+
+namespace {
+constexpr uint64_t mib = 1024 * 1024;
+v8::Platform* platform = nullptr;
+
+bool initialize() {
+    // The platform and engine stay loaded for the life of the process.
+    static const bool initialized = [] {
+        UErrorCode icu_error = U_ZERO_ERROR;
+        udata_setCommonData(iv8_icu_data, &icu_error);
+        if (U_FAILURE(icu_error)) return false;
+        platform = v8::platform::NewDefaultPlatform().release();
+        v8::V8::InitializePlatform(platform);
+        return v8::V8::Initialize();
+    }();
+    return initialized;
+}
+
+// V8's own allocator keeps backing stores in the sandbox when enabled. Count
+// those stores separately from the managed JS heap. Other V8/native memory
+// still contributes to process RSS.
+class BackingStoreAllocator final : public v8::ArrayBuffer::Allocator {
+public:
+    explicit BackingStoreAllocator(size_t limit) : limit_(limit) {}
+
+    void* Allocate(size_t length) override { return allocate(length, true); }
+    void* AllocateUninitialized(size_t length) override { return allocate(length, false); }
+    void Free(void* data, size_t length) override {
+        allocator_->Free(data, length);
+        used_.fetch_sub(length, std::memory_order_relaxed);
+    }
+
+private:
+    void* allocate(size_t length, bool zero) {
+        auto current = used_.load(std::memory_order_relaxed);
+        do {
+            if (length > limit_ - current) return nullptr;
+        } while (!used_.compare_exchange_weak(current, current + length, std::memory_order_relaxed));
+        auto* data = zero ? allocator_->Allocate(length) : allocator_->AllocateUninitialized(length);
+        if (!data) used_.fetch_sub(length, std::memory_order_relaxed);
+        return data;
+    }
+
+    size_t limit_;
+    std::atomic<size_t> used_{0};
+    std::unique_ptr<v8::ArrayBuffer::Allocator> allocator_{v8::ArrayBuffer::Allocator::NewDefaultAllocator()};
+};
+
+struct Worker {
+    std::shared_ptr<BackingStoreAllocator> allocator;
+    v8::Isolate* isolate = nullptr;
+    v8::Global<v8::Context> context;
+    v8::Global<v8::Function> function;
+    std::atomic<bool> interrupted{false};
+    bool heap_limited = false;
+    std::string output;
+
+    int failure(int fallback) const {
+        if (heap_limited) return IV8_HEAP_LIMIT;
+        return interrupted.load(std::memory_order_acquire) ? IV8_INTERRUPTED : fallback;
+    }
+
+    ~Worker() {
+        if (!isolate) return;
+        function.Reset();
+        context.Reset();
+        isolate->Dispose();
+    }
+};
+
+size_t near_heap_limit(void* data, size_t current, size_t) {
+    auto* worker = static_cast<Worker*>(data);
+    worker->heap_limited = true;
+    worker->isolate->TerminateExecution();
+    // Give the current GC and JS stack enough space to unwind after termination.
+    return current + std::max<size_t>(current, 16 * mib);
+}
+}  // namespace
+
+extern "C" int iv8_abi_version(void) { return 1; }
+extern "C" const char* iv8_version(void) { return v8::V8::GetVersion(); }
+
+extern "C" void* iv8_create(uint64_t heap_limit) {
+    if (heap_limit < 16 * mib || heap_limit > 1024 * mib || !initialize()) return nullptr;
+    try {
+        auto worker = std::make_unique<Worker>();
+        worker->allocator = std::make_shared<BackingStoreAllocator>(heap_limit);
+        v8::Isolate::CreateParams params;
+        params.array_buffer_allocator_shared = worker->allocator;
+        params.constraints.ConfigureDefaultsFromHeapSize(0, heap_limit);
+        auto* isolate = v8::Isolate::New(params);
+        if (!isolate) return nullptr;
+        worker->isolate = isolate;
+        isolate->SetMicrotasksPolicy(v8::MicrotasksPolicy::kExplicit);
+        isolate->AddNearHeapLimitCallback(near_heap_limit, worker.get());
+        return worker.release();
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+extern "C" int iv8_load(void* handle, const uint8_t* bundle, int length) {
+    auto* worker = static_cast<Worker*>(handle);
+    if (!worker || !bundle || length <= 0) return IV8_EXECUTION_ERROR;
+    if (auto stopped = worker->failure(IV8_OK); stopped != IV8_OK) return stopped;
+    auto* isolate = worker->isolate;
+    v8::Isolate::Scope entered(isolate);
+    v8::HandleScope handles(isolate);
+    auto context = v8::Context::New(isolate);
+    v8::Context::Scope active(context);
+    v8::TryCatch errors(isolate);
+    v8::Local<v8::String> text;
+    v8::Local<v8::Script> script;
+    v8::Local<v8::Value> function;
+    if (!v8::String::NewFromUtf8(isolate, reinterpret_cast<const char*>(bundle),
+                                 v8::NewStringType::kNormal, length).ToLocal(&text) ||
+        !v8::Script::Compile(context, text).ToLocal(&script) || script->Run(context).IsEmpty() ||
+        !context->Global()->Get(context, v8::String::NewFromUtf8Literal(isolate, "renderInertiaPage"))
+             .ToLocal(&function) || !function->IsFunction()) {
+        return worker->failure(IV8_EXECUTION_ERROR);
+    }
+    isolate->PerformMicrotaskCheckpoint();
+    if (auto stopped = worker->failure(IV8_OK); stopped != IV8_OK) return stopped;
+    worker->context.Reset(isolate, context);
+    worker->function.Reset(isolate, function.As<v8::Function>());
+    return IV8_OK;
+}
+
+extern "C" const uint8_t* iv8_render(void* handle, const uint8_t* page, int length,
+                                    int max_response_bytes, int* output_length, int* status) {
+    *output_length = 0;
+    auto* worker = static_cast<Worker*>(handle);
+    if (!worker || !page || length <= 0 || max_response_bytes <= 0 || worker->function.IsEmpty()) {
+        *status = IV8_EXECUTION_ERROR;
+        return nullptr;
+    }
+    *status = worker->failure(IV8_OK);
+    if (*status != IV8_OK) return nullptr;
+    auto* isolate = worker->isolate;
+    v8::Isolate::Scope entered(isolate);
+    v8::HandleScope handles(isolate);
+    auto context = worker->context.Get(isolate);
+    v8::Context::Scope active(context);
+    v8::TryCatch errors(isolate);
+#ifdef INERTIA_V8_PUMP_FOREGROUND
+    v8::platform::PumpMessageLoop(platform, isolate);
+    *status = worker->failure(IV8_OK);
+    if (*status != IV8_OK) return nullptr;
+#endif
+    v8::Local<v8::String> text;
+    if (!v8::String::NewFromUtf8(isolate, reinterpret_cast<const char*>(page),
+                                 v8::NewStringType::kNormal, length).ToLocal(&text)) {
+        *status = worker->failure(IV8_EXECUTION_ERROR);
+        return nullptr;
+    }
+    v8::Local<v8::Value> args[] = {text}, result;
+    if (!worker->function.Get(isolate)->Call(context, v8::Undefined(isolate), 1, args).ToLocal(&result)) {
+        *status = worker->failure(IV8_EXECUTION_ERROR);
+        return nullptr;
+    }
+    isolate->PerformMicrotaskCheckpoint();
+    *status = worker->failure(IV8_OK);
+    if (*status != IV8_OK) return nullptr;
+    if (result->IsPromise()) {
+        auto promise = result.As<v8::Promise>();
+        if (promise->State() != v8::Promise::kFulfilled) {
+            *status = IV8_EXECUTION_ERROR;
+            return nullptr;
+        }
+        result = promise->Result();
+    }
+    if (!result->IsString()) {
+        *status = IV8_INVALID_RESPONSE;
+        return nullptr;
+    }
+
+    auto str = result.As<v8::String>();
+    const auto size = static_cast<size_t>(str->Utf8Length(isolate));
+    if (!size) {
+        *status = IV8_INVALID_RESPONSE;
+        return nullptr;
+    }
+    if (size > static_cast<size_t>(max_response_bytes)) {
+        *status = IV8_OUTPUT_TOO_LARGE;
+        return nullptr;
+    }
+    try {
+        worker->output.resize(size);
+    } catch (...) {
+        *status = IV8_EXECUTION_ERROR;
+        return nullptr;
+    }
+    // The parser receives a byte span. Replace unpaired JS surrogates and omit
+    // the terminator so output_length is exactly the payload length.
+    auto written = str->WriteUtf8(isolate, worker->output.data(), size,
+                                  v8::String::WriteFlags::kReplaceInvalidUtf8);
+    *status = worker->failure(IV8_OK);
+    if (*status != IV8_OK) return nullptr;
+    *output_length = static_cast<int>(written);
+    return reinterpret_cast<const uint8_t*>(worker->output.data());
+}
+
+extern "C" void iv8_interrupt(void* handle) {
+    auto* worker = static_cast<Worker*>(handle);
+    worker->interrupted.store(true, std::memory_order_release);
+    worker->isolate->TerminateExecution();
+}
+
+extern "C" void iv8_free(void* handle) { delete static_cast<Worker*>(handle); }

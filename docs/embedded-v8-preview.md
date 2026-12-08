@@ -1,0 +1,43 @@
+# Embedded V8 preview
+
+`Inertia.Net.Ssr.V8` is an optional renderer for Linux x64. It runs a trusted classic-script bundle inside the app process. The preview targets .NET 10 and .NET 11 with JIT and Native AOT host builds. The package is available for testing from a local build.
+
+## Configure the renderer
+
+Build the bridge first on Linux x64. Package both managed projects into a local feed from the repository root. [Native build instructions](../eng/v8/README.md)
+
+```sh
+dotnet pack src/Inertia.Net -c Release -o artifacts/v8-feed
+dotnet pack src/Inertia.Net.Ssr.V8 -c Release -p:PackV8Preview=true -o artifacts/v8-feed
+```
+
+Add `Inertia.Net.Ssr.V8` from that feed to the application and select the exact preview version from the generated package filename. Keep the matching core package in the same feed. Run the smoke checks against the feed before deploying. [V8 smoke instructions](../tests/Inertia.Net.V8Smoke/README.md)
+
+Add the renderer to your Inertia registration.
+
+```csharp
+builder.Services.AddInertia(options =>
+{
+    options.Ssr.UseV8(v8 =>
+    {
+        v8.BundlePath = "ssr/embedded.js";
+        v8.Workers = 1;
+        v8.HeapLimitBytes = 128L * 1024 * 1024;
+        v8.StartupTimeout = TimeSpan.FromSeconds(10);
+    });
+});
+```
+
+Relative bundle paths resolve from the app's content root. Include the bundle in published output. The bundle assigns `globalThis.renderInertiaPage` to a function accepting the page JSON string and returning or resolving to JSON with `head` and `body` fields. Promises need to settle while V8 drains its microtask queue. Use Node for bundles that need Node's built-in modules or host APIs. [Build an embedded SSR bundle](Inertia.Net.Docs/content/docs/embedded-ssr.mdx)
+
+At startup, Preferred mode allows the app to serve the client shell if the renderer cannot load. Required mode makes renderer startup failure fatal. During requests, the existing SSR policy controls queue limits, the circuit breaker, render deadlines and fallback. A renderer interruption or heap-limit failure discards the affected isolate before that worker handles another request.
+
+## Size and operate the worker pool
+
+Start with the default of one isolate per mount. Measure worker count against p99 latency, CPU availability and container memory under expected traffic. Each isolate has its own JavaScript heap. The configured budget governs V8's heap and permits temporary recovery headroom. Resident memory also includes V8 native allocations, compiled code, .NET and ASP.NET Core. Use the RSS and container memory from a representative soak to size deployments.
+
+Native AOT typically reduces host memory while V8 continues to compile JavaScript. Check your deployment's executable-memory support. Use only trusted application bundles. Each worker can reuse its JavaScript context across requests. Keep request state local to the render function. Select the managed Node sidecar when SSR needs its own process boundary.
+
+Monitor SSR errors, queue time, fallback rate, p99 and process RSS during a gradual rollout. The `Inertia.Net.Ssr.V8` meter records successful worker replacements in `inertia.ssr.v8.worker.replacements`. If rollout conditions fail, redeploy with QuickJS, Node or client rendering using the same Inertia options. Shared SSR caching can reduce repeated work for byte-identical pages. Keep cache-hit and uncached performance separate when measuring worker capacity.
+
+[Benchmark results and memory guidance](../benchmarks/ssr-memory-results/README.md) · [Roadmap and release criteria](plan-ssr-engines-2026-12.md) · [Linux smoke test](../tests/Inertia.Net.V8Smoke/README.md)

@@ -1,0 +1,145 @@
+name: V8 preview verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      soak_minutes:
+        description: Duration for the constrained Native AOT soak (0 skips)
+        type: choice
+        default: '0'
+        options: ['0', '30', '240']
+  push:
+    branches: [codex/native-v8-benchmark]
+    paths:
+      - '.github/workflows/v8-preview.yml'
+      - 'eng/v8/**'
+      - 'src/Inertia.Net/**'
+      - 'src/Inertia.Net.Ssr.V8/**'
+      - 'tests/Inertia.Net.V8Smoke/**'
+  pull_request:
+    paths:
+      - '.github/workflows/v8-preview.yml'
+      - 'eng/v8/**'
+      - 'src/Inertia.Net/**'
+      - 'src/Inertia.Net.Ssr.V8/**'
+      - 'tests/Inertia.Net.V8Smoke/**'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  V8_PACKAGE_VERSION: 1.12.1-preview.1
+
+jobs:
+  solution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.14.0
+          package-manager-cache: false
+      - name: Verify the solution and existing Native AOT hosts
+        run: |
+          bash eng/quickjs/build-native.sh linux-x64
+          dotnet build Inertia.Net.slnx -c Release -warnaserror
+          dotnet test --solution Inertia.Net.slnx -c Release --no-build
+          bash eng/aot-smoke.sh
+
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - name: Install Clang 22
+        run: |
+          if ! command -v clang++-22; then
+            curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.asc
+            gpg --show-keys --with-colons /tmp/llvm.asc | grep -q '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
+            echo 'deb [signed-by=/tmp/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' | sudo tee /etc/apt/sources.list.d/llvm22.list
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends clang-22
+          fi
+      - name: Build the native library
+        run: CXX=clang++-22 bash eng/v8/build-native.sh
+      - name: Build and pack
+        run: |
+          dotnet pack src/Inertia.Net -c Release -warnaserror -p:Version="$V8_PACKAGE_VERSION" -o "$RUNNER_TEMP/v8-feed"
+          dotnet pack src/Inertia.Net.Ssr.V8 -c Release -warnaserror -p:Version="$V8_PACKAGE_VERSION" \
+            -p:PackV8Preview=true -o "$RUNNER_TEMP/v8-feed"
+          unzip -l "$RUNNER_TEMP/v8-feed/Inertia.Net.Ssr.V8.$V8_PACKAGE_VERSION.nupkg"
+          ldd artifacts/native/linux-x64/libinertia_v8.so
+          du -h "$RUNNER_TEMP/v8-feed"/*.nupkg artifacts/native/linux-x64/libinertia_v8.so
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: v8-preview-feed
+          path: ${{ runner.temp }}/v8-feed/*.nupkg
+          retention-days: 7
+          if-no-files-found: error
+
+  consume:
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ (inputs.soak_minutes == '240' && matrix.mode == 'aot') && 265 || (inputs.soak_minutes == '30' && matrix.mode == 'aot') && 55 || 25 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [jit, aot]
+    env:
+      MODE: ${{ matrix.mode }}
+      SOAK_MINUTES: ${{ inputs.soak_minutes || '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: v8-preview-feed
+          path: ${{ runner.temp }}/v8-feed
+      - name: Publish and test the ordinary application entry point
+        run: |
+          output="$RUNNER_TEMP/v8-app"
+          options=()
+          if [[ "$MODE" == aot ]]; then options=(-p:PublishAot=true); fi
+          dotnet publish tests/Inertia.Net.V8Smoke -c Release -r linux-x64 -o "$output" -warnaserror \
+            -p:V8PreviewPackageVersion="$V8_PACKAGE_VERSION" \
+            -p:RestoreAdditionalProjectSources="$RUNNER_TEMP/v8-feed" "${options[@]}"
+          test -f "$output/libinertia_v8.so"
+          du -sh "$output"
+          if [[ "$MODE" == jit ]]; then
+            python3 tests/Inertia.Net.V8Smoke/smoke.py jit dotnet "$output/Inertia.Net.V8Smoke.dll"
+          else
+            python3 tests/Inertia.Net.V8Smoke/smoke.py aot "$output/Inertia.Net.V8Smoke"
+          fi
+      - name: Soak with two CPUs and a 512 MiB memory limit
+        if: matrix.mode == 'aot' && env.SOAK_MINUTES != '0'
+        run: |
+          set -o pipefail
+          sudo systemd-run --quiet --wait --pipe --collect --uid="$(id -u)" \
+            --working-directory="$GITHUB_WORKSPACE" -p CPUQuota=200% -p MemoryMax=512M -p MemorySwapMax=0 \
+            /usr/bin/python3 tests/Inertia.Net.V8Smoke/smoke.py --soak-seconds "$((SOAK_MINUTES * 60))" --rate 100 \
+            aot "$RUNNER_TEMP/v8-app/Inertia.Net.V8Smoke" | tee "$RUNNER_TEMP/v8-soak.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.mode == 'aot' && env.SOAK_MINUTES != '0'
+        with:
+          name: v8-soak
+          path: ${{ runner.temp }}/v8-soak.log

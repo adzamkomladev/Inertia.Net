@@ -1,0 +1,23 @@
+namespace Inertia.Net;
+
+/// <summary>Options for the embedded V8 server-side renderer.</summary>
+public sealed class V8SsrOptions
+{
+    /// <summary>
+    /// Path to the trusted classic-script bundle, absolute or relative to the content root.
+    /// The bundle exposes <c>globalThis.renderInertiaPage(json)</c>. Defaults to <c>ssr/embedded.js</c>.
+    /// </summary>
+    public string BundlePath { get; set; } = "ssr/embedded.js";
+
+    /// <summary>Number of dedicated V8 isolates and rendering threads. Defaults to one.</summary>
+    public int Workers { get; set; } = 1;
+
+    /// <summary>
+    /// V8 heap budget in bytes per isolate. Defaults to 128 MiB. Process RSS also includes native memory and the .NET host.
+    /// The engine may use temporary headroom to terminate and replace a worker that reaches its limit.
+    /// </summary>
+    public long HeapLimitBytes { get; set; } = 128L * 1024 * 1024;
+
+    /// <summary>Time allowed to initialize the bundle at startup and when replacing a worker. Defaults to ten seconds.</summary>
+    public TimeSpan StartupTimeout { get; set; } = TimeSpan.FromSeconds(10);
+}
