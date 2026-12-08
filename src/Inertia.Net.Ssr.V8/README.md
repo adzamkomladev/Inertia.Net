@@ -1,6 +1,6 @@
 # Inertia.Net.Ssr.V8 preview
 
-Embedded V8 renders Inertia pages inside an ASP.NET Core app. The optional preview targets .NET 10 and .NET 11 on glibc Linux x64, with JIT and Native AOT host builds.
+Embedded V8 renders Inertia pages inside an ASP.NET Core app. The optional preview targets .NET 10 and .NET 11 on Linux x64 with glibc 2.39 or newer, with JIT and Native AOT host builds. Ubuntu 24.04 is the verified baseline.
 
 ```csharp
 builder.Services.AddInertia(options =>

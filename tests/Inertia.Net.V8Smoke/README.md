@@ -17,7 +17,7 @@ The runner starts a new process on a loopback port assigned by the OS. It compar
 
 To run the same app against a packed preview, add `-p:V8PreviewPackageVersion=<version>` and `-p:RestoreAdditionalProjectSources=<local-feed>` to each publish. The feed must contain the V8 package and its matching Inertia.Net dependency.
 
-For a longer run, add `--soak-seconds 1800 --rate 100 --idle-seconds 300` before the positional arguments. The soak sends Vue requests with changing props, validates responses, and samples RSS. It reports p99, achieved request rate and RSS for the final two five-minute windows. Shorter soaks use thirds of the run, with the first third for warm-up. The idle interval measures how much RSS the process retains without traffic. On cgroup v2 the report includes the group peak and limit when available.
+For a longer run, add `--soak-seconds 1800 --rate 100 --idle-seconds 300` before the positional arguments. The soak sends Vue requests with changing props, validates responses, and samples RSS. The other mounts remain loaded, so ready and loaded RSS include their isolates. The run reports p99, achieved request rate and RSS for the final two windows of up to five minutes each. Shorter runs use up to a third of the duration per window. The idle interval measures how much RSS the process retains without traffic. On cgroup v2 the report includes the group peak and limit when available.
 
 Run the soak in a constrained Linux service or container. After the smoke suite passes, use `--soak-only` for the constrained run so startup and fault injection in other smoke processes cannot influence the group's peak.
 

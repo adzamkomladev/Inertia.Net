@@ -2,6 +2,8 @@
 
 [Interactive comparison with dark mode](comparison.html) · [All nine tables](tables.md) · [Summary](summary.csv) · [324 rounds](rounds.csv) · [GitHub Actions](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48139776171)
 
+Follow-up study on one runner applies the 128 MiB profile and compares the effect of servicing V8 foreground tasks. [Foreground task results](foreground.md)
+
 **Use the 128 MiB V8 profile as the starting point for a production prototype.** On Vue it reduced peak RSS by 24–54% across six matched comparisons. Throughput changed by −1.9% to +3.1%. The compact profile saved another 3.7–35.3 MiB per process versus 128, at a small throughput cost. QuickJS had the smallest Vue footprint. Keep the memory limit configurable and implement near-limit termination and worker replacement before shipping.
 
 ## Native AOT compared with the published Rust results

@@ -29,18 +29,19 @@ fetch() {
 
 version=158.1.0
 archive="librusty_v8_release_x86_64-unknown-linux-gnu.a.gz"
+cached_archive="v$version-$archive"
 archive_url="https://github.com/denoland/rusty_v8/releases/download/v$version/$archive"
 source_url="https://static.crates.io/crates/v8/v8-$version.crate"
 icu_version=0.78.0
 icu_url="https://static.crates.io/crates/deno_core_icudata/deno_core_icudata-$icu_version.crate"
-fetch "$archive" c5182b69b5530da17d086a99deb595509af439cc26cc3612713087ebd75b7894 "$archive_url"
+fetch "$cached_archive" c5182b69b5530da17d086a99deb595509af439cc26cc3612713087ebd75b7894 "$archive_url"
 fetch "v8-$version.crate" 9d75077d9df3edb43e4826380649c15c228af8f3d4b4fa1f9565341e8bff6d0f "$source_url"
 fetch "deno_core_icudata-$icu_version.crate" b963d2d79672b4c379e4511acccd27bb35b4c1b32a93f596d52ff14a064293bc "$icu_url"
 
 cd "$work"
 tar xf "$cache/v8-$version.crate"
 tar xf "$cache/deno_core_icudata-$icu_version.crate"
-gzip -dc "$cache/$archive" > librusty_v8.a
+gzip -dc "$cache/$cached_archive" > librusty_v8.a
 v8="$work/v8-$version"
 icu="$work/deno_core_icudata-$icu_version"
 cp "$icu/src/icudtl.dat" icudtl.dat

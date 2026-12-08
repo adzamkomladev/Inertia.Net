@@ -17,7 +17,11 @@ For a native dependency update, select the new upstream release, pin its V8 head
 
 ## Packaging measurements
 
-An [Ubuntu 24.04 build and clean-runner install](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48159916082) produced a 68,470,928-byte stripped library and an approximately 25 MiB NuGet package. The native build took about 26 seconds after installing the toolchain. Both managed consumers passed the SSR smoke. The reported publish directories were approximately 68 MiB for JIT and 120 MiB for Native AOT, including debug symbols and all application files. Dynamic library dependencies were glibc, libm and libgcc_s.
+An [Ubuntu 24.04 build and clean-runner install](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48159916082) produced a 68,470,928-byte stripped library and a 25,980,802-byte NuGet package. The native build took about 26 seconds after installing Clang 22.1.8 and Rust 1.91.0. The package contains the Linux x64 shared library, managed assemblies and XML docs for .NET 10 and 11, a README, and notices for V8, ICU, libc++ and the Temporal dependencies.
+
+Both clean runners installed the package from the workflow feed and passed the SSR smoke using their standard application entry point. The reported publish directories were approximately 68 MiB for JIT and 120 MiB for Native AOT, including debug symbols and all application files.
+
+The packaged ELF requires **glibc 2.39 or later**. Its highest libc symbol version is `GLIBC_2.39` for `pidfd_spawnp` and `pidfd_getpid`. It also uses `libm.so.6`, `libgcc_s.so.1` and the normal glibc loader. Ubuntu 24.04 is the verified target.
 
 ## Native worker contract
 

@@ -1,17 +1,18 @@
 # Embedded V8 preview
 
-`Inertia.Net.Ssr.V8` is an optional renderer for Linux x64. It runs a trusted classic-script bundle inside the app process. The preview targets .NET 10 and .NET 11 with JIT and Native AOT host builds. The package is available for testing from a local build.
+`Inertia.Net.Ssr.V8` is an optional renderer for Linux x64 with glibc 2.39 or newer. Ubuntu 24.04 is the verified baseline. It runs a trusted classic-script bundle inside the app process. The preview targets .NET 10 and .NET 11 with JIT and Native AOT host builds.
 
 ## Configure the renderer
 
-Build the bridge first on Linux x64. Package both managed projects into a local feed from the repository root. [Native build instructions](../eng/v8/README.md)
+Download the `v8-preview-feed` artifact and unzip both packages into a local NuGet source. To build your own feed, build the bridge on Linux x64 and pack both managed projects with the same prerelease version. [Verified GitHub build](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48160965793) · [Native build instructions](../eng/v8/README.md)
 
 ```sh
-dotnet pack src/Inertia.Net -c Release -o artifacts/v8-feed
-dotnet pack src/Inertia.Net.Ssr.V8 -c Release -p:PackV8Preview=true -o artifacts/v8-feed
+version=1.12.1-preview.1
+dotnet pack src/Inertia.Net -c Release -p:Version="$version" -o artifacts/v8-feed
+dotnet pack src/Inertia.Net.Ssr.V8 -c Release -p:Version="$version" -p:PackV8Preview=true -o artifacts/v8-feed
 ```
 
-Add `Inertia.Net.Ssr.V8` from that feed to the application and select the exact preview version from the generated package filename. Keep the matching core package in the same feed. Run the smoke checks against the feed before deploying. [V8 smoke instructions](../tests/Inertia.Net.V8Smoke/README.md)
+Add the directory as a NuGet source alongside your usual sources. Install `Inertia.Net.Ssr.V8` with `dotnet add package Inertia.Net.Ssr.V8 --version 1.12.1-preview.1`. The engine uses the matching Inertia.Net preview from the same feed. [V8 smoke instructions](../tests/Inertia.Net.V8Smoke/README.md)
 
 Add the renderer to your Inertia registration.
 
