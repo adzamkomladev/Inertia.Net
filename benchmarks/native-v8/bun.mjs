@@ -4,7 +4,7 @@ import { runInThisContext } from 'node:vm'
 runInThisContext(readFileSync(process.env.BENCH_BUNDLE, 'utf8'))
 Bun.serve({
   hostname: '127.0.0.1',
-  idleTimeout: 60,
+  ...(process.env.BENCH_NORMAL_HEALTH === '1' ? {} : { idleTimeout: 60 }),
   port: Number(process.env.INERTIA_SSR_PORT),
   async fetch(request) {
     const path = new URL(request.url).pathname

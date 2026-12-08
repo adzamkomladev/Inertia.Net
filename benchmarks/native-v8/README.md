@@ -87,6 +87,8 @@ uses oha latency correction to include time waiting for a request slot.
 For a longer instance check, set `--seconds 1800 --rounds 1 --rate 100 --normal-health`
 and select the applicable cases with `--engines`. Record failures and restarts independently
 of throughput. A short run with the benchmark's 30-second liveness interval primarily measures rendering.
+The `sidecars` suite exercises Vue Home for one minute in each .NET mode with Node and Bun,
+one worker each, normal five-second liveness checks and Bun's default idle timeout.
 
 The `tuning` suite compares the V8 128 reference to `v8-pump`, which also runs at most
 one nonblocking V8 foreground task before each render. Both profiles run on the same
@@ -101,7 +103,7 @@ dependency. The preview uses the Rusty V8 archives and the prototype uses v8go's
 so those results include differences in native builds as well as the managed integration.
 Runner files record hashes for both native builds.
 
-The GitHub Actions workflow has `smoke`, `http`, `matched`, `gateway`, `tuning` and `preview` suites. Each job
+The GitHub Actions workflow has `smoke`, `http`, `matched`, `gateway`, `tuning`, `preview` and `sidecars` suites. Each job
 uploads per-round CSVs, logs, CPU and memory metadata, fixture hashes and V8 heap samples
 when applicable. Use the framework and page filters to rerun a single failed case. The
 HTTP runner discards the known intermittent ClearScript Native AOT teardown SIGSEGV

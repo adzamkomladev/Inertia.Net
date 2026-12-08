@@ -7,7 +7,7 @@ on:
         description: Benchmark suite
         type: choice
         default: smoke
-        options: [smoke, http, matched, gateway, tuning, preview]
+        options: [smoke, http, matched, gateway, tuning, preview, sidecars]
       framework:
         description: Framework filter
         type: choice
@@ -175,6 +175,12 @@ jobs:
           elif [[ "$SUITE" == preview ]]; then
             rows=55
             extra+=(--engines off v8-rust v8-preview)
+          elif [[ "$SUITE" == sidecars ]]; then
+            workers=(1)
+            rounds=1
+            rows=5
+            profiles=()
+            extra+=(--seconds 60 --normal-health --engines node bun)
           fi
           fixtures=../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
           echo 'profile,renders,stage,used,physical,limit,external' > heap.csv
@@ -183,8 +189,11 @@ jobs:
             ./bench-v8 --heap "$fixtures/$FRAMEWORK/embedded.js" "$fixtures/pages/$PAGE.json" | sed "s/^/$profile,/" >> heap.csv
           done
           unset BENCH_HEAP
-          python3 -u http_memory.py "$FRAMEWORK" "${workers[@]}" --page "$PAGE" --rounds "$rounds" "${extra[@]}" \
-            > http.csv 2> diagnostic.log
+          if ! python3 -u http_memory.py "$FRAMEWORK" "${workers[@]}" --page "$PAGE" --rounds "$rounds" "${extra[@]}" \
+            > http.csv 2> diagnostic.log; then
+            tail -n 40 diagnostic.log >&2
+            exit 1
+          fi
           test "$(wc -l < http.csv)" = "$rows"
           python3 http_summary.py http.csv > http-summary.csv
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

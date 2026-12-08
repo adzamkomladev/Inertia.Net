@@ -105,13 +105,15 @@ internal static class Program
                     {
                         n.BundlePath = Path.GetFullPath(engine == "bun" ? "bun.mjs" : "server.mjs");
                         n.Executable = engine;
-                        if (Environment.GetEnvironmentVariable("BENCH_NORMAL_HEALTH") != "1")
+                        var normalHealth = Environment.GetEnvironmentVariable("BENCH_NORMAL_HEALTH") == "1";
+                        if (!normalHealth)
                             n.LivenessInterval = TimeSpan.FromSeconds(30);
                         n.Instances = workers;
                         n.BasePort = 27283;
                         n.ReadyOutput = "fixture ready";
                         n.Environment["NODE_ENV"] = "production";
                         n.Environment["BENCH_BUNDLE"] = bundle;
+                        n.Environment["BENCH_NORMAL_HEALTH"] = normalHealth ? "1" : "0";
                     });
                     break;
                 default: throw new ArgumentException(engine);
