@@ -87,7 +87,25 @@ jobs:
             bun --version
             sha256sum bench-v8
             sha256sum "$fixtures/$FRAMEWORK/embedded.js" "$fixtures/pages/$PAGE.json" "$fixtures/$FRAMEWORK/$PAGE.html"
-            cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max
+            quota() {
+              if [[ -r "$1" ]]; then
+                printf '%s ' "${1##*/}"
+                cat "$1"
+              else
+                echo "${1##*/} unavailable"
+              fi
+            }
+            cgroup=$(sed -n 's/^0:://p' /proc/self/cgroup)
+            if [[ -n "$cgroup" ]]; then
+              quota "/sys/fs/cgroup${cgroup%/}/cpu.max"
+              quota "/sys/fs/cgroup${cgroup%/}/memory.max"
+            else
+              cpu=$(awk -F: '$2 ~ /(^|,)cpu(,|$)/ { print $3 }' /proc/self/cgroup)
+              memory=$(awk -F: '$2 == "memory" { print $3 }' /proc/self/cgroup)
+              quota "/sys/fs/cgroup/cpu${cpu%/}/cpu.cfs_quota_us"
+              quota "/sys/fs/cgroup/cpu${cpu%/}/cpu.cfs_period_us"
+              quota "/sys/fs/cgroup/memory${memory%/}/memory.limit_in_bytes"
+            fi
           } > runner.txt
       - name: Run gateway study
         if: env.SUITE == 'gateway'
