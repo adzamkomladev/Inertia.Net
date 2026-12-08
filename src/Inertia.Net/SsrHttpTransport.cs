@@ -3,19 +3,23 @@ using Microsoft.Extensions.Options;
 
 namespace Inertia.Net;
 
-// Keep the shared named client's headers and delegating handlers. The default primary handler needs
-// a separate connection pool only for mounts that use a different connection establishment timeout.
+// Keep the shared named client's headers and delegating handlers. Group render and owned health
+// connections by their connect timeout, and keep connection-closing probes out of render pools.
 internal sealed class SsrHttpTransport : HttpMessageHandler
 {
     internal static readonly HttpRequestOptionsKey<string> MountKey = new("Inertia.Net.Ssr.Mount");
+    internal static readonly HttpRequestOptionsKey<bool> OwnedHealthProbeKey = new("Inertia.Net.Ssr.OwnedHealthProbe");
     private readonly HttpMessageInvoker _default;
     private readonly Dictionary<string, HttpMessageInvoker> _mounts;
+    private readonly Dictionary<string, HttpMessageInvoker> _health;
     private readonly HttpMessageInvoker[] _pools;
 
-    private SsrHttpTransport(HttpMessageInvoker defaultPool, Dictionary<string, HttpMessageInvoker> mounts, HttpMessageInvoker[] pools)
+    private SsrHttpTransport(HttpMessageInvoker defaultPool, Dictionary<string, HttpMessageInvoker> mounts,
+        Dictionary<string, HttpMessageInvoker> health, HttpMessageInvoker[] pools)
     {
         _default = defaultPool;
         _mounts = mounts;
+        _health = health;
         _pools = pools;
     }
 
@@ -30,28 +34,45 @@ internal sealed class SsrHttpTransport : HttpMessageHandler
             ConnectTimeout = timeout,
         };
         var options = services.GetRequiredService<IOptionsMonitor<InertiaOptions>>();
-        var timeout = options.CurrentValue.Ssr.ConnectTimeout;
+        var defaultSsr = options.CurrentValue.Ssr;
+        var timeout = defaultSsr.ConnectTimeout;
         var names = services.GetRequiredService<InertiaMounts>().Names;
-        var groups = names.Where(name => name.Length > 0).GroupBy(name => options.Get(name).Ssr.ConnectTimeout)
-            .Where(group => group.Key != timeout).ToArray();
+        var configured = names.Where(name => name.Length > 0)
+            .Select(name => (Name: name, Ssr: options.Get(name).Ssr)).ToArray();
+        var renderGroups = configured.Where(mount => mount.Ssr.ConnectTimeout != timeout)
+            .GroupBy(mount => mount.Ssr.ConnectTimeout).ToArray();
+        var healthGroups = configured.Prepend((Name: Options.DefaultName, Ssr: defaultSsr))
+            .Where(mount => mount.Ssr is { Mode: not SsrMode.Disabled, NodeProcess: not null })
+            .GroupBy(mount => mount.Ssr.ConnectTimeout).ToArray();
         var handler = createPool(timeout);
-        if (groups.Length == 0) return handler;
+        if (renderGroups.Length == 0 && healthGroups.Length == 0) return handler;
 
         var defaultPool = new HttpMessageInvoker(handler);
-        var mounts = new Dictionary<string, HttpMessageInvoker>(StringComparer.Ordinal);
         var pools = new List<HttpMessageInvoker> { defaultPool };
-        foreach (var group in groups)
-        {
-            var pool = new HttpMessageInvoker(createPool(group.Key));
-            pools.Add(pool);
-            foreach (var name in group) mounts.Add(name, pool);
-        }
+        var mounts = CreatePools(renderGroups);
+        var health = CreatePools(healthGroups);
+        return new SsrHttpTransport(defaultPool, mounts, health, [.. pools]);
 
-        return new SsrHttpTransport(defaultPool, mounts, [.. pools]);
+        Dictionary<string, HttpMessageInvoker> CreatePools(IEnumerable<IGrouping<TimeSpan, (string Name, SsrOptions Ssr)>> groups)
+        {
+            var routes = new Dictionary<string, HttpMessageInvoker>(StringComparer.Ordinal);
+            foreach (var group in groups)
+            {
+                var pool = new HttpMessageInvoker(createPool(group.Key));
+                pools.Add(pool);
+                foreach (var mount in group) routes.Add(mount.Name, pool);
+            }
+            return routes;
+        }
     }
 
-    private HttpMessageInvoker Select(HttpRequestMessage request) =>
-        request.Options.TryGetValue(MountKey, out var mount) && _mounts.TryGetValue(mount, out var pool) ? pool : _default;
+    private HttpMessageInvoker Select(HttpRequestMessage request)
+    {
+        var mount = request.Options.TryGetValue(MountKey, out var name) ? name : Options.DefaultName;
+        if (request.Options.TryGetValue(OwnedHealthProbeKey, out var health) && health && _health.TryGetValue(mount, out var probePool))
+            return probePool;
+        return _mounts.TryGetValue(mount, out var pool) ? pool : _default;
+    }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
         Select(request).SendAsync(request, cancellationToken);

@@ -27,10 +27,13 @@ public static class QuickJsSsrExtensions
         if (options.StartupTimeout <= TimeSpan.Zero) throw new ArgumentException("QuickJsSsrOptions.StartupTimeout must be positive.", nameof(configure));
         if (options.MemoryLimitBytes < 1024 * 1024) throw new ArgumentException("QuickJsSsrOptions.MemoryLimitBytes must be at least 1 MiB.", nameof(configure));
 
-        return ssr.UseEngine(nameof(UseQuickJs), services => new QuickJsEngine(
-            options,
-            ssr,
-            services.GetRequiredService<IHostEnvironment>().ContentRootPath,
-            services.GetRequiredService<ILoggerFactory>().CreateLogger("Inertia.Net.Ssr.QuickJs")), capacity: options.Workers);
+        return ssr.UseEngine(nameof(UseQuickJs), services =>
+        {
+            var environment = services.GetRequiredService<IHostEnvironment>();
+            var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Inertia.Net.Ssr.QuickJs");
+            return ReloadingSsrEngine.Create(options.BundlePath, environment.ContentRootPath,
+                options.ReloadBundleOnChange && environment.IsDevelopment(),
+                () => new QuickJsEngine(options, ssr, environment.ContentRootPath, logger), logger);
+        }, capacity: options.Workers);
     }
 }

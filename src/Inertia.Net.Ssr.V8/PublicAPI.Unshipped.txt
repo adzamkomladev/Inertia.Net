@@ -1,0 +1,17 @@
+#nullable enable
+Inertia.Net.V8SsrExtensions
+Inertia.Net.V8SsrOptions
+Inertia.Net.V8SsrOptions.BundlePath.get -> string!
+Inertia.Net.V8SsrOptions.BundlePath.set -> void
+Inertia.Net.V8SsrOptions.HeapLimitBytes.get -> long
+Inertia.Net.V8SsrOptions.HeapLimitBytes.set -> void
+Inertia.Net.V8SsrOptions.LogJavaScriptConsole.get -> bool
+Inertia.Net.V8SsrOptions.LogJavaScriptConsole.set -> void
+Inertia.Net.V8SsrOptions.ReloadBundleOnChange.get -> bool
+Inertia.Net.V8SsrOptions.ReloadBundleOnChange.set -> void
+Inertia.Net.V8SsrOptions.StartupTimeout.get -> System.TimeSpan
+Inertia.Net.V8SsrOptions.StartupTimeout.set -> void
+Inertia.Net.V8SsrOptions.V8SsrOptions() -> void
+Inertia.Net.V8SsrOptions.Workers.get -> int
+Inertia.Net.V8SsrOptions.Workers.set -> void
+static Inertia.Net.V8SsrExtensions.UseV8(this Inertia.Net.SsrOptions! ssr, System.Action<Inertia.Net.V8SsrOptions!>? configure = null) -> Inertia.Net.SsrOptions!

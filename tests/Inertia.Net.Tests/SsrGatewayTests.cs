@@ -438,6 +438,65 @@ public sealed class SsrGatewayTests
     }
 
     [Fact]
+    public async Task Owned_health_probes_use_separate_pools_with_the_mounts_connect_timeout()
+    {
+        var timeout = TimeSpan.FromSeconds(2);
+        var harness = new Harness(o => o.Ssr.UseNodeProcess(), configureServices: services =>
+        {
+            services.AddInertia("admin", o =>
+            {
+                o.Ssr.ConnectTimeout = timeout;
+                o.Ssr.UseNodeProcess(node => node.BasePort = 13715);
+            });
+            services.AddInertia("reports", o =>
+            {
+                o.Ssr.ConnectTimeout = timeout;
+                o.Ssr.UseNodeProcess(node => node.BasePort = 13716);
+            });
+            services.AddInertia("remote", o => o.Ssr.ConnectTimeout = timeout);
+            services.AddInertia("disabled", o =>
+            {
+                o.Ssr.UseNodeProcess(node => node.BasePort = 13717);
+                o.Ssr.Mode = SsrMode.Disabled;
+            });
+        });
+        var timeouts = new List<TimeSpan>();
+        using var client = new HttpMessageInvoker(SsrHttpTransport.Create(harness.Services, limit =>
+        {
+            var pool = timeouts.Count;
+            timeouts.Add(limit);
+            return new FakeHandler((_, _) => Task.FromResult(Json(HttpStatusCode.OK, pool.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        }));
+        var defaultRender = await PoolAsync(null, false);
+        var defaultProbe = await PoolAsync(null, true);
+        var adminRender = await PoolAsync("admin", false);
+        var adminProbe = await PoolAsync("admin", true);
+
+        Assert.Equal(4, timeouts.Count);
+        Assert.NotEqual(defaultRender, defaultProbe);
+        Assert.NotEqual(adminRender, adminProbe);
+        Assert.Equal(defaultRender, await PoolAsync("disabled", true));
+        Assert.Equal(adminRender, await PoolAsync("remote", true));
+        Assert.Equal(adminRender, await PoolAsync("reports", false));
+        Assert.Equal(adminProbe, await PoolAsync("reports", true));
+        Assert.Equal(TimeSpan.FromSeconds(5), timeouts[defaultRender]);
+        Assert.Equal(TimeSpan.FromSeconds(5), timeouts[defaultProbe]);
+        Assert.Equal(timeout, timeouts[adminRender]);
+        Assert.Equal(timeout, timeouts[adminProbe]);
+
+        async Task<int> PoolAsync(string? mount, bool ownedProbe)
+        {
+            // Route by the typed option, even when a caller uses this path and header itself.
+            using var request = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:13714/health");
+            request.Headers.ConnectionClose = true;
+            if (mount is not null) request.Options.Set(SsrHttpTransport.MountKey, mount);
+            if (ownedProbe) request.Options.Set(SsrHttpTransport.OwnedHealthProbeKey, true);
+            using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+            return int.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+
+    [Fact]
     public async Task Exclude_paths_match_exactly_or_by_prefix_wildcard()
     {
         var handler = Ok();

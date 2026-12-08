@@ -1,0 +1,10 @@
+runner,run_id,commit,cpu_model
+ssr-matched-react-home,48161518614,ac29377ae73e3cef704a9b4d74387d7d286660e6,AMD EPYC 9V74 80-Core Processor
+ssr-matched-react-todos-25,48158863385,82a7c0816cca8e390f23509ba669ae455a26cdc3,Intel(R) Xeon(R) 6975P-C
+ssr-matched-react-todos-100,48158863385,82a7c0816cca8e390f23509ba669ae455a26cdc3,Intel(R) Xeon(R) 6975P-C
+ssr-matched-vue-home,48161505768,ac29377ae73e3cef704a9b4d74387d7d286660e6,Intel(R) Xeon(R) 6975P-C
+ssr-matched-vue-todos-25,48161477575,ac29377ae73e3cef704a9b4d74387d7d286660e6,AMD EPYC 7763 64-Core Processor
+ssr-matched-vue-todos-100,48158863385,82a7c0816cca8e390f23509ba669ae455a26cdc3,AMD EPYC 7763 64-Core Processor
+ssr-matched-svelte-home,48158863385,82a7c0816cca8e390f23509ba669ae455a26cdc3,Intel(R) Xeon(R) 6975P-C
+ssr-matched-svelte-todos-25,48158863385,82a7c0816cca8e390f23509ba669ae455a26cdc3,Intel(R) Xeon(R) 6975P-C
+ssr-matched-svelte-todos-100,48158863385,82a7c0816cca8e390f23509ba669ae455a26cdc3,Intel(R) Xeon(R) 6975P-C

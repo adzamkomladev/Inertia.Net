@@ -77,11 +77,14 @@ builder.Services.AddInertia(o =>
     o.Ssr.BundlePath = "ssr/ssr.js";
     o.Ssr.UseNodeProcess(); // also sets Ssr.Mode to Preferred
     o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1); // a render depends only on the page JSON, so identical pages share one
-#elseif (quickJsSsr)
-    // Server-side rendering inside this process with QuickJS: the build script writes ssr/embedded.js, and no Node.js runs where the app
-    // runs. While Vite runs in Development it renders the pages instead. Without the bundle, or when a render fails, the page renders on
-    // the client.
-    o.Ssr.UseQuickJs(); // also sets Ssr.Mode to Preferred; renders on half the processor count of worker threads (1 to 8)
+#elseif (embeddedSsr)
+    // Vite renders in Development. In production the embedded engine loads ssr/embedded.js.
+    // Preferred mode renders on the client when no server render is available.
+#if (quickJsSsr)
+    o.Ssr.UseQuickJs();
+#else
+    o.Ssr.UseV8();
+#endif
     o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1); // a render depends only on the page JSON, so identical pages share one
 #endif
 });

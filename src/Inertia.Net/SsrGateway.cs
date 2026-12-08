@@ -176,9 +176,11 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
                 return new(Skip(mode, SsrFailure.PageTooLarge, $"The page JSON is larger than Ssr.MaxPageBytes ({_ssr.MaxPageBytes} bytes)."));
             }
 
-            // A render is a function of the page JSON. The dev server's output changes with every edit, so it is never cached.
+            // A dev render's output can change without a change to the page JSON.
             var settings = context.SsrCache;
-            var cacheDuration = devOrigin is null ? settings?.Duration ?? _ssr.Cache.Duration : TimeSpan.Zero;
+            var cacheDuration = devOrigin is null && _nodeProcess.Engine?.ReloadsBundle != true
+                ? settings?.Duration ?? _ssr.Cache.Duration
+                : TimeSpan.Zero;
             return cacheDuration <= TimeSpan.Zero
                 ? RenderOnServersAsync(mode, context.PageJson, endpoints, managed: devOrigin is null && _managed, http.RequestAborted)
                 : RenderCachedAsync(mode, context, cacheDuration, settings?.StaleFor ?? _ssr.Cache.StaleFor, settings?.RenderBehind ?? _ssr.Cache.RenderBehind);

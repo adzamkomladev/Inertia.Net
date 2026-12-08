@@ -72,6 +72,10 @@ Vue (`createSSRApp` with `renderToString` from `vue/server-renderer`) and Svelte
 same, with the same globals. [samples/MinimalApi.React.QuickJs](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples/MinimalApi.React.QuickJs)
 is a complete React app. `dotnet new inertia --ssr-engine quickjs` scaffolds the entry and the Vite config for React, Vue and Svelte.
 
+The 1.13 template builds the classic script with `vite build --mode embedded-ssr` through the main Vite config. The shared render helper revives tagged integers into `bigint` when the page opts into `PreserveBigIntegers`. The scaffold includes Web API shims and `npm run ssr:embedded` to run that same bundle in a Node sidecar. On Linux x64 with glibc 2.39 or later, choose `--ssr-engine v8` to generate the same assets with V8 registered in .NET.
+
+Enable `ReloadBundleOnChange` to use newly built bundles in Development. To debug the embedded renderer, stop the Vite dev server and rebuild with `npx vite build --mode embedded-ssr --watch`. Enable `LogJavaScriptConsole` for bounded JavaScript messages with component context. [Embedded SSR guide](https://inertia-dotnet.temtem.dev/docs/embedded-ssr)
+
 ## How it renders
 
 - `Workers` threads, each with its own QuickJS runtime and context, created from bytecode compiled once at startup. Renders beyond

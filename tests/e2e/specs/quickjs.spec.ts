@@ -15,12 +15,15 @@ test('the first visit is server-rendered by QuickJS', async ({ request }) => {
   expect(html).toContain('data-server-rendered="true"')
   expect(html).toContain('Ada Lovelace')
   expect(html).toContain('data-testid="app-name"')
+  expect(html).toContain('data-user-id="9007199254740993" data-user-id-type="bigint"')
+  expect(html).toContain('"$bigint":"9007199254740993"')
 })
 
 test('a server-rendered page hydrates and navigates without console errors', async ({ page }) => {
   const errors = consoleErrors(page)
   await page.goto('/users')
   await expect(page.getByTestId('users')).toContainText('Grace Hopper')
+  await expect(page.locator('[data-user-id="9007199254740993"]')).toHaveAttribute('data-user-id-type', 'bigint')
 
   // Clicks change the count only once React has hydrated the server HTML.
   await page.getByTestId('like').click()

@@ -2,6 +2,7 @@
 // A qb_runtime is used by one thread at a time (each entry point calls JS_UpdateStackTop, as the host may move it between threads);
 // qb_interrupt is the only function another thread may call while it runs.
 #include "quickjs.h"
+#include "../embedded-console.h"
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -27,6 +28,7 @@ typedef struct {
     JSRuntime *rt;
     atomic_int interrupted;
     char error[8192];
+    inertia_console console;
 } qb_runtime;
 
 typedef struct {
@@ -64,6 +66,71 @@ static int classify(qb_runtime *r) {
 }
 
 QB_API const char *qb_error(qb_runtime *r) { return r->error; }
+
+QB_API void qb_console_enable(qb_runtime *r) { r->console.enabled = 1; }
+
+// Read before the next render or freeing the runtime, on the owning thread.
+QB_API const uint8_t *qb_console_read(qb_runtime *r, int *length) {
+    *length = (int)r->console.length;
+    return r->console.bytes;
+}
+
+static JSValue console_write(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int level) {
+    (void)self;
+    qb_runtime *r = JS_GetContextOpaque(ctx);
+    if (!inertia_console_begin(&r->console, (uint8_t)level)) return JS_UNDEFINED;
+    for (int i = 0; i < argc && i < 8; ++i) {
+        if (i) inertia_console_append(&r->console, " ", 1);
+        JSValueConst value = argv[i];
+        if (JS_IsString(value)) {
+            // Avoid converting a potentially enormous string to UTF-8 just for logging.
+            JSValue size = JS_GetPropertyStr(ctx, value, "length");
+            int32_t chars = 0;
+            int invalid = JS_IsException(size) || JS_ToInt32(ctx, &chars, size) < 0;
+            JS_FreeValue(ctx, size);
+            if (invalid) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                break;
+            }
+            if (chars > 512) {
+                inertia_console_append(&r->console, "[long string]", 13);
+                continue;
+            }
+        } else if (!JS_IsNumber(value) && !JS_IsBool(value) && !JS_IsNull(value) && !JS_IsUndefined(value)) {
+            // Never inspect an object or call a script-defined string conversion.
+            inertia_console_append(&r->console, "[value]", 7);
+            continue;
+        }
+        size_t length;
+        const char *text = JS_ToCStringLen(ctx, &length, value);
+        if (!text) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            break;
+        }
+        inertia_console_append(&r->console, text, length);
+        JS_FreeCString(ctx, text);
+    }
+    inertia_console_end(&r->console);
+    return JS_UNDEFINED;
+}
+
+static int install_console(JSContext *ctx, qb_runtime *r) {
+    JS_SetContextOpaque(ctx, r);
+    JSValue console = JS_NewObject(ctx);
+    if (JS_IsException(console)) return -1;
+    const char *names[] = {"log", "info", "warn", "error", "debug"};
+    for (int i = 0; i < 5; ++i) {
+        JSValue method = JS_NewCFunctionMagic(ctx, console_write, names[i], 0, JS_CFUNC_generic_magic, i);
+        if (JS_IsException(method) || JS_SetPropertyStr(ctx, console, names[i], method) < 0) {
+            JS_FreeValue(ctx, console);
+            return -1;
+        }
+    }
+    JSValue global = JS_GetGlobalObject(ctx);
+    int result = JS_SetPropertyStr(ctx, global, "console", console);
+    JS_FreeValue(ctx, global);
+    return result;
+}
 
 QB_API qb_runtime *qb_runtime_new(size_t memory_limit, size_t max_stack) {
     qb_runtime *r = calloc(1, sizeof *r);
@@ -146,6 +213,11 @@ QB_API qb_context *qb_context_new(qb_runtime *r, const uint8_t *bytecode, size_t
         return NULL;
     }
     JSContext *job;
+    if (install_console(ctx, r) < 0) {
+        record(r, ctx, "load console", JS_GetException(ctx));
+        JS_FreeContext(ctx);
+        return NULL;
+    }
     JSValue v = JS_ReadObject(ctx, bytecode, len, JS_READ_OBJ_BYTECODE);
     if (!JS_IsException(v)) v = JS_EvalFunction(ctx, v);
     if (JS_IsException(v)) {
@@ -199,6 +271,7 @@ QB_API const char *qb_render(qb_context *c, const char *json, size_t len, size_t
     JSValue p = JS_UNDEFINED;
     int rc;
     JS_UpdateStackTop(r->rt);
+    inertia_console_reset(&r->console);
     *failure = QB_OK;
     JSValue arg = JS_NewStringLen(ctx, json, len);
     if (JS_IsException(arg)) { // the page does not fit in the memory limit

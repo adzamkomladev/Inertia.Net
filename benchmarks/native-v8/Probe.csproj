@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Inertia.Net.Benchmarks</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishAot Condition="'$(Flavor)' != ''">true</PublishAot>
+    <DefineConstants Condition="'$(PublishAot)' == 'true'">$(DefineConstants);AOT;$(Flavor)</DefineConstants>
+    <OutputType Condition="'$(Flavor)' == 'DIRECT'">Library</OutputType>
+    <NativeLib Condition="'$(Flavor)' == 'DIRECT'">Shared</NativeLib>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Inertia.Net.Ssr.QuickJs/Inertia.Net.Ssr.QuickJs.csproj" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(BenchmarkV8Preview)' == 'true'">
+    <DefineConstants>$(DefineConstants);V8_PREVIEW</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BenchmarkV8Preview)' == 'true'">
+    <ProjectReference Include="../../src/Inertia.Net.Ssr.V8/Inertia.Net.Ssr.V8.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Flavor)' == 'BASIC'">
+    <Compile Remove="V8Engine.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Flavor)' == 'CLEAR_ONLY' or '$(PublishAot)' != 'true'">
+    <PackageVersion Include="Microsoft.ClearScript.V8" Version="7.5.1.1" />
+    <PackageVersion Include="Microsoft.ClearScript.V8.Native.linux-x64" Version="7.5.1.1" />
+    <PackageReference Include="Microsoft.ClearScript.V8" />
+    <PackageReference Include="Microsoft.ClearScript.V8.Native.linux-x64" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Flavor)' == 'CLEAR_ONLY'">
+    <TrimmerRootAssembly Include="ClearScript.Core" />
+    <TrimmerRootAssembly Include="ClearScript.V8" />
+    <TrimmerRootAssembly Include="ClearScript.V8.ICUData" />
+  </ItemGroup>
+</Project>

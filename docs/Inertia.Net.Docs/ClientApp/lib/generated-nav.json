@@ -1269,23 +1269,13 @@
       "slug": "embedded-ssr",
       "url": "/docs/embedded-ssr",
       "title": "Embedded SSR",
-      "description": "Server-render pages inside your .NET app, with no Node.js or Bun server to install or run. The engine today is QuickJS.",
+      "description": "Render React, Vue or Svelte inside ASP.NET Core with QuickJS or V8.",
       "section": "Production",
       "order": 1.5,
       "headings": [
         {
-          "id": "how-it-works",
-          "text": "How it works",
-          "depth": 2
-        },
-        {
-          "id": "embedded-ssr-or-a-nodejs-or-bun-server",
-          "text": "Embedded SSR or a Node.js or Bun server?",
-          "depth": 2
-        },
-        {
-          "id": "about-quickjs",
-          "text": "About QuickJS",
+          "id": "choose-an-engine",
+          "text": "Choose an engine",
           "depth": 2
         },
         {
@@ -1294,28 +1284,28 @@
           "depth": 2
         },
         {
+          "id": "add-an-engine-to-an-existing-app",
+          "text": "Add an engine to an existing app",
+          "depth": 3
+        },
+        {
+          "id": "shared-runtime-helpers-and-bigint",
+          "text": "Shared runtime helpers and BigInt",
+          "depth": 3
+        },
+        {
           "id": "development",
           "text": "Development",
           "depth": 2
         },
         {
-          "id": "workers-and-concurrency",
-          "text": "Workers and concurrency",
+          "id": "run-the-same-bundle-with-node",
+          "text": "Run the same bundle with Node",
           "depth": 2
         },
         {
-          "id": "options-limits-and-recycling",
-          "text": "Options, limits and recycling",
-          "depth": 2
-        },
-        {
-          "id": "failures-and-fallbacks",
-          "text": "Failures and fallbacks",
-          "depth": 2
-        },
-        {
-          "id": "containers-and-native-aot",
-          "text": "Containers and Native AOT",
+          "id": "workers-and-failures",
+          "text": "Workers and failures",
           "depth": 2
         },
         {

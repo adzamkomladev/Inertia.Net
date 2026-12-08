@@ -1,0 +1,209 @@
+name: Native V8 SSR benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Benchmark suite
+        type: choice
+        default: smoke
+        options: [smoke, http, matched, gateway, tuning, preview, sidecars]
+      framework:
+        description: Framework filter
+        type: choice
+        default: all
+        options: [all, react, vue, svelte]
+      page:
+        description: Page filter
+        type: choice
+        default: all
+        options: [all, home, todos-25, todos-100]
+  push:
+    branches: [codex/native-v8-benchmark]
+    paths:
+      - '.github/workflows/native-v8-benchmark.yml'
+      - 'benchmarks/native-v8/**'
+      - '!benchmarks/native-v8/*.md'
+      - '!benchmarks/native-v8/*.csv'
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: ${{ fromJSON(contains(fromJSON('["react","vue","svelte"]'), inputs.framework) && format('["{0}"]', inputs.framework) || contains(fromJSON('["http","matched","gateway","preview"]'), inputs.suite) && '["react","vue","svelte"]' || '["vue"]') }}
+        page: ${{ fromJSON(contains(fromJSON('["home","todos-25","todos-100"]'), inputs.page) && format('["{0}"]', inputs.page) || contains(fromJSON('["http","matched","gateway"]'), inputs.suite) && '["home","todos-25","todos-100"]' || '["home"]') }}
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      SUITE: ${{ inputs.suite || 'smoke' }}
+      FRAMEWORK: ${{ matrix.framework }}
+      PAGE: ${{ matrix.page }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.14.0
+          package-manager-cache: false
+      - name: Install Bun and Clang 22
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/bun" @oven/bun-linux-x64@1.3.14
+          echo "$RUNNER_TEMP/bun/node_modules/@oven/bun-linux-x64/bin" >> "$GITHUB_PATH"
+          if ! command -v clang++-22; then
+            curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.asc
+            gpg --show-keys --with-colons /tmp/llvm.asc | grep -q '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
+            echo 'deb [signed-by=/tmp/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' | sudo tee /etc/apt/sources.list.d/llvm22.list
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends clang-22
+          fi
+      - name: Build gateway and native engines
+        run: |
+          curl -fsSL --retry 3 https://api.nuget.org/v3-flatcontainer/inertia.net.ssr.quickjs/1.12.1/inertia.net.ssr.quickjs.1.12.1.nupkg -o /tmp/quickjs.zip
+          mkdir -p artifacts/native/linux-x64
+          so=artifacts/native/linux-x64/libinertia_quickjs.so
+          unzip -p /tmp/quickjs.zip runtimes/linux-x64/native/libinertia_quickjs.so > "$so"
+          echo "7acee8cab0a66dee1c91e7ea41713dbc0b72b01b94c80747a43556d54a3dee69  $so" | sha256sum -c -
+          CXX=clang++-22 bash benchmarks/native-v8/build-native.sh
+          cd benchmarks/native-v8
+          dotnet publish Probe.csproj -c Release -o bin/jit
+          for flavor in BASIC DIRECT CLEAR_ONLY; do
+            dotnet publish Probe.csproj -c Release -r linux-x64 -p:Flavor=$flavor -o bin/$flavor \
+              -p:TreatWarningsAsErrors=false -p:ILLinkTreatWarningsAsErrors=false
+          done
+          dotnet build-server shutdown
+          bun --version
+          ls -l bin/*/Inertia.Net.Benchmarks bin/DIRECT/Inertia.Net.Benchmarks.so
+      - name: Build V8 preview probe
+        if: env.SUITE == 'preview'
+        run: |
+          rustup toolchain install 1.91.0 --profile minimal
+          CXX=clang++-22 bash eng/v8/build-native.sh
+          cd benchmarks/native-v8
+          dotnet publish Probe.csproj -c Release -p:BenchmarkV8Preview=true -o bin/preview-jit
+          dotnet publish Probe.csproj -c Release -r linux-x64 -p:Flavor=BASIC \
+            -p:BenchmarkV8Preview=true -o bin/preview-aot
+          test -f bin/preview-jit/libinertia_v8.so
+          test -f bin/preview-aot/libinertia_v8.so
+          dotnet build-server shutdown
+      - name: Record environment
+        working-directory: benchmarks/native-v8
+        run: |
+          fixtures=../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
+          {
+            git rev-parse HEAD
+            uname -a
+            lscpu
+            nproc
+            free -h
+            dotnet --info
+            node --version
+            bun --version
+            sha256sum bench-v8
+            if [[ "$SUITE" == preview ]]; then
+              sha256sum bin/preview-{jit,aot}/libinertia_v8.so
+            fi
+            sha256sum "$fixtures/$FRAMEWORK/embedded.js" "$fixtures/pages/$PAGE.json" "$fixtures/$FRAMEWORK/$PAGE.html"
+            quota() {
+              if [[ -r "$1" ]]; then
+                printf '%s ' "${1##*/}"
+                cat "$1"
+              else
+                echo "${1##*/} unavailable"
+              fi
+            }
+            cgroup=$(sed -n 's/^0:://p' /proc/self/cgroup)
+            if [[ -n "$cgroup" ]]; then
+              quota "/sys/fs/cgroup${cgroup%/}/cpu.max"
+              quota "/sys/fs/cgroup${cgroup%/}/memory.max"
+            else
+              cpu=$(awk -F: '$2 ~ /(^|,)cpu(,|$)/ { print $3 }' /proc/self/cgroup)
+              memory=$(awk -F: '$2 == "memory" { print $3 }' /proc/self/cgroup)
+              quota "/sys/fs/cgroup/cpu${cpu%/}/cpu.cfs_quota_us"
+              quota "/sys/fs/cgroup/cpu${cpu%/}/cpu.cfs_period_us"
+              quota "/sys/fs/cgroup/memory${memory%/}/memory.limit_in_bytes"
+            fi
+          } > runner.txt
+      - name: Run gateway study
+        if: env.SUITE == 'gateway'
+        working-directory: benchmarks/native-v8
+        run: |
+          ulimit -c 0
+          python3 -u run.py --frameworks "$FRAMEWORK" --pages "$PAGE" \
+            --rounds 3 --seconds 5 --workers 1 4 10 > gateway.csv 2> diagnostic.log
+          test "$(wc -l < gateway.csv)" = 91
+      - name: Run HTTP study
+        if: env.SUITE != 'gateway'
+        working-directory: benchmarks/native-v8
+        run: |
+          set -o pipefail
+          ulimit -c 0
+          curl -fsSL --retry 3 https://github.com/hatoo/oha/releases/download/v1.17.0/oha-linux-amd64 -o /tmp/oha
+          echo "85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2  /tmp/oha" | sha256sum -c -
+          chmod +x /tmp/oha
+          export PATH="/tmp:$PATH"
+          oha --version >> runner.txt
+          workers=(1 4 10)
+          rounds=3
+          rows=181
+          extra=()
+          profiles=(default rust small)
+          if [[ "$SUITE" == smoke ]]; then
+            workers=(1)
+            rounds=1
+            rows=21
+            extra+=(--seconds 3)
+          elif [[ "$SUITE" == matched ]]; then
+            # Prior one-worker QuickJS results were as low as 56 renders/s on Todos.
+            rate=30
+            if [[ "$PAGE" == home ]]; then rate=100; fi
+            extra+=(--rate "$rate")
+          elif [[ "$SUITE" == tuning ]]; then
+            rows=37
+            profiles+=(pump)
+            extra+=(--engines v8-rust v8-pump)
+          elif [[ "$SUITE" == preview ]]; then
+            rows=55
+            extra+=(--engines off v8-rust v8-preview)
+          elif [[ "$SUITE" == sidecars ]]; then
+            workers=(1)
+            rounds=1
+            rows=7
+            profiles=()
+            extra+=(--seconds 60 --normal-health --keep-going --engines node bun bun-long-idle)
+          fi
+          fixtures=../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
+          echo 'profile,renders,stage,used,physical,limit,external' > heap.csv
+          for profile in "${profiles[@]}"; do
+            if [[ "$profile" == default ]]; then unset BENCH_HEAP; else export BENCH_HEAP="$profile"; fi
+            ./bench-v8 --heap "$fixtures/$FRAMEWORK/embedded.js" "$fixtures/pages/$PAGE.json" | sed "s/^/$profile,/" >> heap.csv
+          done
+          unset BENCH_HEAP
+          if ! python3 -u http_memory.py "$FRAMEWORK" "${workers[@]}" --page "$PAGE" --rounds "$rounds" "${extra[@]}" \
+            > http.csv 2> diagnostic.log; then
+            tail -n 40 diagnostic.log >&2
+            exit 1
+          fi
+          test "$(wc -l < http.csv)" = "$rows"
+          python3 http_summary.py http.csv > http-summary.csv
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ssr-${{ env.SUITE }}-${{ matrix.framework }}-${{ matrix.page }}
+          path: |
+            benchmarks/native-v8/runner.txt
+            benchmarks/native-v8/gateway.csv
+            benchmarks/native-v8/http.csv
+            benchmarks/native-v8/http-summary.csv
+            benchmarks/native-v8/heap.csv
+            benchmarks/native-v8/diagnostic.log

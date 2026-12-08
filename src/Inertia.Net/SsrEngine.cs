@@ -13,6 +13,9 @@ internal interface ISsrEngine : IDisposable
     /// <summary>Whether it can take renders: started, with its bundle and native library loaded. Read on every render.</summary>
     bool IsReady { get; }
 
+    /// <summary>Whether a development bundle change can affect subsequent renders.</summary>
+    bool ReloadsBundle => false;
+
     /// <summary>Loads the bundle. A failure is logged and leaves the engine not ready; it does not throw.</summary>
     Task StartAsync(CancellationToken cancellationToken);
 

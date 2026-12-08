@@ -1,0 +1,7 @@
+framework,workers,requests_s,p99_ms,peak_rss_mb,source
+react,1,12069,20,98,https://github.com/laravel/rust-framework/pull/838
+react,10,12905,26,221,https://github.com/laravel/rust-framework/pull/838
+vue,1,4971,78,124,https://github.com/laravel/rust-framework/pull/838
+vue,10,9754,36,449,https://github.com/laravel/rust-framework/pull/838
+svelte,1,10699,25,84,https://github.com/laravel/rust-framework/pull/838
+svelte,10,14355,27,142,https://github.com/laravel/rust-framework/pull/838

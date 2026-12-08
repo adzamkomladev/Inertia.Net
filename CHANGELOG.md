@@ -7,6 +7,19 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-08
+
+### Added
+
+- `Inertia.Net.Ssr.V8` brings in-process V8 SSR to Linux x64 with glibc 2.39 or newer. It defaults to one isolate with a 128 MiB heap budget and replaces workers after recoverable faults. It supports JIT and Native AOT.
+- Templates can select QuickJS or V8 with `--ssr-engine`. Both use the main Vite config to build one classic bundle and include an optional Node adapter for that same file.
+- Shared JavaScript helpers revive opt-in BigInt props and add Web API shims for embedded rendering.
+- `LogJavaScriptConsole` enables bounded component-aware JavaScript logging in both embedded engines. `ReloadBundleOnChange` lets a Development host load a rebuilt bundle.
+
+### Fixed
+
+- Keep managed SSR health probes on separate connections from renders. This prevents Bun response interruptions observed when its health probes shared the render pool.
+
 ## [1.12.1] - 2026-12-05
 
 This patch release adds three options (`InertiaRedisCacheOptions.MaxSsrEntries`, `InertiaPostgresCacheOptions.MaxSsrEntries` and `SsrNodeProcessOptions.ReadyOutput`) and changes defaults and behavior in the items marked below (M2, L1, L4, L5, L6). It is a security hardening release.

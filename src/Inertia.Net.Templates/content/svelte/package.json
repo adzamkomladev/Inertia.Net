@@ -8,8 +8,9 @@
     //#if (nodeSsr)
     "build": "svelte-check --tsgo --tsconfig ./tsconfig.json && vite build && vite build --ssr",
     "ssr": "node ssr/ssr.js",
-    //#elseif (quickJsSsr)
-    "build": "svelte-check --tsgo --tsconfig ./tsconfig.json && vite build && vite build -c vite.embedded.config.ts",
+    //#elseif (embeddedSsr)
+    "build": "svelte-check --tsgo --tsconfig ./tsconfig.json && vite build && vite build --mode embedded-ssr",
+    "ssr:embedded": "node ssr-embedded.mjs",
     //#else
     "build": "svelte-check --tsgo --tsconfig ./tsconfig.json && vite build",
     //#endif
@@ -27,7 +28,7 @@
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/node": "^26.6.5",
     "@typescript/native": "npm:typescript@^7.0.2",
-    //#if (quickJsSsr)
+    //#if (embeddedSsr)
     "core-js": "^3.51.0",
     //#endif
     "oxfmt": "^0.80.0",

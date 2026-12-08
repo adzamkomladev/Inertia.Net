@@ -96,6 +96,9 @@ jobs:
   quickjs-native:
     uses: ./.github/workflows/quickjs-native.yml
 
+  v8-native:
+    uses: ./.github/workflows/v8-native.yml
+
   # Native AOT publish of tests/Inertia.Net.AotSmoke (any IL2xxx/IL3xxx warning fails), then protocol smoke checks on the binary.
   aot-smoke:
     needs: quickjs-native
@@ -264,6 +267,10 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Test the shared embedded runtime
+        if: matrix.quickjs
+        working-directory: samples/${{ matrix.dir }}
+        run: npm run test:ssr
       # Two instances run the same build (--no-build), so they do not build the project at once.
       - name: Build the sample app
         if: matrix.backplane
@@ -301,8 +308,8 @@ jobs:
 
   # dotnet new inertia options (--ssr, --live, --aot): create the app, regenerate its types, build the server and the client.
   template-options:
-    needs: quickjs-native # the --ssr-engine quickjs entries pack the linux-x64 library into Inertia.Net.Ssr.QuickJs
-    runs-on: ubuntu-latest
+    needs: [quickjs-native, v8-native]
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -317,12 +324,23 @@ jobs:
           - framework: react
             options: --ssr-engine quickjs --aot
             quickjs: true
+            aot: true
           - framework: vue
             options: --ssr-engine quickjs --auth
             quickjs: true
           - framework: svelte
             options: --ssr-engine quickjs --live sse
             quickjs: true
+          - framework: react
+            options: --ssr-engine v8 --aot
+            v8: true
+            aot: true
+          - framework: vue
+            options: --ssr-engine v8 --auth
+            v8: true
+          - framework: svelte
+            options: --ssr-engine v8 --live sse
+            v8: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -337,11 +355,16 @@ jobs:
         with:
           name: quickjs-native-linux-x64
           path: artifacts/native/linux-x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.v8
+        with:
+          name: v8-native-linux-x64
+          path: artifacts/native/linux-x64
       - name: Pack
         run: |
           VERSION=$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' src/Directory.Build.props)
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          dotnet pack Inertia.Net.slnx -c Release -warnaserror -o "$RUNNER_TEMP/packages"
+          dotnet pack Inertia.Net.slnx -c Release -warnaserror -p:PackV8=${{ matrix.v8 && 'true' || 'false' }} -o "$RUNNER_TEMP/packages"
       - name: Create the app
         run: |
           dotnet new install "$RUNNER_TEMP/packages/Inertia.Net.Templates.$VERSION.nupkg"
@@ -357,19 +380,36 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npm run build
-          test -f ssr/${{ matrix.quickjs && 'embedded' || 'ssr' }}.js
+          test -f ssr/${{ (matrix.quickjs || matrix.v8) && 'embedded' || 'ssr' }}.js
           npm run lint
           npm run format:check
-      - name: QuickJS renders the pages
-        if: matrix.quickjs
+      - name: Node renders the same embedded bundle
+        if: matrix.quickjs || matrix.v8
         working-directory: ${{ runner.temp }}/Starter
+        run: node "$GITHUB_WORKSPACE/tests/e2e/template/embedded-bundle.mjs"
+      - name: The embedded engine renders the pages
+        if: matrix.quickjs || matrix.v8
+        working-directory: ${{ runner.temp }}/Starter
+        env:
+          TEMPLATE_AOT: ${{ matrix.aot && '1' || '0' }}
+          EMBEDDED_LIBRARY: ${{ matrix.v8 && 'libinertia_v8.so' || 'libinertia_quickjs.so' }}
         run: |
-          dotnet run --no-build --no-launch-profile --urls http://localhost:5190 > app.log 2>&1 &
-          for i in $(seq 1 60); do curl -fs http://localhost:5190/ -o /dev/null && break; sleep 1; done
+          host=(dotnet run --no-build --no-launch-profile)
+          if [[ "$TEMPLATE_AOT" == 1 ]]; then
+            dotnet publish -c Release -r linux-x64 -warnaserror -o "$RUNNER_TEMP/StarterPublished"
+            cd "$RUNNER_TEMP/StarterPublished"
+            test -f "$EMBEDDED_LIBRARY"
+            test -f ssr/embedded.js
+            host=(./Starter)
+          fi
+          ASPNETCORE_URLS=http://127.0.0.1:5190 "${host[@]}" > app.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do curl -fs http://127.0.0.1:5190/ -o /dev/null && break; sleep 1; done
           for path in / /todos; do
-            curl -fs "http://localhost:5190$path" | grep -q 'data-server-rendered="true"' || { echo "$path was not server-rendered"; cat app.log; exit 1; }
+            curl -fs "http://127.0.0.1:5190$path" -o page.html &&
+              grep -q 'data-server-rendered="true"' page.html || { echo "$path was not server-rendered"; cat app.log; exit 1; }
           done
-          kill %1
 
   # dotnet new templates: create an app per framework, build it against the packages of this commit, then build its client.
   templates:

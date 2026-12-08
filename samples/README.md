@@ -13,6 +13,8 @@ All samples implement **exactly** the contract below, so the one Playwright suit
 `MinimalApi.React.QuickJs` is not part of the contract: it has two pages and its own spec
 (`SAMPLE=react-quickjs npx playwright test specs/quickjs.spec.ts`).
 
+The QuickJS sample builds its browser assets and `ssr/embedded.js` with one Vite config. The Users page demonstrates BigInt revival above JavaScript's safe integer range. After building the sample, run `npm run test:ssr` to check the shared runtime and run the embedded bundle under Node. To generate a separate sample using V8 on Linux x64, run `dotnet new inertia --ssr-engine v8 --framework react`.
+
 The .NET project of a sample builds without Node (`dotnet build`); the frontend is built separately
 inside the sample, writing `wwwroot/build` with a Vite manifest. npm, Bun, pnpm and Yarn are supported:
 

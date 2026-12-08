@@ -10,6 +10,12 @@ public sealed class QuickJsSsrOptions
     /// </summary>
     public string BundlePath { get; set; } = "ssr/embedded.js";
 
+    /// <summary>Logs bounded JavaScript console messages with the component name. Defaults to false. Bundles should avoid logging sensitive values.</summary>
+    public bool LogJavaScriptConsole { get; set; }
+
+    /// <summary>In Development, reloads a changed bundle before the next render and bypasses the render cache. Defaults to false.</summary>
+    public bool ReloadBundleOnChange { get; set; }
+
     /// <summary>
     /// Threads that render, each with its own QuickJS runtime: the renders that run at once. Default half the processor count, between
     /// 1 and 8. Requests beyond them wait in a queue, bounded by <see cref="SsrConcurrencyOptions"/> and <see cref="SsrOptions.Timeout"/>.

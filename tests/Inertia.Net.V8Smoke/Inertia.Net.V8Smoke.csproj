@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Inertia.Net.Ssr.V8/Inertia.Net.Ssr.V8.csproj"
+                      Condition="'$(V8PreviewPackageVersion)' == ''" />
+    <PackageVersion Include="Inertia.Net.Ssr.V8" Version="$(V8PreviewPackageVersion)"
+                    Condition="'$(V8PreviewPackageVersion)' != ''" />
+    <PackageReference Include="Inertia.Net.Ssr.V8" Condition="'$(V8PreviewPackageVersion)' != ''" />
+    <None Update="app.html;faults.js;startup-loop.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../Inertia.Net.Ssr.QuickJs.Tests/Fixtures/pages/home.json" Link="fixtures/home.json"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../Inertia.Net.Ssr.QuickJs.Tests/Fixtures/**/embedded.js"
+          Link="fixtures/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
