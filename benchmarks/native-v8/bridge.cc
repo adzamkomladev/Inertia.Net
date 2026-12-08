@@ -102,6 +102,7 @@ extern "C" void bench_free(Worker* worker) { delete worker; }
 
 // The prebuilt V8 archive uses executable-local TLS. Host .NET in this
 // executable and resolve the four exported C entry points from it.
+#ifndef NATIVE_AOT
 int main(int argc, char** argv) {
     auto fxr = std::getenv("BENCH_HOSTFXR");
     if (!fxr) return 2;
@@ -112,3 +113,4 @@ int main(int argc, char** argv) {
     if (!run || argc < 2) return 2;
     return run(argc - 1, const_cast<const char**>(argv + 1), argv[0], std::getenv("DOTNET_ROOT"), argv[1]);
 }
+#endif

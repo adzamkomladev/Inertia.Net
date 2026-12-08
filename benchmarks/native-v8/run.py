@@ -11,22 +11,24 @@ import statistics
 import subprocess
 import sys
 import time
+import traceback
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--fixtures', default='../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures')
 parser.add_argument('--seconds', type=int, default=5)
 parser.add_argument('--rounds', type=int, default=3)
-parser.add_argument('--workers', type=int, nargs='+', default=[1, 4])
+parser.add_argument('--workers', type=int, nargs='+', default=[1, 4, 10])
+parser.add_argument('--modes', nargs='+', default=['jit', 'aot'])
 parser.add_argument('--frameworks', nargs='+', default=['react', 'vue', 'svelte'])
 parser.add_argument('--pages', nargs='+', default=['todos-25'])
-parser.add_argument('--engines', nargs='+', default=['v8', 'quickjs', 'node'])
+parser.add_argument('--engines', nargs='+', default=['v8', 'quickjs', 'node', 'bun', 'clearscript'])
 args = parser.parse_args()
 dotnet = Path(shutil.which('dotnet')).resolve()
 os.environ['DOTNET_ROOT'] = str(dotnet.parent)
 fxr = max((dotnet.parent / 'host/fxr').glob('*/libhostfxr.so'),
           key=lambda p: tuple(map(int, p.parent.name.split('.'))))
 os.environ['BENCH_HOSTFXR'] = str(fxr)
-dll = Path('bin/Release/net10.0/Inertia.Net.Benchmarks.dll').resolve()
+dll = Path('bin/jit/Inertia.Net.Benchmarks.dll').resolve()
 hz = os.sysconf('SC_CLK_TCK')
 page_size = os.sysconf('SC_PAGE_SIZE')
 
@@ -45,9 +47,11 @@ def cpu(pids):
 def rss(pids):
     return sum(int(Path(f'/proc/{pid}/statm').read_text().split()[1]) for pid in pids) * page_size / 2**20
 
-def run(engine, framework, page, workers):
-    cmd = [Path('bench-v8').resolve() if engine == 'v8' else dotnet,
-           dll, engine, framework, page, str(workers), str(args.seconds), args.fixtures]
+def run(engine, framework, page, workers, mode):
+    flavor = {'v8': 'DIRECT', 'clearscript': 'CLEAR_ONLY'}.get(engine, 'BASIC')
+    host = [Path('bench-v8').resolve() if engine == 'v8' else dotnet, dll] if mode == 'jit' else [
+        Path(f'bin/{flavor}/Inertia.Net.Benchmarks').resolve()]
+    cmd = [*host, engine, framework, page, str(workers), str(args.seconds), args.fixtures, mode]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stdin=subprocess.PIPE,
                             start_new_session=True, bufsize=0)
     try:
@@ -64,9 +68,10 @@ def run(engine, framework, page, workers):
                 line = proc.stdout.readline().decode().strip()
                 if line == 'BEGIN':
                     pids = processes(proc.pid)
-                    if len(pids) != (1 + workers if engine == 'node' else 1):
+                    if len(pids) != (1 + workers if engine in ('node','bun') else 1):
                         raise RuntimeError(f'Unexpected process count: {pids}')
                     start = cpu(pids)
+                    samples.append(rss(pids))
                 elif line.startswith('END '):
                     used = cpu(pids) - start
                     count, elapsed, p50, p99 = json.loads(line[4:])
@@ -89,7 +94,8 @@ def run(engine, framework, page, workers):
             proc.wait()
 
 writer = csv.writer(sys.stdout, lineterminator='\n')
-writer.writerow(['round','framework','page','workers','engine','renders','seconds','renders_s',
+failed = set()
+writer.writerow(['round','framework','page','workers','engine','mode','renders','seconds','renders_s',
                  'cpu_ms','p50_ms','p99_ms','median_rss_mib','peak_rss_mib','samples'])
 for i in range(args.rounds):
     for framework in args.frameworks:
@@ -97,6 +103,17 @@ for i in range(args.rounds):
             for workers in args.workers:
                 shift = i % len(args.engines)
                 for engine in args.engines[shift:] + args.engines[:shift]:
-                    values = run(engine, framework, page, workers)
-                    writer.writerow([i+1, framework, page, workers, engine, *values])
-                    sys.stdout.flush()
+                    for mode in (args.modes if i % 2 == 0 else args.modes[::-1]):
+                        key = (framework, page, workers, engine, mode)
+                        if key in failed:
+                            continue
+                        try:
+                            values = run(engine, framework, page, workers, mode)
+                        except Exception:
+                            traceback.print_exc()
+                            failed.add(key)
+                            continue
+                        writer.writerow([i+1, framework, page, workers, engine, mode, *values])
+                        sys.stdout.flush()
+if failed:
+    sys.exit(f'Failed configurations: {sorted(failed)}')

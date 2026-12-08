@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Runtime.CompilerServices;
 using Inertia.Net;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,6 +9,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 var (engine, framework, fixture) = (args[0], args[1], args[2]);
+var mode = RuntimeFeature.IsDynamicCodeCompiled ? "jit" : "aot";
+if (args[6] != mode) throw new InvalidOperationException($"Expected {args[6]}, running {mode}");
 int workers = int.Parse(args[3]), seconds = int.Parse(args[4]);
 var fixtures = Path.GetFullPath(args[5]);
 var bundle = Path.Join(fixtures, framework, "embedded.js");
@@ -29,14 +32,24 @@ builder.Services.AddInertia(o =>
             ssr.Concurrency.MaxActive = workers;
             ssr.UseQuickJs(q => { q.Workers = workers; q.BundlePath = bundle; });
             break;
+#if !BASIC && !CLEAR_ONLY
         case "v8":
             ssr.Concurrency.MaxActive = workers;
             ssr.UseEngine("NativeV8", _ => new V8Engine(bundle, workers), workers);
             break;
+#endif
+#if CLEAR_ONLY || !AOT
+        case "clearscript":
+            ssr.Concurrency.MaxActive = workers;
+            ssr.UseEngine("ClearScript", _ => new V8Engine(bundle, workers, true), workers);
+            break;
+#endif
+        case "bun":
         case "node":
             ssr.UseNodeProcess(n =>
             {
                 n.BundlePath = Path.GetFullPath("server.mjs");
+                n.Executable = engine;
                 n.Instances = workers;
                 n.BasePort = 27283;
                 n.ReadyOutput = "fixture ready";
@@ -84,7 +97,10 @@ try
     await Round(Math.Min(2, seconds));
     Console.WriteLine("BEGIN");
     var values = await Round(seconds);
-    Console.WriteLine("END " + JsonSerializer.Serialize(values));
+    Console.WriteLine("END " + JsonSerializer.Serialize(values, ProbeJson.Default.DoubleArray));
     await Console.In.ReadLineAsync();
 }
 finally { await host.StopAsync(); }
+
+[System.Text.Json.Serialization.JsonSerializable(typeof(double[]))]
+internal partial class ProbeJson : System.Text.Json.Serialization.JsonSerializerContext;

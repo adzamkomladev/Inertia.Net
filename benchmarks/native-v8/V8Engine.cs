@@ -3,20 +3,27 @@ using System.Runtime.InteropServices;
 using Inertia.Net;
 
 // Trusted fixtures only. The runner kills the entire process group on a hang.
-internal sealed partial class V8Engine(string bundle, int workers) : ISsrEngine
+internal sealed partial class V8Engine(string bundle, int workers, bool clearScript = false) : ISsrEngine
 {
     private readonly BlockingCollection<Job> _jobs = new(workers);
     private readonly List<Thread> _threads = [];
     private sealed record Job(ReadOnlyMemory<byte> Page, TaskCompletionSource<SsrEngineResult> Reply);
 
     public bool IsReady { get; private set; }
-    public string Name => "native-v8";
+    public string Name => clearScript ? "clearscript" : "native-v8";
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        NativeLibrary.SetDllImportResolver(typeof(V8Engine).Assembly,
-            (name, _, _) => name == "bench_v8" ? NativeLibrary.GetMainProgramHandle() : 0);
-        Console.Error.WriteLine($"V8 {Marshal.PtrToStringUTF8(Init())}");
+#if !CLEAR_ONLY
+        if (!clearScript)
+        {
+#if !AOT
+            NativeLibrary.SetDllImportResolver(typeof(V8Engine).Assembly,
+                (name, _, _) => name == "bench_v8" ? NativeLibrary.GetMainProgramHandle() : 0);
+#endif
+            Console.Error.WriteLine($"V8 {Marshal.PtrToStringUTF8(Init())}");
+        }
+#endif
         var source = await File.ReadAllBytesAsync(bundle, cancellationToken);
         var ready = new List<Task>();
         for (var i = 0; i < workers; ++i)
@@ -40,6 +47,14 @@ internal sealed partial class V8Engine(string bundle, int workers) : ISsrEngine
 
     private unsafe void Run(byte[] source, TaskCompletionSource ready)
     {
+#if CLEAR_ONLY || !AOT
+        if (clearScript)
+        {
+            RunClearScript(source, ready);
+            return;
+        }
+#endif
+#if !CLEAR_ONLY
         nint worker;
         fixed (byte* code = source) worker = Create(code, source.Length);
         if (worker == 0)
@@ -66,7 +81,42 @@ internal sealed partial class V8Engine(string bundle, int workers) : ISsrEngine
             }
         }
         finally { Free(worker); }
+#endif
     }
+
+#if CLEAR_ONLY || !AOT
+    private void RunClearScript(byte[] source, TaskCompletionSource ready)
+    {
+        try
+        {
+            using var js = new Microsoft.ClearScript.V8.V8ScriptEngine();
+            js.Execute(System.Text.Encoding.UTF8.GetString(source));
+            // V8 drains promise callbacks when the outer JS call returns.
+            js.Execute("""
+                let last;
+                function beginRender(json) {
+                    last = undefined;
+                    renderInertiaPage(json).then(value => { last = value });
+                }
+                function readRender() { return last }
+                """);
+            ready.SetResult();
+            foreach (var job in _jobs.GetConsumingEnumerable())
+            {
+                try
+                {
+                    js.Invoke("beginRender", System.Text.Encoding.UTF8.GetString(job.Page.Span));
+                    var json = (string)js.Invoke("readRender");
+                    var render = SsrGateway.ParseRender(System.Text.Encoding.UTF8.GetBytes(json));
+                    job.Reply.SetResult(render is null ? SsrEngineResult.Failed(SsrFailure.Unknown, "ClearScript render failed")
+                        : SsrEngineResult.Rendered(render));
+                }
+                catch (Exception e) { job.Reply.SetException(e); }
+            }
+        }
+        catch (Exception e) when (ready.TrySetException(e)) { }
+    }
+#endif
 
     public void Dispose()
     {
