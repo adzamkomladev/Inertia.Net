@@ -21,7 +21,7 @@ internal sealed partial class V8Engine(string bundle, int workers, bool clearScr
             NativeLibrary.SetDllImportResolver(typeof(V8Engine).Assembly,
                 (name, _, _) => name == "bench_v8" ? NativeLibrary.GetMainProgramHandle() : 0);
 #endif
-            Console.Error.WriteLine($"V8 {Marshal.PtrToStringUTF8(Init())}");
+            unsafe { Console.Error.WriteLine($"V8 {Marshal.PtrToStringUTF8(Init())}"); }
         }
 #endif
         var source = await File.ReadAllBytesAsync(bundle, cancellationToken);
@@ -126,6 +126,23 @@ internal sealed partial class V8Engine(string bundle, int workers, bool clearScr
         IsReady = false;
     }
 
+#if DIRECT
+    private static unsafe delegate* unmanaged<nint> Init;
+    private static unsafe delegate* unmanaged<byte*, int, nint> Create;
+    private static unsafe delegate* unmanaged<nint, byte*, int, int*, byte*> Call;
+    private static unsafe delegate* unmanaged<nint, void> Free;
+    internal static unsafe void Bind(nint init, nint create, nint render, nint free)
+    {
+        Init = (delegate* unmanaged<nint>)init;
+        Create = (delegate* unmanaged<byte*, int, nint>)create;
+        Call = (delegate* unmanaged<nint, byte*, int, int*, byte*>)render;
+        Free = (delegate* unmanaged<nint, void>)free;
+    }
+    private static unsafe byte* Render(nint worker, byte* page, int length, out int size)
+    {
+        fixed (int* output = &size) return Call(worker, page, length, output);
+    }
+#else
     [LibraryImport("bench_v8", EntryPoint = "bench_init")]
     private static partial nint Init();
     [LibraryImport("bench_v8", EntryPoint = "bench_new")]
@@ -134,4 +151,5 @@ internal sealed partial class V8Engine(string bundle, int workers, bool clearScr
     private static unsafe partial byte* Render(nint worker, byte* page, int size, out int length);
     [LibraryImport("bench_v8", EntryPoint = "bench_free")]
     private static partial void Free(nint worker);
+#endif
 }

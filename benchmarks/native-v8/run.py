@@ -51,6 +51,8 @@ def run(engine, framework, page, workers, mode):
     flavor = {'v8': 'DIRECT', 'clearscript': 'CLEAR_ONLY'}.get(engine, 'BASIC')
     host = [Path('bench-v8').resolve() if engine == 'v8' else dotnet, dll] if mode == 'jit' else [
         Path(f'bin/{flavor}/Inertia.Net.Benchmarks').resolve()]
+    if mode == 'aot' and engine == 'v8':
+        host = [Path('bench-v8').resolve(), Path('bin/DIRECT/Inertia.Net.Benchmarks.so').resolve()]
     cmd = [*host, engine, framework, page, str(workers), str(args.seconds), args.fixtures, mode]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stdin=subprocess.PIPE,
                             start_new_session=True, bufsize=0)
@@ -79,7 +81,7 @@ def run(engine, framework, page, workers, mode):
                         raise RuntimeError('Child process changed during measurement')
                     proc.stdin.close()
                     if proc.wait(timeout=20):
-                        raise RuntimeError(cmd)
+                        raise RuntimeError((cmd, proc.returncode))
                     return [int(count), round(elapsed, 3), round(count/elapsed, 1),
                             round(1000*used/count, 3), round(p50, 3), round(p99, 3),
                             round(statistics.median(samples), 1), round(max(samples), 1), len(samples)]
@@ -107,10 +109,14 @@ for i in range(args.rounds):
                         key = (framework, page, workers, engine, mode)
                         if key in failed:
                             continue
-                        try:
-                            values = run(engine, framework, page, workers, mode)
-                        except Exception:
-                            traceback.print_exc()
+                        for attempt in range(2):
+                            try:
+                                values = run(engine, framework, page, workers, mode)
+                                break
+                            except Exception:
+                                traceback.print_exc()
+                                print('Discarded failed process:', key, i+1, attempt+1, file=sys.stderr)
+                        else:
                             failed.add(key)
                             continue
                         writer.writerow([i+1, framework, page, workers, engine, mode, *values])

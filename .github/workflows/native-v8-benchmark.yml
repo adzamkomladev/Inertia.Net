@@ -60,16 +60,16 @@ jobs:
           dotnet publish Probe.csproj -c Release -o bin/jit
           for flavor in BASIC DIRECT CLEAR_ONLY; do
             dotnet publish Probe.csproj -c Release -r linux-x64 -p:Flavor=$flavor -o bin/$flavor \
-              -p:TreatWarningsAsErrors=false -p:ILLinkTreatWarningsAsErrors=false || echo "::warning::Failed to publish $flavor"
+              -p:TreatWarningsAsErrors=false -p:ILLinkTreatWarningsAsErrors=false
           done
           dotnet build-server shutdown
           bun --version
-          ls -l bin/*/Inertia.Net.Benchmarks
+          ls -l bin/*/Inertia.Net.Benchmarks bin/DIRECT/Inertia.Net.Benchmarks.so
       - name: Check JIT and AOT output before timing
         id: check
-        continue-on-error: true
         working-directory: benchmarks/native-v8
         run: |
+          set -o pipefail
           ulimit -c 0
           python3 -u run.py --rounds 1 --seconds 0 --workers 1 --frameworks ${{ matrix.framework }} --pages ${{ matrix.page }} 2>&1 | tee check.log
       - name: Measure each engine sequentially on the same host
@@ -79,7 +79,7 @@ jobs:
           { git rev-parse HEAD; uname -a; lscpu; nproc; free -h; dotnet --info; node -p 'process.versions'; bun --version; clang++-22 --version; } | tee runner.txt
           ulimit -c 0
           python3 -u run.py --rounds 3 --seconds 5 --workers 1 4 10 \
-            --frameworks ${{ matrix.framework }} --pages ${{ matrix.page }} | tee linux.csv
+            --frameworks ${{ matrix.framework }} --pages ${{ matrix.page }} 2> >(tee diagnostic.log >&2) | tee linux.csv
           test "$(wc -l < linux.csv)" = 91
           { echo '### Uncached SSR'; echo '```csv'; cat linux.csv; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -90,3 +90,4 @@ jobs:
             benchmarks/native-v8/runner.txt
             benchmarks/native-v8/linux.csv
             benchmarks/native-v8/check.log
+            benchmarks/native-v8/diagnostic.log

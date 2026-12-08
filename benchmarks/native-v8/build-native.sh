@@ -24,6 +24,3 @@ compile() {
 }
 compile -no-pie -Wl,--export-dynamic-symbol=bench_* -L"$lib" -Wl,--start-group -lv8-0 -lv8-1 -lv8-2 -lv8-3 -lc++-cr -lc++abi-cr \
     -lclang_rt.builtins-cr -Wl,--end-group -Wl,-z,defs -pthread -ldl -o bench-v8
-mkdir -p obj
-compile -DNATIVE_AOT -c -o obj/bridge.o
-ld -r -o obj/embedded-v8.o obj/bridge.o -L"$lib" --start-group -lv8-0 -lv8-1 -lv8-2 -lv8-3 -lc++-cr -lc++abi-cr -lclang_rt.builtins-cr --end-group

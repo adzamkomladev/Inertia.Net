@@ -5,14 +5,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PublishAot Condition="'$(Flavor)' != ''">true</PublishAot>
     <DefineConstants Condition="'$(PublishAot)' == 'true'">$(DefineConstants);AOT;$(Flavor)</DefineConstants>
-    <PositionIndependentExecutable Condition="'$(Flavor)' == 'DIRECT'">false</PositionIndependentExecutable>
+    <OutputType Condition="'$(Flavor)' == 'DIRECT'">Library</OutputType>
+    <NativeLib Condition="'$(Flavor)' == 'DIRECT'">Shared</NativeLib>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Inertia.Net.Ssr.QuickJs/Inertia.Net.Ssr.QuickJs.csproj" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(Flavor)' == 'DIRECT'">
-    <DirectPInvoke Include="bench_v8" />
-    <NativeLibrary Include="$(MSBuildProjectDirectory)/obj/embedded-v8.o" />
   </ItemGroup>
   <ItemGroup Condition="'$(Flavor)' == 'BASIC'">
     <Compile Remove="V8Engine.cs" />

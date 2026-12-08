@@ -102,8 +102,16 @@ extern "C" void bench_free(Worker* worker) { delete worker; }
 
 // The prebuilt V8 archive uses executable-local TLS. Host .NET in this
 // executable and resolve the four exported C entry points from it.
-#ifndef NATIVE_AOT
 int main(int argc, char** argv) {
+    if (argc == 9 && std::string(argv[8]) == "aot") {
+        auto library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+        if (!library) { std::fprintf(stderr, "%s\n", dlerror()); return 2; }
+        using Run = int (*)(char**, decltype(&bench_init), decltype(&bench_new),
+                            decltype(&bench_render), decltype(&bench_free));
+        auto run = reinterpret_cast<Run>(dlsym(library, "run_benchmark"));
+        if (!run) { std::fprintf(stderr, "%s\n", dlerror()); return 2; }
+        return run(argv + 2, bench_init, bench_new, bench_render, bench_free);
+    }
     auto fxr = std::getenv("BENCH_HOSTFXR");
     if (!fxr) return 2;
     auto handle = dlopen(fxr, RTLD_NOW | RTLD_LOCAL);
@@ -113,4 +121,3 @@ int main(int argc, char** argv) {
     if (!run || argc < 2) return 2;
     return run(argc - 1, const_cast<const char**>(argv + 1), argv[0], std::getenv("DOTNET_ROOT"), argv[1]);
 }
-#endif

@@ -4,25 +4,35 @@ Linux x64 benchmark only. This project sits outside the solution and ships no pa
 It uses the same friend assembly name as the existing benchmarks to access the internal
 SSR gateway. Keep the two executables in separate output directories.
 
+See the [Linux comparison](../native-v8-results/README.md) for the hosted results.
+The [initial React experiment](RESULTS.md) and the three adjacent framework CSVs
+are separate local .NET JIT runs on WSL with the original three engines.
+
 ## How it works
 
-The C++ launcher statically links V8 and loads .NET through hostfxr. This avoids the
+For JIT, the C++ launcher statically links V8 and loads .NET through hostfxr. This avoids the
 executable-local TLS relocations that prevent this particular V8 archive from linking
 into a shared object. The .NET engine resolves four C functions from the main executable.
 Each worker owns one isolate, one context and a persistent render function. A render
 drains microtasks, then passes UTF-8 JSON directly to the existing gateway parser.
-No Go runtime, Node runtime or ClearScript is used by the V8 process.
+The direct V8 path uses no Go runtime, Node runtime or ClearScript.
+For Native AOT the same launcher loads the compiled .NET shared library and
+passes four native function pointers to its unmanaged entry point. Separate publishes
+keep the static V8 object out of the other engines. ClearScript uses a V8ScriptEngine
+per thread and a second call to collect the result after promise callbacks run.
+Its AOT build roots the three ClearScript assemblies and permits analysis warnings.
+The harness checks RuntimeFeature.IsDynamicCodeCompiled in every process.
 
-QuickJS uses the repository's engine and normal recycling defaults. Node uses the
+QuickJS uses the repository's engine and normal recycling defaults. Node and Bun use the
 repository's managed process supervisor and HTTP gateway, with one loopback server
-per worker. A small Node HTTP entry serves the same checked-in production fixture
+per worker. Node uses node:http and Bun uses Bun.serve. Each entry serves the same checked-in production fixture
 bundle as the embedded engines. This controls the JavaScript workload, but does not
 measure a separately optimized Node bundle or the stock Inertia HTTP server.
 
 ## Run
 
 Use Linux x64 with .NET SDK 11.0.100, .NET 10 runtime and targeting packs, Clang 22,
-GNU ld, curl, unzip, Python 3.10+ and Node on PATH. Run from the repository root.
+GNU ld, zlib development headers, curl, unzip, Python 3.10+, Node and Bun on PATH. Run from the repository root.
 Build the normal Linux x64 QuickJS native artifact using the repository instructions,
 or copy libinertia_quickjs.so from the matching Inertia.Net.Ssr.QuickJs package into
 artifacts/native/linux-x64 first.
@@ -30,8 +40,13 @@ artifacts/native/linux-x64 first.
 ```sh
 cd benchmarks/native-v8
 CXX=clang++-22 bash build-native.sh
-dotnet build Probe.csproj -c Release -warnaserror
-python3 run.py --frameworks react --workers 1 4 --rounds 3 --seconds 5 > react.csv
+dotnet publish Probe.csproj -c Release -o bin/jit
+for flavor in BASIC DIRECT CLEAR_ONLY; do
+  dotnet publish Probe.csproj -c Release -r linux-x64 -p:Flavor=$flavor -o bin/$flavor \
+    -p:TreatWarningsAsErrors=false -p:ILLinkTreatWarningsAsErrors=false
+done
+dotnet build-server shutdown
+python3 run.py --frameworks react --workers 1 4 10 --rounds 3 --seconds 5 > linux.csv
 ```
 
 The build script verifies the two pinned V8 archives by SHA-256. It uses the standalone
@@ -39,7 +54,9 @@ headers and static libraries distributed by [v8go](https://github.com/tommie/v8g
 The inputs stay under obj/v8 unless V8_CACHE is set. Do not distribute the resulting
 binary without reviewing upstream licensing and including the required notices.
 
-The default matrix includes React, Vue and Svelte. Use `--pages home todos-25 todos-100`
+The default matrix includes React, Vue and Svelte with 1, 4 and 10 workers.
+Use `--modes jit aot` and `--engines v8 quickjs clearscript node bun` to select
+hosts and renderers. Use `--pages home todos-25 todos-100`
 to vary the page. Run one matrix at a time with loopback ports 27283 onward available.
 Use a real Node executable on PATH. A launcher that spawns additional processes can
 invalidate process accounting.
@@ -55,12 +72,13 @@ comparison. It excludes app startup, bundle loading, ASP.NET routing, page seria
 and browser hydration. This is renderer throughput, not web requests per second.
 
 The Python parent polls Linux /proc at a nominal 50 ms interval. It sums resident
-pages for the .NET host and all direct Node children at each sample, then reports
+pages for the .NET host and all direct Node or Bun children at each sample, then reports
 median and maximum sampled RSS. Shared pages can count more than once across
 processes. These values are neither private memory nor heap limits. CPU is the
 change in combined user and kernel ticks divided by completed renders. The output
 includes the actual elapsed time, sample count and per-render wall latency. Small
-samples and short runs make p99 noisy.
+samples and short runs make p99 noisy. A failed process is logged and retried once
+from scratch. Only complete runs with matching output and clean exit are counted.
 
 ## Limits
 
