@@ -1,6 +1,6 @@
 ---
 title: SSR benchmarks
-description: Compare latency and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes.
+description: Compare latency, throughput and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes.
 section: Production
 order: 1.6
 ---
@@ -17,13 +17,17 @@ In-process Node.js and in-process Bun are unavailable in Inertia.Net. Their mana
 
 ## Results by route
 
-Every trial started a fresh app for one URL, then made eight sequential full HTML requests. The runner verified the rendered row count and whether each request rendered or used the cache.
+Every trial started a fresh app for one URL and made eight sequential full HTML requests. It then drove the same URL with eight keep-alive connections for two seconds of warmup and five measured seconds, extended for slow pages so about 40 requests complete, and recorded requests per second. The app and its renderer shared four vCPUs, and the load client used the other four. The runner verified the rendered row count and whether each request rendered or used the cache.
+
+The benchmark sets the gateway queue timeout to 30 seconds so saturation runs wait for a render slot instead of falling back. The sequential and first-visit phases make one request at a time and never queue.
 
 - **Uncached** is the median of the seven repeat visits, each of which ran SSR.
+- **Uncached throughput** is requests per second under those eight connections while every request renders. The rate is end-to-end over loopback, so it includes the client's request and response handling.
 - **Cache fill** is the first visit with an empty in-memory SSR cache.
 - **Prewarmed** is the first visit after startup prewarm filled the cache. Prewarm work happens before the timed visit.
+- **Cached throughput** is requests per second after the cache is filled. It combines the three cached and three prewarmed trials, which measure the same steady state.
 
-Peak memory is the combined resident set size (RSS) of the .NET host and any renderer process, sampled from app launch through the eighth visit. It includes startup prewarm when enabled. Each value is the median of three fresh trials.
+Peak memory is the combined resident set size (RSS) of the .NET host and any renderer process, sampled from app launch through the eighth visit. It includes startup prewarm when enabled, and the throughput run follows that sample. Each value is the median of three fresh trials.
 
 {/* Benchmark tabs start */}
 
@@ -39,12 +43,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
         unit="ms per visit"
         lowerIsBetter
         data={[
-          {"label": "V8 · embedded", "value": 9.48},
-          {"label": "QuickJS · embedded", "value": 5.58},
-          {"label": "Node.js · sidecar", "value": 5.1},
-          {"label": "Bun · sidecar", "value": 5.44},
-          {"label": "Node.js · managed", "value": 7.02},
-          {"label": "Bun · managed", "value": 6.04},
+          {"label": "V8 · embedded", "value": 6.08},
+          {"label": "QuickJS · embedded", "value": 4.19},
+          {"label": "Node.js · sidecar", "value": 5.9},
+          {"label": "Bun · sidecar", "value": 5.26},
+          {"label": "Node.js · managed", "value": 5.35},
+          {"label": "Bun · managed", "value": 8.55},
+        ]}
+      />
+      <Bars
+        title="Uncached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 2749.0},
+          {"label": "QuickJS · embedded", "value": 1087.8},
+          {"label": "Node.js · sidecar", "value": 2290.4},
+          {"label": "Bun · sidecar", "value": 2117.4},
+          {"label": "Node.js · managed", "value": 2539.2},
+          {"label": "Bun · managed", "value": 1291.0},
         ]}
       />
       <Bars
@@ -56,12 +72,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [210.03, 7.02]},
-          {"label": "QuickJS · embedded", "values": [198.02, 6.69]},
-          {"label": "Node.js · sidecar", "values": [240.28, 6.74]},
-          {"label": "Bun · sidecar", "values": [236.92, 6.88]},
-          {"label": "Node.js · managed", "values": [204.15, 4.87]},
-          {"label": "Bun · managed", "values": [194.72, 8.05]},
+          {"label": "V8 · embedded", "values": [163.71, 8.59]},
+          {"label": "QuickJS · embedded", "values": [136.16, 5.66]},
+          {"label": "Node.js · sidecar", "values": [212.82, 5.4]},
+          {"label": "Bun · sidecar", "values": [240.98, 4.73]},
+          {"label": "Node.js · managed", "values": [176.0, 4.68]},
+          {"label": "Bun · managed", "values": [157.01, 4.51]},
+        ]}
+      />
+      <Bars
+        title="Cached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 6793.25},
+          {"label": "QuickJS · embedded", "value": 7063.95},
+          {"label": "Node.js · sidecar", "value": 9748.45},
+          {"label": "Bun · sidecar", "value": 9276.7},
+          {"label": "Node.js · managed", "value": 8907.8},
+          {"label": "Bun · managed", "value": 6889.35},
         ]}
       />
       <Bars
@@ -74,12 +102,12 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [108.12, 107.28, 107.81]},
-          {"label": "QuickJS · embedded", "values": [87.88, 87.82, 88.89]},
-          {"label": "Node.js · sidecar", "values": [149.03, 148.26, 148.89]},
-          {"label": "Bun · sidecar", "values": [134.01, 131.75, 132.63]},
-          {"label": "Node.js · managed", "values": [151.41, 150.65, 150.82]},
-          {"label": "Bun · managed", "values": [135.57, 134.23, 134.5]},
+          {"label": "V8 · embedded", "values": [107.55, 106.48, 107.14]},
+          {"label": "QuickJS · embedded", "values": [87.41, 87.81, 88.36]},
+          {"label": "Node.js · sidecar", "values": [148.83, 148.35, 148.97]},
+          {"label": "Bun · sidecar", "values": [132.89, 131.53, 131.85]},
+          {"label": "Node.js · managed", "values": [151.03, 150.34, 150.72]},
+          {"label": "Bun · managed", "values": [135.22, 133.5, 133.88]},
         ]}
       />
     </Tab>
@@ -89,12 +117,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
         unit="ms per visit"
         lowerIsBetter
         data={[
-          {"label": "V8 · embedded", "value": 3.56},
-          {"label": "QuickJS · embedded", "value": 3.3},
-          {"label": "Node.js · sidecar", "value": 6.2},
-          {"label": "Bun · sidecar", "value": 5.21},
-          {"label": "Node.js · managed", "value": 5.79},
-          {"label": "Bun · managed", "value": 5.15},
+          {"label": "V8 · embedded", "value": 3.38},
+          {"label": "QuickJS · embedded", "value": 2.54},
+          {"label": "Node.js · sidecar", "value": 4.93},
+          {"label": "Bun · sidecar", "value": 5.51},
+          {"label": "Node.js · managed", "value": 5.75},
+          {"label": "Bun · managed", "value": 5.34},
+        ]}
+      />
+      <Bars
+        title="Uncached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 3247.7},
+          {"label": "QuickJS · embedded", "value": 1048.6},
+          {"label": "Node.js · sidecar", "value": 1821.6},
+          {"label": "Bun · sidecar", "value": 2319.2},
+          {"label": "Node.js · managed", "value": 2213.3},
+          {"label": "Bun · managed", "value": 2357.9},
         ]}
       />
       <Bars
@@ -106,12 +146,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [36.88, 2.2]},
-          {"label": "QuickJS · embedded", "values": [5.76, 2.9]},
-          {"label": "Node.js · sidecar", "values": [33.01, 2.03]},
-          {"label": "Bun · sidecar", "values": [24.2, 2.0]},
-          {"label": "Node.js · managed", "values": [24.77, 2.88]},
-          {"label": "Bun · managed", "values": [24.04, 2.46]},
+          {"label": "V8 · embedded", "values": [14.31, 1.71]},
+          {"label": "QuickJS · embedded", "values": [4.84, 2.1]},
+          {"label": "Node.js · sidecar", "values": [19.71, 2.2]},
+          {"label": "Bun · sidecar", "values": [27.24, 2.06]},
+          {"label": "Node.js · managed", "values": [21.03, 1.89]},
+          {"label": "Bun · managed", "values": [24.24, 2.33]},
+        ]}
+      />
+      <Bars
+        title="Cached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 8157.8},
+          {"label": "QuickJS · embedded", "value": 8529.2},
+          {"label": "Node.js · sidecar", "value": 7766.5},
+          {"label": "Bun · sidecar", "value": 6557.05},
+          {"label": "Node.js · managed", "value": 6684.25},
+          {"label": "Bun · managed", "value": 7432.25},
         ]}
       />
       <Bars
@@ -124,12 +176,12 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [65.77, 64.47, 64.56]},
-          {"label": "QuickJS · embedded", "values": [43.57, 43.57, 43.41]},
-          {"label": "Node.js · sidecar", "values": [104.64, 103.44, 103.4]},
-          {"label": "Bun · sidecar", "values": [89.32, 87.7, 87.84]},
-          {"label": "Node.js · managed", "values": [105.81, 104.15, 104.26]},
-          {"label": "Bun · managed", "values": [89.58, 88.88, 88.3]},
+          {"label": "V8 · embedded", "values": [65.12, 63.8, 63.88]},
+          {"label": "QuickJS · embedded", "values": [43.36, 43.27, 43.32]},
+          {"label": "Node.js · sidecar", "values": [104.54, 104.02, 103.68]},
+          {"label": "Bun · sidecar", "values": [88.61, 87.56, 87.39]},
+          {"label": "Node.js · managed", "values": [105.25, 104.41, 104.6]},
+          {"label": "Bun · managed", "values": [89.55, 87.84, 87.59]},
         ]}
       />
     </Tab>
@@ -146,12 +198,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
         unit="ms per visit"
         lowerIsBetter
         data={[
-          {"label": "V8 · embedded", "value": 8.47},
-          {"label": "QuickJS · embedded", "value": 15.0},
-          {"label": "Node.js · sidecar", "value": 8.96},
-          {"label": "Bun · sidecar", "value": 8.09},
-          {"label": "Node.js · managed", "value": 7.83},
-          {"label": "Bun · managed", "value": 7.37},
+          {"label": "V8 · embedded", "value": 5.58},
+          {"label": "QuickJS · embedded", "value": 12.56},
+          {"label": "Node.js · sidecar", "value": 6.8},
+          {"label": "Bun · sidecar", "value": 10.86},
+          {"label": "Node.js · managed", "value": 6.71},
+          {"label": "Bun · managed", "value": 9.1},
+        ]}
+      />
+      <Bars
+        title="Uncached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 1283.8},
+          {"label": "QuickJS · embedded", "value": 113.9},
+          {"label": "Node.js · sidecar", "value": 1150.5},
+          {"label": "Bun · sidecar", "value": 1032.4},
+          {"label": "Node.js · managed", "value": 738.7},
+          {"label": "Bun · managed", "value": 933.8},
         ]}
       />
       <Bars
@@ -163,12 +227,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [207.18, 12.8]},
-          {"label": "QuickJS · embedded", "values": [209.87, 10.96]},
-          {"label": "Node.js · sidecar", "values": [266.52, 12.53]},
-          {"label": "Bun · sidecar", "values": [320.47, 16.93]},
-          {"label": "Node.js · managed", "values": [262.94, 11.53]},
-          {"label": "Bun · managed", "values": [222.19, 12.86]},
+          {"label": "V8 · embedded", "values": [192.5, 9.43]},
+          {"label": "QuickJS · embedded", "values": [150.02, 8.07]},
+          {"label": "Node.js · sidecar", "values": [240.88, 8.93]},
+          {"label": "Bun · sidecar", "values": [210.32, 8.6]},
+          {"label": "Node.js · managed", "values": [193.91, 9.52]},
+          {"label": "Bun · managed", "values": [170.74, 15.75]},
+        ]}
+      />
+      <Bars
+        title="Cached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 6950.7},
+          {"label": "QuickJS · embedded", "value": 6530.1},
+          {"label": "Node.js · sidecar", "value": 8020.15},
+          {"label": "Bun · sidecar", "value": 7319.85},
+          {"label": "Node.js · managed", "value": 6265.95},
+          {"label": "Bun · managed", "value": 4208.85},
         ]}
       />
       <Bars
@@ -181,12 +257,12 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [114.86, 112.3, 112.92]},
-          {"label": "QuickJS · embedded", "values": [88.35, 88.48, 89.72]},
-          {"label": "Node.js · sidecar", "values": [158.1, 151.92, 152.69]},
-          {"label": "Bun · sidecar", "values": [156.72, 134.19, 134.49]},
-          {"label": "Node.js · managed", "values": [161.34, 155.05, 155.18]},
-          {"label": "Bun · managed", "values": [157.68, 136.22, 136.82]},
+          {"label": "V8 · embedded", "values": [114.09, 112.07, 113.16]},
+          {"label": "QuickJS · embedded", "values": [88.26, 88.01, 88.69]},
+          {"label": "Node.js · sidecar", "values": [158.88, 152.48, 153.9]},
+          {"label": "Bun · sidecar", "values": [155.54, 133.53, 133.95]},
+          {"label": "Node.js · managed", "values": [159.54, 155.12, 155.34]},
+          {"label": "Bun · managed", "values": [156.3, 135.77, 135.78]},
         ]}
       />
     </Tab>
@@ -196,12 +272,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
         unit="ms per visit"
         lowerIsBetter
         data={[
-          {"label": "V8 · embedded", "value": 5.78},
-          {"label": "QuickJS · embedded", "value": 12.57},
-          {"label": "Node.js · sidecar", "value": 5.8},
-          {"label": "Bun · sidecar", "value": 6.9},
-          {"label": "Node.js · managed", "value": 7.81},
-          {"label": "Bun · managed", "value": 8.51},
+          {"label": "V8 · embedded", "value": 5.69},
+          {"label": "QuickJS · embedded", "value": 9.98},
+          {"label": "Node.js · sidecar", "value": 5.83},
+          {"label": "Bun · sidecar", "value": 5.84},
+          {"label": "Node.js · managed", "value": 5.37},
+          {"label": "Bun · managed", "value": 9.11},
+        ]}
+      />
+      <Bars
+        title="Uncached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 1199.8},
+          {"label": "QuickJS · embedded", "value": 118.0},
+          {"label": "Node.js · sidecar", "value": 1485.3},
+          {"label": "Bun · sidecar", "value": 1204.3},
+          {"label": "Node.js · managed", "value": 1292.1},
+          {"label": "Bun · managed", "value": 957.8},
         ]}
       />
       <Bars
@@ -213,12 +301,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [25.74, 3.04]},
-          {"label": "QuickJS · embedded", "values": [13.62, 3.02]},
-          {"label": "Node.js · sidecar", "values": [31.62, 2.65]},
-          {"label": "Bun · sidecar", "values": [31.68, 1.81]},
-          {"label": "Node.js · managed", "values": [56.13, 2.6]},
-          {"label": "Bun · managed", "values": [47.82, 2.97]},
+          {"label": "V8 · embedded", "values": [22.84, 2.23]},
+          {"label": "QuickJS · embedded", "values": [15.35, 2.2]},
+          {"label": "Node.js · sidecar", "values": [22.39, 1.73]},
+          {"label": "Bun · sidecar", "values": [32.65, 2.06]},
+          {"label": "Node.js · managed", "values": [22.88, 1.85]},
+          {"label": "Bun · managed", "values": [39.17, 3.39]},
+        ]}
+      />
+      <Bars
+        title="Cached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 6058.5},
+          {"label": "QuickJS · embedded", "value": 7748.6},
+          {"label": "Node.js · sidecar", "value": 6761.75},
+          {"label": "Bun · sidecar", "value": 6962.25},
+          {"label": "Node.js · managed", "value": 6048.55},
+          {"label": "Bun · managed", "value": 5280.95},
         ]}
       />
       <Bars
@@ -231,12 +331,12 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [72.2, 70.02, 70.12]},
-          {"label": "QuickJS · embedded", "values": [44.23, 43.96, 44.16]},
-          {"label": "Node.js · sidecar", "values": [114.69, 109.06, 107.9]},
-          {"label": "Bun · sidecar", "values": [112.36, 90.06, 89.89]},
-          {"label": "Node.js · managed", "values": [113.56, 109.08, 109.32]},
-          {"label": "Bun · managed", "values": [110.87, 90.18, 90.84]},
+          {"label": "V8 · embedded", "values": [71.28, 69.18, 69.19]},
+          {"label": "QuickJS · embedded", "values": [43.89, 43.76, 43.65]},
+          {"label": "Node.js · sidecar", "values": [113.82, 107.88, 108.18]},
+          {"label": "Bun · sidecar", "values": [112.17, 89.36, 89.54]},
+          {"label": "Node.js · managed", "values": [115.23, 108.86, 109.05]},
+          {"label": "Bun · managed", "values": [115.48, 90.03, 89.75]},
         ]}
       />
     </Tab>
@@ -253,12 +353,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
         unit="ms per visit"
         lowerIsBetter
         data={[
-          {"label": "V8 · embedded", "value": 10.61},
-          {"label": "QuickJS · embedded", "value": 47.15},
-          {"label": "Node.js · sidecar", "value": 14.0},
-          {"label": "Bun · sidecar", "value": 21.3},
-          {"label": "Node.js · managed", "value": 11.9},
-          {"label": "Bun · managed", "value": 18.29},
+          {"label": "V8 · embedded", "value": 8.96},
+          {"label": "QuickJS · embedded", "value": 32.96},
+          {"label": "Node.js · sidecar", "value": 12.49},
+          {"label": "Bun · sidecar", "value": 10.98},
+          {"label": "Node.js · managed", "value": 12.1},
+          {"label": "Bun · managed", "value": 10.55},
+        ]}
+      />
+      <Bars
+        title="Uncached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 238.5},
+          {"label": "QuickJS · embedded", "value": 27.6},
+          {"label": "Node.js · sidecar", "value": 454.8},
+          {"label": "Bun · sidecar", "value": 308.5},
+          {"label": "Node.js · managed", "value": 490.4},
+          {"label": "Bun · managed", "value": 355.0},
         ]}
       />
       <Bars
@@ -270,12 +382,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [223.56, 16.81]},
-          {"label": "QuickJS · embedded", "values": [331.1, 13.48]},
-          {"label": "Node.js · sidecar", "values": [265.19, 16.5]},
-          {"label": "Bun · sidecar", "values": [282.32, 24.32]},
-          {"label": "Node.js · managed", "values": [205.64, 19.65]},
-          {"label": "Bun · managed", "values": [196.88, 17.06]},
+          {"label": "V8 · embedded", "values": [214.51, 15.73]},
+          {"label": "QuickJS · embedded", "values": [193.13, 17.41]},
+          {"label": "Node.js · sidecar", "values": [223.59, 12.05]},
+          {"label": "Bun · sidecar", "values": [241.0, 14.86]},
+          {"label": "Node.js · managed", "values": [189.9, 11.24]},
+          {"label": "Bun · managed", "values": [176.62, 12.03]},
+        ]}
+      />
+      <Bars
+        title="Cached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 3187.8},
+          {"label": "QuickJS · embedded", "value": 3239.45},
+          {"label": "Node.js · sidecar", "value": 3879.0},
+          {"label": "Bun · sidecar", "value": 4366.3},
+          {"label": "Node.js · managed", "value": 4021.05},
+          {"label": "Bun · managed", "value": 4338.1},
         ]}
       />
       <Bars
@@ -288,12 +412,12 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [129.76, 116.62, 117.36]},
-          {"label": "QuickJS · embedded", "values": [90.76, 89.72, 90.48]},
-          {"label": "Node.js · sidecar", "values": [166.87, 161.52, 162.59]},
-          {"label": "Bun · sidecar", "values": [165.73, 152.58, 151.9]},
-          {"label": "Node.js · managed", "values": [169.91, 164.14, 159.88]},
-          {"label": "Bun · managed", "values": [168.73, 154.19, 156.69]},
+          {"label": "V8 · embedded", "values": [129.07, 120.81, 121.25]},
+          {"label": "QuickJS · embedded", "values": [90.52, 89.22, 90.25]},
+          {"label": "Node.js · sidecar", "values": [167.58, 161.61, 157.95]},
+          {"label": "Bun · sidecar", "values": [167.12, 150.99, 153.29]},
+          {"label": "Node.js · managed", "values": [170.96, 159.61, 164.09]},
+          {"label": "Bun · managed", "values": [170.03, 153.92, 155.89]},
         ]}
       />
     </Tab>
@@ -303,12 +427,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
         unit="ms per visit"
         lowerIsBetter
         data={[
-          {"label": "V8 · embedded", "value": 8.33},
-          {"label": "QuickJS · embedded", "value": 30.38},
-          {"label": "Node.js · sidecar", "value": 11.98},
-          {"label": "Bun · sidecar", "value": 11.61},
-          {"label": "Node.js · managed", "value": 15.47},
-          {"label": "Bun · managed", "value": 13.09},
+          {"label": "V8 · embedded", "value": 9.98},
+          {"label": "QuickJS · embedded", "value": 32.92},
+          {"label": "Node.js · sidecar", "value": 8.58},
+          {"label": "Bun · sidecar", "value": 12.91},
+          {"label": "Node.js · managed", "value": 12.27},
+          {"label": "Bun · managed", "value": 16.13},
+        ]}
+      />
+      <Bars
+        title="Uncached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 331.7},
+          {"label": "QuickJS · embedded", "value": 31.2},
+          {"label": "Node.js · sidecar", "value": 540.2},
+          {"label": "Bun · sidecar", "value": 353.5},
+          {"label": "Node.js · managed", "value": 541.5},
+          {"label": "Bun · managed", "value": 305.8},
         ]}
       />
       <Bars
@@ -320,12 +456,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [49.18, 3.18]},
-          {"label": "QuickJS · embedded", "values": [37.97, 2.85]},
-          {"label": "Node.js · sidecar", "values": [34.01, 3.43]},
-          {"label": "Bun · sidecar", "values": [51.17, 2.67]},
-          {"label": "Node.js · managed", "values": [60.51, 2.47]},
-          {"label": "Bun · managed", "values": [46.06, 2.77]},
+          {"label": "V8 · embedded", "values": [32.99, 2.64]},
+          {"label": "QuickJS · embedded", "values": [49.2, 2.51]},
+          {"label": "Node.js · sidecar", "values": [32.56, 5.46]},
+          {"label": "Bun · sidecar", "values": [41.07, 2.52]},
+          {"label": "Node.js · managed", "values": [29.5, 3.34]},
+          {"label": "Bun · managed", "values": [39.7, 4.55]},
+        ]}
+      />
+      <Bars
+        title="Cached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 3179.6},
+          {"label": "QuickJS · embedded", "value": 4302.4},
+          {"label": "Node.js · sidecar", "value": 5074.4},
+          {"label": "Bun · sidecar", "value": 4483.2},
+          {"label": "Node.js · managed", "value": 4820.95},
+          {"label": "Bun · managed", "value": 3003.7},
         ]}
       />
       <Bars
@@ -338,12 +486,12 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [87.18, 77.1, 73.75]},
-          {"label": "QuickJS · embedded", "values": [46.47, 45.51, 45.77]},
-          {"label": "Node.js · sidecar", "values": [127.27, 117.39, 115.89]},
-          {"label": "Bun · sidecar", "values": [124.21, 107.81, 107.62]},
-          {"label": "Node.js · managed", "values": [126.78, 117.78, 113.64]},
-          {"label": "Bun · managed", "values": [126.68, 110.2, 110.19]},
+          {"label": "V8 · embedded", "values": [86.26, 73.42, 73.43]},
+          {"label": "QuickJS · embedded", "values": [46.12, 45.24, 45.2]},
+          {"label": "Node.js · sidecar", "values": [123.89, 116.56, 116.62]},
+          {"label": "Bun · sidecar", "values": [126.26, 107.45, 107.75]},
+          {"label": "Node.js · managed", "values": [126.94, 119.3, 114.97]},
+          {"label": "Bun · managed", "values": [128.68, 110.84, 109.48]},
         ]}
       />
     </Tab>
@@ -360,12 +508,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
         unit="ms per visit"
         lowerIsBetter
         data={[
-          {"label": "V8 · embedded", "value": 61.21},
-          {"label": "QuickJS · embedded", "value": 391.86},
-          {"label": "Node.js · sidecar", "value": 53.63},
-          {"label": "Bun · sidecar", "value": 71.27},
-          {"label": "Node.js · managed", "value": 69.08},
-          {"label": "Bun · managed", "value": 60.62},
+          {"label": "V8 · embedded", "value": 53.04},
+          {"label": "QuickJS · embedded", "value": 262.21},
+          {"label": "Node.js · sidecar", "value": 44.51},
+          {"label": "Bun · sidecar", "value": 41.87},
+          {"label": "Node.js · managed", "value": 69.45},
+          {"label": "Bun · managed", "value": 45.16},
+        ]}
+      />
+      <Bars
+        title="Uncached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 24.2},
+          {"label": "QuickJS · embedded", "value": 3.0},
+          {"label": "Node.js · sidecar", "value": 43.6},
+          {"label": "Bun · sidecar", "value": 40.8},
+          {"label": "Node.js · managed", "value": 48.4},
+          {"label": "Bun · managed", "value": 34.2},
         ]}
       />
       <Bars
@@ -377,12 +537,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [274.8, 25.48]},
-          {"label": "QuickJS · embedded", "values": [573.64, 21.66]},
-          {"label": "Node.js · sidecar", "values": [300.0, 36.89]},
-          {"label": "Bun · sidecar", "values": [431.12, 24.42]},
-          {"label": "Node.js · managed", "values": [280.74, 21.08]},
-          {"label": "Bun · managed", "values": [367.14, 35.72]},
+          {"label": "V8 · embedded", "values": [280.72, 15.24]},
+          {"label": "QuickJS · embedded", "values": [474.67, 17.44]},
+          {"label": "Node.js · sidecar", "values": [379.76, 20.21]},
+          {"label": "Bun · sidecar", "values": [348.38, 16.82]},
+          {"label": "Node.js · managed", "values": [360.4, 18.47]},
+          {"label": "Bun · managed", "values": [306.54, 28.82]},
+        ]}
+      />
+      <Bars
+        title="Cached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 929.25},
+          {"label": "QuickJS · embedded", "value": 788.1},
+          {"label": "Node.js · sidecar", "value": 781.05},
+          {"label": "Bun · sidecar", "value": 845.1},
+          {"label": "Node.js · managed", "value": 778.8},
+          {"label": "Bun · managed", "value": 505.4},
         ]}
       />
       <Bars
@@ -395,12 +567,12 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [166.19, 143.75, 143.36]},
-          {"label": "QuickJS · embedded", "values": [109.04, 97.98, 99.89]},
-          {"label": "Node.js · sidecar", "values": [244.27, 181.21, 181.73]},
-          {"label": "Bun · sidecar", "values": [232.96, 176.18, 177.37]},
-          {"label": "Node.js · managed", "values": [249.57, 181.85, 182.27]},
-          {"label": "Bun · managed", "values": [228.91, 176.01, 173.25]},
+          {"label": "V8 · embedded", "values": [166.64, 142.93, 143.36]},
+          {"label": "QuickJS · embedded", "values": [108.11, 97.28, 99.51]},
+          {"label": "Node.js · sidecar", "values": [244.28, 180.83, 181.66]},
+          {"label": "Bun · sidecar", "values": [239.65, 171.4, 178.09]},
+          {"label": "Node.js · managed", "values": [250.13, 183.43, 180.82]},
+          {"label": "Bun · managed", "values": [235.85, 177.53, 177.09]},
         ]}
       />
     </Tab>
@@ -410,12 +582,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
         unit="ms per visit"
         lowerIsBetter
         data={[
-          {"label": "V8 · embedded", "value": 60.5},
-          {"label": "QuickJS · embedded", "value": 357.38},
-          {"label": "Node.js · sidecar", "value": 48.55},
-          {"label": "Bun · sidecar", "value": 44.49},
-          {"label": "Node.js · managed", "value": 47.52},
-          {"label": "Bun · managed", "value": 40.64},
+          {"label": "V8 · embedded", "value": 44.26},
+          {"label": "QuickJS · embedded", "value": 276.85},
+          {"label": "Node.js · sidecar", "value": 38.72},
+          {"label": "Bun · sidecar", "value": 43.28},
+          {"label": "Node.js · managed", "value": 52.25},
+          {"label": "Bun · managed", "value": 51.83},
+        ]}
+      />
+      <Bars
+        title="Uncached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 24.8},
+          {"label": "QuickJS · embedded", "value": 3.2},
+          {"label": "Node.js · sidecar", "value": 53.0},
+          {"label": "Bun · sidecar", "value": 42.4},
+          {"label": "Node.js · managed", "value": 53.0},
+          {"label": "Bun · managed", "value": 40.0},
         ]}
       />
       <Bars
@@ -427,12 +611,24 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [101.02, 18.86]},
-          {"label": "QuickJS · embedded", "values": [434.04, 4.4]},
-          {"label": "Node.js · sidecar", "values": [118.86, 6.51]},
-          {"label": "Bun · sidecar", "values": [120.24, 5.16]},
-          {"label": "Node.js · managed", "values": [138.8, 7.16]},
-          {"label": "Bun · managed", "values": [193.96, 7.48]},
+          {"label": "V8 · embedded", "values": [92.8, 5.87]},
+          {"label": "QuickJS · embedded", "values": [297.43, 10.35]},
+          {"label": "Node.js · sidecar", "values": [135.24, 6.12]},
+          {"label": "Bun · sidecar", "values": [100.92, 8.16]},
+          {"label": "Node.js · managed", "values": [103.38, 13.07]},
+          {"label": "Bun · managed", "values": [143.7, 9.17]},
+        ]}
+      />
+      <Bars
+        title="Cached throughput"
+        unit="req/s"
+        data={[
+          {"label": "V8 · embedded", "value": 1019.35},
+          {"label": "QuickJS · embedded", "value": 840.9},
+          {"label": "Node.js · sidecar", "value": 685.7},
+          {"label": "Bun · sidecar", "value": 1130.65},
+          {"label": "Node.js · managed", "value": 864.35},
+          {"label": "Bun · managed", "value": 1053.6},
         ]}
       />
       <Bars
@@ -445,12 +641,12 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
           {"label": "Prewarmed", "color": "var(--info)"},
         ]}
         data={[
-          {"label": "V8 · embedded", "values": [121.32, 100.81, 101.01]},
-          {"label": "QuickJS · embedded", "values": [59.09, 54.24, 54.38]},
-          {"label": "Node.js · sidecar", "values": [198.21, 136.47, 135.27]},
-          {"label": "Bun · sidecar", "values": [197.45, 133.4, 134.8]},
-          {"label": "Node.js · managed", "values": [193.43, 137.06, 135.68]},
-          {"label": "Bun · managed", "values": [197.27, 128.59, 127.79]},
+          {"label": "V8 · embedded", "values": [122.93, 99.33, 98.18]},
+          {"label": "QuickJS · embedded", "values": [59.65, 53.68, 53.56]},
+          {"label": "Node.js · sidecar", "values": [199.81, 134.67, 136.18]},
+          {"label": "Bun · sidecar", "values": [185.54, 127.84, 132.73]},
+          {"label": "Node.js · managed", "values": [205.76, 137.51, 136.23]},
+          {"label": "Bun · managed", "values": [186.06, 133.17, 127.42]},
         ]}
       />
     </Tab>
@@ -460,8 +656,10 @@ Peak memory is the combined resident set size (RSS) of the .NET host and any ren
 
 {/* Benchmark tabs end */}
 
+Uncached throughput tracks render cost. It falls from thousands of requests per second on Home to tens on 1,000 rows, and QuickJS is the slowest at 25 rows and above. Once the cache is filled, the renderer no longer runs and every setup lands in the same range for a given route, so the remaining differences are response size and process overhead.
+
 ## Reproduce the benchmark
 
-Linux x64 on a shared eight-vCPU AMD EPYC KVM guest, Ubuntu 24.04 with glibc 2.39. The .NET host ran .NET 10.0.16 with workstation GC. JavaScript ran on V8 15.8.62.23, QuickJS 2026-06-04, Node.js 26.14.0, or Bun 1.4.5. Each setup used one renderer. The raw data also includes readiness time, memory at readiness, response size, and repeat-visit latency with caching.
+Linux x64 on a shared eight-vCPU AMD EPYC KVM guest, Ubuntu 24.04 with glibc 2.39. The .NET host ran .NET 10.0.16 with workstation GC. JavaScript ran on V8 15.8.62.23, QuickJS 2026-06-04, Node.js 26.14.0, or Bun 1.4.5. Each setup used one renderer. The app and renderer shared four vCPUs, and the load client used the other four. Other virtual machines share the host, so throughput varies between runs. The raw data also includes readiness time, memory at readiness, response size, throughput, and repeat-visit latency with caching.
 
 [Commands and methodology](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/ssr-memory-results#react-ssr-and-cache-prewarm) · [Raw rounds](https://github.com/adzamkomladev/Inertia.Net/blob/main/benchmarks/ssr-memory-results/render-cache.csv)

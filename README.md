@@ -2804,7 +2804,7 @@ The same React bundle serves Home (`/`) and three Todos variants on .NET JIT and
 | Todos | `/todos?perPage=1000` | 1,000 |
 
 The interactive charts compare embedded V8 and QuickJS, Node.js and Bun sidecars, and managed Node.js and Bun child processes.
-Select a route and .NET build to see uncached SSR latency, cached and prewarmed first visits, and peak memory in all three modes.
+Select a route and .NET build to see uncached SSR latency, uncached and cached throughput, cached and prewarmed first visits, and peak memory in all three modes.
 [Interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) · [Raw measurements](benchmarks/ssr-memory-results/render-cache.csv)
 
 ```csharp

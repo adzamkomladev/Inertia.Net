@@ -46,14 +46,18 @@ def read():
     return result
 
 
-def chart(rows, path, build, title, unit, field, series):
-    def value(renderer, cache):
-        return round(median(float(row[field]) for row in rows[path, build, renderer, cache]), 2)
+def chart(rows, path, build, title, unit, field, series, lower_is_better=True):
+    def value(renderer, caches):
+        if isinstance(caches, str):
+            caches = (caches,)
+        return round(median(float(row[field]) for cache in caches for row in rows[path, build, renderer, cache]), 2)
 
     def js(item):
         return json.dumps(item, ensure_ascii=False)
 
-    lines = ["      <Bars", f"        title={js(title)}", f"        unit={js(unit)}", "        lowerIsBetter"]
+    lines = ["      <Bars", f"        title={js(title)}", f"        unit={js(unit)}"]
+    if lower_is_better:
+        lines.append("        lowerIsBetter")
     if len(series) > 1:
         lines.append("        series={[")
         lines.extend(f"          {js(dict(label=label, color=color))}," for _, label, color in series)
@@ -72,6 +76,8 @@ def main():
     uncached = ("off", "Uncached", "var(--muted-foreground)")
     cached = ("cached", "Cache fill", "var(--primary)")
     prewarmed = ("prewarmed", "Prewarmed", "var(--info)")
+    # Cached and prewarmed runs have the same steady state; one median over all six trials is less noisy.
+    cached_throughput = [(("cached", "prewarmed"), "Cached", "var(--primary)")]
     tabs = ['<Tabs label="Benchmark route">']
     for path, (label, count) in WORKLOADS.items():
         response = "Home page" if not count else f"{count:,} rendered todo rows"
@@ -80,7 +86,9 @@ def main():
             tabs.extend([
                 f'    <Tab label="{build_name}">',
                 chart(rows, path, build, "Uncached SSR", "ms per visit", "repeat_p50_ms", [uncached]),
+                chart(rows, path, build, "Uncached throughput", "req/s", "rps", [uncached], lower_is_better=False),
                 chart(rows, path, build, "First visit with SSR caching", "ms per visit", "first_ms", [cached, prewarmed]),
+                chart(rows, path, build, "Cached throughput", "req/s", "rps", cached_throughput, lower_is_better=False),
                 chart(rows, path, build, "Peak process memory", "MiB", "peak_mib", [uncached, cached, prewarmed]),
                 "    </Tab>",
             ])

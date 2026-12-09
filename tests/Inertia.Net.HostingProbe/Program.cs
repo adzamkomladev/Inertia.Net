@@ -91,6 +91,13 @@ if (inertia)
                     o.Ssr.Cache.PrewarmPaths.Add("/todos");
                 }
             }
+
+            // Saturation runs queue more than one render per embedded worker; a longer timeout measures throughput instead
+            // of the default fast fallback. Sequential latency runs never queue, so this does not change their behavior.
+            if (int.TryParse(Environment.GetEnvironmentVariable("PROBE_SSR_QUEUE_TIMEOUT_MS"), out var queueTimeoutMs))
+            {
+                o.Ssr.Concurrency.QueueTimeout = TimeSpan.FromMilliseconds(queueTimeoutMs);
+            }
         }
         else
         {

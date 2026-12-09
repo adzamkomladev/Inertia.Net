@@ -3,6 +3,7 @@ import argparse
 import csv
 import itertools
 import json
+import math
 import os
 import signal
 import socket
@@ -25,6 +26,13 @@ WORKLOADS = (
     ("/todos?perPage=1000", 1000),
 )
 FIRST_VISITS = 8
+LOAD_CONNECTIONS = 8
+LOAD_WARMUP_SECONDS = 2
+LOAD_SECONDS = 5
+
+
+def pinned(command, cpus):
+    return ["taskset", "--cpu-list", ",".join(map(str, cpus)), *command]
 
 
 def port():
@@ -115,14 +123,14 @@ def visit(base, path):
     return elapsed, body
 
 
-def run(host, renderer, cache, workload):
+def run(host, driver, renderer, cache, workload, server_cpus, driver_cpus):
     path, todo_rows = workload
     name, _, layout = renderer.partition("-")
     app_port, ssr_port = port(), port()
     env = dict(os.environ, ASPNETCORE_ENVIRONMENT="Production", ASPNETCORE_URLS=f"http://127.0.0.1:{app_port}",
                PROBE_MODE="ssr", PROBE_SSR_PORT=str(ssr_port), PROBE_SSR_COMMON_BUNDLE="1", PROBE_LOG="1",
                PROBE_SSR_CACHE={"off": "0", "cached": "1", "prewarmed": "prewarm"}[cache], PROBE_SSR_PREWARM_PATH=path,
-               PROBE_SSR="external" if layout == "sidecar" else name,
+               PROBE_SSR="external" if layout == "sidecar" else name, PROBE_SSR_QUEUE_TIMEOUT_MS="30000",
                INERTIA_SSR_PORT=str(ssr_port), DOTNET_gcServer="0")
     env["Logging__LogLevel__Default"] = "Warning"
     base = env["ASPNETCORE_URLS"]
@@ -136,12 +144,12 @@ def run(host, renderer, cache, workload):
     with ExitStack() as stack:
         pids = []
         if layout == "sidecar":
-            child = stack.enter_context(process([name, str(Path(host[-1]).parent / "ssr-embedded.mjs")], env))
+            child = stack.enter_context(process(pinned([name, str(Path(host[-1]).parent / "ssr-embedded.mjs")], server_cpus), env))
             ready(lambda: get(f"http://127.0.0.1:{ssr_port}", "/health"), child)
             pids.append(child.pid)
 
         started = time.perf_counter_ns()
-        app = stack.enter_context(process(host, env))
+        app = stack.enter_context(process(pinned(host, server_cpus), env))
         pids.append(app.pid)
 
         with rss_samples(pids) as initial_samples:
@@ -178,8 +186,27 @@ def run(host, renderer, cache, workload):
                 raise RuntimeError(f"Unexpected SSR outcomes at {path}: {outcomes()}")
             initial_samples.append(sum(rss(pid) for pid in pids) / 1024)
 
+        # Throughput runs after the sequential visits. Uncached mode keeps rendering; the cached modes serve the entry
+        # filled by the first visit or by startup prewarm. No --expect: /__metrics verifies the SSR outcome instead of
+        # capturing every response body, which would make the client copy the 1,000-row HTML on every request.
+        # A slow render needs a longer window to collect about 40 completions for a stable rate.
+        load_seconds = max(LOAD_SECONDS, math.ceil(40 * median(repeat_ms) / 1000))
+        before = outcomes()
+        result = json.loads(subprocess.check_output(
+            pinned([*driver, "load", base + path, "--connections", str(LOAD_CONNECTIONS), "--rate", "0",
+                    "--warmup", str(LOAD_WARMUP_SECONDS), "--seconds", str(load_seconds)], driver_cpus),
+            env=dict(os.environ, DOTNET_gcServer="0"), text=True, timeout=60 + load_seconds))
+        after = outcomes()
+        counter = "rendered/ok" if cache == "off" else "rendered/cache"
+        measured = result["rps"] * load_seconds
+        if (not result["rps"] or result["errors"] or after.get(counter, 0) - before.get(counter, 0) < measured * 0.95
+                or (cache == "off" and set(after) != {"rendered/ok"})
+                or (cache != "off" and (after.get("rendered/ok") != before.get("rendered/ok")
+                                        or not set(after) <= {"rendered/ok", "rendered/cache"}))):
+            raise RuntimeError(f"Invalid throughput load at {path}: {result}, {before} -> {after}")
+
         return dict(path=path, todo_rows=todo_rows, bytes=len(body), first_ms=first_ms, repeat_p50_ms=median(repeat_ms),
-                    ready_ms=ready_ms, ready_mib=ready_mib, peak_mib=max(initial_samples))
+                    rps=result["rps"], ready_ms=ready_ms, ready_mib=ready_mib, peak_mib=max(initial_samples))
 
 
 def main():
@@ -189,10 +216,15 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--rounds", default=3, type=int)
     args = parser.parse_args()
-    builds = {"jit": ["dotnet", str(args.jit.resolve())], "aot": [str(args.aot.resolve())]}
+    driver = ["dotnet", str(args.jit.resolve())]
+    cpus = sorted(os.sched_getaffinity(0))
+    server_cpus, driver_cpus = cpus[:len(cpus) // 2], cpus[len(cpus) // 2:]
+    if not server_cpus or not driver_cpus:
+        raise RuntimeError("The benchmark needs at least two CPUs for separate server and client affinity")
+    builds = {"jit": driver, "aot": [str(args.aot.resolve())]}
     with args.output.open("w", newline="") as output:
         columns = ("round", "renderer", "build", "cache", "path", "todo_rows", "bytes",
-                   "first_ms", "repeat_p50_ms", "ready_ms", "ready_mib", "peak_mib")
+                   "first_ms", "repeat_p50_ms", "rps", "ready_ms", "ready_mib", "peak_mib")
         writer = csv.DictWriter(output, fieldnames=columns, lineterminator="\n")
         writer.writeheader()
         for round_number in range(1, args.rounds + 1):
@@ -201,7 +233,7 @@ def main():
                 order.reverse()
             for workload, renderer, build, cache in order:
                 print(round_number, workload[0], renderer, build, cache, flush=True)
-                row = run(builds[build], renderer, cache, workload)
+                row = run(builds[build], driver, renderer, cache, workload, server_cpus, driver_cpus)
                 rounded = {key: round(value, 3) if isinstance(value, float) else value for key, value in row.items()}
                 writer.writerow(dict(round=round_number, renderer=renderer, build=build, cache=cache, **rounded))
                 output.flush()
