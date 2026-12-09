@@ -105,18 +105,22 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         var job = new Job(pageJson, cancellationToken);
         // A job still queued when its render is cancelled (a worker busy or reloading its runtime) completes at once; no worker reads it.
         job.Cancellation = cancellationToken.UnsafeRegister(static state => ((Job)state!).CancelIfQueued(), job);
+        var enqueued = false;
         try
         {
-            if (!_jobs.TryAdd(job))
+            enqueued = _jobs.TryAdd(job);
+            if (!enqueued)
             {
-                job.Cancellation.Dispose();
                 return new(SsrEngineResult.Failed(SsrFailure.Overloaded, "All QuickJS dispatch slots are occupied."));
             }
         }
         catch (InvalidOperationException)
         {
-            job.Cancellation.Dispose();
             return new(SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS renderer has stopped."));
+        }
+        finally
+        {
+            if (!enqueued) job.Cancellation.Dispose();
         }
 
         return new(job.Completion.Task);
