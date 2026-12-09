@@ -5580,7 +5580,7 @@ A deadline, request cancellation, or recoverable memory-limit failure can replac
 
 URL: https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks
 
-> Compare latency, throughput and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes.
+> Compare latency, throughput and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes, with 1, 4, and 10 workers.
 
 All six configurations render the same React bundle. JIT and Native AOT describe the .NET host.
 
@@ -5592,654 +5592,1911 @@ All six configurations render the same React bundle. JIT and Native AOT describe
 
 In-process Node.js and in-process Bun are unavailable in Inertia.Net. Their managed modes use an HTTP hop.
 
+The worker count is the number of embedded engine threads, managed Node.js or Bun processes, or sidecar processes. Select 1, 4, or 10 workers, then a route and .NET build.
+
 ## Results by route
 
-Every trial started a fresh app for one URL and made eight sequential full HTML requests. It then drove the same URL with eight keep-alive connections for two seconds of warmup and five measured seconds, extended for slow pages so about 40 requests complete, and recorded requests per second. The app and its renderer shared four vCPUs, and the load client used the other four. The runner verified the rendered row count and whether each request rendered or used the cache.
+Every trial started a fresh app for one URL and worker count and made eight sequential full HTML requests. It then drove the same URL with sixteen keep-alive connections for two seconds of warmup and five measured seconds, extended for slow pages so about 40 requests complete, and recorded requests per second. The app and its renderer shared half of the runner's vCPUs, and the load client used the other half. The runner verified the rendered row count and whether each request rendered or used the cache.
 
-The benchmark sets the gateway queue timeout to 30 seconds so saturation runs wait for a render slot instead of falling back. The sequential and first-visit phases make one request at a time and never queue.
+The benchmark sets `Ssr.Concurrency.MaxActive` to the worker count and the gateway queue timeout to 30 seconds so saturation runs wait for a render slot instead of falling back. The sequential and first-visit phases make one request at a time and never queue.
 
 - **Uncached** is the median of the seven repeat visits, each of which ran SSR.
-- **Uncached throughput** is requests per second under those eight connections while every request renders. The rate is end-to-end over loopback, so it includes the client's request and response handling.
+- **Uncached throughput** is requests per second under those sixteen connections while every request renders. The rate is end-to-end over loopback, so it includes the client's request and response handling.
 - **Cache fill** is the first visit with an empty in-memory SSR cache.
 - **Prewarmed** is the first visit after startup prewarm filled the cache. Prewarm work happens before the timed visit.
 - **Cached throughput** is requests per second after the cache is filled. It combines the three cached and three prewarmed trials, which measure the same steady state.
 
-Peak memory is the combined resident set size (RSS) of the .NET host and any renderer process, sampled from app launch through the eighth visit. It includes startup prewarm when enabled, and the throughput run follows that sample. Each value is the median of three fresh trials.
+Peak memory is the combined resident set size (RSS) of the .NET host and all worker processes, sampled from app launch through the eighth visit. It includes startup prewarm when enabled, and the throughput run follows that sample. Each value is the median of three fresh trials.
 
 {/* Benchmark tabs start */}
 
-<Tabs label="Benchmark route">
-  <Tab label="Home">
+<Tabs label="Workers">
+  <Tab label="1 worker">
+
+    <Tabs label="Benchmark route">
+      <Tab label="Home">
 
 `GET /` · Home page
 
-    <Tabs label=".NET build" className="my-0 rounded-none border-0">
-    <Tab label="JIT">
-      <Bars
-        title="Uncached SSR"
-        unit="ms per visit"
-        lowerIsBetter
-        data={[
-          {"label": "V8 · embedded", "value": 6.08},
-          {"label": "QuickJS · embedded", "value": 4.19},
-          {"label": "Node.js · sidecar", "value": 5.9},
-          {"label": "Bun · sidecar", "value": 5.26},
-          {"label": "Node.js · managed", "value": 5.35},
-          {"label": "Bun · managed", "value": 8.55},
-        ]}
-      />
-      <Bars
-        title="Uncached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 2749.0},
-          {"label": "QuickJS · embedded", "value": 1087.8},
-          {"label": "Node.js · sidecar", "value": 2290.4},
-          {"label": "Bun · sidecar", "value": 2117.4},
-          {"label": "Node.js · managed", "value": 2539.2},
-          {"label": "Bun · managed", "value": 1291.0},
-        ]}
-      />
-      <Bars
-        title="First visit with SSR caching"
-        unit="ms per visit"
-        lowerIsBetter
-        series={[
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [163.71, 8.59]},
-          {"label": "QuickJS · embedded", "values": [136.16, 5.66]},
-          {"label": "Node.js · sidecar", "values": [212.82, 5.4]},
-          {"label": "Bun · sidecar", "values": [240.98, 4.73]},
-          {"label": "Node.js · managed", "values": [176.0, 4.68]},
-          {"label": "Bun · managed", "values": [157.01, 4.51]},
-        ]}
-      />
-      <Bars
-        title="Cached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 6793.25},
-          {"label": "QuickJS · embedded", "value": 7063.95},
-          {"label": "Node.js · sidecar", "value": 9748.45},
-          {"label": "Bun · sidecar", "value": 9276.7},
-          {"label": "Node.js · managed", "value": 8907.8},
-          {"label": "Bun · managed", "value": 6889.35},
-        ]}
-      />
-      <Bars
-        title="Peak process memory"
-        unit="MiB"
-        lowerIsBetter
-        series={[
-          {"label": "Uncached", "color": "var(--muted-foreground)"},
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [107.55, 106.48, 107.14]},
-          {"label": "QuickJS · embedded", "values": [87.41, 87.81, 88.36]},
-          {"label": "Node.js · sidecar", "values": [148.83, 148.35, 148.97]},
-          {"label": "Bun · sidecar", "values": [132.89, 131.53, 131.85]},
-          {"label": "Node.js · managed", "values": [151.03, 150.34, 150.72]},
-          {"label": "Bun · managed", "values": [135.22, 133.5, 133.88]},
-        ]}
-      />
-    </Tab>
-    <Tab label="Native AOT">
-      <Bars
-        title="Uncached SSR"
-        unit="ms per visit"
-        lowerIsBetter
-        data={[
-          {"label": "V8 · embedded", "value": 3.38},
-          {"label": "QuickJS · embedded", "value": 2.54},
-          {"label": "Node.js · sidecar", "value": 4.93},
-          {"label": "Bun · sidecar", "value": 5.51},
-          {"label": "Node.js · managed", "value": 5.75},
-          {"label": "Bun · managed", "value": 5.34},
-        ]}
-      />
-      <Bars
-        title="Uncached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 3247.7},
-          {"label": "QuickJS · embedded", "value": 1048.6},
-          {"label": "Node.js · sidecar", "value": 1821.6},
-          {"label": "Bun · sidecar", "value": 2319.2},
-          {"label": "Node.js · managed", "value": 2213.3},
-          {"label": "Bun · managed", "value": 2357.9},
-        ]}
-      />
-      <Bars
-        title="First visit with SSR caching"
-        unit="ms per visit"
-        lowerIsBetter
-        series={[
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [14.31, 1.71]},
-          {"label": "QuickJS · embedded", "values": [4.84, 2.1]},
-          {"label": "Node.js · sidecar", "values": [19.71, 2.2]},
-          {"label": "Bun · sidecar", "values": [27.24, 2.06]},
-          {"label": "Node.js · managed", "values": [21.03, 1.89]},
-          {"label": "Bun · managed", "values": [24.24, 2.33]},
-        ]}
-      />
-      <Bars
-        title="Cached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 8157.8},
-          {"label": "QuickJS · embedded", "value": 8529.2},
-          {"label": "Node.js · sidecar", "value": 7766.5},
-          {"label": "Bun · sidecar", "value": 6557.05},
-          {"label": "Node.js · managed", "value": 6684.25},
-          {"label": "Bun · managed", "value": 7432.25},
-        ]}
-      />
-      <Bars
-        title="Peak process memory"
-        unit="MiB"
-        lowerIsBetter
-        series={[
-          {"label": "Uncached", "color": "var(--muted-foreground)"},
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [65.12, 63.8, 63.88]},
-          {"label": "QuickJS · embedded", "values": [43.36, 43.27, 43.32]},
-          {"label": "Node.js · sidecar", "values": [104.54, 104.02, 103.68]},
-          {"label": "Bun · sidecar", "values": [88.61, 87.56, 87.39]},
-          {"label": "Node.js · managed", "values": [105.25, 104.41, 104.6]},
-          {"label": "Bun · managed", "values": [89.55, 87.84, 87.59]},
-        ]}
-      />
-    </Tab>
-    </Tabs>
-  </Tab>
-  <Tab label="25 todos">
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 1.03},
+              {"label": "QuickJS · embedded", "value": 0.84},
+              {"label": "Node.js · sidecar", "value": 1.34},
+              {"label": "Bun · sidecar", "value": 1.29},
+              {"label": "Node.js · managed", "value": 1.17},
+              {"label": "Bun · managed", "value": 1.16},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 19104.6},
+              {"label": "QuickJS · embedded", "value": 2652.7},
+              {"label": "Node.js · sidecar", "value": 5795.9},
+              {"label": "Bun · sidecar", "value": 6215.9},
+              {"label": "Node.js · managed", "value": 6033.4},
+              {"label": "Bun · managed", "value": 6669.0},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [70.03, 1.47]},
+              {"label": "QuickJS · embedded", "values": [63.6, 1.36]},
+              {"label": "Node.js · sidecar", "values": [97.13, 1.39]},
+              {"label": "Bun · sidecar", "values": [100.58, 1.3]},
+              {"label": "Node.js · managed", "values": [73.24, 1.4]},
+              {"label": "Bun · managed", "values": [71.93, 1.51]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 69767.55},
+              {"label": "QuickJS · embedded", "value": 72193.5},
+              {"label": "Node.js · sidecar", "value": 73068.6},
+              {"label": "Bun · sidecar", "value": 73671.1},
+              {"label": "Node.js · managed", "value": 73279.55},
+              {"label": "Bun · managed", "value": 71367.15},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [109.95, 108.88, 109.57]},
+              {"label": "QuickJS · embedded", "values": [89.67, 89.85, 90.43]},
+              {"label": "Node.js · sidecar", "values": [152.2, 151.85, 152.12]},
+              {"label": "Bun · sidecar", "values": [127.69, 125.58, 125.96]},
+              {"label": "Node.js · managed", "values": [154.27, 153.73, 153.63]},
+              {"label": "Bun · managed", "values": [129.66, 127.7, 128.04]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 0.64},
+              {"label": "QuickJS · embedded", "value": 0.58},
+              {"label": "Node.js · sidecar", "value": 0.97},
+              {"label": "Bun · sidecar", "value": 1.01},
+              {"label": "Node.js · managed", "value": 0.98},
+              {"label": "Bun · managed", "value": 1.09},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 22625.8},
+              {"label": "QuickJS · embedded", "value": 2818.7},
+              {"label": "Node.js · sidecar", "value": 7845.5},
+              {"label": "Bun · sidecar", "value": 8414.7},
+              {"label": "Node.js · managed", "value": 8006.7},
+              {"label": "Bun · managed", "value": 8558.5},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [5.55, 0.38]},
+              {"label": "QuickJS · embedded", "values": [1.87, 0.37]},
+              {"label": "Node.js · sidecar", "values": [7.71, 0.41]},
+              {"label": "Bun · sidecar", "values": [10.49, 0.45]},
+              {"label": "Node.js · managed", "values": [7.25, 0.36]},
+              {"label": "Bun · managed", "values": [8.93, 0.44]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 80967.65},
+              {"label": "QuickJS · embedded", "value": 82419.45},
+              {"label": "Node.js · sidecar", "value": 82344.45},
+              {"label": "Bun · sidecar", "value": 82545.8},
+              {"label": "Node.js · managed", "value": 80244.05},
+              {"label": "Bun · managed", "value": 79422.25},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [68.78, 67.7, 67.43]},
+              {"label": "QuickJS · embedded", "values": [46.78, 46.91, 46.8]},
+              {"label": "Node.js · sidecar", "values": [108.84, 108.05, 108.45]},
+              {"label": "Bun · sidecar", "values": [85.38, 83.51, 83.5]},
+              {"label": "Node.js · managed", "values": [110.22, 109.59, 109.75]},
+              {"label": "Bun · managed", "values": [85.6, 83.68, 84.0]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
+      <Tab label="25 todos">
 
 `GET /todos` · 25 rendered todo rows
 
-    <Tabs label=".NET build" className="my-0 rounded-none border-0">
-    <Tab label="JIT">
-      <Bars
-        title="Uncached SSR"
-        unit="ms per visit"
-        lowerIsBetter
-        data={[
-          {"label": "V8 · embedded", "value": 5.58},
-          {"label": "QuickJS · embedded", "value": 12.56},
-          {"label": "Node.js · sidecar", "value": 6.8},
-          {"label": "Bun · sidecar", "value": 10.86},
-          {"label": "Node.js · managed", "value": 6.71},
-          {"label": "Bun · managed", "value": 9.1},
-        ]}
-      />
-      <Bars
-        title="Uncached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 1283.8},
-          {"label": "QuickJS · embedded", "value": 113.9},
-          {"label": "Node.js · sidecar", "value": 1150.5},
-          {"label": "Bun · sidecar", "value": 1032.4},
-          {"label": "Node.js · managed", "value": 738.7},
-          {"label": "Bun · managed", "value": 933.8},
-        ]}
-      />
-      <Bars
-        title="First visit with SSR caching"
-        unit="ms per visit"
-        lowerIsBetter
-        series={[
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [192.5, 9.43]},
-          {"label": "QuickJS · embedded", "values": [150.02, 8.07]},
-          {"label": "Node.js · sidecar", "values": [240.88, 8.93]},
-          {"label": "Bun · sidecar", "values": [210.32, 8.6]},
-          {"label": "Node.js · managed", "values": [193.91, 9.52]},
-          {"label": "Bun · managed", "values": [170.74, 15.75]},
-        ]}
-      />
-      <Bars
-        title="Cached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 6950.7},
-          {"label": "QuickJS · embedded", "value": 6530.1},
-          {"label": "Node.js · sidecar", "value": 8020.15},
-          {"label": "Bun · sidecar", "value": 7319.85},
-          {"label": "Node.js · managed", "value": 6265.95},
-          {"label": "Bun · managed", "value": 4208.85},
-        ]}
-      />
-      <Bars
-        title="Peak process memory"
-        unit="MiB"
-        lowerIsBetter
-        series={[
-          {"label": "Uncached", "color": "var(--muted-foreground)"},
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [114.09, 112.07, 113.16]},
-          {"label": "QuickJS · embedded", "values": [88.26, 88.01, 88.69]},
-          {"label": "Node.js · sidecar", "values": [158.88, 152.48, 153.9]},
-          {"label": "Bun · sidecar", "values": [155.54, 133.53, 133.95]},
-          {"label": "Node.js · managed", "values": [159.54, 155.12, 155.34]},
-          {"label": "Bun · managed", "values": [156.3, 135.77, 135.78]},
-        ]}
-      />
-    </Tab>
-    <Tab label="Native AOT">
-      <Bars
-        title="Uncached SSR"
-        unit="ms per visit"
-        lowerIsBetter
-        data={[
-          {"label": "V8 · embedded", "value": 5.69},
-          {"label": "QuickJS · embedded", "value": 9.98},
-          {"label": "Node.js · sidecar", "value": 5.83},
-          {"label": "Bun · sidecar", "value": 5.84},
-          {"label": "Node.js · managed", "value": 5.37},
-          {"label": "Bun · managed", "value": 9.11},
-        ]}
-      />
-      <Bars
-        title="Uncached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 1199.8},
-          {"label": "QuickJS · embedded", "value": 118.0},
-          {"label": "Node.js · sidecar", "value": 1485.3},
-          {"label": "Bun · sidecar", "value": 1204.3},
-          {"label": "Node.js · managed", "value": 1292.1},
-          {"label": "Bun · managed", "value": 957.8},
-        ]}
-      />
-      <Bars
-        title="First visit with SSR caching"
-        unit="ms per visit"
-        lowerIsBetter
-        series={[
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [22.84, 2.23]},
-          {"label": "QuickJS · embedded", "values": [15.35, 2.2]},
-          {"label": "Node.js · sidecar", "values": [22.39, 1.73]},
-          {"label": "Bun · sidecar", "values": [32.65, 2.06]},
-          {"label": "Node.js · managed", "values": [22.88, 1.85]},
-          {"label": "Bun · managed", "values": [39.17, 3.39]},
-        ]}
-      />
-      <Bars
-        title="Cached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 6058.5},
-          {"label": "QuickJS · embedded", "value": 7748.6},
-          {"label": "Node.js · sidecar", "value": 6761.75},
-          {"label": "Bun · sidecar", "value": 6962.25},
-          {"label": "Node.js · managed", "value": 6048.55},
-          {"label": "Bun · managed", "value": 5280.95},
-        ]}
-      />
-      <Bars
-        title="Peak process memory"
-        unit="MiB"
-        lowerIsBetter
-        series={[
-          {"label": "Uncached", "color": "var(--muted-foreground)"},
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [71.28, 69.18, 69.19]},
-          {"label": "QuickJS · embedded", "values": [43.89, 43.76, 43.65]},
-          {"label": "Node.js · sidecar", "values": [113.82, 107.88, 108.18]},
-          {"label": "Bun · sidecar", "values": [112.17, 89.36, 89.54]},
-          {"label": "Node.js · managed", "values": [115.23, 108.86, 109.05]},
-          {"label": "Bun · managed", "values": [115.48, 90.03, 89.75]},
-        ]}
-      />
-    </Tab>
-    </Tabs>
-  </Tab>
-  <Tab label="100 todos">
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 1.63},
+              {"label": "QuickJS · embedded", "value": 4.42},
+              {"label": "Node.js · sidecar", "value": 1.76},
+              {"label": "Bun · sidecar", "value": 3.19},
+              {"label": "Node.js · managed", "value": 2.04},
+              {"label": "Bun · managed", "value": 2.55},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 2319.5},
+              {"label": "QuickJS · embedded", "value": 236.8},
+              {"label": "Node.js · sidecar", "value": 1476.7},
+              {"label": "Bun · sidecar", "value": 1400.1},
+              {"label": "Node.js · managed", "value": 1545.7},
+              {"label": "Bun · managed", "value": 1418.5},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [80.21, 2.63]},
+              {"label": "QuickJS · embedded", "values": [87.69, 2.58]},
+              {"label": "Node.js · sidecar", "values": [102.81, 2.65]},
+              {"label": "Bun · sidecar", "values": [116.2, 2.98]},
+              {"label": "Node.js · managed", "values": [84.28, 3.46]},
+              {"label": "Bun · managed", "values": [83.03, 2.83]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 34024.75},
+              {"label": "QuickJS · embedded", "value": 35474.55},
+              {"label": "Node.js · sidecar", "value": 35655.8},
+              {"label": "Bun · sidecar", "value": 37734.45},
+              {"label": "Node.js · managed", "value": 36258.15},
+              {"label": "Bun · managed", "value": 36158.8},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [116.59, 114.7, 114.69]},
+              {"label": "QuickJS · embedded", "values": [90.05, 90.19, 90.98]},
+              {"label": "Node.js · sidecar", "values": [164.71, 160.44, 160.25]},
+              {"label": "Bun · sidecar", "values": [147.18, 127.78, 128.6]},
+              {"label": "Node.js · managed", "values": [166.44, 162.11, 161.57]},
+              {"label": "Bun · managed", "values": [148.8, 130.09, 130.68]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 1.84},
+              {"label": "QuickJS · embedded", "value": 3.93},
+              {"label": "Node.js · sidecar", "value": 1.71},
+              {"label": "Bun · sidecar", "value": 2.49},
+              {"label": "Node.js · managed", "value": 1.58},
+              {"label": "Bun · managed", "value": 2.43},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 2874.1},
+              {"label": "QuickJS · embedded", "value": 259.4},
+              {"label": "Node.js · sidecar", "value": 2161.1},
+              {"label": "Bun · sidecar", "value": 1848.5},
+              {"label": "Node.js · managed", "value": 2175.3},
+              {"label": "Bun · managed", "value": 1861.9},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [11.15, 0.52]},
+              {"label": "QuickJS · embedded", "values": [5.6, 0.47]},
+              {"label": "Node.js · sidecar", "values": [12.41, 0.5]},
+              {"label": "Bun · sidecar", "values": [12.57, 0.55]},
+              {"label": "Node.js · managed", "values": [10.86, 0.5]},
+              {"label": "Bun · managed", "values": [12.73, 0.52]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 40723.1},
+              {"label": "QuickJS · embedded", "value": 40971.5},
+              {"label": "Node.js · sidecar", "value": 41129.95},
+              {"label": "Bun · sidecar", "value": 41419.55},
+              {"label": "Node.js · managed", "value": 40771.75},
+              {"label": "Bun · managed", "value": 40632.0},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [74.4, 73.06, 73.37]},
+              {"label": "QuickJS · embedded", "values": [47.47, 47.3, 47.33]},
+              {"label": "Node.js · sidecar", "values": [121.86, 116.7, 116.58]},
+              {"label": "Bun · sidecar", "values": [103.67, 85.44, 85.75]},
+              {"label": "Node.js · managed", "values": [123.28, 117.34, 117.22]},
+              {"label": "Bun · managed", "values": [104.51, 85.8, 86.08]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
+      <Tab label="100 todos">
 
 `GET /todos?perPage=100` · 100 rendered todo rows
 
-    <Tabs label=".NET build" className="my-0 rounded-none border-0">
-    <Tab label="JIT">
-      <Bars
-        title="Uncached SSR"
-        unit="ms per visit"
-        lowerIsBetter
-        data={[
-          {"label": "V8 · embedded", "value": 8.96},
-          {"label": "QuickJS · embedded", "value": 32.96},
-          {"label": "Node.js · sidecar", "value": 12.49},
-          {"label": "Bun · sidecar", "value": 10.98},
-          {"label": "Node.js · managed", "value": 12.1},
-          {"label": "Bun · managed", "value": 10.55},
-        ]}
-      />
-      <Bars
-        title="Uncached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 238.5},
-          {"label": "QuickJS · embedded", "value": 27.6},
-          {"label": "Node.js · sidecar", "value": 454.8},
-          {"label": "Bun · sidecar", "value": 308.5},
-          {"label": "Node.js · managed", "value": 490.4},
-          {"label": "Bun · managed", "value": 355.0},
-        ]}
-      />
-      <Bars
-        title="First visit with SSR caching"
-        unit="ms per visit"
-        lowerIsBetter
-        series={[
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [214.51, 15.73]},
-          {"label": "QuickJS · embedded", "values": [193.13, 17.41]},
-          {"label": "Node.js · sidecar", "values": [223.59, 12.05]},
-          {"label": "Bun · sidecar", "values": [241.0, 14.86]},
-          {"label": "Node.js · managed", "values": [189.9, 11.24]},
-          {"label": "Bun · managed", "values": [176.62, 12.03]},
-        ]}
-      />
-      <Bars
-        title="Cached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 3187.8},
-          {"label": "QuickJS · embedded", "value": 3239.45},
-          {"label": "Node.js · sidecar", "value": 3879.0},
-          {"label": "Bun · sidecar", "value": 4366.3},
-          {"label": "Node.js · managed", "value": 4021.05},
-          {"label": "Bun · managed", "value": 4338.1},
-        ]}
-      />
-      <Bars
-        title="Peak process memory"
-        unit="MiB"
-        lowerIsBetter
-        series={[
-          {"label": "Uncached", "color": "var(--muted-foreground)"},
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [129.07, 120.81, 121.25]},
-          {"label": "QuickJS · embedded", "values": [90.52, 89.22, 90.25]},
-          {"label": "Node.js · sidecar", "values": [167.58, 161.61, 157.95]},
-          {"label": "Bun · sidecar", "values": [167.12, 150.99, 153.29]},
-          {"label": "Node.js · managed", "values": [170.96, 159.61, 164.09]},
-          {"label": "Bun · managed", "values": [170.03, 153.92, 155.89]},
-        ]}
-      />
-    </Tab>
-    <Tab label="Native AOT">
-      <Bars
-        title="Uncached SSR"
-        unit="ms per visit"
-        lowerIsBetter
-        data={[
-          {"label": "V8 · embedded", "value": 9.98},
-          {"label": "QuickJS · embedded", "value": 32.92},
-          {"label": "Node.js · sidecar", "value": 8.58},
-          {"label": "Bun · sidecar", "value": 12.91},
-          {"label": "Node.js · managed", "value": 12.27},
-          {"label": "Bun · managed", "value": 16.13},
-        ]}
-      />
-      <Bars
-        title="Uncached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 331.7},
-          {"label": "QuickJS · embedded", "value": 31.2},
-          {"label": "Node.js · sidecar", "value": 540.2},
-          {"label": "Bun · sidecar", "value": 353.5},
-          {"label": "Node.js · managed", "value": 541.5},
-          {"label": "Bun · managed", "value": 305.8},
-        ]}
-      />
-      <Bars
-        title="First visit with SSR caching"
-        unit="ms per visit"
-        lowerIsBetter
-        series={[
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [32.99, 2.64]},
-          {"label": "QuickJS · embedded", "values": [49.2, 2.51]},
-          {"label": "Node.js · sidecar", "values": [32.56, 5.46]},
-          {"label": "Bun · sidecar", "values": [41.07, 2.52]},
-          {"label": "Node.js · managed", "values": [29.5, 3.34]},
-          {"label": "Bun · managed", "values": [39.7, 4.55]},
-        ]}
-      />
-      <Bars
-        title="Cached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 3179.6},
-          {"label": "QuickJS · embedded", "value": 4302.4},
-          {"label": "Node.js · sidecar", "value": 5074.4},
-          {"label": "Bun · sidecar", "value": 4483.2},
-          {"label": "Node.js · managed", "value": 4820.95},
-          {"label": "Bun · managed", "value": 3003.7},
-        ]}
-      />
-      <Bars
-        title="Peak process memory"
-        unit="MiB"
-        lowerIsBetter
-        series={[
-          {"label": "Uncached", "color": "var(--muted-foreground)"},
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [86.26, 73.42, 73.43]},
-          {"label": "QuickJS · embedded", "values": [46.12, 45.24, 45.2]},
-          {"label": "Node.js · sidecar", "values": [123.89, 116.56, 116.62]},
-          {"label": "Bun · sidecar", "values": [126.26, 107.45, 107.75]},
-          {"label": "Node.js · managed", "values": [126.94, 119.3, 114.97]},
-          {"label": "Bun · managed", "values": [128.68, 110.84, 109.48]},
-        ]}
-      />
-    </Tab>
-    </Tabs>
-  </Tab>
-  <Tab label="1,000 todos">
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 5.16},
+              {"label": "QuickJS · embedded", "value": 27.68},
+              {"label": "Node.js · sidecar", "value": 5.98},
+              {"label": "Bun · sidecar", "value": 8.53},
+              {"label": "Node.js · managed", "value": 6.63},
+              {"label": "Bun · managed", "value": 9.22},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 436.2},
+              {"label": "QuickJS · embedded", "value": 30.0},
+              {"label": "Node.js · sidecar", "value": 304.6},
+              {"label": "Bun · sidecar", "value": 243.4},
+              {"label": "Node.js · managed", "value": 289.0},
+              {"label": "Bun · managed", "value": 239.0},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [144.03, 7.56]},
+              {"label": "QuickJS · embedded", "values": [152.44, 8.0]},
+              {"label": "Node.js · sidecar", "values": [181.91, 7.63]},
+              {"label": "Bun · sidecar", "values": [191.88, 7.96]},
+              {"label": "Node.js · managed", "values": [151.57, 7.66]},
+              {"label": "Bun · managed", "values": [157.19, 7.71]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 4588.9},
+              {"label": "QuickJS · embedded", "value": 4559.5},
+              {"label": "Node.js · sidecar", "value": 4882.6},
+              {"label": "Bun · sidecar", "value": 5113.3},
+              {"label": "Node.js · managed", "value": 4628.9},
+              {"label": "Bun · managed", "value": 4505.1},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [130.12, 118.05, 119.25]},
+              {"label": "QuickJS · embedded", "values": [90.84, 91.12, 91.9]},
+              {"label": "Node.js · sidecar", "values": [177.49, 164.53, 165.55]},
+              {"label": "Bun · sidecar", "values": [158.71, 145.27, 145.9]},
+              {"label": "Node.js · managed", "values": [177.7, 169.72, 169.89]},
+              {"label": "Bun · managed", "values": [160.23, 147.37, 148.85]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 4.67},
+              {"label": "QuickJS · embedded", "value": 26.39},
+              {"label": "Node.js · sidecar", "value": 6.1},
+              {"label": "Bun · sidecar", "value": 11.67},
+              {"label": "Node.js · managed", "value": 5.79},
+              {"label": "Bun · managed", "value": 9.47},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 577.4},
+              {"label": "QuickJS · embedded", "value": 36.8},
+              {"label": "Node.js · sidecar", "value": 494.8},
+              {"label": "Bun · sidecar", "value": 426.2},
+              {"label": "Node.js · managed", "value": 498.0},
+              {"label": "Bun · managed", "value": 423.2},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [24.84, 0.89]},
+              {"label": "QuickJS · embedded", "values": [34.36, 0.75]},
+              {"label": "Node.js · sidecar", "values": [27.13, 0.88]},
+              {"label": "Bun · sidecar", "values": [27.79, 1.01]},
+              {"label": "Node.js · managed", "values": [26.42, 0.86]},
+              {"label": "Bun · managed", "values": [27.94, 1.07]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 7903.75},
+              {"label": "QuickJS · embedded", "value": 7895.75},
+              {"label": "Node.js · sidecar", "value": 7894.85},
+              {"label": "Bun · sidecar", "value": 7930.05},
+              {"label": "Node.js · managed", "value": 7859.75},
+              {"label": "Bun · managed", "value": 7888.05},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [89.18, 80.12, 77.22]},
+              {"label": "QuickJS · embedded", "values": [51.52, 50.59, 50.47]},
+              {"label": "Node.js · sidecar", "values": [132.72, 121.04, 120.55]},
+              {"label": "Bun · sidecar", "values": [120.25, 95.5, 97.41]},
+              {"label": "Node.js · managed", "values": [132.78, 121.48, 121.56]},
+              {"label": "Bun · managed", "values": [121.58, 100.82, 102.14]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
+      <Tab label="1,000 todos">
 
 `GET /todos?perPage=1000` · 1,000 rendered todo rows
 
-    <Tabs label=".NET build" className="my-0 rounded-none border-0">
-    <Tab label="JIT">
-      <Bars
-        title="Uncached SSR"
-        unit="ms per visit"
-        lowerIsBetter
-        data={[
-          {"label": "V8 · embedded", "value": 53.04},
-          {"label": "QuickJS · embedded", "value": 262.21},
-          {"label": "Node.js · sidecar", "value": 44.51},
-          {"label": "Bun · sidecar", "value": 41.87},
-          {"label": "Node.js · managed", "value": 69.45},
-          {"label": "Bun · managed", "value": 45.16},
-        ]}
-      />
-      <Bars
-        title="Uncached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 24.2},
-          {"label": "QuickJS · embedded", "value": 3.0},
-          {"label": "Node.js · sidecar", "value": 43.6},
-          {"label": "Bun · sidecar", "value": 40.8},
-          {"label": "Node.js · managed", "value": 48.4},
-          {"label": "Bun · managed", "value": 34.2},
-        ]}
-      />
-      <Bars
-        title="First visit with SSR caching"
-        unit="ms per visit"
-        lowerIsBetter
-        series={[
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [280.72, 15.24]},
-          {"label": "QuickJS · embedded", "values": [474.67, 17.44]},
-          {"label": "Node.js · sidecar", "values": [379.76, 20.21]},
-          {"label": "Bun · sidecar", "values": [348.38, 16.82]},
-          {"label": "Node.js · managed", "values": [360.4, 18.47]},
-          {"label": "Bun · managed", "values": [306.54, 28.82]},
-        ]}
-      />
-      <Bars
-        title="Cached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 929.25},
-          {"label": "QuickJS · embedded", "value": 788.1},
-          {"label": "Node.js · sidecar", "value": 781.05},
-          {"label": "Bun · sidecar", "value": 845.1},
-          {"label": "Node.js · managed", "value": 778.8},
-          {"label": "Bun · managed", "value": 505.4},
-        ]}
-      />
-      <Bars
-        title="Peak process memory"
-        unit="MiB"
-        lowerIsBetter
-        series={[
-          {"label": "Uncached", "color": "var(--muted-foreground)"},
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [166.64, 142.93, 143.36]},
-          {"label": "QuickJS · embedded", "values": [108.11, 97.28, 99.51]},
-          {"label": "Node.js · sidecar", "values": [244.28, 180.83, 181.66]},
-          {"label": "Bun · sidecar", "values": [239.65, 171.4, 178.09]},
-          {"label": "Node.js · managed", "values": [250.13, 183.43, 180.82]},
-          {"label": "Bun · managed", "values": [235.85, 177.53, 177.09]},
-        ]}
-      />
-    </Tab>
-    <Tab label="Native AOT">
-      <Bars
-        title="Uncached SSR"
-        unit="ms per visit"
-        lowerIsBetter
-        data={[
-          {"label": "V8 · embedded", "value": 44.26},
-          {"label": "QuickJS · embedded", "value": 276.85},
-          {"label": "Node.js · sidecar", "value": 38.72},
-          {"label": "Bun · sidecar", "value": 43.28},
-          {"label": "Node.js · managed", "value": 52.25},
-          {"label": "Bun · managed", "value": 51.83},
-        ]}
-      />
-      <Bars
-        title="Uncached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 24.8},
-          {"label": "QuickJS · embedded", "value": 3.2},
-          {"label": "Node.js · sidecar", "value": 53.0},
-          {"label": "Bun · sidecar", "value": 42.4},
-          {"label": "Node.js · managed", "value": 53.0},
-          {"label": "Bun · managed", "value": 40.0},
-        ]}
-      />
-      <Bars
-        title="First visit with SSR caching"
-        unit="ms per visit"
-        lowerIsBetter
-        series={[
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [92.8, 5.87]},
-          {"label": "QuickJS · embedded", "values": [297.43, 10.35]},
-          {"label": "Node.js · sidecar", "values": [135.24, 6.12]},
-          {"label": "Bun · sidecar", "values": [100.92, 8.16]},
-          {"label": "Node.js · managed", "values": [103.38, 13.07]},
-          {"label": "Bun · managed", "values": [143.7, 9.17]},
-        ]}
-      />
-      <Bars
-        title="Cached throughput"
-        unit="req/s"
-        data={[
-          {"label": "V8 · embedded", "value": 1019.35},
-          {"label": "QuickJS · embedded", "value": 840.9},
-          {"label": "Node.js · sidecar", "value": 685.7},
-          {"label": "Bun · sidecar", "value": 1130.65},
-          {"label": "Node.js · managed", "value": 864.35},
-          {"label": "Bun · managed", "value": 1053.6},
-        ]}
-      />
-      <Bars
-        title="Peak process memory"
-        unit="MiB"
-        lowerIsBetter
-        series={[
-          {"label": "Uncached", "color": "var(--muted-foreground)"},
-          {"label": "Cache fill", "color": "var(--primary)"},
-          {"label": "Prewarmed", "color": "var(--info)"},
-        ]}
-        data={[
-          {"label": "V8 · embedded", "values": [122.93, 99.33, 98.18]},
-          {"label": "QuickJS · embedded", "values": [59.65, 53.68, 53.56]},
-          {"label": "Node.js · sidecar", "values": [199.81, 134.67, 136.18]},
-          {"label": "Bun · sidecar", "values": [185.54, 127.84, 132.73]},
-          {"label": "Node.js · managed", "values": [205.76, 137.51, 136.23]},
-          {"label": "Bun · managed", "values": [186.06, 133.17, 127.42]},
-        ]}
-      />
-    </Tab>
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 41.77},
+              {"label": "QuickJS · embedded", "value": 291.77},
+              {"label": "Node.js · sidecar", "value": 29.79},
+              {"label": "Bun · sidecar", "value": 50.22},
+              {"label": "Node.js · managed", "value": 30.4},
+              {"label": "Bun · managed", "value": 48.5},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 21.6},
+              {"label": "QuickJS · embedded", "value": 2.4},
+              {"label": "Node.js · sidecar", "value": 33.4},
+              {"label": "Bun · sidecar", "value": 25.6},
+              {"label": "Node.js · managed", "value": 30.0},
+              {"label": "Bun · managed", "value": 25.8},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [203.07, 11.22]},
+              {"label": "QuickJS · embedded", "values": [389.75, 12.38]},
+              {"label": "Node.js · sidecar", "values": [254.08, 10.93]},
+              {"label": "Bun · sidecar", "values": [296.95, 11.72]},
+              {"label": "Node.js · managed", "values": [226.36, 11.09]},
+              {"label": "Bun · managed", "values": [250.99, 11.39]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 724.8},
+              {"label": "QuickJS · embedded", "value": 632.0},
+              {"label": "Node.js · sidecar", "value": 660.2},
+              {"label": "Bun · sidecar", "value": 683.6},
+              {"label": "Node.js · managed", "value": 673.0},
+              {"label": "Bun · managed", "value": 711.7},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [164.11, 143.65, 142.56]},
+              {"label": "QuickJS · embedded", "values": [110.19, 99.14, 100.32]},
+              {"label": "Node.js · sidecar", "values": [253.51, 187.1, 187.98]},
+              {"label": "Bun · sidecar", "values": [200.73, 165.75, 168.12]},
+              {"label": "Node.js · managed", "values": [252.51, 188.69, 187.59]},
+              {"label": "Bun · managed", "values": [202.64, 167.94, 166.85]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 37.39},
+              {"label": "QuickJS · embedded", "value": 245.15},
+              {"label": "Node.js · sidecar", "value": 27.37},
+              {"label": "Bun · sidecar", "value": 45.56},
+              {"label": "Node.js · managed", "value": 28.35},
+              {"label": "Bun · managed", "value": 45.12},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 28.6},
+              {"label": "QuickJS · embedded", "value": 2.5},
+              {"label": "Node.js · sidecar", "value": 57.6},
+              {"label": "Bun · sidecar", "value": 42.8},
+              {"label": "Node.js · managed", "value": 56.8},
+              {"label": "Bun · managed", "value": 43.2},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [77.04, 2.82]},
+              {"label": "QuickJS · embedded", "values": [265.27, 2.43]},
+              {"label": "Node.js · sidecar", "values": [97.39, 2.97]},
+              {"label": "Bun · sidecar", "values": [129.26, 2.63]},
+              {"label": "Node.js · managed", "values": [101.72, 2.48]},
+              {"label": "Bun · managed", "values": [123.93, 2.43]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 991.5},
+              {"label": "QuickJS · embedded", "value": 986.6},
+              {"label": "Node.js · sidecar", "value": 998.45},
+              {"label": "Bun · sidecar", "value": 992.5},
+              {"label": "Node.js · managed", "value": 994.4},
+              {"label": "Bun · managed", "value": 993.7},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [125.3, 103.24, 102.32]},
+              {"label": "QuickJS · embedded", "values": [62.9, 59.14, 58.92]},
+              {"label": "Node.js · sidecar", "values": [210.35, 145.56, 146.78]},
+              {"label": "Bun · sidecar", "values": [159.63, 122.55, 120.27]},
+              {"label": "Node.js · managed", "values": [210.56, 145.74, 146.53]},
+              {"label": "Bun · managed", "values": [156.7, 129.88, 122.8]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
+    </Tabs>
+  </Tab>
+  <Tab label="4 workers">
+
+    <Tabs label="Benchmark route">
+      <Tab label="Home">
+
+`GET /` · Home page
+
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 0.88},
+              {"label": "QuickJS · embedded", "value": 0.94},
+              {"label": "Node.js · sidecar", "value": 2.34},
+              {"label": "Bun · sidecar", "value": 2.8},
+              {"label": "Node.js · managed", "value": 2.0},
+              {"label": "Bun · managed", "value": 2.3},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 24101.5},
+              {"label": "QuickJS · embedded", "value": 4140.6},
+              {"label": "Node.js · sidecar", "value": 6011.8},
+              {"label": "Bun · sidecar", "value": 5865.7},
+              {"label": "Node.js · managed", "value": 5968.6},
+              {"label": "Bun · managed", "value": 5600.8},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [69.24, 1.38]},
+              {"label": "QuickJS · embedded", "values": [63.79, 1.38]},
+              {"label": "Node.js · sidecar", "values": [92.12, 1.43]},
+              {"label": "Bun · sidecar", "values": [97.25, 1.44]},
+              {"label": "Node.js · managed", "values": [69.39, 1.2]},
+              {"label": "Bun · managed", "values": [73.22, 1.21]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 75228.25},
+              {"label": "QuickJS · embedded", "value": 76081.45},
+              {"label": "Node.js · sidecar", "value": 75133.4},
+              {"label": "Bun · sidecar", "value": 72402.5},
+              {"label": "Node.js · managed", "value": 72721.15},
+              {"label": "Bun · managed", "value": 72405.6},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [133.33, 132.15, 132.94]},
+              {"label": "QuickJS · embedded", "values": [101.36, 101.5, 101.82]},
+              {"label": "Node.js · sidecar", "values": [359.78, 357.19, 357.43]},
+              {"label": "Bun · sidecar", "values": [257.71, 247.25, 247.7]},
+              {"label": "Node.js · managed", "values": [363.25, 360.47, 360.86]},
+              {"label": "Bun · managed", "values": [262.5, 252.21, 253.26]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 0.67},
+              {"label": "QuickJS · embedded", "value": 0.6},
+              {"label": "Node.js · sidecar", "value": 1.38},
+              {"label": "Bun · sidecar", "value": 1.87},
+              {"label": "Node.js · managed", "value": 1.46},
+              {"label": "Bun · managed", "value": 1.72},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 29986.1},
+              {"label": "QuickJS · embedded", "value": 5036.6},
+              {"label": "Node.js · sidecar", "value": 10223.6},
+              {"label": "Bun · sidecar", "value": 9956.7},
+              {"label": "Node.js · managed", "value": 10244.8},
+              {"label": "Bun · managed", "value": 9195.4},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [5.7, 0.38]},
+              {"label": "QuickJS · embedded", "values": [1.76, 0.35]},
+              {"label": "Node.js · sidecar", "values": [7.58, 0.43]},
+              {"label": "Bun · sidecar", "values": [9.17, 0.38]},
+              {"label": "Node.js · managed", "values": [6.89, 0.36]},
+              {"label": "Bun · managed", "values": [9.57, 0.43]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 82913.35},
+              {"label": "QuickJS · embedded", "value": 82905.8},
+              {"label": "Node.js · sidecar", "value": 85487.95},
+              {"label": "Bun · sidecar", "value": 84411.65},
+              {"label": "Node.js · managed", "value": 79819.45},
+              {"label": "Bun · managed", "value": 78784.15},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [92.39, 90.98, 90.93]},
+              {"label": "QuickJS · embedded", "values": [58.49, 58.67, 58.53]},
+              {"label": "Node.js · sidecar", "values": [316.75, 313.62, 314.55]},
+              {"label": "Bun · sidecar", "values": [216.01, 206.4, 206.49]},
+              {"label": "Node.js · managed", "values": [318.54, 316.91, 317.38]},
+              {"label": "Bun · managed", "values": [218.13, 207.64, 207.43]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
+      <Tab label="25 todos">
+
+`GET /todos` · 25 rendered todo rows
+
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 3.69},
+              {"label": "QuickJS · embedded", "value": 4.33},
+              {"label": "Node.js · sidecar", "value": 5.35},
+              {"label": "Bun · sidecar", "value": 12.2},
+              {"label": "Node.js · managed", "value": 6.54},
+              {"label": "Bun · managed", "value": 13.72},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 2752.9},
+              {"label": "QuickJS · embedded", "value": 300.0},
+              {"label": "Node.js · sidecar", "value": 2129.1},
+              {"label": "Bun · sidecar", "value": 1694.9},
+              {"label": "Node.js · managed", "value": 1776.7},
+              {"label": "Bun · managed", "value": 1413.9},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [78.03, 2.35]},
+              {"label": "QuickJS · embedded", "values": [76.58, 2.77]},
+              {"label": "Node.js · sidecar", "values": [100.48, 2.53]},
+              {"label": "Bun · sidecar", "values": [103.65, 2.97]},
+              {"label": "Node.js · managed", "values": [82.02, 3.09]},
+              {"label": "Bun · managed", "values": [83.65, 2.73]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 35501.75},
+              {"label": "QuickJS · embedded", "value": 36512.4},
+              {"label": "Node.js · sidecar", "value": 38476.4},
+              {"label": "Bun · sidecar", "value": 35631.2},
+              {"label": "Node.js · managed", "value": 35528.5},
+              {"label": "Bun · managed", "value": 34665.35},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [150.59, 137.79, 138.45]},
+              {"label": "QuickJS · embedded", "values": [101.97, 101.87, 102.54]},
+              {"label": "Node.js · sidecar", "values": [393.41, 375.78, 376.09]},
+              {"label": "Bun · sidecar", "values": [308.88, 249.62, 250.33]},
+              {"label": "Node.js · managed", "values": [397.04, 378.18, 375.56]},
+              {"label": "Bun · managed", "values": [309.4, 253.79, 253.91]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 5.46},
+              {"label": "QuickJS · embedded", "value": 3.99},
+              {"label": "Node.js · sidecar", "value": 3.6},
+              {"label": "Bun · sidecar", "value": 12.1},
+              {"label": "Node.js · managed", "value": 4.19},
+              {"label": "Bun · managed", "value": 10.43},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 4500.6},
+              {"label": "QuickJS · embedded", "value": 346.6},
+              {"label": "Node.js · sidecar", "value": 3104.7},
+              {"label": "Bun · sidecar", "value": 2017.1},
+              {"label": "Node.js · managed", "value": 2957.7},
+              {"label": "Bun · managed", "value": 1935.7},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [9.68, 0.51]},
+              {"label": "QuickJS · embedded", "values": [5.59, 0.5]},
+              {"label": "Node.js · sidecar", "values": [13.56, 0.5]},
+              {"label": "Bun · sidecar", "values": [13.7, 0.59]},
+              {"label": "Node.js · managed", "values": [14.28, 0.62]},
+              {"label": "Bun · managed", "values": [12.4, 0.7]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 41098.35},
+              {"label": "QuickJS · embedded", "value": 41768.65},
+              {"label": "Node.js · sidecar", "value": 41631.7},
+              {"label": "Bun · sidecar", "value": 40779.1},
+              {"label": "Node.js · managed", "value": 39955.75},
+              {"label": "Bun · managed", "value": 39963.4},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [110.97, 96.22, 96.56]},
+              {"label": "QuickJS · embedded", "values": [59.07, 58.73, 58.9]},
+              {"label": "Node.js · sidecar", "values": [351.57, 332.44, 331.86]},
+              {"label": "Bun · sidecar", "values": [271.84, 208.37, 208.74]},
+              {"label": "Node.js · managed", "values": [353.77, 334.92, 334.46]},
+              {"label": "Bun · managed", "values": [263.14, 210.01, 209.33]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
+      <Tab label="100 todos">
+
+`GET /todos?perPage=100` · 100 rendered todo rows
+
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 11.17},
+              {"label": "QuickJS · embedded", "value": 27.05},
+              {"label": "Node.js · sidecar", "value": 13.36},
+              {"label": "Bun · sidecar", "value": 17.54},
+              {"label": "Node.js · managed", "value": 13.18},
+              {"label": "Bun · managed", "value": 17.98},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 425.4},
+              {"label": "QuickJS · embedded", "value": 39.4},
+              {"label": "Node.js · sidecar", "value": 403.6},
+              {"label": "Bun · sidecar", "value": 282.6},
+              {"label": "Node.js · managed", "value": 372.6},
+              {"label": "Bun · managed", "value": 296.6},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [144.85, 7.94]},
+              {"label": "QuickJS · embedded", "values": [149.76, 7.75]},
+              {"label": "Node.js · sidecar", "values": [181.58, 7.74]},
+              {"label": "Bun · sidecar", "values": [193.79, 7.6]},
+              {"label": "Node.js · managed", "values": [144.88, 7.74]},
+              {"label": "Bun · managed", "values": [156.46, 7.66]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 4213.1},
+              {"label": "QuickJS · embedded", "value": 4550.0},
+              {"label": "Node.js · sidecar", "value": 4854.2},
+              {"label": "Bun · sidecar", "value": 4965.25},
+              {"label": "Node.js · managed", "value": 4514.6},
+              {"label": "Bun · managed", "value": 4404.1},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [166.63, 141.65, 142.11]},
+              {"label": "QuickJS · embedded", "values": [103.75, 102.95, 103.38]},
+              {"label": "Node.js · sidecar", "values": [424.48, 380.32, 385.47]},
+              {"label": "Bun · sidecar", "values": [318.81, 267.4, 268.37]},
+              {"label": "Node.js · managed", "values": [432.03, 386.36, 387.52]},
+              {"label": "Bun · managed", "values": [323.41, 271.66, 272.69]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 10.62},
+              {"label": "QuickJS · embedded", "value": 26.44},
+              {"label": "Node.js · sidecar", "value": 12.49},
+              {"label": "Bun · sidecar", "value": 18.66},
+              {"label": "Node.js · managed", "value": 11.8},
+              {"label": "Bun · managed", "value": 17.18},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 644.2},
+              {"label": "QuickJS · embedded", "value": 48.0},
+              {"label": "Node.js · sidecar", "value": 537.8},
+              {"label": "Bun · sidecar", "value": 400.6},
+              {"label": "Node.js · managed", "value": 533.0},
+              {"label": "Bun · managed", "value": 387.0},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [24.62, 0.89]},
+              {"label": "QuickJS · embedded", "values": [35.55, 0.82]},
+              {"label": "Node.js · sidecar", "values": [27.71, 0.85]},
+              {"label": "Bun · sidecar", "values": [28.93, 1.14]},
+              {"label": "Node.js · managed", "values": [26.17, 0.8]},
+              {"label": "Bun · managed", "values": [28.26, 1.04]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 7881.0},
+              {"label": "QuickJS · embedded", "value": 7843.55},
+              {"label": "Node.js · sidecar", "value": 7922.05},
+              {"label": "Bun · sidecar", "value": 7886.3},
+              {"label": "Node.js · managed", "value": 7806.25},
+              {"label": "Bun · managed", "value": 7852.35},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [128.07, 103.18, 100.12]},
+              {"label": "QuickJS · embedded", "values": [63.32, 62.03, 62.27]},
+              {"label": "Node.js · sidecar", "values": [381.79, 338.28, 340.95]},
+              {"label": "Bun · sidecar", "values": [283.69, 217.89, 225.75]},
+              {"label": "Node.js · managed", "values": [381.2, 339.6, 340.22]},
+              {"label": "Bun · managed", "values": [284.12, 222.87, 228.86]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
+      <Tab label="1,000 todos">
+
+`GET /todos?perPage=1000` · 1,000 rendered todo rows
+
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 71.04},
+              {"label": "QuickJS · embedded", "value": 288.84},
+              {"label": "Node.js · sidecar", "value": 58.89},
+              {"label": "Bun · sidecar", "value": 112.94},
+              {"label": "Node.js · managed", "value": 67.55},
+              {"label": "Bun · managed", "value": 122.9},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 24.4},
+              {"label": "QuickJS · embedded", "value": 3.5},
+              {"label": "Node.js · sidecar", "value": 42.8},
+              {"label": "Bun · sidecar", "value": 34.4},
+              {"label": "Node.js · managed", "value": 44.0},
+              {"label": "Bun · managed", "value": 34.4},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [204.24, 10.91]},
+              {"label": "QuickJS · embedded", "values": [392.96, 11.34]},
+              {"label": "Node.js · sidecar", "values": [252.78, 10.93]},
+              {"label": "Bun · sidecar", "values": [279.69, 10.84]},
+              {"label": "Node.js · managed", "values": [214.13, 10.76]},
+              {"label": "Bun · managed", "values": [255.35, 11.17]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 601.2},
+              {"label": "QuickJS · embedded", "value": 594.8},
+              {"label": "Node.js · sidecar", "value": 753.4},
+              {"label": "Bun · sidecar", "value": 743.3},
+              {"label": "Node.js · managed", "value": 736.25},
+              {"label": "Bun · managed", "value": 672.6},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [267.43, 166.5, 167.05]},
+              {"label": "QuickJS · embedded", "values": [141.64, 110.71, 112.28]},
+              {"label": "Node.js · sidecar", "values": [529.88, 401.36, 404.99]},
+              {"label": "Bun · sidecar", "values": [408.86, 286.68, 284.54]},
+              {"label": "Node.js · managed", "values": [529.18, 407.94, 405.37]},
+              {"label": "Bun · managed", "values": [407.02, 290.96, 292.27]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 59.9},
+              {"label": "QuickJS · embedded", "value": 248.06},
+              {"label": "Node.js · sidecar", "value": 55.13},
+              {"label": "Bun · sidecar", "value": 105.28},
+              {"label": "Node.js · managed", "value": 53.99},
+              {"label": "Bun · managed", "value": 111.13},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 31.2},
+              {"label": "QuickJS · embedded", "value": 4.0},
+              {"label": "Node.js · sidecar", "value": 55.2},
+              {"label": "Bun · sidecar", "value": 40.4},
+              {"label": "Node.js · managed", "value": 57.4},
+              {"label": "Bun · managed", "value": 40.4},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [74.97, 3.25]},
+              {"label": "QuickJS · embedded", "values": [266.35, 2.46]},
+              {"label": "Node.js · sidecar", "values": [100.3, 2.58]},
+              {"label": "Bun · sidecar", "values": [128.61, 2.53]},
+              {"label": "Node.js · managed", "values": [101.15, 2.49]},
+              {"label": "Bun · managed", "values": [123.52, 2.64]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 995.55},
+              {"label": "QuickJS · embedded", "value": 994.2},
+              {"label": "Node.js · sidecar", "value": 996.65},
+              {"label": "Bun · sidecar", "value": 999.5},
+              {"label": "Node.js · managed", "value": 990.6},
+              {"label": "Bun · managed", "value": 994.55},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [226.16, 124.18, 126.44]},
+              {"label": "QuickJS · embedded", "values": [95.27, 70.66, 70.77]},
+              {"label": "Node.js · sidecar", "values": [487.34, 360.08, 362.44]},
+              {"label": "Bun · sidecar", "values": [360.89, 248.05, 242.68]},
+              {"label": "Node.js · managed", "values": [489.79, 365.5, 363.43]},
+              {"label": "Bun · managed", "values": [367.07, 252.06, 248.05]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
+    </Tabs>
+  </Tab>
+  <Tab label="10 workers">
+
+    <Tabs label="Benchmark route">
+      <Tab label="Home">
+
+`GET /` · Home page
+
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 4.75},
+              {"label": "QuickJS · embedded", "value": 0.98},
+              {"label": "Node.js · sidecar", "value": 6.45},
+              {"label": "Bun · sidecar", "value": 9.02},
+              {"label": "Node.js · managed", "value": 6.46},
+              {"label": "Bun · managed", "value": 8.77},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 23189.8},
+              {"label": "QuickJS · embedded", "value": 3621.5},
+              {"label": "Node.js · sidecar", "value": 4796.0},
+              {"label": "Bun · sidecar", "value": 3085.3},
+              {"label": "Node.js · managed", "value": 4642.6},
+              {"label": "Bun · managed", "value": 3450.1},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [73.5, 1.52]},
+              {"label": "QuickJS · embedded", "values": [64.58, 1.34]},
+              {"label": "Node.js · sidecar", "values": [96.46, 1.6]},
+              {"label": "Bun · sidecar", "values": [98.89, 1.57]},
+              {"label": "Node.js · managed", "values": [69.94, 1.57]},
+              {"label": "Bun · managed", "values": [76.63, 1.17]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 72863.3},
+              {"label": "QuickJS · embedded", "value": 72612.05},
+              {"label": "Node.js · sidecar", "value": 71064.05},
+              {"label": "Bun · sidecar", "value": 69793.2},
+              {"label": "Node.js · managed", "value": 70339.05},
+              {"label": "Bun · managed", "value": 68935.3},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [181.04, 178.56, 179.07]},
+              {"label": "QuickJS · embedded", "values": [124.95, 124.99, 125.21]},
+              {"label": "Node.js · sidecar", "values": [773.76, 768.95, 768.55]},
+              {"label": "Bun · sidecar", "values": [510.46, 490.7, 490.81]},
+              {"label": "Node.js · managed", "values": [778.84, 778.86, 778.32]},
+              {"label": "Bun · managed", "values": [520.45, 498.48, 499.68]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 4.51},
+              {"label": "QuickJS · embedded", "value": 0.89},
+              {"label": "Node.js · sidecar", "value": 6.13},
+              {"label": "Bun · sidecar", "value": 8.09},
+              {"label": "Node.js · managed", "value": 6.06},
+              {"label": "Bun · managed", "value": 7.45},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 27804.4},
+              {"label": "QuickJS · embedded", "value": 4606.4},
+              {"label": "Node.js · sidecar", "value": 7917.3},
+              {"label": "Bun · sidecar", "value": 4545.6},
+              {"label": "Node.js · managed", "value": 7874.9},
+              {"label": "Bun · managed", "value": 5420.4},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [5.74, 0.43]},
+              {"label": "QuickJS · embedded", "values": [1.81, 0.37]},
+              {"label": "Node.js · sidecar", "values": [7.82, 0.4]},
+              {"label": "Bun · sidecar", "values": [10.16, 0.39]},
+              {"label": "Node.js · managed", "values": [7.45, 0.44]},
+              {"label": "Bun · managed", "values": [9.55, 0.41]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 80031.6},
+              {"label": "QuickJS · embedded", "value": 82118.75},
+              {"label": "Node.js · sidecar", "value": 80690.3},
+              {"label": "Bun · sidecar", "value": 81576.5},
+              {"label": "Node.js · managed", "value": 76576.05},
+              {"label": "Bun · managed", "value": 77513.6},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [140.11, 136.84, 137.1]},
+              {"label": "QuickJS · embedded", "values": [82.11, 81.86, 81.64]},
+              {"label": "Node.js · sidecar", "values": [732.42, 725.3, 724.55]},
+              {"label": "Bun · sidecar", "values": [468.2, 449.97, 449.2]},
+              {"label": "Node.js · managed", "values": [735.71, 733.1, 731.39]},
+              {"label": "Bun · managed", "values": [474.18, 454.01, 454.15]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
+      <Tab label="25 todos">
+
+`GET /todos` · 25 rendered todo rows
+
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 10.16},
+              {"label": "QuickJS · embedded", "value": 4.69},
+              {"label": "Node.js · sidecar", "value": 12.96},
+              {"label": "Bun · sidecar", "value": 12.62},
+              {"label": "Node.js · managed", "value": 12.4},
+              {"label": "Bun · managed", "value": 12.86},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 2702.5},
+              {"label": "QuickJS · embedded", "value": 296.8},
+              {"label": "Node.js · sidecar", "value": 1530.7},
+              {"label": "Bun · sidecar", "value": 649.6},
+              {"label": "Node.js · managed", "value": 1354.9},
+              {"label": "Bun · managed", "value": 645.8},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [84.93, 2.92]},
+              {"label": "QuickJS · embedded", "values": [76.56, 2.8]},
+              {"label": "Node.js · sidecar", "values": [106.58, 2.62]},
+              {"label": "Bun · sidecar", "values": [115.68, 2.78]},
+              {"label": "Node.js · managed", "values": [87.83, 2.75]},
+              {"label": "Bun · managed", "values": [89.64, 2.79]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 33972.65},
+              {"label": "QuickJS · embedded", "value": 35799.5},
+              {"label": "Node.js · sidecar", "value": 35778.6},
+              {"label": "Bun · sidecar", "value": 37004.9},
+              {"label": "Node.js · managed", "value": 35047.9},
+              {"label": "Bun · managed", "value": 35692.1},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [208.16, 183.83, 184.77]},
+              {"label": "QuickJS · embedded", "values": [125.65, 125.29, 125.89]},
+              {"label": "Node.js · sidecar", "values": [840.05, 806.55, 807.16]},
+              {"label": "Bun · sidecar", "values": [525.3, 492.93, 493.44]},
+              {"label": "Node.js · managed", "values": [843.48, 812.95, 812.74]},
+              {"label": "Bun · managed", "values": [531.44, 500.67, 498.41]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 10.49},
+              {"label": "QuickJS · embedded", "value": 4.53},
+              {"label": "Node.js · sidecar", "value": 12.07},
+              {"label": "Bun · sidecar", "value": 12.47},
+              {"label": "Node.js · managed", "value": 11.9},
+              {"label": "Bun · managed", "value": 11.93},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 4041.6},
+              {"label": "QuickJS · embedded", "value": 317.8},
+              {"label": "Node.js · sidecar", "value": 2108.8},
+              {"label": "Bun · sidecar", "value": 834.8},
+              {"label": "Node.js · managed", "value": 2094.5},
+              {"label": "Bun · managed", "value": 890.8},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [11.62, 0.6]},
+              {"label": "QuickJS · embedded", "values": [5.64, 0.51]},
+              {"label": "Node.js · sidecar", "values": [13.02, 0.68]},
+              {"label": "Bun · sidecar", "values": [14.12, 0.65]},
+              {"label": "Node.js · managed", "values": [13.65, 0.59]},
+              {"label": "Bun · managed", "values": [13.74, 0.53]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 40894.1},
+              {"label": "QuickJS · embedded", "value": 41106.75},
+              {"label": "Node.js · sidecar", "value": 40830.7},
+              {"label": "Bun · sidecar", "value": 40554.9},
+              {"label": "Node.js · managed", "value": 40050.95},
+              {"label": "Bun · managed", "value": 39807.75},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [170.78, 142.38, 142.61]},
+              {"label": "QuickJS · embedded", "values": [82.38, 82.14, 82.15]},
+              {"label": "Node.js · sidecar", "values": [798.09, 764.18, 764.04]},
+              {"label": "Bun · sidecar", "values": [484.55, 450.92, 451.76]},
+              {"label": "Node.js · managed", "values": [802.92, 771.4, 771.42]},
+              {"label": "Bun · managed", "values": [487.95, 456.9, 455.98]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
+      <Tab label="100 todos">
+
+`GET /todos?perPage=100` · 100 rendered todo rows
+
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 22.66},
+              {"label": "QuickJS · embedded", "value": 27.04},
+              {"label": "Node.js · sidecar", "value": 25.56},
+              {"label": "Bun · sidecar", "value": 42.08},
+              {"label": "Node.js · managed", "value": 25.25},
+              {"label": "Bun · managed", "value": 42.03},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 454.2},
+              {"label": "QuickJS · embedded", "value": 43.0},
+              {"label": "Node.js · sidecar", "value": 363.0},
+              {"label": "Bun · sidecar", "value": 171.2},
+              {"label": "Node.js · managed", "value": 375.6},
+              {"label": "Bun · managed", "value": 184.2},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [143.81, 7.65]},
+              {"label": "QuickJS · embedded", "values": [151.5, 7.63]},
+              {"label": "Node.js · sidecar", "values": [182.03, 8.24]},
+              {"label": "Bun · sidecar", "values": [193.08, 8.76]},
+              {"label": "Node.js · managed", "values": [144.28, 7.75]},
+              {"label": "Bun · managed", "values": [157.77, 8.01]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 3911.6},
+              {"label": "QuickJS · embedded", "value": 4764.15},
+              {"label": "Node.js · sidecar", "value": 4597.6},
+              {"label": "Bun · sidecar", "value": 4767.5},
+              {"label": "Node.js · managed", "value": 4936.4},
+              {"label": "Bun · managed", "value": 4638.7},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [220.2, 192.9, 188.19]},
+              {"label": "QuickJS · embedded", "values": [126.66, 126.47, 127.11]},
+              {"label": "Node.js · sidecar", "values": [894.34, 811.98, 814.03]},
+              {"label": "Bun · sidecar", "values": [586.43, 512.38, 512.84]},
+              {"label": "Node.js · managed", "values": [900.66, 825.97, 823.38]},
+              {"label": "Bun · managed", "values": [588.54, 517.54, 520.16]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 21.63},
+              {"label": "QuickJS · embedded", "value": 26.02},
+              {"label": "Node.js · sidecar", "value": 24.84},
+              {"label": "Bun · sidecar", "value": 39.94},
+              {"label": "Node.js · managed", "value": 24.55},
+              {"label": "Bun · managed", "value": 40.12},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 590.0},
+              {"label": "QuickJS · embedded", "value": 48.4},
+              {"label": "Node.js · sidecar", "value": 472.2},
+              {"label": "Bun · sidecar", "value": 207.4},
+              {"label": "Node.js · managed", "value": 477.2},
+              {"label": "Bun · managed", "value": 212.2},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [24.36, 0.87]},
+              {"label": "QuickJS · embedded", "values": [35.2, 0.81]},
+              {"label": "Node.js · sidecar", "values": [26.06, 0.87]},
+              {"label": "Bun · sidecar", "values": [29.62, 1.11]},
+              {"label": "Node.js · managed", "values": [26.62, 0.81]},
+              {"label": "Bun · managed", "values": [27.89, 1.11]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 7852.7},
+              {"label": "QuickJS · embedded", "value": 7869.95},
+              {"label": "Node.js · sidecar", "value": 7930.55},
+              {"label": "Bun · sidecar", "value": 7895.8},
+              {"label": "Node.js · managed", "value": 7800.0},
+              {"label": "Bun · managed", "value": 7753.35},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [182.11, 145.97, 146.14]},
+              {"label": "QuickJS · embedded", "values": [85.81, 85.45, 85.33]},
+              {"label": "Node.js · sidecar", "values": [840.31, 772.97, 772.99]},
+              {"label": "Bun · sidecar", "values": [542.22, 460.71, 469.32]},
+              {"label": "Node.js · managed", "values": [844.87, 775.38, 778.16]},
+              {"label": "Bun · managed", "values": [555.08, 467.65, 475.96]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
+      <Tab label="1,000 todos">
+
+`GET /todos?perPage=1000` · 1,000 rendered todo rows
+
+        <Tabs label=".NET build" className="my-0 rounded-none border-0">
+        <Tab label="JIT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 77.08},
+              {"label": "QuickJS · embedded", "value": 294.0},
+              {"label": "Node.js · sidecar", "value": 91.22},
+              {"label": "Bun · sidecar", "value": 130.56},
+              {"label": "Node.js · managed", "value": 90.76},
+              {"label": "Bun · managed", "value": 127.02},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 23.8},
+              {"label": "QuickJS · embedded", "value": 3.6},
+              {"label": "Node.js · sidecar", "value": 47.0},
+              {"label": "Bun · sidecar", "value": 22.8},
+              {"label": "Node.js · managed", "value": 42.2},
+              {"label": "Bun · managed", "value": 23.5},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [203.75, 11.88]},
+              {"label": "QuickJS · embedded", "values": [386.26, 10.64]},
+              {"label": "Node.js · sidecar", "values": [251.36, 10.8]},
+              {"label": "Bun · sidecar", "values": [289.47, 11.58]},
+              {"label": "Node.js · managed", "values": [223.08, 10.78]},
+              {"label": "Bun · managed", "values": [262.78, 11.77]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 540.95},
+              {"label": "QuickJS · embedded", "value": 645.5},
+              {"label": "Node.js · sidecar", "value": 764.5},
+              {"label": "Bun · sidecar", "value": 733.6},
+              {"label": "Node.js · managed", "value": 715.85},
+              {"label": "Bun · managed", "value": 710.2},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [334.87, 213.47, 214.12]},
+              {"label": "QuickJS · embedded", "values": [186.59, 133.28, 136.8]},
+              {"label": "Node.js · sidecar", "values": [1028.55, 832.75, 835.47]},
+              {"label": "Bun · sidecar", "values": [681.66, 535.22, 532.69]},
+              {"label": "Node.js · managed", "values": [1029.68, 842.71, 848.47]},
+              {"label": "Bun · managed", "values": [688.5, 540.4, 539.78]},
+            ]}
+          />
+        </Tab>
+        <Tab label="Native AOT">
+          <Bars
+            title="Uncached SSR"
+            unit="ms per visit"
+            lowerIsBetter
+            data={[
+              {"label": "V8 · embedded", "value": 73.38},
+              {"label": "QuickJS · embedded", "value": 251.07},
+              {"label": "Node.js · sidecar", "value": 87.69},
+              {"label": "Bun · sidecar", "value": 123.31},
+              {"label": "Node.js · managed", "value": 85.93},
+              {"label": "Bun · managed", "value": 121.27},
+            ]}
+          />
+          <Bars
+            title="Uncached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 28.2},
+              {"label": "QuickJS · embedded", "value": 3.5},
+              {"label": "Node.js · sidecar", "value": 52.8},
+              {"label": "Bun · sidecar", "value": 23.4},
+              {"label": "Node.js · managed", "value": 52.6},
+              {"label": "Bun · managed", "value": 23.0},
+            ]}
+          />
+          <Bars
+            title="First visit with SSR caching"
+            unit="ms per visit"
+            lowerIsBetter
+            series={[
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [74.8, 2.75]},
+              {"label": "QuickJS · embedded", "values": [266.06, 2.39]},
+              {"label": "Node.js · sidecar", "values": [96.63, 2.59]},
+              {"label": "Bun · sidecar", "values": [128.42, 2.58]},
+              {"label": "Node.js · managed", "values": [102.0, 2.48]},
+              {"label": "Bun · managed", "values": [126.64, 2.54]},
+            ]}
+          />
+          <Bars
+            title="Cached throughput"
+            unit="req/s"
+            data={[
+              {"label": "V8 · embedded", "value": 1003.5},
+              {"label": "QuickJS · embedded", "value": 989.35},
+              {"label": "Node.js · sidecar", "value": 999.6},
+              {"label": "Bun · sidecar", "value": 999.1},
+              {"label": "Node.js · managed", "value": 994.0},
+              {"label": "Bun · managed", "value": 988.3},
+            ]}
+          />
+          <Bars
+            title="Peak process memory"
+            unit="MiB"
+            lowerIsBetter
+            series={[
+              {"label": "Uncached", "color": "var(--muted-foreground)"},
+              {"label": "Cache fill", "color": "var(--primary)"},
+              {"label": "Prewarmed", "color": "var(--info)"},
+            ]}
+            data={[
+              {"label": "V8 · embedded", "values": [296.49, 169.92, 171.29]},
+              {"label": "QuickJS · embedded", "values": [137.48, 93.96, 93.89]},
+              {"label": "Node.js · sidecar", "values": [987.72, 792.71, 792.8]},
+              {"label": "Bun · sidecar", "values": [621.02, 495.17, 492.06]},
+              {"label": "Node.js · managed", "values": [988.34, 800.9, 800.1]},
+              {"label": "Bun · managed", "values": [635.63, 501.79, 500.59]},
+            ]}
+          />
+        </Tab>
+        </Tabs>
+      </Tab>
     </Tabs>
   </Tab>
 </Tabs>
 
 {/* Benchmark tabs end */}
 
-Uncached throughput tracks render cost. It falls from thousands of requests per second on Home to tens on 1,000 rows, and QuickJS is the slowest at 25 rows and above. Once the cache is filled, the renderer no longer runs and every setup lands in the same range for a given route, so the remaining differences are response size and process overhead.
+Uncached throughput tracks render cost. On Home, V8 serves 19,000–30,000 requests per second, Node.js and Bun 3,000–10,000, and QuickJS 2,600–5,000; at 1,000 rows everything falls to tens or single digits. Four workers were the best point on the two server vCPUs: embedded V8 and QuickJS gained up to 1.8×, while ten workers added little throughput and 3.4–5.5× the peak memory. Bun sidecars and managed Bun lost about half their throughput at ten workers on most routes, and Node.js mostly stopped scaling. Cached throughput stayed flat across worker counts because the renderer no longer runs.
 
 ## Reproduce the benchmark
 
-Linux x64 on a shared eight-vCPU AMD EPYC KVM guest, Ubuntu 24.04 with glibc 2.39. The .NET host ran .NET 10.0.16 with workstation GC. JavaScript ran on V8 15.8.62.23, QuickJS 2026-06-04, Node.js 26.14.0, or Bun 1.4.5. Each setup used one renderer. The app and renderer shared four vCPUs, and the load client used the other four. Other virtual machines share the host, so throughput varies between runs. The raw data also includes readiness time, memory at readiness, response size, throughput, and repeat-visit latency with caching.
+Linux x64 on GitHub-hosted Ubuntu 26.04 runners with four vCPUs. Home and 25 Todos ran on an AMD EPYC 9V45; 100 and 1,000 Todos ran on an AMD EPYC 7763. Each route used its own runner. The .NET host ran .NET 10.0.16 with workstation GC. JavaScript ran on V8 15.8.62.23, QuickJS 2026-06-04, Node.js 26.14.0, or Bun 1.4.4. Each setup used the selected number of embedded workers, managed processes, or sidecars. The app and renderer shared two vCPUs, and the load client used the other two. Host load and CPU model vary between runners, so compare worker counts within a route. The raw data also includes readiness time, memory at readiness, response size, throughput, and repeat-visit latency with caching.
 
-[Commands and methodology](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/ssr-memory-results#react-ssr-and-cache-prewarm) · [Raw rounds](https://github.com/adzamkomladev/Inertia.Net/blob/main/benchmarks/ssr-memory-results/render-cache.csv)
+[GitHub Actions](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48325784486) · [Commands and methodology](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/ssr-memory-results#react-ssr-and-cache-prewarm) · [Raw rounds](https://github.com/adzamkomladev/Inertia.Net/blob/main/benchmarks/ssr-memory-results/render-cache.csv)
 
 ---
 

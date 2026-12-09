@@ -32,4 +32,4 @@ The embedded bundle contains your framework’s server renderer and page compone
 
 ## JIT and Native AOT benchmarks
 
-Explore Home (`/`), `/todos` (25 rows), `/todos?perPage=100` (100 rows), and `/todos?perPage=1000` (1,000 rows). Each route has animated charts for JIT and Native AOT that show uncached latency, uncached and cached throughput, cached and prewarmed first visits, and peak memory. [Interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks)
+Explore Home (`/`), `/todos` (25 rows), `/todos?perPage=100` (100 rows), and `/todos?perPage=1000` (1,000 rows). Each route has animated charts for 1, 4, and 10 workers on JIT and Native AOT that show uncached latency, uncached and cached throughput, cached and prewarmed first visits, and peak memory. [Interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks)

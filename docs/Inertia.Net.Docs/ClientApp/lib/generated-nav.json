@@ -1324,7 +1324,7 @@
       "slug": "ssr-benchmarks",
       "url": "/docs/ssr-benchmarks",
       "title": "SSR benchmarks",
-      "description": "Compare latency, throughput and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes.",
+      "description": "Compare latency, throughput and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes, with 1, 4, and 10 workers.",
       "section": "Production",
       "order": 1.6,
       "headings": [

@@ -24,20 +24,21 @@ WORKLOADS = {
     "/todos?perPage=1000": ("1,000 todos", 1000),
 }
 BUILDS = {"jit": "JIT", "aot": "Native AOT"}
+WORKERS = (1, 4, 10)
 
 
 def read():
     result = defaultdict(list)
     with (HERE / "render-cache.csv").open(newline="") as source:
         for row in csv.DictReader(source):
-            result[row["path"], row["build"], row["renderer"], row["cache"]].append(row)
+            result[row["path"], int(row["workers"]), row["build"], row["renderer"], row["cache"]].append(row)
 
-    expected = set(product(WORKLOADS, BUILDS, RENDERERS, ("off", "cached", "prewarmed")))
+    expected = set(product(WORKLOADS, WORKERS, BUILDS, RENDERERS, ("off", "cached", "prewarmed")))
     if set(result) != expected:
         raise ValueError(f"Unexpected benchmark matrix. Missing: {expected - set(result)}")
-    for (path, _, _, _), runs in result.items():
+    for (path, workers, _, _, _), runs in result.items():
         if len(runs) != 3 or {row["round"] for row in runs} != {"1", "2", "3"}:
-            raise ValueError(f"Expected three distinct rounds at {path}")
+            raise ValueError(f"Expected three distinct rounds at {path} with {workers} workers")
         if any(int(row["todo_rows"]) != WORKLOADS[path][1] for row in runs):
             raise ValueError(f"Unexpected rendered row count at {path}")
     for path in WORKLOADS:
@@ -46,28 +47,28 @@ def read():
     return result
 
 
-def chart(rows, path, build, title, unit, field, series, lower_is_better=True):
+def chart(rows, path, workers, build, title, unit, field, series, lower_is_better=True, indent="      "):
     def value(renderer, caches):
         if isinstance(caches, str):
             caches = (caches,)
-        return round(median(float(row[field]) for cache in caches for row in rows[path, build, renderer, cache]), 2)
+        return round(median(float(row[field]) for cache in caches for row in rows[path, workers, build, renderer, cache]), 2)
 
     def js(item):
         return json.dumps(item, ensure_ascii=False)
 
-    lines = ["      <Bars", f"        title={js(title)}", f"        unit={js(unit)}"]
+    lines = [f"{indent}<Bars", f"{indent}  title={js(title)}", f"{indent}  unit={js(unit)}"]
     if lower_is_better:
-        lines.append("        lowerIsBetter")
+        lines.append(f"{indent}  lowerIsBetter")
     if len(series) > 1:
-        lines.append("        series={[")
-        lines.extend(f"          {js(dict(label=label, color=color))}," for _, label, color in series)
-        lines.append("        ]}")
-    lines.append("        data={[")
+        lines.append(f"{indent}  series={{[")
+        lines.extend(f"{indent}    {js(dict(label=label, color=color))}," for _, label, color in series)
+        lines.append(f"{indent}  ]}}")
+    lines.append(f"{indent}  data={{[")
     for renderer, label in RENDERERS.items():
         values = [value(renderer, cache) for cache, _, _ in series]
         item = dict(label=label, value=values[0]) if len(values) == 1 else dict(label=label, values=values)
-        lines.append(f"          {js(item)},")
-    lines.extend(["        ]}", "      />"])
+        lines.append(f"{indent}    {js(item)},")
+    lines.extend([f"{indent}  ]}}", f"{indent}/>"])
     return "\n".join(lines)
 
 
@@ -78,20 +79,30 @@ def main():
     prewarmed = ("prewarmed", "Prewarmed", "var(--info)")
     # Cached and prewarmed runs have the same steady state; one median over all six trials is less noisy.
     cached_throughput = [(("cached", "prewarmed"), "Cached", "var(--primary)")]
-    tabs = ['<Tabs label="Benchmark route">']
-    for path, (label, count) in WORKLOADS.items():
-        response = "Home page" if not count else f"{count:,} rendered todo rows"
-        tabs.extend([f'  <Tab label="{label}">', "", f"`GET {path}` · {response}", "", '    <Tabs label=".NET build" className="my-0 rounded-none border-0">'])
-        for build, build_name in BUILDS.items():
+    tabs = ['<Tabs label="Workers">']
+    for workers in WORKERS:
+        worker_label = f"{workers} worker" if workers == 1 else f"{workers} workers"
+        tabs.extend([f'  <Tab label="{worker_label}">', "", '    <Tabs label="Benchmark route">'])
+        for path, (label, count) in WORKLOADS.items():
+            response = "Home page" if not count else f"{count:,} rendered todo rows"
             tabs.extend([
-                f'    <Tab label="{build_name}">',
-                chart(rows, path, build, "Uncached SSR", "ms per visit", "repeat_p50_ms", [uncached]),
-                chart(rows, path, build, "Uncached throughput", "req/s", "rps", [uncached], lower_is_better=False),
-                chart(rows, path, build, "First visit with SSR caching", "ms per visit", "first_ms", [cached, prewarmed]),
-                chart(rows, path, build, "Cached throughput", "req/s", "rps", cached_throughput, lower_is_better=False),
-                chart(rows, path, build, "Peak process memory", "MiB", "peak_mib", [uncached, cached, prewarmed]),
-                "    </Tab>",
+                f'      <Tab label="{label}">',
+                "",
+                f"`GET {path}` · {response}",
+                "",
+                '        <Tabs label=".NET build" className="my-0 rounded-none border-0">',
             ])
+            for build, build_name in BUILDS.items():
+                tabs.extend([
+                    f'        <Tab label="{build_name}">',
+                    chart(rows, path, workers, build, "Uncached SSR", "ms per visit", "repeat_p50_ms", [uncached], indent="          "),
+                    chart(rows, path, workers, build, "Uncached throughput", "req/s", "rps", [uncached], lower_is_better=False, indent="          "),
+                    chart(rows, path, workers, build, "First visit with SSR caching", "ms per visit", "first_ms", [cached, prewarmed], indent="          "),
+                    chart(rows, path, workers, build, "Cached throughput", "req/s", "rps", cached_throughput, lower_is_better=False, indent="          "),
+                    chart(rows, path, workers, build, "Peak process memory", "MiB", "peak_mib", [uncached, cached, prewarmed], indent="          "),
+                    "        </Tab>",
+                ])
+            tabs.extend(["        </Tabs>", "      </Tab>"])
         tabs.extend(["    </Tabs>", "  </Tab>"])
     tabs.append("</Tabs>")
     start_marker = "{/* Benchmark tabs start */}"
