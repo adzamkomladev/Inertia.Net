@@ -48,7 +48,12 @@ if (inertia)
             o.RootView = "ssr.html";
             var runtime = Environment.GetEnvironmentVariable("PROBE_SSR") ?? "off";
             var port = int.Parse(Environment.GetEnvironmentVariable("PROBE_SSR_PORT") ?? "13714", System.Globalization.CultureInfo.InvariantCulture);
+            var workers = int.TryParse(Environment.GetEnvironmentVariable("PROBE_SSR_WORKERS"), out var configuredWorkers) && configuredWorkers > 0
+                ? configuredWorkers
+                : 1;
+            if (workers > 64) throw new InvalidOperationException("PROBE_SSR_WORKERS must be between 1 and 64.");
             o.Ssr.Mode = runtime == "off" ? SsrMode.Disabled : SsrMode.Required;
+            o.Ssr.Concurrency.MaxActive = workers;
             switch (runtime)
             {
                 case "off":
@@ -59,18 +64,23 @@ if (inertia)
                     {
                         n.Executable = runtime;
                         n.BasePort = port;
+                        n.Instances = workers;
                         if (commonBundle) n.BundlePath = "ssr-embedded.mjs";
                     });
                     break;
                 case "external":
-                    o.Ssr.Urls.Add($"http://127.0.0.1:{port}");
+                    for (var i = 0; i < workers; i++)
+                    {
+                        o.Ssr.Urls.Add($"http://127.0.0.1:{port + i}");
+                    }
+
                     break;
 #if HOSTING_PROBE_EMBEDDED_SSR
                 case "quickjs":
-                    o.Ssr.UseQuickJs(q => q.Workers = 1);
+                    o.Ssr.UseQuickJs(q => q.Workers = workers);
                     break;
                 case "v8":
-                    o.Ssr.UseV8(v => v.Workers = 1);
+                    o.Ssr.UseV8(v => v.Workers = workers);
                     break;
 #endif
                 default:

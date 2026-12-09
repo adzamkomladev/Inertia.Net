@@ -1,0 +1,144 @@
+name: SSR benchmark
+
+# Renders the shared React bundle through V8, QuickJS, Node.js and Bun on GitHub-hosted runners, for 1, 4 and 10 workers.
+# One job per route, so every worker count for a route runs on the same machine. Download the render-cache artifact, then run
+# benchmarks/ssr-memory-results/render-cache-docs.py from the repository root.
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Rounds per configuration
+        type: string
+        default: "3"
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  v8-native:
+    uses: ./.github/workflows/v8-native.yml
+
+  natives:
+    needs: v8-native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build QuickJS
+        run: bash eng/quickjs/build-native.sh linux-x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: v8-native-linux-x64
+          path: artifacts/native/linux-x64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ssr-natives-linux-x64
+          path: artifacts/native/linux-x64
+          if-no-files-found: error
+
+  benchmark:
+    needs: natives
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: home, path: '/', rows: 0 }
+          - { name: todos-25, path: '/todos', rows: 25 }
+          - { name: todos-100, path: '/todos?perPage=100', rows: 100 }
+          - { name: todos-1000, path: '/todos?perPage=1000', rows: 1000 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.14.0
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Install the AOT toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ssr-natives-linux-x64
+          path: artifacts/native/linux-x64
+      - name: Record the runner
+        run: |
+          {
+            echo "route=${{ matrix.path }}"
+            git rev-parse HEAD
+            uname -a
+            lscpu
+            nproc
+            free -h
+            dotnet --info
+            node --version
+            bun --version
+          } > artifacts/runner-${{ matrix.name }}.txt
+      - name: Build the React bundle
+        working-directory: tests/Inertia.Net.HostingProbe/ClientApp
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npm exec vite -- build --mode embedded-ssr
+      - name: Publish JIT and Native AOT
+        run: |
+          dotnet publish tests/Inertia.Net.HostingProbe -c Release -warnaserror \
+            -p:HostingProbeEmbeddedSsr=true -o artifacts/ssr-matrix/jit
+          dotnet publish tests/Inertia.Net.HostingProbe -c Release -warnaserror \
+            -p:HostingProbeEmbeddedSsr=true -p:HostingProbeAot=true -r linux-x64 -o artifacts/ssr-matrix/aot
+      - name: Run the route
+        run: |
+          set -o pipefail
+          python3 -u benchmarks/ssr-memory-results/render-cache.py \
+            artifacts/ssr-matrix/jit/Inertia.Net.HostingProbe.dll \
+            artifacts/ssr-matrix/aot/Inertia.Net.HostingProbe \
+            artifacts/render-cache-${{ matrix.name }}.csv \
+            --rounds ${{ inputs.rounds }} --workers 1 4 10 --workload "${{ matrix.path }}" \
+            > artifacts/render-cache-${{ matrix.name }}.log 2>&1 || {
+              tail -n 80 artifacts/render-cache-${{ matrix.name }}.log >&2
+              exit 1
+            }
+          test "$(wc -l < artifacts/render-cache-${{ matrix.name }}.csv)" = "$((108 * ${{ inputs.rounds }} + 1))"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: render-cache-${{ matrix.name }}
+          path: |
+            artifacts/render-cache-${{ matrix.name }}.csv
+            artifacts/render-cache-${{ matrix.name }}.log
+            artifacts/runner-${{ matrix.name }}.txt
+          if-no-files-found: warn
+
+  combine:
+    needs: benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: render-cache-*
+          path: artifacts/rows
+          merge-multiple: true
+      - name: Merge the routes
+        run: |
+          python3 benchmarks/ssr-memory-results/merge-render-cache.py \
+            artifacts/render-cache.csv artifacts/rows/*.csv \
+            --expected-rows "$((432 * ${{ inputs.rounds }}))"
+          test "$(wc -l < artifacts/render-cache.csv)" = "$((432 * ${{ inputs.rounds }} + 1))"
+          cat artifacts/rows/runner-*.txt > artifacts/runner.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: render-cache
+          path: |
+            artifacts/render-cache.csv
+            artifacts/runner.txt
+          if-no-files-found: error

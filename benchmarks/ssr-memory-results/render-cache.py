@@ -25,8 +25,9 @@ WORKLOADS = (
     ("/todos?perPage=100", 100),
     ("/todos?perPage=1000", 1000),
 )
+WORKERS = (1, 4, 10)
 FIRST_VISITS = 8
-LOAD_CONNECTIONS = 8
+LOAD_CONNECTIONS = 16
 LOAD_WARMUP_SECONDS = 2
 LOAD_SECONDS = 5
 
@@ -39,6 +40,26 @@ def port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+def port_range(count):
+    """A free, consecutive block: the app's managed instances listen on base + 0..count-1."""
+    while True:
+        base = port()
+        if base + count - 1 > 65535:
+            continue
+        sockets = []
+        try:
+            for offset in range(count):
+                sock = socket.socket()
+                sock.bind(("127.0.0.1", base + offset))
+                sockets.append(sock)
+            return base
+        except OSError:
+            continue
+        finally:
+            for sock in sockets:
+                sock.close()
 
 
 @contextmanager
@@ -123,12 +144,17 @@ def visit(base, path):
     return elapsed, body
 
 
-def run(host, driver, renderer, cache, workload, server_cpus, driver_cpus):
+def run(host, driver, renderer, cache, workload, workers, server_cpus, driver_cpus):
     path, todo_rows = workload
     name, _, layout = renderer.partition("-")
-    app_port, ssr_port = port(), port()
+    ssr_port = port_range(workers)
+    while True:
+        app_port = port()
+        if not (ssr_port <= app_port < ssr_port + workers):
+            break
     env = dict(os.environ, ASPNETCORE_ENVIRONMENT="Production", ASPNETCORE_URLS=f"http://127.0.0.1:{app_port}",
-               PROBE_MODE="ssr", PROBE_SSR_PORT=str(ssr_port), PROBE_SSR_COMMON_BUNDLE="1", PROBE_LOG="1",
+               PROBE_MODE="ssr", PROBE_SSR_PORT=str(ssr_port), PROBE_SSR_WORKERS=str(workers),
+               PROBE_SSR_COMMON_BUNDLE="1", PROBE_LOG="1",
                PROBE_SSR_CACHE={"off": "0", "cached": "1", "prewarmed": "prewarm"}[cache], PROBE_SSR_PREWARM_PATH=path,
                PROBE_SSR="external" if layout == "sidecar" else name, PROBE_SSR_QUEUE_TIMEOUT_MS="30000",
                INERTIA_SSR_PORT=str(ssr_port), DOTNET_gcServer="0")
@@ -144,9 +170,12 @@ def run(host, driver, renderer, cache, workload, server_cpus, driver_cpus):
     with ExitStack() as stack:
         pids = []
         if layout == "sidecar":
-            child = stack.enter_context(process(pinned([name, str(Path(host[-1]).parent / "ssr-embedded.mjs")], server_cpus), env))
-            ready(lambda: get(f"http://127.0.0.1:{ssr_port}", "/health"), child)
-            pids.append(child.pid)
+            bundle = Path(host[-1]).parent / "ssr-embedded.mjs"
+            for index in range(workers):
+                child_env = dict(env, INERTIA_SSR_PORT=str(ssr_port + index))
+                child = stack.enter_context(process(pinned([name, str(bundle)], server_cpus), child_env))
+                ready(lambda index=index: get(f"http://127.0.0.1:{ssr_port + index}", "/health"), child)
+                pids.append(child.pid)
 
         started = time.perf_counter_ns()
         app = stack.enter_context(process(pinned(host, server_cpus), env))
@@ -205,8 +234,9 @@ def run(host, driver, renderer, cache, workload, server_cpus, driver_cpus):
                                         or not set(after) <= {"rendered/ok", "rendered/cache"}))):
             raise RuntimeError(f"Invalid throughput load at {path}: {result}, {before} -> {after}")
 
-        return dict(path=path, todo_rows=todo_rows, bytes=len(body), first_ms=first_ms, repeat_p50_ms=median(repeat_ms),
-                    rps=result["rps"], ready_ms=ready_ms, ready_mib=ready_mib, peak_mib=max(initial_samples))
+        return dict(path=path, todo_rows=todo_rows, workers=workers, bytes=len(body), first_ms=first_ms,
+                    repeat_p50_ms=median(repeat_ms), rps=result["rps"], ready_ms=ready_ms, ready_mib=ready_mib,
+                    peak_mib=max(initial_samples))
 
 
 def main():
@@ -215,6 +245,8 @@ def main():
     parser.add_argument("aot", type=Path, help="published Inertia.Net.HostingProbe executable")
     parser.add_argument("output", type=Path)
     parser.add_argument("--rounds", default=3, type=int)
+    parser.add_argument("--workers", type=int, nargs="+", default=list(WORKERS), choices=WORKERS)
+    parser.add_argument("--workload", action="append", choices=[path for path, _ in WORKLOADS])
     args = parser.parse_args()
     driver = ["dotnet", str(args.jit.resolve())]
     cpus = sorted(os.sched_getaffinity(0))
@@ -222,18 +254,19 @@ def main():
     if not server_cpus or not driver_cpus:
         raise RuntimeError("The benchmark needs at least two CPUs for separate server and client affinity")
     builds = {"jit": driver, "aot": [str(args.aot.resolve())]}
+    workloads = tuple(workload for workload in WORKLOADS if not args.workload or workload[0] in args.workload)
     with args.output.open("w", newline="") as output:
-        columns = ("round", "renderer", "build", "cache", "path", "todo_rows", "bytes",
+        columns = ("round", "renderer", "build", "cache", "path", "todo_rows", "workers", "bytes",
                    "first_ms", "repeat_p50_ms", "rps", "ready_ms", "ready_mib", "peak_mib")
         writer = csv.DictWriter(output, fieldnames=columns, lineterminator="\n")
         writer.writeheader()
         for round_number in range(1, args.rounds + 1):
-            order = list(itertools.product(WORKLOADS, ENGINES, builds, ("off", "cached", "prewarmed")))
+            order = list(itertools.product(workloads, args.workers, ENGINES, builds, ("off", "cached", "prewarmed")))
             if round_number % 2 == 0:
                 order.reverse()
-            for workload, renderer, build, cache in order:
-                print(round_number, workload[0], renderer, build, cache, flush=True)
-                row = run(builds[build], driver, renderer, cache, workload, server_cpus, driver_cpus)
+            for workload, workers, renderer, build, cache in order:
+                print(round_number, workload[0], workers, renderer, build, cache, flush=True)
+                row = run(builds[build], driver, renderer, cache, workload, workers, server_cpus, driver_cpus)
                 rounded = {key: round(value, 3) if isinstance(value, float) else value for key, value in row.items()}
                 writer.writerow(dict(round=round_number, renderer=renderer, build=build, cache=cache, **rounded))
                 output.flush()
