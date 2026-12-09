@@ -191,6 +191,20 @@ These synthetic measurements do not establish HTTP throughput or general latency
 
 Parallel prop planning and DevTools recording each use a process-wide latch that remains active after first use. Measure with the features used by your own app.
 
+## 1.13.1 allocations
+
+The response-header probe measures 100,000 calls to the `Vary` merge after warm-up, on Linux x64 and .NET 10. Values are managed bytes allocated per operation.
+
+| Starting response header | 1.13.0 | 1.13.1 |
+|---|---:|---:|
+| `Accept-Encoding` | 312 B | 40 B |
+| `accept, x-inertia, PURPOSE` | 728 B | 472 B |
+| Complete Inertia header list | 168 B | 0 B |
+
+The DevTools recorder also sizes its buffer from the declared request body length when available. That reduces allocation for small recorded requests. The configured capture limit still applies.
+
+The large-payload probe allocated about 3.0 MiB per render for a 1 MiB string prop. Treat this as a sizing input for large responses. Separate probes confirmed that same-key concurrent misses shared one cache fill and that warm batches of cached props used one Redis read or one PostgreSQL statement. These probes measure individual paths under controlled conditions. See the [benchmark harness](https://github.com/adzamkomladev/Inertia.Net/tree/main/tests/Inertia.Net.Benchmarks) for the allocation, payload, stampede and distributed store probes.
+
 ## 1.12 measurements
 
 Warm, in-process probes on .NET 10, on a loaded test VM. Host load affects instruction counts less than times.

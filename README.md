@@ -2779,6 +2779,8 @@ The V8 package uses the same embedded bundle and supports JIT and Native AOT app
 
 The generated runtime revives tagged `bigint` values for pages that opt in to `PreserveBigIntegers`, adds the supported Web API shims, and can run the same bundle through the optional Node adapter. `LogJavaScriptConsole` enables bounded logs with component context. `ReloadBundleOnChange` enables bundle reload while debugging in Development. [Embedded SSR docs](https://inertia-dotnet.temtem.dev/docs/embedded-ssr)
 
+The [manual embedded SSR setup](https://inertia-dotnet.temtem.dev/docs/embedded-ssr#add-an-engine-to-an-existing-app) explains why the renderer needs `ssr/embedded.js` and how to add the render entry, Vite build, publish step and browser check to an existing app.
+
 #### SSR benchmark results
 
 Peak RSS includes the ASP.NET Core host and any sidecar. JIT and Native AOT refer to the .NET host. The matched-rate rows used one renderer at 100 Vue Home requests/s on Linux x64. Packaged V8 used one worker with a 128 MiB heap budget and 64 concurrent clients. Compare JIT and Native AOT within each row.

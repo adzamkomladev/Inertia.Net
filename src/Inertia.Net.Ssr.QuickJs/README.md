@@ -99,6 +99,10 @@ The package carries the native library for `linux-x64`, `linux-arm64`, `linux-mu
 
 QuickJS is licensed under the MIT license; see `THIRD-PARTY-NOTICES.txt` in the package.
 
+## Set up an existing app
+
+The embedded bundle contains your framework’s server renderer and page components. The engine loads it to turn Inertia page JSON into HTML for the first visit. Keep the separate browser build for hydration and later Inertia visits. Build both assets from the same source, publish `ssr/embedded.js` with the app, and verify a full page load with Vite stopped. The [manual setup guide](https://inertia-dotnet.temtem.dev/docs/embedded-ssr#add-an-engine-to-an-existing-app) walks through the render entry, Vite configuration and publish steps.
+
 ## JIT and Native AOT benchmarks
 
 At 100 Vue Home HTTP requests/s with one renderer on Linux x64, QuickJS peaked at **107.8 MiB** on .NET JIT and **56.5 MiB** on Native AOT. The p99 latency was **3.02 ms** on JIT and **3.04 ms** on Native AOT. [Matched-rate benchmark](../../benchmarks/ssr-memory-results/matched.md)

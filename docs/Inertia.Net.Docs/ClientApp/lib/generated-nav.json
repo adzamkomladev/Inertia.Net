@@ -1279,6 +1279,11 @@
           "depth": 2
         },
         {
+          "id": "why-the-app-needs-embeddedjs",
+          "text": "Why the app needs embedded.js",
+          "depth": 2
+        },
+        {
           "id": "set-it-up",
           "text": "Set it up",
           "depth": 2
@@ -1616,6 +1621,11 @@
         {
           "id": "paired-render-measurements",
           "text": "Paired render measurements",
+          "depth": 2
+        },
+        {
+          "id": "1131-allocations",
+          "text": "1.13.1 allocations",
           "depth": 2
         },
         {
