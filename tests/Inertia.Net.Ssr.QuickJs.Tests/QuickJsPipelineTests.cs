@@ -233,6 +233,7 @@ public sealed class QuickJsPipelineTests : IDisposable
     [InlineData(1, 1000, 0L, 2L << 20, 1)]
     [InlineData(1, 1000, 1L, 1024L, 1)]
     [InlineData(1, 1000, 1L, 2L << 20, 0)]
+    [InlineData(1, 1000, 1L, 2L << 20, int.MaxValue)]
     public void Settings_out_of_range_are_rejected(int workers, int recycle, long maxHeap, long memoryLimit, int startupSeconds) =>
         Assert.Throws<ArgumentException>(() => new SsrOptions().UseQuickJs(q =>
         {

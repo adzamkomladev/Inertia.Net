@@ -27,22 +27,22 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a .NET Aspire AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it ([Vite integration](/docs/vite-integration#net-aspire)) |
 
 ```sh
-dotnet add package Inertia.Net --version 1.13.0
-dotnet add package Inertia.Net.Mvc --version 1.13.0            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.13.0  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.0 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.13.0        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.13.0   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.13.0        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.13.0          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.13.0       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.13.0        # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.0    # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.13.0        # V8 SSR on Linux x64
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.0 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.13.1
+dotnet add package Inertia.Net.Mvc --version 1.13.1            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.13.1  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.1 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.13.1        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.13.1   # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.13.1        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.13.1          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.13.1       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.13.1        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.1    # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.13.1        # V8 SSR on Linux x64
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.1 # in a .NET Aspire AppHost
 ```
 
-Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.13.0 implements Inertia.js v3.
+Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.13.1 implements Inertia.js v3.
 
 ## Requirements
 
@@ -56,7 +56,7 @@ Every package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that
 
 - **Use 1.8.0 or later on .NET 11.** Inertia.Net 1.7.1 and earlier were built against .NET 10 only. .NET 11 changed the experimental resolver API of `Microsoft.Extensions.Validation`. Because of that change, `WithInertiaValidation()` and `WithInertiaPrecognition()` from 1.7.1 fail on .NET 11 with `TypeLoadException: Could not load type 'Microsoft.Extensions.Validation.IValidatableInfo'`.
 - **Retarget, don't roll forward.** A `net10.0` app that calls `AddValidation()` fails when it runs on the .NET 11 runtime (`DOTNET_ROLL_FORWARD=LatestMajor`). It fails whatever adapter it uses, because the validation source generator wrote .NET 10 types that .NET 11 removed. To fix it, set `<TargetFramework>net11.0</TargetFramework>` and rebuild.
-- **Dependencies follow the target framework.** On `net11.0`, `Inertia.Net.EntityFrameworkCore` depends on EF Core 11 and `Inertia.Net.FastEndpoints` depends on FastEndpoints 9. On `net10.0` they use EF Core 10.0.15 and FastEndpoints 8.3.0. Reference the `FastEndpoints.Generator` version that matches your FastEndpoints version.
+- **Dependencies follow the target framework.** On `net11.0`, `Inertia.Net.EntityFrameworkCore` depends on EF Core 11 and `Inertia.Net.FastEndpoints` depends on FastEndpoints 9. On `net10.0` they use EF Core 10.0.16 and FastEndpoints 8.3.0. Reference the `FastEndpoints.Generator` version that matches your FastEndpoints version.
 - **Async validators.** Errors from `AsyncValidationAttribute` and `IAsyncValidatableObject` go through `WithInertiaValidation()` and `WithInertiaPrecognition()` in the same way as synchronous errors. See [Validation and errors](/docs/validation-and-errors).
 - **Automatic CSRF check.** Apps built with `WebApplication.CreateBuilder` also get the framework's `Sec-Fetch-Site`/`Origin` check. `UseInertiaAntiforgery()` is still the token check Inertia needs. See [CSRF and antiforgery](/docs/csrf-and-antiforgery).
 - **C# 15 unions** work as props and in the generated TypeScript. See [Props](/docs/props) and [TypeScript](/docs/typescript).
@@ -65,7 +65,7 @@ Every package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.0
+dotnet new install Inertia.Net.Templates@1.13.1
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```

@@ -84,6 +84,8 @@ Enable `ReloadBundleOnChange` to use newly built bundles in Development. To debu
 - A worker replaces its runtime after `RecycleAfterRenders` renders (default 1,000), when the heap is above `MaxHeapBytes`
   (default 64 MiB), and after a render that was interrupted, ran out of memory (`MemoryLimitBytes`, default 256 MiB), left its
   promise pending, or failed with promise jobs still queued. The render's response does not wait for the new runtime.
+  Each replacement has the same `StartupTimeout` as the initial load. While workers reload, the engine releases cancelled
+  pages immediately and reports overload if all 64 internal dispatch slots fill.
 - Everything the gateway does for an SSR server applies: `Ssr.Mode`, the render cache (with render-behind and prewarm),
   `Ssr.MaxResponseBytes`, the circuit breaker, metrics, the health check and `Ssr.OnRenderFailed`.
 - While the Vite dev server runs, pages render through it, as without this package.
@@ -96,3 +98,13 @@ The package carries the native library for `linux-x64`, `linux-arm64`, `linux-mu
 `win-x64`. The glibc builds need glibc 2.28 or later. Native AOT is supported.
 
 QuickJS is licensed under the MIT license; see `THIRD-PARTY-NOTICES.txt` in the package.
+
+## Set up an existing app
+
+The embedded bundle contains your framework’s server renderer and page components. The engine loads it to turn Inertia page JSON into HTML for the first visit. Keep the separate browser build for hydration and later Inertia visits. Build both assets from the same source, publish `ssr/embedded.js` with the app, and verify a full page load with Vite stopped. The [manual setup guide](https://inertia-dotnet.temtem.dev/docs/embedded-ssr#add-an-engine-to-an-existing-app) walks through the render entry, Vite configuration and publish steps.
+
+## JIT and Native AOT benchmarks
+
+At 100 Vue Home HTTP requests/s with one renderer on Linux x64, QuickJS peaked at **107.8 MiB** on .NET JIT and **56.5 MiB** on Native AOT. The p99 latency was **3.02 ms** on JIT and **3.04 ms** on Native AOT. [Matched-rate benchmark](../../benchmarks/ssr-memory-results/matched.md)
+
+See the [SSR benchmarks guide](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) for the test setup and the QuickJS, V8, Node.js and Bun measurements.

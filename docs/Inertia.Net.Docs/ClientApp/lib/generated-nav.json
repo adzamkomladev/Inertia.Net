@@ -1279,6 +1279,11 @@
           "depth": 2
         },
         {
+          "id": "why-the-app-needs-embeddedjs",
+          "text": "Why the app needs embedded.js",
+          "depth": 2
+        },
+        {
           "id": "set-it-up",
           "text": "Set it up",
           "depth": 2
@@ -1311,6 +1316,26 @@
         {
           "id": "troubleshooting",
           "text": "Troubleshooting",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "ssr-benchmarks",
+      "url": "/docs/ssr-benchmarks",
+      "title": "SSR benchmarks",
+      "description": "Compare QuickJS and V8 in-process rendering and Node.js and Bun sidecars with .NET JIT and Native AOT.",
+      "section": "Production",
+      "order": 1.6,
+      "headings": [
+        {
+          "id": "quickjs-and-sidecars-at-the-same-request-rate",
+          "text": "QuickJS and sidecars at the same request rate",
+          "depth": 2
+        },
+        {
+          "id": "embedded-v8-under-concurrent-load",
+          "text": "Embedded V8 under concurrent load",
           "depth": 2
         }
       ]
@@ -1596,6 +1621,11 @@
         {
           "id": "paired-render-measurements",
           "text": "Paired render measurements",
+          "depth": 2
+        },
+        {
+          "id": "1131-allocations",
+          "text": "1.13.1 allocations",
           "depth": 2
         },
         {

@@ -9,7 +9,7 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.13.0** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.13.1** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
 See the [changelog](CHANGELOG.md) for release history.
 
@@ -47,7 +47,7 @@ See the [changelog](CHANGELOG.md) for release history.
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.0
+dotnet new install Inertia.Net.Templates@1.13.1
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -261,7 +261,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.0
+dotnet new install Inertia.Net.Templates@1.13.1
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -350,6 +350,8 @@ first restore, then follow the comment at the top of the C# file: register `Prod
 types to `AppJsonContext`. The next Development start (or `npm run types`) writes their TypeScript types and routes.
 
 For a production build, run the build command from the row for your package manager, then `dotnet publish -c Release`. Deploy the built frontend assets with the published app. The managed Node SSR option needs Node.js at runtime. The embedded options ship their runtime as a native library.
+
+Keep .NET and ASP.NET Core current on each host. NuGet audits do not cover the shared runtime. For framework-dependent apps, install the current servicing patch and restart the app. Rebuild and redeploy containers with patched base images. Republish and redeploy self-contained and Native AOT apps with a patched SDK.
 
 ## Sample apps
 
@@ -448,22 +450,22 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.13.0
-dotnet add package Inertia.Net.Mvc --version 1.13.0 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.13.0 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.0 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.13.0 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.13.0 # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.13.0 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.13.0 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.13.0 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.13.0 # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.0 # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.13.0      # V8 SSR on Linux x64
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.0 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.13.1
+dotnet add package Inertia.Net.Mvc --version 1.13.1 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.13.1 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.1 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.13.1 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.13.1 # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.13.1 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.13.1 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.13.1 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.13.1 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.1 # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.13.1      # V8 SSR on Linux x64
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.1 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.13.0` for all Inertia.Net packages. Inertia.Net 1.13.0 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.13.1` for all Inertia.Net packages. Inertia.Net 1.13.1 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 
@@ -476,7 +478,7 @@ Every package ships `net10.0` and `net11.0` assemblies, and NuGet picks the one 
   (`DOTNET_ROLL_FORWARD=LatestMajor`) fails with any adapter. The validation source generator wrote .NET 10 types that .NET 11
   removed. To fix it, set `<TargetFramework>net11.0</TargetFramework>` and rebuild.
 - **Dependencies follow the target framework.** On `net11.0`, `Inertia.Net.EntityFrameworkCore` depends on EF Core 11 and
-  `Inertia.Net.FastEndpoints` depends on FastEndpoints 9. On `net10.0` they depend on EF Core 10.0.15 and FastEndpoints 8.3.0.
+  `Inertia.Net.FastEndpoints` depends on FastEndpoints 9. On `net10.0` they depend on EF Core 10.0.16 and FastEndpoints 8.3.0.
   Reference the `FastEndpoints.Generator` version that matches your FastEndpoints version.
 - **Async validators.** Errors from `AsyncValidationAttribute` and `IAsyncValidatableObject` are handled like synchronous errors:
   `WithInertiaValidation()` redirects back with the errors, and `WithInertiaPrecognition()` returns `422`.
@@ -2777,6 +2779,23 @@ The V8 package uses the same embedded bundle and supports JIT and Native AOT app
 
 The generated runtime revives tagged `bigint` values for pages that opt in to `PreserveBigIntegers`, adds the supported Web API shims, and can run the same bundle through the optional Node adapter. `LogJavaScriptConsole` enables bounded logs with component context. `ReloadBundleOnChange` enables bundle reload while debugging in Development. [Embedded SSR docs](https://inertia-dotnet.temtem.dev/docs/embedded-ssr)
 
+The [manual embedded SSR setup](https://inertia-dotnet.temtem.dev/docs/embedded-ssr#add-an-engine-to-an-existing-app) explains why the renderer needs `ssr/embedded.js` and how to add the render entry, Vite build, publish step and browser check to an existing app.
+
+#### SSR benchmark results
+
+Peak RSS includes the ASP.NET Core host and any sidecar. JIT and Native AOT refer to the .NET host. The matched-rate rows used one renderer at 100 Vue Home requests/s on Linux x64. Packaged V8 used one worker with a 128 MiB heap budget and 64 concurrent clients. Compare JIT and Native AOT within each row.
+
+| Vue Home setup | JIT peak RSS | Native AOT peak RSS | JIT / Native AOT p99 |
+|---|---:|---:|---:|
+| SSR off | 89.7 MiB | 39.3 MiB | 0.64 / 0.62 ms |
+| QuickJS in process | 107.8 MiB | 56.5 MiB | 3.02 / 3.04 ms |
+| Node.js sidecar | 217.0 MiB | 158.3 MiB | 1.27 / 1.31 ms |
+| Bun sidecar | 173.3 MiB | 114.9 MiB | 1.26 / 1.19 ms |
+| Packaged V8 in process, concurrent load | 186.0 MiB | 132.0 MiB | 10.28 / 10.91 ms |
+
+Packaged V8 served 12,078 requests/s on JIT and 10,718 on Native AOT in its concurrent run. See the [SSR benchmarks guide](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) for the controls, React and Svelte results and the original measurements.
+
+
 ```csharp
 builder.Services.AddInertia(o => o.Ssr.UseQuickJs()); // ssr/embedded.js; Workers default to half the processor count, 1 to 8
 ```
@@ -3353,8 +3372,9 @@ The recorder redacts sensitive values and limits what it keeps:
 
 - A value is replaced with `[REDACTED]` in props, bodies and headers when its name contains `password`, `secret`, `token`,
   `authorization`, `cookie` or `api_key` (also `apikey`, `api-key`). Add more names with `RedactedKeys`.
-- Sensitive query parameters are redacted in recorded request and page URLs, redirects and URL headers. The recorder drops
-  parameterized or percent-encoded fragments and keeps plain anchors such as `#overview`.
+- In recorded URLs the recorder strips usernames and passwords from the authority, masks sensitive query parameters and
+  masks whole nested destinations that contain parameters or credentials. It drops parameterized or percent-encoded
+  fragments and keeps plain anchors such as `#overview`. Header masks also apply to redirect metadata in the entry list.
 - The recorder omits malformed JSON and ordinary HTML or XML response bodies. Inertia page entries keep their redacted page data.
 - Only eligible Inertia text bodies with a known length up to `MaxBodyBytes` are buffered. Nonseekable bodies of unknown length are
   omitted as streamed, so recording does not spool bulk requests to disk.

@@ -17,12 +17,26 @@ Embedded SSR runs the JavaScript that renders the initial HTML inside your .NET 
 
 Both embedded engines support .NET 10 and .NET 11 and Native AOT. JavaScript still runs through the chosen engine. V8 uses executable memory for JavaScript compilation. Start with the defaults and size workers using your page mix, RSS budget and latency target. The benchmark compares runtime memory alongside throughput. [Measurements](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/ssr-memory-results)
 
+See [SSR benchmarks](/docs/ssr-benchmarks) for QuickJS, V8, Node.js and Bun measurements with .NET JIT and Native AOT.
+
+## Why the app needs embedded.js
+
+An Inertia page starts as JSON containing a component name, props and page metadata. QuickJS and V8 can execute JavaScript, and they need your application's code to turn that JSON into HTML. `ssr/embedded.js` is the server bundle containing the renderer, the page components and their dependencies.
+
+| File | Who uses it | What it does |
+|---|---|---|
+| `ClientApp/embedded.tsx` or `ClientApp/embedded.ts` | Vite at build time | Resolves the component and registers the framework's server renderer. |
+| `ssr/embedded.js` | QuickJS or V8 in ASP.NET Core | Exposes `globalThis.renderInertiaPage(json)`. It returns JSON text with a `head` array and a `body` string, either directly or through a promise. |
+| `wwwroot/build/` | The visitor's browser | Hydrates the HTML and handles later Inertia visits. It can also mount the page if SSR falls back. |
+
+The embedded build bundles dependencies into one classic script, commonly called an IIFE. The engine can load it directly from the app's content root. That process needs neither a Node module loader nor browser APIs. Keep the bundle outside `wwwroot` and deploy it alongside the published app. Build the client and embedded bundles from the same commit so the generated HTML and browser hydration agree.
+
 ## Set it up
 
 The template generates the client, render entry, Vite config and .NET registration for React, Vue or Svelte. Choose one embedded engine. Replace the framework or add `--aot` for a Native AOT build.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.0
+dotnet new install Inertia.Net.Templates@1.13.1
 dotnet new inertia -n MyApp --framework vue --ssr-engine v8
 cd MyApp
 npm install
@@ -34,23 +48,45 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 
 ### Add an engine to an existing app
 
-Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as the core package. Configure the matching engine inside `AddInertia`.
+1. **Generate a reference app for your framework.** Run the template in a separate folder. Select `react`, `vue` or `svelte` to match your existing app.
 
-```csharp
-builder.Services.AddInertia(o =>
-{
-    o.Ssr.UseV8(v8 =>
-    {
-        v8.BundlePath = "ssr/embedded.js";
-        v8.Workers = 1;
-        v8.HeapLimitBytes = 128L * 1024 * 1024;
-    });
-});
-```
+   ```sh
+   dotnet new install Inertia.Net.Templates@1.13.1
+   dotnet new inertia -n EmbeddedReference --framework react --ssr-engine quickjs
+   ```
 
-For QuickJS, call `o.Ssr.UseQuickJs()`. Both resolve relative bundle paths from the content root and enable `Preferred` SSR when SSR is disabled. Set `Ssr.Mode = SsrMode.Required` to treat renderer startup and render failures as errors. Configure `Ssr.Timeout`, `MaxResponseBytes` and the render queue on the gateway as usual.
+2. **Add the render entry.** Copy `ClientApp/embedded.tsx` for React or `ClientApp/embedded.ts` for Vue and Svelte. Copy `embedded-globals.ts` and `embedded-runtime.ts` alongside it and install the matching `core-js` development dependency. Adapt the page glob and component resolver to your app. Keep the globals import first. Use the reference app's browser entry to check that your client hydrates when HTML was rendered on the server and mounts when it receives the client shell.
 
-Use the scaffold for your framework as a working build example. The embedded output is a self-contained classic script. Its entry assigns `globalThis.renderInertiaPage(json)`, which returns or resolves to JSON text containing a `head` array and a `body` string. Keep the browser hydration entry from the scaffold. It also handles the client shell served if SSR falls back.
+3. **Add an embedded Vite build.** Copy the `embedded-ssr` build branch from the reference `vite.config.ts` into yours. It writes one IIFE to `ssr/embedded.js` and bundles the framework and its server renderer. Keep your existing browser build, then add `vite build --mode embedded-ssr` to the end of your build script. Build-time Node.js can run Vite. The deployed embedded renderer only needs the published files and its native library.
+
+4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.13.1 and V8 on a supported Linux x64 host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.1` and configure the engine inside your existing `AddInertia` call.
+
+   ```csharp
+   builder.Services.AddInertia(o =>
+   {
+       o.Ssr.UseV8(v8 =>
+       {
+           v8.BundlePath = "ssr/embedded.js";
+           v8.Workers = 1;
+           v8.HeapLimitBytes = 128L * 1024 * 1024;
+       });
+   });
+   ```
+
+   For QuickJS, call `o.Ssr.UseQuickJs()`. Both resolve relative bundle paths from the content root and enable `Preferred` SSR when SSR is disabled. Set `Ssr.Mode = SsrMode.Required` to treat renderer startup and render failures as errors. Configure `Ssr.Timeout`, `MaxResponseBytes` and the render queue on the gateway as usual.
+
+5. **Publish the bundle.** Add this item to the web project's `.csproj` if it does not already publish the file. If an existing item includes the bundle, set its `CopyToPublishDirectory` metadata instead.
+
+   ```xml
+   <ItemGroup>
+     <Content Include="ssr/embedded.js" CopyToPublishDirectory="PreserveNewest" />
+   </ItemGroup>
+   ```
+
+   If the published Vite manifest is missing, copy the manifest item from the generated project file. Run `npm run build` before `dotnet publish -c Release -o publish`. Confirm that `publish/ssr/embedded.js`, the browser assets including `publish/wwwroot/build/.vite/manifest.json`, and the engine's native library are present. Include `-p:PublishAot=true` and the target RID when publishing an AOT-ready app.
+
+6. **Check a full page load.** Stop the Vite dev server and run the published app from its publish directory. Open a route with an ordinary browser navigation or request it with `curl` and inspect the response HTML for `data-server-rendered` and the page's actual markup. Follow with a browser interaction to verify hydration. During verification, use `SsrMode.Required` to surface missing bundles or engine startup errors.
+
 
 ### Shared runtime helpers and BigInt
 

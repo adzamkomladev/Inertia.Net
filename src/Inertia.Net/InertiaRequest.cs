@@ -81,22 +81,52 @@ public static class InertiaHeaders
             return;
         }
 
-        if (Lists(vary, "*"))
+        if (vary.Count == 1 && string.Equals(vary[0], PageVary, StringComparison.OrdinalIgnoreCase)) return;
+
+        // Track the listed headers without splitting the fields again for each protocol header.
+        // Both scratch buffers are bounded by the fixed protocol header list.
+        Span<bool> present = stackalloc bool[PageVaryHeaders.Length];
+        present.Clear();
+        var count = 0;
+        foreach (var value in vary)
         {
+            var span = value.AsSpan();
+            foreach (var range in span.Split(','))
+            {
+                var token = span[range].Trim();
+                if (token.SequenceEqual("*")) return;
+                for (var i = 0; i < PageVaryHeaders.Length; i++)
+                {
+                    if (present[i] || !token.Equals(PageVaryHeaders[i], StringComparison.OrdinalIgnoreCase)) continue;
+                    present[i] = true;
+                    if (++count == PageVaryHeaders.Length) return;
+                    break;
+                }
+            }
+        }
+
+        if (count == 0)
+        {
+            headers.Vary = StringValues.Concat(vary, PageVary);
             return;
         }
 
-        AppendMissingPageVary(headers, vary);
-    }
-
-    // Separate from AppendPageVary so the lambda's captured state is only allocated when Vary already has values.
-    private static void AppendMissingPageVary(IHeaderDictionary headers, StringValues vary)
-    {
-        var missing = PageVaryHeaders.Where(header => !Lists(vary, header)).ToList();
-        if (missing.Count > 0)
+        Span<char> missing = stackalloc char[PageVary.Length];
+        var length = 0;
+        for (var i = 0; i < present.Length; i++)
         {
-            headers.Vary = StringValues.Concat(vary, missing.Count == PageVaryHeaders.Length ? PageVary : string.Join(", ", missing));
+            if (present[i]) continue;
+            if (length > 0)
+            {
+                missing[length++] = ',';
+                missing[length++] = ' ';
+            }
+
+            PageVaryHeaders[i].CopyTo(missing[length..]);
+            length += PageVaryHeaders[i].Length;
         }
+
+        headers.Vary = StringValues.Concat(vary, new string(missing[..length]));
     }
 
     private static StringValues CleanVary(IHeaderDictionary headers)

@@ -7,6 +7,20 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-09
+
+### Security
+
+- Update the .NET SDK and benchmark images to the December servicing release. Deploy .NET 10.0.16 or .NET 11.0.1 on framework-dependent hosts. Republish self-contained and Native AOT apps with a patched SDK.
+- Remove existing SignalR group membership when a repeat subscription is denied. Disconnect if the group removal fails.
+- Bound QuickJS dispatch, release cancelled page buffers promptly and apply the startup timeout when replacing workers.
+- Redact credentials and nested destinations in DevTools URLs. Apply configured header masks to recording metadata as well as detailed entries.
+
+### Performance
+
+- Avoid repeated splitting and intermediate allocations when merging response `Vary` headers.
+- Size eligible DevTools request buffers from the declared body length and check for additional bytes.
+
 ## [1.13.0] - 2026-12-08
 
 ### Added

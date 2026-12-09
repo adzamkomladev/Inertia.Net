@@ -52,6 +52,8 @@ This page sets up a Node.js or Bun server. Both options share the SSR modes, fal
 
 **Fallbacks.** In `Preferred` mode, if the renderer fails, times out or is too busy, Inertia.Net sends the page without server-rendered HTML. The browser then renders it from the page data, as if SSR were off. This is the fallback to client-side rendering, and you see the failure in logs and metrics.
 
+See [SSR benchmarks](/docs/ssr-benchmarks) for QuickJS, V8, Node.js and Bun measurements with .NET JIT and Native AOT.
+
 ## 1. Build the SSR bundle
 
 The SSR bundle is a second build of your pages, made to run on a server instead of in a browser. It starts a small HTTP server that receives a page and answers with its HTML.

@@ -57,7 +57,8 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
         await subscriptions.Gate.WaitAsync(Context.ConnectionAborted);
         try
         {
-            if (!subscriptions.Channels.Contains(key) && subscriptions.Channels.Count >= limits.MaxSubscriptionsPerConnection)
+            var subscribed = subscriptions.Channels.Contains(key);
+            if (!subscribed && subscriptions.Channels.Count >= limits.MaxSubscriptionsPerConnection)
             {
                 LogSubscriptionLimit(logger, limits.MaxSubscriptionsPerConnection, Context.ConnectionId);
                 return false;
@@ -67,12 +68,27 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
             {
                 if (!await authorizer.AuthorizeAsync(Context, channel, Context.ConnectionAborted))
                 {
+                    if (subscribed)
+                    {
+                        try
+                        {
+                            await Groups.RemoveFromGroupAsync(Context.ConnectionId, key, Context.ConnectionAborted);
+                            subscriptions.Channels.Remove(key);
+                        }
+                        catch
+                        {
+                            // A failed removal must not leave the connection receiving private events.
+                            Context.Abort();
+                            throw;
+                        }
+                    }
+
                     LogRefused(logger, key, Context.ConnectionId);
                     return false;
                 }
             }
 
-            if (subscriptions.Channels.Contains(key)) return true;
+            if (subscribed) return true;
             await Groups.AddToGroupAsync(Context.ConnectionId, key, Context.ConnectionAborted);
             subscriptions.Channels.Add(key);
             return true;

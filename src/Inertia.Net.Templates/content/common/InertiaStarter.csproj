@@ -16,16 +16,16 @@
     <!-- <InertiaGenerateTypesOnBuild>true</InertiaGenerateTypesOnBuild> -->
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Inertia.Net" Version="1.13.0" />
+    <PackageReference Include="Inertia.Net" Version="1.13.1" />
 <!--#if (live == "sse") -->
-    <PackageReference Include="Inertia.Net.Live.Sse" Version="1.13.0" />
+    <PackageReference Include="Inertia.Net.Live.Sse" Version="1.13.1" />
 <!--#elseif (live == "signalr") -->
-    <PackageReference Include="Inertia.Net.Live.SignalR" Version="1.13.0" />
+    <PackageReference Include="Inertia.Net.Live.SignalR" Version="1.13.1" />
 <!--#endif -->
 <!--#if (quickJsSsr) -->
-    <PackageReference Include="Inertia.Net.Ssr.QuickJs" Version="1.13.0" />
+    <PackageReference Include="Inertia.Net.Ssr.QuickJs" Version="1.13.1" />
 <!--#elseif (v8Ssr) -->
-    <PackageReference Include="Inertia.Net.Ssr.V8" Version="1.13.0" />
+    <PackageReference Include="Inertia.Net.Ssr.V8" Version="1.13.1" />
 <!--#endif -->
   </ItemGroup>
   <!-- The client is built with npm (npm run build writes wwwroot/build); dotnet build never needs Node. -->

@@ -304,6 +304,34 @@ public sealed class QuickJsEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Dispatch_is_bounded_even_when_waiting_requests_keep_cancelling()
+    {
+        using var engine = await StartAsync(Bundle("globalThis.renderInertiaPage = () => { for (;;) {} }"));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var page = "{}"u8.ToArray();
+        var running = RenderUntilAsync(engine, page, stop.Token);
+        try
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                using var cancel = new CancellationTokenSource();
+                var queued = RenderUntilAsync(engine, page, cancel.Token);
+                await cancel.CancelAsync();
+                var result = await queued.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+                if (result.Failure == SsrFailure.Overloaded) return;
+                Assert.Equal(SsrFailure.Timeout, result.Failure);
+            }
+
+            Assert.Fail("Cancelled renders accumulated without a dispatch limit.");
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await running;
+        }
+    }
+
+    [Fact]
     public async Task A_render_cancelled_while_queued_completes_at_once_and_is_never_run()
     {
         using var engine = await StartAsync(Bundle("""

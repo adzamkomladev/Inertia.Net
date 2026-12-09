@@ -64,6 +64,19 @@ public sealed class SmallAllocationTests
     }
 
     [Fact]
+    public void A_complete_page_vary_does_not_allocate_or_change_its_format()
+    {
+        IHeaderDictionary headers = new HeaderDictionary();
+        var original = "Accept-Encoding, " + InertiaHeaders.PageVary.ToLowerInvariant();
+        headers.Vary = original;
+        InertiaHeaders.AppendPageVary(headers);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++) InertiaHeaders.AppendPageVary(headers);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(original, headers.Vary);
+    }
+
+    [Fact]
     public void Adding_page_vary_to_a_response_without_vary_allocates_nothing()
     {
         IHeaderDictionary headers = new HeaderDictionary { ["X-Other"] = "1" };

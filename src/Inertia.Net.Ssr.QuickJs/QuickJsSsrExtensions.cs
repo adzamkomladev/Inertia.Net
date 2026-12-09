@@ -24,7 +24,8 @@ public static class QuickJsSsrExtensions
         if (options.Workers is < 1 or > 64) throw new ArgumentException("QuickJsSsrOptions.Workers must be between 1 and 64.", nameof(configure));
         if (options.RecycleAfterRenders < 1) throw new ArgumentException("QuickJsSsrOptions.RecycleAfterRenders must be at least 1.", nameof(configure));
         if (options.MaxHeapBytes < 1) throw new ArgumentException("QuickJsSsrOptions.MaxHeapBytes must be positive.", nameof(configure));
-        if (options.StartupTimeout <= TimeSpan.Zero) throw new ArgumentException("QuickJsSsrOptions.StartupTimeout must be positive.", nameof(configure));
+        if (options.StartupTimeout <= TimeSpan.Zero || options.StartupTimeout.TotalMilliseconds > uint.MaxValue - 1)
+            throw new ArgumentException("QuickJsSsrOptions.StartupTimeout must be a positive timer duration.", nameof(configure));
         if (options.MemoryLimitBytes < 1024 * 1024) throw new ArgumentException("QuickJsSsrOptions.MemoryLimitBytes must be at least 1 MiB.", nameof(configure));
 
         return ssr.UseEngine(nameof(UseQuickJs), services =>

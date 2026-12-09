@@ -27,3 +27,11 @@ database can `NOTIFY` on the live channel, so restrict database access.
 The managed Node SSR sidecar's `/render` and `/shutdown` are unauthenticated on loopback. The app trusts the sidecar only after its own
 process prints the ready line (`SsrNodeProcessOptions.ReadyOutput`), so a process another local user started on the port is not used.
 Use an absolute `Executable` path in production.
+
+## Maintainer checks
+
+Review .NET, QuickJS, V8 and Node.js advisories monthly and before publishing a release. The scheduled [servicing check](.github/workflows/dotnet-security.yml) compares the pinned .NET SDK and benchmark images with Microsoft's security release metadata. Solution builds audit direct and transitive NuGet dependencies.
+
+- Compare the QuickJS pins in [the native build script](eng/quickjs/build-native.sh) with [Bellard's releases](https://bellard.org/quickjs/) and [QuickJS-NG advisories](https://github.com/quickjs-ng/quickjs/security) when using the optional NG build.
+- Compare the bundled V8 version against [Chrome security release notes](https://chromereleases.googleblog.com/) and [Rusty V8 releases](https://github.com/denoland/rusty_v8/releases). Use the [native update and smoke checks](eng/v8/README.md) when changing the version.
+- Check [Node.js security releases](https://nodejs.org/en/security/) for the branches used in CI and deployments. Update pinned benchmark images and patch managed Node SSR hosts separately.

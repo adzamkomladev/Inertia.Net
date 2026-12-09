@@ -25,3 +25,13 @@ The gateway applies the existing SSR timeout, queue, cache, circuit breaker and 
 Start with one worker per mount. Monitor process memory, p99, SSR outcomes, queue wait and the `inertia.ssr.v8.worker.replacements` counter on the `Inertia.Net.Ssr.V8` meter. Keep a tested QuickJS or Node configuration for rollback.
 
 See the [V8 guide](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/embedded-v8-preview.md) for bundle and deployment guidance.
+
+## Set up an existing app
+
+The embedded bundle contains your framework’s server renderer and page components. The engine loads it to turn Inertia page JSON into HTML for the first visit. Keep the separate browser build for hydration and later Inertia visits. Build both assets from the same source, publish `ssr/embedded.js` with the app, and verify a full page load with Vite stopped. The [manual setup guide](https://inertia-dotnet.temtem.dev/docs/embedded-ssr#add-an-engine-to-an-existing-app) walks through the render entry, Vite configuration and publish steps.
+
+## JIT and Native AOT benchmarks
+
+Packaged V8 with one worker and a 128 MiB heap budget sustained **12,078 req/s** on .NET JIT and **10,718 req/s** on Native AOT in the Vue Home concurrent benchmark. Peak RSS was **186.0 MiB** and **132.0 MiB**, respectively. The p99 latency was **10.28 ms** and **10.91 ms**. [Packaged V8 benchmark](../../benchmarks/ssr-memory-results/preview.md)
+
+See the [SSR benchmarks guide](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) for the test setup and the QuickJS, V8, Node.js and Bun measurements.
