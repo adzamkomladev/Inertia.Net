@@ -37,7 +37,7 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
         Check(ssr.Cache.RefreshMaxPendingBytes is null or > 0, "Ssr.Cache.RefreshMaxPendingBytes must be positive or null.");
         foreach (var path in ssr.Cache.PrewarmPaths)
         {
-            Check(path is ['/', ..], $"Ssr.Cache.PrewarmPaths entries must start with '/': '{path}'.");
+            Check(SsrPrewarmer.IsPath(path), "Ssr.Cache.PrewarmPaths entries must be app-relative paths with an optional query and no fragment.");
         }
         foreach (var url in ssr.Urls)
         {

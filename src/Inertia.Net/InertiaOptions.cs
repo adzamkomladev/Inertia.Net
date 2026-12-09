@@ -431,10 +431,10 @@ public sealed class SsrCacheOptions
     public bool RenderBehind { get; set; }
 
     /// <summary>
-    /// Paths (with an optional query, each starting with <c>/</c>) the app requests through its own pipeline once it has started and
-    /// its managed SSR processes are ready, so their renders are cached before the first visitor; see
-    /// <see cref="IInertiaSsrPrewarmer"/>, which also warms paths on demand. Each is requested as an anonymous visitor would, two at a
-    /// time: only pages whose JSON is the same for every anonymous visitor are then served from the cache. Empty by default.
+    /// Concrete app-relative URLs, each starting with <c>/</c> and optionally including a query. After startup, anonymous requests
+    /// warm these URLs two at a time. Each URL that returns a cache-enabled SSR page is eligible, including responses that enable
+    /// caching with <see cref="InertiaResult.WithSsrCache(TimeSpan)"/>. Use <see cref="IInertiaSsrPrewarmer"/> to warm URLs on demand.
+    /// Empty by default.
     /// </summary>
     public IList<string> PrewarmPaths { get; } = [];
 

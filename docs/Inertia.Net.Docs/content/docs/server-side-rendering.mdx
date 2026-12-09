@@ -537,17 +537,22 @@ The cost is a client-rendered page for the requests that arrive before the rende
 
 ### Prewarm
 
-Prewarm fills the cache early, for instance right after a deploy. After the app starts, it requests the listed pages through its own pipeline in the background and caches their renders. It first waits, up to 60 seconds, for an SSR renderer the app runs itself (a managed Node.js or Bun process, or the embedded engine) to be ready. Visitors can arrive while prewarm is still running:
+Choose the concrete URLs to warm. Enable caching on their responses with `.WithSsrCache(...)` or set a global `Ssr.Cache.Duration`.
 
 ```csharp
-o.Ssr.Cache.Duration = TimeSpan.FromHours(1);
-o.Ssr.Cache.PrewarmPaths.Add("/");
-o.Ssr.Cache.PrewarmPaths.Add("/pricing");
+builder.Services.AddInertia(o =>
+{
+    o.Ssr.Cache.PrewarmPaths.Add("/todos");
+    o.Ssr.Cache.PrewarmPaths.Add("/todos?page=2");
+    o.Ssr.Cache.PrewarmPaths.Add("/articles/getting-started");
+});
 ```
 
-The requests are anonymous HTML visits carrying `X-Inertia-Prewarm: 1`, two at a time, and they render during the request even with render-behind. A path that fails or redirects is logged and the others still run. To warm pages later, for instance right after `ClearSsrAsync()`, call `IInertiaSsrPrewarmer.WarmAsync(["/", "/pricing"])`.
+Use app-relative URLs with the actual route parameters and query string you expect visitors to use. Each URL and page JSON combination has its own cache entry. Matching the URL, props and asset version lets an anonymous visitor reuse the warmed render.
 
-Prewarm only helps pages whose JSON is the same for every anonymous visitor: a page with a user's name, a CSRF token in its props or a timestamp gets a different cache key per visit.
+Startup prewarm waits up to 60 seconds for app-managed Node.js or Bun processes and embedded renderers. For external sidecars, make the renderer ready before starting the app. The app runs two anonymous HTML requests at a time through its pipeline, with `X-Inertia-Prewarm: 1`. Only cache-enabled responses render during warmup, including pages using render-behind. Redirects and failed paths are logged, and visitors can arrive while warmup is still running.
+
+Inject `IInertiaSsrPrewarmer` and call `WarmAsync(["/todos", "/todos?page=2"], cancellationToken)` to warm URLs later, for example after `ClearSsrAsync()`. The default cache is per app instance. A shared cache store makes matching warmed entries available to other instances.
 
 ## 10. Timeouts and stale refreshes
 

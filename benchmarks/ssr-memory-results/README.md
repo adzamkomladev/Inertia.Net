@@ -1,4 +1,30 @@
-# Vue memory and HTTP SSR on .NET 10
+# SSR benchmarks on .NET 10
+
+## React SSR and cache prewarm
+
+The [SSR benchmark charts](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) compare the same React Home and 25-row Todos pages on JIT and Native AOT. Each renderer loads the same classic JavaScript bundle. Node.js and Bun run the bundle through the same HTTP adapter whether launched separately or managed by the .NET app.
+
+Run on Linux x64 with .NET 10 ASP.NET Core, the SDK from `global.json`, Python 3, `taskset`, Node.js and Bun. Stage the Linux x64 native libraries in `artifacts/native/linux-x64` using [the QuickJS build](../../eng/quickjs/build-native.sh) and [the V8 build](../../eng/v8/build-native.sh), or copy the shared libraries from the corresponding NuGet packages. From the repository root:
+
+```sh
+(cd tests/Inertia.Net.HostingProbe/ClientApp &&
+  npm ci &&
+  npm run build &&
+  npm exec vite -- build --mode embedded-ssr)
+dotnet publish tests/Inertia.Net.HostingProbe -c Release -warnaserror \
+  -p:HostingProbeEmbeddedSsr=true -o artifacts/ssr-matrix/jit
+dotnet publish tests/Inertia.Net.HostingProbe -c Release -warnaserror \
+  -p:HostingProbeEmbeddedSsr=true -p:HostingProbeAot=true -r linux-x64 -o artifacts/ssr-matrix/aot
+python3 benchmarks/ssr-memory-results/render-cache.py \
+  artifacts/ssr-matrix/jit/Inertia.Net.HostingProbe.dll \
+  artifacts/ssr-matrix/aot/Inertia.Net.HostingProbe \
+  benchmarks/ssr-memory-results/render-cache.csv
+python3 benchmarks/ssr-memory-results/render-cache-charts.py
+```
+
+The runner starts a fresh app per configuration and round, then visits `/` before `/todos`. For uncached SSR it verifies the HTML and runs each path at 50 requests/s over eight keep-alive connections. It pins the servers and load generator to different CPU groups. It samples summed process RSS every 50 ms during the load command, including the two-second warmup before five measured seconds. For cached SSR it times the first public GET on a new loopback connection and confirms whether it filled the cache or hit a prewarmed entry. It then verifies 20 identical cache hits per URL. `ready_ms` runs from ASP.NET Core process launch through the readiness check (and both configured renders for prewarm). External sidecar startup precedes that timer. The chart script requires Matplotlib. The [CSV](render-cache.csv) contains all rounds.
+
+## Earlier benchmarks
 
 The [packaged V8 preview comparison](preview.md) measures the normal .NET host against the launcher prototype on all three frameworks.
 The [constrained Vue soak](soak.md) records 30 minutes of Native AOT rendering and five subsequent idle minutes.

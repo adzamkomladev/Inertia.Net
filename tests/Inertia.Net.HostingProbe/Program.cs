@@ -2,8 +2,8 @@
 // `serve` runs one server (PROBE_MODE=plain, inertia, or todo: a small todo app with cookie sign-in and SQLite); `bench` drives published JIT and Native AOT builds of it from a separate
 // process over raw keep-alive sockets. eng/hosting-probe.sh publishes both builds and pins server and client to separate CPUs.
 // `load <url>` drives one URL of any server and prints a JSON line (benchmarks/frameworks/run.sh).
-// PROBE_MODE=ssr serves the React pages in ClientApp: PROBE_SSR=off|node|bun picks client rendering or a managed SSR process,
-// PROBE_SSR_CACHE=1 caches the anonymous home page's render, and /__metrics reports GC counters and SSR outcomes.
+// PROBE_MODE=ssr serves the React pages in ClientApp. The managed Node.js and Bun probe also accepts external and embedded
+// renderers for the matched SSR comparison. /__metrics reports GC counters and SSR outcomes.
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Security.Claims;
@@ -46,20 +46,43 @@ if (inertia)
         {
             o.RootView = "ssr.html";
             var runtime = Environment.GetEnvironmentVariable("PROBE_SSR") ?? "off";
-            if (runtime is "node" or "bun")
+            var commonBundle = Environment.GetEnvironmentVariable("PROBE_SSR_COMMON_BUNDLE") == "1";
+            var port = int.Parse(Environment.GetEnvironmentVariable("PROBE_SSR_PORT") ?? "13714", System.Globalization.CultureInfo.InvariantCulture);
+            o.Ssr.Mode = runtime == "off" ? SsrMode.Disabled : SsrMode.Required;
+            switch (runtime)
             {
-                o.Ssr.UseNodeProcess(n =>
-                {
-                    n.Executable = runtime;
-                    n.BasePort = int.Parse(Environment.GetEnvironmentVariable("PROBE_SSR_PORT") ?? "13714", System.Globalization.CultureInfo.InvariantCulture);
-                });
-                // Required, not Preferred: a render that cannot SSR (e.g. a full render queue) fails the request instead of quietly
-                // serving a cheaper client-rendered shell that would flatter the numbers.
-                o.Ssr.Mode = SsrMode.Required;
+                case "off":
+                    break;
+                case "node":
+                case "bun":
+                    o.Ssr.UseNodeProcess(n =>
+                    {
+                        n.Executable = runtime;
+                        n.BasePort = port;
+                        if (commonBundle) n.BundlePath = "ssr-embedded.mjs";
+                    });
+                    break;
+                case "external":
+                    o.Ssr.Urls.Add($"http://127.0.0.1:{port}");
+                    break;
+#if HOSTING_PROBE_EMBEDDED_SSR
+                case "quickjs":
+                    o.Ssr.UseQuickJs(q => q.Workers = 1);
+                    break;
+                case "v8":
+                    o.Ssr.UseV8(v => v.Workers = 1);
+                    break;
+#endif
+                default:
+                    throw new InvalidOperationException($"Unknown PROBE_SSR renderer '{runtime}'.");
             }
-            else if (runtime != "off")
+
+            var cache = Environment.GetEnvironmentVariable("PROBE_SSR_CACHE");
+            if (cache is "1" or "prewarm") o.Ssr.Cache.Duration = TimeSpan.FromHours(1);
+            if (cache == "prewarm")
             {
-                throw new InvalidOperationException($"PROBE_SSR must be off, node or bun, not '{runtime}'.");
+                o.Ssr.Cache.PrewarmPaths.Add("/");
+                o.Ssr.Cache.PrewarmPaths.Add("/todos");
             }
         }
         else
@@ -100,13 +123,28 @@ else if (ssrPages)
 {
     app.UseInertia();
     var outcomes = SsrOutcomes.Listen();
-    var cache = Environment.GetEnvironmentVariable("PROBE_SSR_CACHE") == "1";
+    var prewarmCompleted = 0;
+    if (Environment.GetEnvironmentVariable("PROBE_SSR_CACHE") == "prewarm")
+    {
+        app.Use((http, next) =>
+        {
+            if (http.Request.Headers["X-Inertia-Prewarm"] == "1")
+            {
+                http.Response.OnCompleted(() =>
+                {
+                    Interlocked.Increment(ref prewarmCompleted);
+                    return Task.CompletedTask;
+                });
+            }
+
+            return next(http);
+        });
+    }
+
     app.MapGet("/__metrics", () => new ProbeMetrics(GC.GetTotalAllocatedBytes(), GC.GetTotalPauseDuration().TotalMilliseconds,
-        GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), new Dictionary<string, long>(outcomes)));
-    // The same JSON for every visitor, so it is the one page the SSR cache (keyed by the page JSON) can share between requests.
-    app.MapGet("/", () => cache
-        ? Render("Home", new InertiaProps { ["features"] = Data.Features() }).WithSsrCache(TimeSpan.FromHours(1))
-        : Render("Home", new InertiaProps { ["features"] = Data.Features() }));
+        GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), new Dictionary<string, long>(outcomes),
+        Volatile.Read(ref prewarmCompleted)));
+    app.MapGet("/", () => Render("Home", new InertiaProps { ["features"] = Data.Features() }));
     app.MapGet("/todos", (int? perPage) => Render("Todos/Index", new InertiaProps
     {
         ["auth"] = new Auth("ada@example.com"),
@@ -152,7 +190,7 @@ namespace Inertia.Net.HostingProbe
     public sealed record Feature(string Title, string Body);
 
     /// <summary>The /__metrics answer: GC counters since startup, and inertia.ssr.outcomes counts by "outcome/reason".</summary>
-    public sealed record ProbeMetrics(long AllocatedBytes, double GcPauseMs, int Gen0, int Gen1, int Gen2, Dictionary<string, long> SsrOutcomes);
+    public sealed record ProbeMetrics(long AllocatedBytes, double GcPauseMs, int Gen0, int Gen1, int Gen2, Dictionary<string, long> SsrOutcomes, int PrewarmCompleted);
 
     internal static class SsrOutcomes
     {

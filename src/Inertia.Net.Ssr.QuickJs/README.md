@@ -105,6 +105,8 @@ The embedded bundle contains your framework’s server renderer and page compone
 
 ## JIT and Native AOT benchmarks
 
-At 100 Vue Home HTTP requests/s with one renderer on Linux x64, QuickJS peaked at **107.8 MiB** on .NET JIT and **56.5 MiB** on Native AOT. The p99 latency was **3.02 ms** on JIT and **3.04 ms** on Native AOT. [Matched-rate benchmark](../../benchmarks/ssr-memory-results/matched.md)
+Both charts use the same React bundle for `/` and `/todos` (25 rows). See the [SSR benchmarks guide](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) for exact values, peak memory and methodology.
 
-See the [SSR benchmarks guide](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) for the test setup and the QuickJS, V8, Node.js and Bun measurements.
+![Uncached SSR median latency at 50 requests/s](https://raw.githubusercontent.com/adzamkomladev/Inertia.Net/v1.13.2/docs/Inertia.Net.Docs/wwwroot/benchmarks/ssr-uncached.png)
+
+![First HTML visit with an empty SSR cache or after startup prewarm](https://raw.githubusercontent.com/adzamkomladev/Inertia.Net/v1.13.2/docs/Inertia.Net.Docs/wwwroot/benchmarks/ssr-cache-prewarm.png)

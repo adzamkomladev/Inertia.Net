@@ -24,8 +24,10 @@ namespace Inertia.Net;
 /// </remarks>
 public interface IInertiaSsrPrewarmer
 {
-    /// <summary>Requests each of <paramref name="paths"/> (a path and an optional query, starting with <c>/</c>), two at a time.</summary>
-    /// <exception cref="ArgumentException">A path does not start with <c>/</c>; nothing is requested.</exception>
+    /// <summary>
+    /// Requests each distinct URL in <paramref name="paths"/>, two at a time. Only responses with SSR caching enabled are rendered.
+    /// </summary>
+    /// <exception cref="ArgumentException">A URL is not an app-relative path with an optional query and no fragment.</exception>
     /// <exception cref="InvalidOperationException">The app has not built its request pipeline yet.</exception>
     Task WarmAsync(IEnumerable<string> paths, CancellationToken cancellationToken = default);
 }
@@ -122,13 +124,17 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
         }
     }
 
+    internal static bool IsPath(string? path) =>
+        path is ['/', ..] && !path.StartsWith("//", StringComparison.Ordinal) && !path.Contains('#') && !path.Contains('\\')
+        && !path.Any(char.IsControl);
+
     public Task WarmAsync(IEnumerable<string> paths, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        var list = paths.ToArray();
+        var list = paths.Distinct(StringComparer.Ordinal).ToArray();
         foreach (var path in list)
         {
-            if (path is not ['/', ..]) throw new ArgumentException($"A prewarm path starts with '/': '{path}'.", nameof(paths));
+            if (!IsPath(path)) throw new ArgumentException("Prewarm URLs must be app-relative paths with an optional query and no fragment.", nameof(paths));
         }
 
         var pipeline = _pipeline ?? throw new InvalidOperationException("The app has not built its request pipeline yet: warm pages once it has started.");

@@ -365,14 +365,17 @@ public sealed class SsrCacheTests
         Assert.Throws<ArgumentOutOfRangeException>(() => Render("Home").WithSsrCache(TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(-1), renderBehind: true));
     }
 
-    [Fact]
-    public void Prewarm_paths_must_start_with_a_slash()
+    [Theory]
+    [InlineData("users")]
+    [InlineData("//other-host/users")]
+    [InlineData("/users#section")]
+    public void Prewarm_paths_must_be_app_relative_urls(string invalid)
     {
         var options = new InertiaOptions();
         options.Ssr.Cache.PrewarmPaths.Add("/ok?x=1");
-        options.Ssr.Cache.PrewarmPaths.Add("users");
+        options.Ssr.Cache.PrewarmPaths.Add(invalid);
         var result = new InertiaOptionsValidator().Validate(null, options);
-        Assert.Equal(["Ssr.Cache.PrewarmPaths entries must start with '/': 'users'."], result.Failures!);
+        Assert.Equal(["Ssr.Cache.PrewarmPaths entries must be app-relative paths with an optional query and no fragment."], result.Failures);
     }
 
     [Fact]

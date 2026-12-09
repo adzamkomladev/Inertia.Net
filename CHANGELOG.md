@@ -7,6 +7,13 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-12-09
+
+### SSR
+
+- SSR prewarming skips responses with caching disabled and validates concrete app-relative URLs, including query variants. On-demand warmup deduplicates URLs, matching startup warmup.
+- Compare embedded V8 and QuickJS, Node.js and Bun sidecars, and managed Node.js and Bun processes on the same React pages with JIT and Native AOT. The benchmark includes uncached SSR and first visits with and without prewarming.
+
 ## [1.13.1] - 2026-12-09
 
 ### Security

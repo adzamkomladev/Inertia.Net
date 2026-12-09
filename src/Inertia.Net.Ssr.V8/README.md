@@ -32,6 +32,8 @@ The embedded bundle contains your framework’s server renderer and page compone
 
 ## JIT and Native AOT benchmarks
 
-Packaged V8 with one worker and a 128 MiB heap budget sustained **12,078 req/s** on .NET JIT and **10,718 req/s** on Native AOT in the Vue Home concurrent benchmark. Peak RSS was **186.0 MiB** and **132.0 MiB**, respectively. The p99 latency was **10.28 ms** and **10.91 ms**. [Packaged V8 benchmark](../../benchmarks/ssr-memory-results/preview.md)
+Both charts use the same React bundle for `/` and `/todos` (25 rows). See the [SSR benchmarks guide](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) for exact values, peak memory and methodology.
 
-See the [SSR benchmarks guide](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) for the test setup and the QuickJS, V8, Node.js and Bun measurements.
+![Uncached SSR median latency at 50 requests/s](https://raw.githubusercontent.com/adzamkomladev/Inertia.Net/v1.13.2/docs/Inertia.Net.Docs/wwwroot/benchmarks/ssr-uncached.png)
+
+![First HTML visit with an empty SSR cache or after startup prewarm](https://raw.githubusercontent.com/adzamkomladev/Inertia.Net/v1.13.2/docs/Inertia.Net.Docs/wwwroot/benchmarks/ssr-cache-prewarm.png)

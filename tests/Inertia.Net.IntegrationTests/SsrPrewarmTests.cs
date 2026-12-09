@@ -32,7 +32,7 @@ public sealed class SsrPrewarmTests
 
     private static readonly ConcurrentQueue<string> Completed = new();
 
-    private static async Task<(WebApplication App, Renderer Renderer, ConcurrentQueue<Seen> Seen)> StartAsync(string[] paths, string[]? spPaths = null)
+    private static async Task<(WebApplication App, Renderer Renderer, ConcurrentQueue<Seen> Seen)> StartAsync(string[] paths, string[]? spPaths = null, bool globalCache = true)
     {
         var renderer = new Renderer();
         var seen = new ConcurrentQueue<Seen>();
@@ -48,7 +48,7 @@ public sealed class SsrPrewarmTests
             o.Version = "1";
             o.Ssr.Mode = SsrMode.Preferred;
             o.Ssr.Urls.Add("http://" + server);
-            o.Ssr.Cache.Duration = TimeSpan.FromMinutes(5);
+            o.Ssr.Cache.Duration = globalCache ? TimeSpan.FromMinutes(5) : TimeSpan.Zero;
             o.Ssr.Cache.RenderBehind = true; // a visit that misses is rendered on the client: a server render in it is a cache hit
             foreach (var path in warm) o.Ssr.Cache.PrewarmPaths.Add(path);
         }
@@ -85,7 +85,7 @@ public sealed class SsrPrewarmTests
         app.UseInertia();
         app.UseRouting();
         app.MapGet("/", () => Render("Home"));
-        app.MapGet("/users", (string? page) => Render("Users", new InertiaProps { ["page"] = page }));
+        app.MapGet("/users", (string? page) => Render("Users", new InertiaProps { ["page"] = page }).WithSsrCache(TimeSpan.FromMinutes(5)));
         app.MapGet("/boom", IResult () => throw new InvalidOperationException("boom"));
         app.MapGet("/articles/{slug}", (string slug) => slug == "café" ? Render("Article") : Results.NotFound());
         app.MapGet("/warm", async (HttpContext http, IHttpContextAccessor accessor, IInertiaSsrPrewarmer prewarmer) =>
@@ -123,6 +123,23 @@ public sealed class SsrPrewarmTests
 
         // A page that was not warmed misses (and is rendered behind).
         Assert.DoesNotContain("data-server-rendered", await VisitAsync(app, "/users?page=3"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Prewarm_fills_each_selected_query_variant_with_per_response_caching()
+    {
+        var (app, renderer, seen) = await StartAsync(["/users?page=1", "/users?page=2", "/", "/users?page=1"], globalCache: false);
+        await using var _app = app;
+        await WarmedAsync(app);
+
+        Assert.Single(seen, visit => visit is { Prewarm: true, Path: "/users?page=1" });
+        Assert.Equal(2, renderer.Total);
+        Assert.Contains("main render", await VisitAsync(app, "/users?page=1"), StringComparison.Ordinal);
+        Assert.Contains("main render", await VisitAsync(app, "/users?page=2"), StringComparison.Ordinal);
+        Assert.Equal(2, renderer.Total);
+
+        Assert.Contains("main render", await VisitAsync(app, "/"), StringComparison.Ordinal);
+        Assert.Equal(3, renderer.Total);
     }
 
     [Fact]
@@ -173,7 +190,12 @@ public sealed class SsrPrewarmTests
         Assert.Equal(2, renderer.Total);
         Assert.Contains("main render", await VisitAsync(app, "/users?page=5"), StringComparison.Ordinal);
         Assert.Equal(2, renderer.Total);
-        await Assert.ThrowsAsync<ArgumentException>(() => prewarmer.WarmAsync(["users"], TestContext.Current.CancellationToken));
+        foreach (var invalid in new[] { "users", "//other-host/users", "/users#section" })
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() => prewarmer.WarmAsync(["/users?page=6", invalid], TestContext.Current.CancellationToken));
+        }
+
+        Assert.Equal(2, renderer.Total);
     }
 
     [Fact]
@@ -192,6 +214,9 @@ public sealed class SsrPrewarmTests
         var (app, renderer, _) = await StartAsync(["/articles/caf%C3%A9"]);
         await using var _app = app;
         await WarmedAsync(app);
+
+        Assert.Contains("main render 1", await VisitAsync(app, "/articles/caf%C3%A9"), StringComparison.Ordinal);
+        Assert.Equal(1, renderer.Total);
     }
 
     [Fact]
