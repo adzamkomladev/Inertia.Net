@@ -98,3 +98,9 @@ The package carries the native library for `linux-x64`, `linux-arm64`, `linux-mu
 `win-x64`. The glibc builds need glibc 2.28 or later. Native AOT is supported.
 
 QuickJS is licensed under the MIT license; see `THIRD-PARTY-NOTICES.txt` in the package.
+
+## JIT and Native AOT benchmarks
+
+At 100 Vue Home HTTP requests/s with one renderer on Linux x64, QuickJS peaked at **107.8 MiB** on .NET JIT and **56.5 MiB** on Native AOT. The p99 latency was **3.02 ms** on JIT and **3.04 ms** on Native AOT. [Matched-rate benchmark](../../benchmarks/ssr-memory-results/matched.md)
+
+See the [SSR benchmarks guide](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) for the test setup and the QuickJS, V8, Node.js and Bun measurements.

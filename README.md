@@ -2779,6 +2779,21 @@ The V8 package uses the same embedded bundle and supports JIT and Native AOT app
 
 The generated runtime revives tagged `bigint` values for pages that opt in to `PreserveBigIntegers`, adds the supported Web API shims, and can run the same bundle through the optional Node adapter. `LogJavaScriptConsole` enables bounded logs with component context. `ReloadBundleOnChange` enables bundle reload while debugging in Development. [Embedded SSR docs](https://inertia-dotnet.temtem.dev/docs/embedded-ssr)
 
+#### SSR benchmark results
+
+Peak RSS includes the ASP.NET Core host and any sidecar. JIT and Native AOT refer to the .NET host. The matched-rate rows used one renderer at 100 Vue Home requests/s on Linux x64. Packaged V8 used one worker with a 128 MiB heap budget and 64 concurrent clients. Compare JIT and Native AOT within each row.
+
+| Vue Home setup | JIT peak RSS | Native AOT peak RSS | JIT / Native AOT p99 |
+|---|---:|---:|---:|
+| SSR off | 89.7 MiB | 39.3 MiB | 0.64 / 0.62 ms |
+| QuickJS in process | 107.8 MiB | 56.5 MiB | 3.02 / 3.04 ms |
+| Node.js sidecar | 217.0 MiB | 158.3 MiB | 1.27 / 1.31 ms |
+| Bun sidecar | 173.3 MiB | 114.9 MiB | 1.26 / 1.19 ms |
+| Packaged V8 in process, concurrent load | 186.0 MiB | 132.0 MiB | 10.28 / 10.91 ms |
+
+Packaged V8 served 12,078 requests/s on JIT and 10,718 on Native AOT in its concurrent run. See the [SSR benchmarks guide](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) for the controls, React and Svelte results and the original measurements.
+
+
 ```csharp
 builder.Services.AddInertia(o => o.Ssr.UseQuickJs()); // ssr/embedded.js; Workers default to half the processor count, 1 to 8
 ```

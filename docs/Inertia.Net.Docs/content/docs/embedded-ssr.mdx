@@ -17,6 +17,8 @@ Embedded SSR runs the JavaScript that renders the initial HTML inside your .NET 
 
 Both embedded engines support .NET 10 and .NET 11 and Native AOT. JavaScript still runs through the chosen engine. V8 uses executable memory for JavaScript compilation. Start with the defaults and size workers using your page mix, RSS budget and latency target. The benchmark compares runtime memory alongside throughput. [Measurements](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/ssr-memory-results)
 
+See [SSR benchmarks](/docs/ssr-benchmarks) for QuickJS, V8, Node.js and Bun measurements with .NET JIT and Native AOT.
+
 ## Set it up
 
 The template generates the client, render entry, Vite config and .NET registration for React, Vue or Svelte. Choose one embedded engine. Replace the framework or add `--aot` for a Native AOT build.

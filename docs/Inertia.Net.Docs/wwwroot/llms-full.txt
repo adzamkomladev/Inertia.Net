@@ -4928,6 +4928,8 @@ This page sets up a Node.js or Bun server. Both options share the SSR modes, fal
 
 **Fallbacks.** In `Preferred` mode, if the renderer fails, times out or is too busy, Inertia.Net sends the page without server-rendered HTML. The browser then renders it from the page data, as if SSR were off. This is the fallback to client-side rendering, and you see the failure in logs and metrics.
 
+See [SSR benchmarks](/docs/ssr-benchmarks) for QuickJS, V8, Node.js and Bun measurements with .NET JIT and Native AOT.
+
 ## 1. Build the SSR bundle
 
 The SSR bundle is a second build of your pages, made to run on a server instead of in a browser. It starts a small HTTP server that receives a page and answers with its HTML.
@@ -5455,6 +5457,8 @@ Embedded SSR runs the JavaScript that renders the initial HTML inside your .NET 
 
 Both embedded engines support .NET 10 and .NET 11 and Native AOT. JavaScript still runs through the chosen engine. V8 uses executable memory for JavaScript compilation. Start with the defaults and size workers using your page mix, RSS budget and latency target. The benchmark compares runtime memory alongside throughput. [Measurements](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/ssr-memory-results)
 
+See [SSR benchmarks](/docs/ssr-benchmarks) for QuickJS, V8, Node.js and Bun measurements with .NET JIT and Native AOT.
+
 ## Set it up
 
 The template generates the client, render entry, Vite config and .NET registration for React, Vue or Svelte. Choose one embedded engine. Replace the framework or add `--aot` for a Native AOT build.
@@ -5531,6 +5535,44 @@ A deadline, request cancellation, or recoverable memory-limit failure can replac
 - If a browser API is missing, load the shared globals before the framework and move browser-only work into a client lifecycle hook.
 - If V8 cannot load, check the platform and glibc version. Ubuntu 24.04 x64 is the verified target.
 - If a Svelte component reports `lifecycle_outside_component`, check that the Vite SSR build resolves Svelte's server entry. Use the generated config as a reference.
+
+---
+
+# SSR benchmarks
+
+URL: https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks
+
+> Compare QuickJS and V8 in-process rendering and Node.js and Bun sidecars with .NET JIT and Native AOT.
+
+QuickJS and V8 render in the ASP.NET Core process. Node.js and Bun render in a separate process, which can run alongside the app or on another host. JIT and Native AOT refer to how the .NET host runs. The JavaScript engine stays the same in both columns.
+
+## QuickJS and sidecars at the same request rate
+
+The benchmark sent 100 HTTP requests/s to the Vue Home fixture on a GitHub-hosted Linux x64 runner with one renderer. Each cell is the median of three fresh runs. Peak RSS includes the .NET process and any sidecar. p99 is HTTP response latency in milliseconds. Use these numbers to estimate how much memory each setup adds under the same load.
+
+| Renderer | Where it runs | JIT peak RSS | Native AOT peak RSS | JIT p99 | Native AOT p99 |
+|---|---|---:|---:|---:|---:|
+| SSR off | .NET host only | 89.7 MiB | 39.3 MiB | 0.64 ms | 0.62 ms |
+| Precomputed HTML through the SSR gateway | In process, no JavaScript execution | 90.7 MiB | 39.8 MiB | 0.57 ms | 0.61 ms |
+| QuickJS | In process | 107.8 MiB | 56.5 MiB | 3.02 ms | 3.04 ms |
+| Node.js | Sidecar | 217.0 MiB | 158.3 MiB | 1.27 ms | 1.31 ms |
+| Bun | Sidecar | 173.3 MiB | 114.9 MiB | 1.26 ms | 1.19 ms |
+
+All five setups sustained 100 requests/s. The precomputed control shows how much passing HTML through the gateway adds. QuickJS used the least memory among the live renderers in this workload. Larger pages and higher request rates can change the ranking. The matched-rate study also measured a V8 prototype with a custom launcher. Packaged V8 measurements are below. [Matched-rate method and raw results](https://github.com/adzamkomladev/Inertia.Net/blob/main/benchmarks/ssr-memory-results/matched.md)
+
+## Embedded V8 under concurrent load
+
+A separate run measured the packaged V8 engine, version 15.8.62.23, in a regular ASP.NET Core app, with one worker and a 128 MiB JavaScript heap budget. Each framework used the same runner for its JIT and Native AOT comparison. Each cell is the median of three rounds with 64 concurrent clients, three seconds of warm-up and ten seconds of measured traffic. Peak RSS covers the whole host. Compare the two .NET modes within each row.
+
+| Fixture | JIT req/s | Native AOT req/s | JIT peak RSS | Native AOT peak RSS | JIT p99 | Native AOT p99 |
+|---|---:|---:|---:|---:|---:|---:|
+| React Home | 32,557 | 31,449 | 220.1 MiB | 164.3 MiB | 2.93 ms | 2.63 ms |
+| Vue Home | 12,078 | 10,718 | 186.0 MiB | 132.0 MiB | 10.28 ms | 10.91 ms |
+| Svelte Home | 52,911 | 52,131 | 211.6 MiB | 157.9 MiB | 1.92 ms | 1.78 ms |
+
+The V8 run used a different load pattern from the QuickJS and sidecar run. The two tables answer different sizing questions. For the worker-count trade-off, see the four- and ten-worker rows in the source results. [Packaged V8 method and raw results](https://github.com/adzamkomladev/Inertia.Net/blob/main/benchmarks/ssr-memory-results/preview.md)
+
+For your deployment, measure peak RSS, throughput and p99 with your own bundles and payloads. Include all child processes when measuring sidecar RSS. See [Embedded SSR](/docs/embedded-ssr) for in-process configuration and [Server-side rendering](/docs/server-side-rendering) for sidecar configuration.
 
 ---
 
@@ -6070,6 +6112,8 @@ URL: https://inertia-dotnet.temtem.dev/docs/performance
 The benchmarks cover page rendering, partial reloads, deferred props, SSR, caching and state storage. They are controlled microbenchmarks, not estimates of production throughput.
 
 To compare a whole app with Next.js, TanStack Start, Nuxt and Laravel, see [Framework comparison](/docs/framework-comparison).
+
+See [SSR benchmarks](/docs/ssr-benchmarks) for QuickJS, V8, Node.js and Bun measurements with .NET JIT and Native AOT.
 
 ## Measuring prop caches
 
