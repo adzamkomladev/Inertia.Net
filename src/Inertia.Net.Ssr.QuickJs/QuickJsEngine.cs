@@ -22,7 +22,9 @@ internal sealed partial class QuickJsEngine : ISsrEngine
     private readonly SsrOptions _ssr;
     private readonly string _bundlePath;
     private readonly ILogger _logger;
-    private readonly BlockingCollection<Job> _jobs = [];
+    // The gateway bounds active calls by the worker count (at most 64). Cancelled calls release their
+    // gateway slots before a recycling worker can dequeue them, so dispatch needs its own bound too.
+    private readonly BlockingCollection<Job> _jobs = new(64);
     private Worker[] _workers = [];
     private byte[]? _bytecode;
     private volatile bool _ready;
@@ -105,7 +107,11 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         job.Cancellation = cancellationToken.UnsafeRegister(static state => ((Job)state!).CancelIfQueued(), job);
         try
         {
-            _jobs.Add(job, CancellationToken.None);
+            if (!_jobs.TryAdd(job))
+            {
+                job.Cancellation.Dispose();
+                return new(SsrEngineResult.Failed(SsrFailure.Overloaded, "All QuickJS dispatch slots are occupied."));
+            }
         }
         catch (InvalidOperationException)
         {
@@ -177,7 +183,7 @@ internal sealed partial class QuickJsEngine : ISsrEngine
     {
         private int _state; // 0 queued, 1 taken by a worker, 2 cancelled while queued
 
-        public ReadOnlyMemory<byte> Page { get; } = page;
+        public ReadOnlyMemory<byte> Page { get; private set; } = page;
 
         public CancellationToken CancellationToken { get; } = cancellationToken;
 
@@ -197,6 +203,7 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         {
             if (Interlocked.CompareExchange(ref _state, 2, 0) == 0)
             {
+                Page = default; // release the page immediately, even while the cancelled job waits in the queue
                 Completion.TrySetResult(SsrEngineResult.Failed(SsrFailure.Timeout, "The render was cancelled before a QuickJS worker took it."));
             }
         }
@@ -313,12 +320,14 @@ internal sealed partial class QuickJsEngine : ISsrEngine
             Interlocked.Increment(ref _engine.Recycles);
             try
             {
-                Create(CancellationToken.None);
+                using var timeout = new CancellationTokenSource(_engine._options.StartupTimeout);
+                using var registration = timeout.Token.UnsafeRegister(static state => ((Worker)state!).Interrupt(), this);
+                Create(timeout.Token);
             }
             catch (QuickJsException ex)
             {
                 Free();
-                // Same bytecode as at startup, so only memory can make this fail; the next render tries again.
+                // A failed or timed-out replacement leaves the next render to retry with a fresh runtime.
                 LogLoadFailed(_engine._logger, _engine._bundlePath, ex.Message);
             }
         }

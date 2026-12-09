@@ -310,7 +310,7 @@ internal sealed partial class DevToolsRecorder
         {
             var requestBody = await ReadRequestBodyAsync(httpContext.Request);
             var now = _time.GetUtcNow();
-            var tab = Header(httpContext.Request, "X-Inertia-Devtools-Tab");
+            var tab = RecordedHeader(httpContext.Request.Headers, "X-Inertia-Devtools-Tab");
             var requestType = RequestType(httpContext.Request, capture.PageBytes > 0);
             var (json, summary) = Write(httpContext, capture, requestBody, requestType, tab, now, failed);
             Add(new Stored(capture.Id, tab ?? "", capture.Component, requestType, now, json, summary, Interlocked.Increment(ref _sequence)));
@@ -513,7 +513,13 @@ internal sealed partial class DevToolsRecorder
     private static bool IsPrefetch(HttpRequest request) =>
         string.Equals(request.Headers[InertiaHeaders.Purpose], "prefetch", StringComparison.OrdinalIgnoreCase);
 
-    private static string? Header(HttpRequest request, string name) => request.Headers[name].ToString() is { Length: > 0 } value ? value : null;
+    // Metadata and list summaries must honor the same header masks as the detailed HTTP view.
+    private string? RecordedHeader(IHeaderDictionary headers, string name)
+    {
+        var values = headers[name];
+        if (StringValues.IsNullOrEmpty(values)) return null;
+        return IsSensitive(name) ? Redacted : values.ToString();
+    }
 
     private static bool IsTextBody(HttpRequest request) =>
         request.ContentType is { } type
@@ -597,14 +603,16 @@ internal sealed partial class DevToolsRecorder
         try
         {
             request.Body.Position = 0;
-            var buffer = new byte[_options.MaxBodyBytes + 1];
+            // Probe one byte past the declared length so an understated length cannot produce a partial recording.
+            var limit = (int)(request.ContentLength ?? _options.MaxBodyBytes);
+            var buffer = new byte[checked(limit + 1)];
             var read = 0;
             while (read < buffer.Length && await request.Body.ReadAsync(buffer.AsMemory(read), request.HttpContext.RequestAborted) is var n and > 0)
             {
                 read += n;
             }
 
-            if (read > _options.MaxBodyBytes)
+            if (read > limit)
             {
                 return Body.Omitted("too-large");
             }
@@ -698,22 +706,22 @@ internal sealed partial class DevToolsRecorder
             writer.WriteString("timestamp", now.ToString("O", CultureInfo.InvariantCulture));
             writer.WriteNumber("utime", now.ToUnixTimeMilliseconds() / 1000.0);
             WriteStringOrNull(writer, "tabUuid", tab);
-            WriteStringOrNull(writer, "batchId", string.IsNullOrEmpty(request.Headers[InertiaHeaders.Inertia]) ? null : Header(request, "X-Inertia-Devtools-Parent"));
+            WriteStringOrNull(writer, "batchId", string.IsNullOrEmpty(request.Headers[InertiaHeaders.Inertia]) ? null : RecordedHeader(request.Headers, "X-Inertia-Devtools-Parent"));
             if (capture.PageBytes > 0)
             {
                 writer.WriteNumber("responseBytes", capture.PageBytes);
             }
 
             writer.WriteNumber("serverTimingMs", Math.Round(Stopwatch.GetElapsedTime(capture.Started).TotalMilliseconds, 2));
-            var location = HeaderValue(response.Headers[InertiaHeaders.Location])
-                ?? HeaderValue(response.Headers[InertiaHeaders.Redirect])
-                ?? (status is >= 300 and < 400 ? HeaderValue(response.Headers.Location) : null);
+            var location = RecordedHeader(response.Headers, InertiaHeaders.Location)
+                ?? RecordedHeader(response.Headers, InertiaHeaders.Redirect)
+                ?? (status is >= 300 and < 400 ? RecordedHeader(response.Headers, "Location") : null);
             if (location is not null)
             {
                 writer.WriteString("redirectLocation", RedactUrl(location));
             }
 
-            if (Header(request, "X-Inertia-Devtools-Visit") is { } visit)
+            if (RecordedHeader(request.Headers, "X-Inertia-Devtools-Visit") is { } visit)
             {
                 writer.WriteString("visitId", visit);
             }
@@ -756,8 +764,6 @@ internal sealed partial class DevToolsRecorder
 
         return (buffer.WrittenMemory.ToArray(), summaryStart..summaryEnd);
     }
-
-    private static string? HeaderValue(StringValues value) => value.ToString() is { Length: > 0 } text ? text : null;
 
     private static Body ReadResponseBody(HttpResponse response, DevToolsCapture capture)
     {
@@ -1031,6 +1037,21 @@ internal sealed partial class DevToolsRecorder
 
     private string RedactUrl(string url)
     {
+        // Strip userinfo only from the authority, keeping the original encoding of paths and queries.
+        if (url.Contains('@', StringComparison.Ordinal))
+        {
+            var start = url.IndexOf("//", StringComparison.Ordinal);
+            if (start == 0 || (start > 0 && url[start - 1] == ':' && !url.AsSpan(0, start).ContainsAny('/', '?', '#')))
+            {
+                start += 2;
+                var authority = url.AsSpan(start);
+                var end = authority.IndexOfAny('/', '?', '#');
+                if (end >= 0) authority = authority[..end];
+                var at = authority.LastIndexOf('@');
+                if (at >= 0) url = url.Remove(start, at + 1);
+            }
+        }
+
         var fragmentStart = url.IndexOf('#', StringComparison.Ordinal);
         // A redirect fragment can carry credentials, including a hash router's own query.
         if (fragmentStart >= 0 && url.AsSpan(fragmentStart + 1).IndexOfAny("=?&%") >= 0)
@@ -1043,14 +1064,29 @@ internal sealed partial class DevToolsRecorder
         if (queryStart < 0 || (fragmentStart >= 0 && fragmentStart < queryStart)) return url;
         var queryEnd = fragmentStart < 0 ? url.Length : fragmentStart;
         var query = QueryHelpers.ParseQuery(url[queryStart..queryEnd]);
-        if (!query.Keys.Any(IsSensitive)) return url;
-
-        foreach (var key in query.Keys)
+        var changed = false;
+        foreach (var (key, values) in query)
         {
-            if (IsSensitive(key)) query[key] = Redacted;
+            // Authentication redirects often wrap another URL (ReturnUrl). Treat its parameters as
+            // opaque instead of recursively decoding attacker-controlled nesting.
+            if (!IsSensitive(key) && !ContainsNestedUrl(values)) continue;
+            query[key] = Redacted;
+            changed = true;
         }
 
-        return url[..queryStart] + QueryString.Create(query).ToUriComponent() + url[queryEnd..];
+        return changed ? url[..queryStart] + QueryString.Create(query).ToUriComponent() + url[queryEnd..] : url;
+    }
+
+    private static bool ContainsNestedUrl(StringValues values)
+    {
+        foreach (var value in values)
+        {
+            if (value is null) continue;
+            if (value.AsSpan().ContainsAny('?', '#') && value.Contains('=', StringComparison.Ordinal)) return true;
+            if (value.Contains('@', StringComparison.Ordinal) && value.Contains("//", StringComparison.Ordinal)) return true;
+        }
+
+        return false;
     }
 
     private void WriteBody(Utf8JsonWriter writer, string name, Body body)

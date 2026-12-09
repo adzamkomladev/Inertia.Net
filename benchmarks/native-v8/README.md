@@ -33,7 +33,7 @@ measure a separately optimized Node bundle or the stock Inertia HTTP server.
 
 ## Run
 
-Use Linux x64 with .NET SDK 11.0.100, .NET 10 runtime and targeting packs, Clang 22,
+Use Linux x64 with .NET SDK 11.0.101, .NET 10 runtime and targeting packs, Clang 22,
 GNU ld, zlib development headers, curl, unzip, Python 3.10+, Node and Bun on PATH. Run from the repository root.
 Build the normal Linux x64 QuickJS native artifact using the repository instructions,
 or copy libinertia_quickjs.so from the matching Inertia.Net.Ssr.QuickJs package into

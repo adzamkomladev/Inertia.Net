@@ -150,6 +150,26 @@ public sealed class LiveSignalRTests
     }
 
     [Fact]
+    public async Task A_denied_repeat_subscription_stops_delivery_and_releases_the_slot()
+    {
+        var allowed = true;
+        await using var app = await LiveApp.StartAsync(options =>
+        {
+            options.MaxSubscriptionsPerConnection = 1;
+            options.Authorize((_, _, _) => ValueTask.FromResult(Volatile.Read(ref allowed)));
+        });
+        await using var client = await app.ConnectAsync();
+        Assert.True(await client.SubscribeAsync(OrderUpdated.Channel));
+        Volatile.Write(ref allowed, false);
+        Assert.False(await client.SubscribeAsync(OrderUpdated.Channel));
+        await app.Live.PublishAsync(OrderUpdated, cancellationToken: Ct);
+
+        Assert.True(await client.SubscribeAsync(StatsChanged.Channel));
+        await app.Live.PublishAsync(StatsChanged, cancellationToken: Ct);
+        Assert.Equal("public:stats", (await client.NextAsync()).Key);
+    }
+
+    [Fact]
     public async Task Private_channels_are_denied_by_default()
     {
         await using var app = await LiveApp.StartAsync();

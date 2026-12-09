@@ -289,6 +289,42 @@ public sealed class DevToolsParityTests
     }
 
     [Theory]
+    [InlineData("https://user:hidden@site.test/path?ok=yes")]
+    [InlineData("//user:hidden@site.test/path")]
+    [InlineData("/login?ReturnUrl=%2Fcallback%3Ftoken%3Dhidden&ok=yes")]
+    [InlineData("/login?next=%2Faccount%3Fcredential%3Dhidden")]
+    public async Task Credentials_are_removed_from_recorded_URLs_and_summaries(string target)
+    {
+        var harness = Recording(options => options.RedactedKeys.Add("credential"));
+        var http = harness.Context();
+        http.Response.StatusCode = 302;
+        http.Response.Headers.Location = target;
+        http.Response.Headers.Link = $"<{target}>; rel=next";
+        http.Response.Headers["Refresh"] = $"0; url={target}";
+        var entry = await RecordAsync(harness, http);
+        Assert.Equal(target, http.Response.Headers.Location.ToString());
+        Assert.DoesNotContain("hidden", entry.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("hidden", (await ListAsync(harness)).ToJsonString(), StringComparison.Ordinal);
+        if (target.Contains("ok=yes", StringComparison.Ordinal))
+            Assert.Contains("ok=yes", (string?)entry["__meta"]!["redirectLocation"], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Location")]
+    [InlineData("X-Inertia-Location")]
+    [InlineData("X-Inertia-Redirect")]
+    public async Task Configured_header_masking_applies_to_redirect_metadata(string header)
+    {
+        var harness = Recording(options => options.RedactedKeys.Add(header));
+        var http = harness.Context();
+        http.Response.StatusCode = 302;
+        http.Response.Headers[header] = "/private/hidden";
+        var entry = await RecordAsync(harness, http);
+        Assert.DoesNotContain("hidden", entry.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("hidden", (await ListAsync(harness)).ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(15, "present")]
     [InlineData(16, "present")]
     [InlineData(17, "omitted")]
@@ -374,6 +410,19 @@ public sealed class DevToolsParityTests
         Assert.Equal(2, body["documents"]!.AsArray().Count);
         Assert.Equal("one.txt", (string?)body["documents"]![0]!["name"]);
         Assert.Equal("two.txt", (string?)body["documents"]![1]!["name"]);
+    }
+
+    [Fact]
+    public async Task An_understated_request_length_cannot_record_a_partial_body()
+    {
+        var harness = Recording();
+        var http = harness.Context().AsInertia();
+        http.Request.ContentType = "application/x-www-form-urlencoded";
+        http.Request.Body = new MemoryStream("key=value&other=more"u8.ToArray());
+        http.Request.ContentLength = 9;
+        var entry = await RecordAsync(harness, http);
+        Assert.Equal("too-large", (string?)entry["http"]!["requestBody"]!["reason"]);
+        Assert.Equal(0, http.Request.Body.Position);
     }
 
     [Fact]
