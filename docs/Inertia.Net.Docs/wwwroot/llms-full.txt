@@ -5523,7 +5523,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
    </ItemGroup>
    ```
 
-   Run `npm run build` before `dotnet publish -c Release -o publish`. Confirm that `publish/ssr/embedded.js`, the browser assets and the engine's native library are present. Include `-p:PublishAot=true` and the target RID when publishing an AOT-ready app.
+   If the published Vite manifest is missing, copy the manifest item from the generated project file. Run `npm run build` before `dotnet publish -c Release -o publish`. Confirm that `publish/ssr/embedded.js`, the browser assets including `publish/wwwroot/build/.vite/manifest.json`, and the engine's native library are present. Include `-p:PublishAot=true` and the target RID when publishing an AOT-ready app.
 
 6. **Check a full page load.** Stop the Vite dev server and run the published app from its publish directory. Open a route with an ordinary browser navigation or request it with `curl` and inspect the response HTML for `data-server-rendered` and the page's actual markup. Follow with a browser interaction to verify hydration. During verification, use `SsrMode.Required` to surface missing bundles or engine startup errors.
 

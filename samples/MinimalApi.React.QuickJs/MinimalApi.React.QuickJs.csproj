@@ -17,6 +17,8 @@
     <Content Remove="node_modules\**;ClientApp\**;ssr\**;package*.json;tsconfig*.json" />
     <None Remove="node_modules\**;ClientApp\**;ssr\**;app.html" />
     <Content Include="app.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="wwwroot/build/.vite/manifest.json" Condition="Exists('wwwroot/build/.vite/manifest.json')"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- The embedded SSR bundle is read from the content root: published with the app, not served. -->
     <None Include="ssr\embedded.js" CopyToPublishDirectory="PreserveNewest" Condition="Exists('ssr\embedded.js')" />
   </ItemGroup>
