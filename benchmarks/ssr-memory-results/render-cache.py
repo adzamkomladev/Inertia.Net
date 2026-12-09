@@ -18,13 +18,13 @@ from urllib.request import urlopen
 
 
 ENGINES = ("v8", "quickjs", "node-sidecar", "bun-sidecar", "node-managed", "bun-managed")
-URLS = ("/", "/todos")
-RATE = 50
-SECONDS = 5
-
-
-def pinned(command, cpus):
-    return ["taskset", "--cpu-list", ",".join(map(str, cpus)), *command]
+WORKLOADS = (
+    ("/", 0),
+    ("/todos", 25),
+    ("/todos?perPage=100", 100),
+    ("/todos?perPage=1000", 1000),
+)
+FIRST_VISITS = 8
 
 
 def port():
@@ -115,16 +115,13 @@ def visit(base, path):
     return elapsed, body
 
 
-def run(host, driver, renderer, cache):
+def run(host, renderer, cache, workload):
+    path, todo_rows = workload
     name, _, layout = renderer.partition("-")
-    cpus = sorted(os.sched_getaffinity(0))
-    server_cpus, driver_cpus = cpus[:len(cpus) // 2], cpus[len(cpus) // 2:]
-    if not server_cpus:
-        raise RuntimeError("The benchmark needs at least two CPUs for separate server and client affinity")
     app_port, ssr_port = port(), port()
     env = dict(os.environ, ASPNETCORE_ENVIRONMENT="Production", ASPNETCORE_URLS=f"http://127.0.0.1:{app_port}",
                PROBE_MODE="ssr", PROBE_SSR_PORT=str(ssr_port), PROBE_SSR_COMMON_BUNDLE="1", PROBE_LOG="1",
-               PROBE_SSR_CACHE={"off": "0", "cached": "1", "prewarmed": "prewarm"}[cache],
+               PROBE_SSR_CACHE={"off": "0", "cached": "1", "prewarmed": "prewarm"}[cache], PROBE_SSR_PREWARM_PATH=path,
                PROBE_SSR="external" if layout == "sidecar" else name,
                INERTIA_SSR_PORT=str(ssr_port), DOTNET_gcServer="0")
     env["Logging__LogLevel__Default"] = "Warning"
@@ -136,59 +133,53 @@ def run(host, driver, renderer, cache):
     def outcomes():
         return metrics()["ssrOutcomes"]
 
-    rows = []
     with ExitStack() as stack:
         pids = []
         if layout == "sidecar":
-            child = stack.enter_context(process(pinned([name, str(Path(host[-1]).parent / "ssr-embedded.mjs")], server_cpus), env))
+            child = stack.enter_context(process([name, str(Path(host[-1]).parent / "ssr-embedded.mjs")], env))
             ready(lambda: get(f"http://127.0.0.1:{ssr_port}", "/health"), child)
             pids.append(child.pid)
 
         started = time.perf_counter_ns()
-        app = stack.enter_context(process(pinned(host, server_cpus), env))
-        initial = ready(outcomes, app)
-        if cache == "prewarmed":
-            prewarm = ready(lambda: data if (data := metrics())["prewarmCompleted"] == len(URLS) else None, app)
-            if prewarm["ssrOutcomes"] != {"rendered/ok": len(URLS)}:
-                raise RuntimeError(f"Expected both prewarm paths to render: {prewarm}")
-        elif initial:
-            raise RuntimeError(f"Expected no renders before the first visit: {initial}")
-        ready_ms = (time.perf_counter_ns() - started) / 1e6
+        app = stack.enter_context(process(host, env))
         pids.append(app.pid)
 
-        if cache != "off":
-            for index, path in enumerate(URLS, 1):
-                first, expected = visit(base, path)
-                current = outcomes()
-                renders = len(URLS) if cache == "prewarmed" else index
-                hits = index if cache == "prewarmed" else 0
-                if current.get("rendered/ok") != renders or current.get("rendered/cache", 0) != hits:
-                    raise RuntimeError(f"Unexpected first visit at {path}: {current}")
-                # No follow-up for this route until both first visits have been checked.
-                rows.append((dict(path=path, first_ms=first, bytes=len(expected), ready_ms=ready_ms), expected))
-            for row, expected in rows:
-                before = outcomes().get("rendered/cache", 0)
-                followups = [visit(base, row["path"]) for _ in range(20)]
-                if any(body != expected for _, body in followups) or outcomes().get("rendered/cache") != before + 20:
-                    raise RuntimeError(f"Expected all repeat visits to hit the cache: {row['path']}")
-                row["repeat_p50_ms"] = median(elapsed for elapsed, _ in followups)
-            return [row for row, _ in rows]
-        else:
-            for path in URLS:
-                _, body = visit(base, path)
-                before = outcomes().get("rendered/ok", 0)
-                with rss_samples(pids) as samples:
-                    result = json.loads(subprocess.check_output(
-                        pinned([*driver, "load", base + path, "--expect", "data-server-rendered", "--connections", "8",
-                                "--rate", str(RATE), "--warmup", "2", "--seconds", str(SECONDS)], driver_cpus),
-                        env=dict(os.environ, DOTNET_gcServer="0"), text=True, timeout=30))
-                after = outcomes()
-                if (result["errors"] or result["rps"] < RATE * 0.95
-                        or after.get("rendered/ok", 0) - before < RATE * SECONDS * 0.95
-                        or set(after) != {"rendered/ok"}):
-                    raise RuntimeError(f"Invalid uncached load at {path}: {result}, {after}")
-                rows.append(dict(path=path, rps=result["rps"], p50_ms=result["p50Ms"], p99_ms=result["p99Ms"], peak_mib=max(samples), bytes=len(body)))
-    return rows
+        with rss_samples(pids) as initial_samples:
+            initial = ready(outcomes, app)
+            if cache == "prewarmed":
+                prewarm = ready(lambda: value if (value := metrics())["prewarmCompleted"] == 1 else None, app)
+                if prewarm["ssrOutcomes"] != {"rendered/ok": 1}:
+                    raise RuntimeError(f"Expected the configured prewarm URL to render: {prewarm}")
+            elif initial:
+                raise RuntimeError(f"Expected no renders before the first visit: {initial}")
+            ready_ms = (time.perf_counter_ns() - started) / 1e6
+            ready_mib = sum(rss(pid) for pid in pids) / 1024
+
+            first_ms, body = visit(base, path)
+            if todo_rows and body.count(b"<tr") != todo_rows + 1:
+                raise RuntimeError(f"Expected {todo_rows} rendered todo rows and one table header at {path}")
+            expected_first = {"rendered/ok": 1, "rendered/cache": 1} if cache == "prewarmed" else {"rendered/ok": 1}
+            if outcomes() != expected_first:
+                raise RuntimeError(f"Unexpected first visit at {path}: {outcomes()}")
+
+            repeat_ms = []
+            for _ in range(FIRST_VISITS - 1):
+                elapsed, repeat_body = visit(base, path)
+                if repeat_body != body:
+                    raise RuntimeError(f"SSR response changed at {path}")
+                repeat_ms.append(elapsed)
+
+            expected_total = {
+                "off": {"rendered/ok": FIRST_VISITS},
+                "cached": {"rendered/ok": 1, "rendered/cache": FIRST_VISITS - 1},
+                "prewarmed": {"rendered/ok": 1, "rendered/cache": FIRST_VISITS},
+            }[cache]
+            if outcomes() != expected_total:
+                raise RuntimeError(f"Unexpected SSR outcomes at {path}: {outcomes()}")
+            initial_samples.append(sum(rss(pid) for pid in pids) / 1024)
+
+        return dict(path=path, todo_rows=todo_rows, bytes=len(body), first_ms=first_ms, repeat_p50_ms=median(repeat_ms),
+                    ready_ms=ready_ms, ready_mib=ready_mib, peak_mib=max(initial_samples))
 
 
 def main():
@@ -198,22 +189,21 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--rounds", default=3, type=int)
     args = parser.parse_args()
-    driver = ["dotnet", str(args.jit.resolve())]
-    builds = {"jit": driver, "aot": [str(args.aot.resolve())]}
+    builds = {"jit": ["dotnet", str(args.jit.resolve())], "aot": [str(args.aot.resolve())]}
     with args.output.open("w", newline="") as output:
-        columns = ("round", "renderer", "build", "cache", "path", "bytes", "rps", "p50_ms", "p99_ms", "peak_mib",
-                   "first_ms", "repeat_p50_ms", "ready_ms")
+        columns = ("round", "renderer", "build", "cache", "path", "todo_rows", "bytes",
+                   "first_ms", "repeat_p50_ms", "ready_ms", "ready_mib", "peak_mib")
         writer = csv.DictWriter(output, fieldnames=columns, lineterminator="\n")
         writer.writeheader()
         for round_number in range(1, args.rounds + 1):
-            order = list(itertools.product(ENGINES, builds, ("off", "cached", "prewarmed")))
+            order = list(itertools.product(WORKLOADS, ENGINES, builds, ("off", "cached", "prewarmed")))
             if round_number % 2 == 0:
                 order.reverse()
-            for renderer, build, cache in order:
-                print(round_number, renderer, build, cache, flush=True)
-                for row in run(builds[build], driver, renderer, cache):
-                    rounded = {key: round(value, 3) if isinstance(value, float) else value for key, value in row.items()}
-                    writer.writerow(dict(round=round_number, renderer=renderer, build=build, cache=cache, **rounded))
+            for workload, renderer, build, cache in order:
+                print(round_number, workload[0], renderer, build, cache, flush=True)
+                row = run(builds[build], renderer, cache, workload)
+                rounded = {key: round(value, 3) if isinstance(value, float) else value for key, value in row.items()}
+                writer.writerow(dict(round=round_number, renderer=renderer, build=build, cache=cache, **rounded))
                 output.flush()
 
 

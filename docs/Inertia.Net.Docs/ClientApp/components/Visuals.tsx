@@ -454,23 +454,26 @@ export function Flow({ nodes, edges, height = 300, caption, narrow }: { nodes: F
 }
 
 export type BarDatum = { label: string; value: number; note?: string }
+type BarGroup = { label: string; values: number[] }
+type BarSeries = { label: string; color: string }
 
-const fmt = new Intl.NumberFormat('en-US')
+const fmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 
-/** Horizontal bar chart. Bars are scaled to the largest value; the number is always printed, so color is not the only cue. */
+/** Horizontal bar chart with one shared scale. Labels and values remain visible without animation. */
 export function Bars({
   title,
   unit,
   data,
   lowerIsBetter,
+  series,
 }: {
   title: string
   unit?: string
-  data: BarDatum[]
   lowerIsBetter?: boolean
-}): ReactNode {
-  const max = Math.max(...data.map((d) => d.value))
-  const best = lowerIsBetter ? Math.min(...data.map((d) => d.value)) : max
+} & ({ data: BarDatum[]; series?: never } | { data: BarGroup[]; series: BarSeries[] })): ReactNode {
+  const values = data.flatMap((d) => 'values' in d ? d.values : [d.value])
+  const max = Math.max(...values) || 1
+  const best = lowerIsBetter ? Math.min(...values) : max
   const [figRef, seen] = useSeen<HTMLElement>()
   const [armed, setArmed] = useState(false)
   const [run, setRun] = useState(0)
@@ -489,23 +492,47 @@ export function Bars({
           <ReplayButton onClick={() => setRun((r) => r + 1)} />
         </span>
       </figcaption>
+      {series && (
+        <ul aria-label="Chart legend" className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground">
+          {series.map((item) => (
+            <li key={item.label} className="flex items-center gap-1.5">
+              <span aria-hidden className="size-2.5 rounded-sm" style={{ background: item.color }} />
+              {item.label}
+            </li>
+          ))}
+        </ul>
+      )}
       <ul className="space-y-2.5">
         {data.map((d, i) => {
           const brand = brandOf(d.label)
+          const amounts = 'values' in d ? d.values : [d.value]
           return (
             <li key={`${run}-${d.label}`} className="grid grid-cols-1 items-center gap-x-3 gap-y-1 text-xs sm:grid-cols-[14rem_1fr]">
               <span className="flex items-center gap-2 text-foreground" title={d.label}>
                 {brand && <BrandMark brand={brand} className="size-5" />}
-                <span className="truncate">{d.label}</span>
+                <span>{d.label}</span>
               </span>
-              <div className="flex items-center gap-2">
-                <div className="h-5 flex-1 overflow-hidden rounded bg-muted">
-                  <div
-                    className={`bar-grow h-full rounded ${brand ? '' : d.value === best ? 'bg-primary' : 'bg-primary/45'}`}
-                    style={{ animationDelay: `${i * 140}ms`, width: `${Math.max((d.value / max) * 100, 1)}%`, ...(brand && { background: brand.name === 'Inertia.Net' && /JIT/.test(d.label) ? `color-mix(in oklab, ${brand.bar} 58%, var(--card))` : brand.bar }) }}
-                  />
-                </div>
-                <span className="w-16 text-right font-mono tabular-nums text-foreground">{fmt.format(d.value)}</span>
+              <div className="space-y-1">
+                {amounts.map((amount, j) => {
+                  const group = series?.[j]
+                  const brandColor = brand?.name === 'Inertia.Net' && /JIT/.test(d.label)
+                    ? `color-mix(in oklab, ${brand.bar} 58%, var(--card))`
+                    : brand?.bar
+                  return (
+                    <div className="flex items-center gap-2" key={j} title={[d.label, group?.label, `${fmt.format(amount)} ${unit ?? ''}`.trim()].filter(Boolean).join(' · ')}>
+                      <div aria-hidden className={`flex-1 overflow-hidden rounded bg-muted ${series ? 'h-3' : 'h-5'}`}>
+                        <div
+                          className={`bar-grow h-full rounded ${amount === best ? 'bg-primary' : 'bg-primary/45'}`}
+                          style={{ animationDelay: `${i * 140}ms`, width: `${(amount / max) * 100}%`, background: group?.color ?? brandColor }}
+                        />
+                      </div>
+                      <span className="w-16 text-right font-mono tabular-nums text-foreground">
+                        {group && <span className="sr-only">{group.label} </span>}
+                        {fmt.format(amount)}
+                      </span>
+                    </div>
+                  )
+                })}
               </div>
             </li>
           )

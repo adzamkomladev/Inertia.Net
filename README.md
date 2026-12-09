@@ -2794,17 +2794,18 @@ The [manual embedded SSR setup](https://inertia-dotnet.temtem.dev/docs/embedded-
 
 #### SSR benchmark results
 
-The same React bundle serves `/` and `/todos` (25 rows) on .NET JIT and Native AOT. The charts compare embedded V8 and QuickJS, external Node.js and Bun sidecars, and app-managed Node.js and Bun child processes. In-process Node.js and Bun are unavailable.
+The same React bundle serves Home (`/`) and three Todos variants on .NET JIT and Native AOT.
 
-**Uncached SSR** shows median response latency at 50 requests/s.
+| Page | URL | Rendered todo rows |
+|---|---|---:|
+| Home | `/` | — |
+| Todos | `/todos` | 25 |
+| Todos | `/todos?perPage=100` | 100 |
+| Todos | `/todos?perPage=1000` | 1,000 |
 
-![Uncached SSR median latency by renderer, route and .NET build](docs/Inertia.Net.Docs/wwwroot/benchmarks/ssr-uncached.png)
-
-**Cached SSR** shows the first public visit with an empty cache versus one filled by startup prewarm.
-
-![First HTML visit latency with SSR caching and startup prewarming](docs/Inertia.Net.Docs/wwwroot/benchmarks/ssr-cache-prewarm.png)
-
-See the [SSR benchmarks guide](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) for exact values, peak memory, and methodology.
+The interactive charts compare embedded V8 and QuickJS, Node.js and Bun sidecars, and managed Node.js and Bun child processes.
+Select a route and .NET build to see uncached SSR latency, cached and prewarmed first visits, and peak memory in all three modes.
+[Interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) · [Raw measurements](benchmarks/ssr-memory-results/render-cache.csv)
 
 ```csharp
 builder.Services.AddInertia(o => o.Ssr.UseQuickJs()); // ssr/embedded.js; Workers default to half the processor count, 1 to 8

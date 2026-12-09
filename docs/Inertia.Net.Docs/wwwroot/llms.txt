@@ -48,7 +48,7 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 
 - [Server-side rendering](https://inertia-dotnet.temtem.dev/docs/server-side-rendering): Send finished HTML on full page loads, rendered by a Node.js or Bun server or inside the app, with caching and safe fallbacks.
 - [Embedded SSR](https://inertia-dotnet.temtem.dev/docs/embedded-ssr): Render React, Vue or Svelte inside ASP.NET Core with QuickJS or V8.
-- [SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks): Compare V8 and QuickJS, Node.js and Bun sidecars, and managed Node.js and Bun on JIT and Native AOT, with and without SSR cache prewarming.
+- [SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks): Compare latency and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes.
 - [Vite](https://inertia-dotnet.temtem.dev/docs/vite-integration): Manifest tags, the dev-server hot file, asset base URLs, prefetching and CSP nonces.
 - [Asset versioning](https://inertia-dotnet.temtem.dev/docs/asset-versioning): Tell the client when its JavaScript and CSS are stale, and reload once when they are.
 - [CSRF protection](https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery): Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.

@@ -105,8 +105,4 @@ The embedded bundle contains your framework’s server renderer and page compone
 
 ## JIT and Native AOT benchmarks
 
-Both charts use the same React bundle for `/` and `/todos` (25 rows). See the [SSR benchmarks guide](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) for exact values, peak memory and methodology.
-
-![Uncached SSR median latency at 50 requests/s](https://raw.githubusercontent.com/adzamkomladev/Inertia.Net/v1.13.2/docs/Inertia.Net.Docs/wwwroot/benchmarks/ssr-uncached.png)
-
-![First HTML visit with an empty SSR cache or after startup prewarm](https://raw.githubusercontent.com/adzamkomladev/Inertia.Net/v1.13.2/docs/Inertia.Net.Docs/wwwroot/benchmarks/ssr-cache-prewarm.png)
+Explore Home (`/`), `/todos` (25 rows), `/todos?perPage=100` (100 rows), and `/todos?perPage=1000` (1,000 rows). Each route has animated charts for JIT and Native AOT that show uncached latency, cached and prewarmed first visits, and peak memory. [Interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks)

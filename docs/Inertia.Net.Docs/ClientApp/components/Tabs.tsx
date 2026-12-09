@@ -29,7 +29,17 @@ function remember(label: string) {
   window.dispatchEvent(new CustomEvent(changeEvent, { detail: label }))
 }
 
-export function Tabs({ children, defaultValue }: { children: ReactNode; defaultValue?: string }) {
+export function Tabs({
+  children,
+  defaultValue,
+  label,
+  className,
+}: {
+  children: ReactNode
+  defaultValue?: string
+  label?: string
+  className?: string
+}) {
   const tabs = Children.toArray(children).filter((child): child is ReactElement<TabProps> => isValidElement(child)) as ReactElement<TabProps>[]
   const labels = tabs.map((tab) => tab.props.label)
   const [active, setActive] = useState(defaultValue ?? labels[0])
@@ -78,10 +88,11 @@ export function Tabs({ children, defaultValue }: { children: ReactNode; defaultV
   }
 
   return (
-    <div className="my-7 overflow-hidden rounded-xl border border-border bg-code">
+    <div className={cn('my-7 overflow-hidden rounded-xl border border-border bg-code', className)}>
       <div
         ref={listRef}
         role="tablist"
+        aria-label={label}
         onKeyDown={onKeyDown}
         className="no-scrollbar not-prose relative flex items-center gap-1 overflow-x-auto border-b border-border bg-muted/50 px-2"
       >

@@ -43,9 +43,8 @@ Your pages are JavaScript, so something has to run JavaScript on the server. Ine
 
 | | A Node.js or Bun server | Embedded SSR |
 |---|---|---|
-| How | A separate JavaScript process next to your app. The app sends it each page over HTTP. | A JavaScript engine inside the app's own process. Today the engine is QuickJS. |
-| Needs | Node.js or Bun where the app runs | The built SSR script and a supported platform |
-| Speed | Fastest renders | Slower renders, simpler deploys |
+| How | A separate Node.js or Bun process receives page data over HTTP. | QuickJS or V8 renders inside the ASP.NET Core process. |
+| Needs | Node.js or Bun on the renderer host and the built SSR bundle | An embedded engine package, the built SSR bundle, and a platform supported by that engine |
 | Set up | This page | [Embedded SSR](/docs/embedded-ssr) |
 
 This page sets up a Node.js or Bun server. Both options share the SSR modes, fallbacks, circuit breaker, response cache, render-behind, prewarm, health checks and metrics described below. [Several servers](#6-several-servers) and `Ssr.ConnectTimeout` apply only to SSR over HTTP.

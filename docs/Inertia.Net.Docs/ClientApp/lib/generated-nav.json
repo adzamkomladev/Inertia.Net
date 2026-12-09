@@ -1324,18 +1324,13 @@
       "slug": "ssr-benchmarks",
       "url": "/docs/ssr-benchmarks",
       "title": "SSR benchmarks",
-      "description": "Compare V8 and QuickJS, Node.js and Bun sidecars, and managed Node.js and Bun on JIT and Native AOT, with and without SSR cache prewarming.",
+      "description": "Compare latency and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes.",
       "section": "Production",
       "order": 1.6,
       "headings": [
         {
-          "id": "uncached-ssr",
-          "text": "Uncached SSR",
-          "depth": 2
-        },
-        {
-          "id": "cached-and-prewarmed-ssr",
-          "text": "Cached and prewarmed SSR",
+          "id": "results-by-route",
+          "text": "Results by route",
           "depth": 2
         },
         {

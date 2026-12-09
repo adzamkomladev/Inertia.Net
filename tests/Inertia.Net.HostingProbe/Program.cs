@@ -31,6 +31,7 @@ builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResol
 var mode = Environment.GetEnvironmentVariable("PROBE_MODE");
 var todo = mode == "todo";
 var ssrPages = mode == "ssr";
+var commonBundle = Environment.GetEnvironmentVariable("PROBE_SSR_COMMON_BUNDLE") == "1";
 var inertia = mode == "inertia" || todo || ssrPages;
 if (inertia)
 {
@@ -46,7 +47,6 @@ if (inertia)
         {
             o.RootView = "ssr.html";
             var runtime = Environment.GetEnvironmentVariable("PROBE_SSR") ?? "off";
-            var commonBundle = Environment.GetEnvironmentVariable("PROBE_SSR_COMMON_BUNDLE") == "1";
             var port = int.Parse(Environment.GetEnvironmentVariable("PROBE_SSR_PORT") ?? "13714", System.Globalization.CultureInfo.InvariantCulture);
             o.Ssr.Mode = runtime == "off" ? SsrMode.Disabled : SsrMode.Required;
             switch (runtime)
@@ -81,8 +81,15 @@ if (inertia)
             if (cache is "1" or "prewarm") o.Ssr.Cache.Duration = TimeSpan.FromHours(1);
             if (cache == "prewarm")
             {
-                o.Ssr.Cache.PrewarmPaths.Add("/");
-                o.Ssr.Cache.PrewarmPaths.Add("/todos");
+                if (Environment.GetEnvironmentVariable("PROBE_SSR_PREWARM_PATH") is { } path)
+                {
+                    o.Ssr.Cache.PrewarmPaths.Add(path);
+                }
+                else
+                {
+                    o.Ssr.Cache.PrewarmPaths.Add("/");
+                    o.Ssr.Cache.PrewarmPaths.Add("/todos");
+                }
             }
         }
         else
@@ -145,13 +152,17 @@ else if (ssrPages)
         GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), new Dictionary<string, long>(outcomes),
         Volatile.Read(ref prewarmCompleted)));
     app.MapGet("/", () => Render("Home", new InertiaProps { ["features"] = Data.Features() }));
-    app.MapGet("/todos", (int? perPage) => Render("Todos/Index", new InertiaProps
+    app.MapGet("/todos", (int? perPage) =>
     {
-        ["auth"] = new Auth("ada@example.com"),
-        ["todos"] = Data.Todos(Math.Clamp(perPage ?? 25, 1, 100)),
-        ["pagination"] = new PageInfo(1, Math.Clamp(perPage ?? 25, 1, 100), 1000),
-        ["filters"] = new Filters("all", ""),
-    }));
+        var count = Math.Clamp(perPage ?? 25, 1, commonBundle ? 1000 : 100);
+        return Render("Todos/Index", new InertiaProps
+        {
+            ["auth"] = new Auth("ada@example.com"),
+            ["todos"] = Data.Todos(count),
+            ["pagination"] = new PageInfo(1, count, 1000),
+            ["filters"] = new Filters("all", ""),
+        });
+    });
 }
 else if (inertia)
 {

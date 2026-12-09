@@ -2,9 +2,9 @@
 
 ## React SSR and cache prewarm
 
-The [SSR benchmark charts](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) compare the same React Home and 25-row Todos pages on JIT and Native AOT. Each renderer loads the same classic JavaScript bundle. Node.js and Bun run the bundle through the same HTTP adapter whether launched separately or managed by the .NET app.
+The [SSR benchmark charts](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) compare React Home (`/`) and Todos at 25 (`/todos`), 100 (`/todos?perPage=100`), and 1,000 rows (`/todos?perPage=1000`) on JIT and Native AOT. Each renderer loads the same classic JavaScript bundle. Node.js and Bun run the bundle through the same HTTP adapter whether launched separately or managed by the .NET app.
 
-Run on Linux x64 with .NET 10 ASP.NET Core, the SDK from `global.json`, Python 3, `taskset`, Node.js and Bun. Stage the Linux x64 native libraries in `artifacts/native/linux-x64` using [the QuickJS build](../../eng/quickjs/build-native.sh) and [the V8 build](../../eng/v8/build-native.sh), or copy the shared libraries from the corresponding NuGet packages. From the repository root:
+Run on Linux x64 with .NET 10 ASP.NET Core, the SDK from `global.json`, Python 3, Node.js and Bun. Stage the Linux x64 native libraries in `artifacts/native/linux-x64` using [the QuickJS build](../../eng/quickjs/build-native.sh) and [the V8 build](../../eng/v8/build-native.sh), or copy the shared libraries from the corresponding NuGet packages. From the repository root:
 
 ```sh
 (cd tests/Inertia.Net.HostingProbe/ClientApp &&
@@ -19,10 +19,12 @@ python3 benchmarks/ssr-memory-results/render-cache.py \
   artifacts/ssr-matrix/jit/Inertia.Net.HostingProbe.dll \
   artifacts/ssr-matrix/aot/Inertia.Net.HostingProbe \
   benchmarks/ssr-memory-results/render-cache.csv
-python3 benchmarks/ssr-memory-results/render-cache-charts.py
+python3 benchmarks/ssr-memory-results/render-cache-docs.py
 ```
 
-The runner starts a fresh app per configuration and round, then visits `/` before `/todos`. For uncached SSR it verifies the HTML and runs each path at 50 requests/s over eight keep-alive connections. It pins the servers and load generator to different CPU groups. It samples summed process RSS every 50 ms during the load command, including the two-second warmup before five measured seconds. For cached SSR it times the first public GET on a new loopback connection and confirms whether it filled the cache or hit a prewarmed entry. It then verifies 20 identical cache hits per URL. `ready_ms` runs from ASP.NET Core process launch through the readiness check (and both configured renders for prewarm). External sidecar startup precedes that timer. The chart script requires Matplotlib. The [CSV](render-cache.csv) contains all rounds.
+The runner starts a fresh app for each renderer, .NET build, URL, and cache mode, then makes eight sequential full HTML requests. For startup prewarm it waits for the selected URL to finish warming before making the first public request. It checks the number of rendered HTML rows, the response body and the SSR counters. It samples RSS every 50 ms from app launch through the eighth visit, including the host and the renderer process. Sidecar startup precedes app launch. Ready RSS is a snapshot just before the first timed visit. The documentation generator writes chart data for the site’s existing animated bar component. The [CSV](render-cache.csv) contains all rounds.
+
+The [v1.13.2 fixed-rate results](https://github.com/adzamkomladev/Inertia.Net/blob/v1.13.2/benchmarks/ssr-memory-results/render-cache.csv) for Home and 25 Todos measured uncached SSR at 50 requests/s. The expanded run uses sequential visits on all four URLs so the slowest renderer can render all 1,000 rows without queueing.
 
 ## Earlier benchmarks
 
