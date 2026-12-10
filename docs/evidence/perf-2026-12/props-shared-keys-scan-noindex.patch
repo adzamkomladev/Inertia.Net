@@ -1,0 +1,61 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index b2ce334..84c2e34 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -603,7 +603,7 @@ internal sealed class InertiaPageWriter
+ 
+         // Page props come from one dictionary or object, so their keys are unique: a key can only collide with an earlier
+         // errors/shared entry. Measurements favor indexing only for large pages with dozens of shared keys.
+-        Dictionary<string, int>? sharedPositions = sharedCapacity >= 32 && propCount >= 200 ? new(sharedCapacity, StringComparer.Ordinal) : null;
++        Dictionary<string, int>? sharedPositions = null; // trial: the key precheck replaces the index
+         var sharedCount = 0;
+         var hasDotKey = false;
+         var sharedMask = 0UL; // one bit per shared key's length and end characters: most page keys skip the scan below
+@@ -612,7 +612,8 @@ internal sealed class InertiaPageWriter
+         // does a page value that replaces a shared one. Above MaxOnlySkipKeys the per-key test costs more than listing the prop.
+         var skipOnly = partial && request.Only is { Length: > 0 and <= MaxOnlySkipKeys } ? request.Only : null;
+ 
+-        void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null)
++        Dictionary<string, object?>? optionKeys = null, requestKeys = null;
++        void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null, bool unique = false)
+         {
+             var position = -1;
+             // Wide pages with many shared keys use the dictionary instead: no mask bit to compute.
+@@ -621,7 +622,13 @@ internal sealed class InertiaPageWriter
+             {
+                 if (!sharedPositions.TryGetValue(key, out position)) position = -1;
+             }
+-            else if ((sharedMask & bit) != 0)
++            else if (unique)
++            {
++                // Option shares come from one dictionary: only the errors entry can have the same key.
++                if (string.Equals(entries[0].Key, key, StringComparison.Ordinal)) position = 0;
++            }
++            else if ((sharedMask & bit) != 0 && (sharedCount <= 8 || shared || key == "errors" || key == Options.Head.PropName
++                || (optionKeys?.ContainsKey(key) ?? false) || (requestKeys?.ContainsKey(key) ?? false)))
+             {
+                 for (var i = 0; i < sharedCount; i++)
+                 {
+@@ -665,12 +672,13 @@ internal sealed class InertiaPageWriter
+         if (feature is not { SharedDefaultsCleared: true } and not { OmitSharedData: true })
+         {
+             var skipUnrequested = partial && Options.Props.SkipUnrequestedSharedFactories;
++            optionKeys = Options.SharedProps;
+             foreach (var (key, value) in Options.SharedProps)
+             {
+                 httpContext.RequestAborted.ThrowIfCancellationRequested();
+                 // A skipped factory keeps its key, so sharedProps still lists it; the partial filter drops the null value.
+                 Set(key, value is Func<HttpContext, object?> factory ? (skipUnrequested && !Requested(key, request) ? null : factory(httpContext)) : value,
+-                    typeof(object), shared: true);
++                    typeof(object), shared: true, unique: true);
+             }
+         }
+ 
+@@ -680,6 +688,7 @@ internal sealed class InertiaPageWriter
+             Set("errors", Inertia.Always(ErrorsResolver.Resolve(bags, Options.WithAllErrors, request.ErrorBag)), typeof(object), shared: true);
+         if (feature is not { OmitSharedData: true } && feature?.SharedProps is { } requestShared)
+         {
++            requestKeys = requestShared;
+             foreach (var (key, value) in requestShared)
+             {
+                 var resolved = value is InertiaLazyEndpointShare lazy

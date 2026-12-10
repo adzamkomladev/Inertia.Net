@@ -524,7 +524,7 @@ public sealed class RedisCacheStoreTests
         // An MGET of keys in several slots fails with CROSSSLOT.
         var values = await ((RedisInertiaCacheStore)Store(app)).GetManyAsync(keys, Ct);
         Assert.Equal(16, values.Count);
-        Assert.All(values.Values, value => Assert.Equal([7], value));
+        Assert.All(values.Values, value => Assert.Equal([7], value.ToArray()));
     }
 
     [Theory]

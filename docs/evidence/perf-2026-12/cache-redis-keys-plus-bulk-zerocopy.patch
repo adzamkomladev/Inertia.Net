@@ -1,0 +1,254 @@
+diff --git a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+index 0a72d17..b76951c 100644
+--- a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
++++ b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+@@ -188,14 +188,14 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
+         return await command.ExecuteScalarAsync(cancellationToken) as byte[];
+     }
+ 
+-    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
++    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+     {
+         await EnsureTableAsync(cancellationToken);
+         var names = keys.ToDictionary(static key => key.ToString(), StringComparer.Ordinal);
+         await using var command = _source.CreateCommand(_getMany);
+         command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. names.Keys] });
+         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+-        var values = new Dictionary<InertiaCacheKey, byte[]>();
++        var values = new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>();
+         while (await reader.ReadAsync(cancellationToken))
+             values.Add(names[reader.GetString(0)], reader.GetFieldValue<byte[]>(1));
+         return values;
+diff --git a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+index b518725..18dbcaf 100644
+--- a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
++++ b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+@@ -173,11 +173,13 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+     private readonly InertiaRedisCacheOptions _options;
+     private bool? _sharesSlots;
+     private volatile bool _mgetDenied;
++    private readonly string _prefix;
+ 
+     public RedisInertiaCacheStore(IOptions<InertiaRedisCacheOptions> options, IServiceProvider services)
+     {
+         _options = options.Value;
+         _ownsConnection = _options.Configuration is not null;
++        _prefix = _options.KeyPrefix + Version;
+         _connection = _options.Configuration is { } configuration
+             ? ConnectionMultiplexer.Connect(configuration)
+             : (IConnectionMultiplexer?)services.GetService(typeof(IConnectionMultiplexer))
+@@ -191,7 +193,10 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+ 
+     private IDatabase Database => _connection.GetDatabase(_options.Database);
+ 
+-    private string Prefix => _options.KeyPrefix + Version;
++    private string Prefix => _prefix;
++
++    // The entry's Redis key in one string: no intermediate key.ToString().
++    private string Name(InertiaCacheKey key) => string.Concat(_prefix, key.Kind == InertiaCacheEntryKind.Ssr ? "inertia:ssr:" : "inertia:prop:", key.Value);
+ 
+     // Without a cap no SSR index is kept, and removals send no sorted-set command (a cache ACL need not allow one). With it, removals
+     // drop index members with pcall: a denied ZREM leaves a stale member that expires, never a half-done removal.
+@@ -201,19 +206,19 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+     {
+         cancellationToken.ThrowIfCancellationRequested();
+         // A lease: the reply is read into a pooled buffer and copied once, into the exact array the caller keeps.
+-        using var lease = await Database.StringGetLeaseAsync(Prefix + key);
++        using var lease = await Database.StringGetLeaseAsync(Name(key));
+         return lease is null ? null : Decode(lease.Span);
+     }
+ 
+     // One MGET for a page's cached props instead of a GET each. On Redis Cluster the keys share a slot only through a hash tag in KeyPrefix;
+     // without one, or when an ACL or the client's CommandMap denies MGET, each key is read on its own (pipelined, as before).
+-    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
++    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+     {
+         cancellationToken.ThrowIfCancellationRequested();
+         var names = new RedisKey[keys.Length];
+-        for (var i = 0; i < keys.Length; i++) names[i] = Prefix + keys[i];
++        for (var i = 0; i < keys.Length; i++) names[i] = Name(keys[i]);
+         var database = Database;
+-        var values = new Dictionary<InertiaCacheKey, byte[]>(keys.Length);
++        var values = new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>(keys.Length);
+         if (!_mgetDenied && SharesSlots)
+         {
+             try
+@@ -221,7 +226,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+                 var stored = await database.StringGetAsync(names);
+                 for (var i = 0; i < keys.Length; i++)
+                 {
+-                    if (Decode((byte[]?)stored[i]) is { } value) values[keys[i]] = value;
++                    if (DecodeMemory(stored[i]) is { } value) values[keys[i]] = value;
+                 }
+ 
+                 return values;
+@@ -246,7 +251,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+         {
+             try
+             {
+-                if (Decode((byte[]?)await reads[i]) is { } value) values[keys[i]] = value;
++                if (DecodeMemory(await reads[i]) is { } value) values[keys[i]] = value;
+                 succeeded++;
+             }
+             catch (Exception ex) when (ex is not OperationCanceledException)
+@@ -276,6 +281,14 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+     internal static bool HasHashTag(string prefix) =>
+         prefix.IndexOf('{', StringComparison.Ordinal) is var open and >= 0 && prefix.IndexOf('}', open + 1) is var close && close > open + 1;
+ 
++    // A raw value is a slice of the reply's own array: no second copy.
++    private static ReadOnlyMemory<byte>? DecodeMemory(RedisValue stored)
++    {
++        var memory = (ReadOnlyMemory<byte>)stored;
++        if (memory.Length > 0 && memory.Span[0] == Raw) return memory[1..];
++        return Decode(memory.Span) is { } decoded ? decoded : null;
++    }
++
+     internal static byte[]? Decode(byte[]? stored) => stored is null ? null : Decode(stored.AsSpan());
+ 
+     internal static byte[]? Decode(ReadOnlySpan<byte> stored)
+diff --git a/src/Inertia.Net/InertiaCache.cs b/src/Inertia.Net/InertiaCache.cs
+index 4ada8cb..f6b51e5 100644
+--- a/src/Inertia.Net/InertiaCache.cs
++++ b/src/Inertia.Net/InertiaCache.cs
+@@ -38,7 +38,7 @@ public interface IInertiaCacheStore
+ internal interface IInertiaBulkPropStore
+ {
+     // The planner passes distinct keys; missing and expired entries are omitted.
+-    ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken);
++    ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken);
+ }
+ 
+ /// <summary>What a cache entry holds.</summary>
+@@ -321,14 +321,14 @@ internal sealed partial class InertiaCaching
+ 
+         var hits = new CachedProp?[props.Count];
+         var started = metrics.PropLookupDurationEnabled ? Stopwatch.GetTimestamp() : 0;
+-        IReadOnlyDictionary<InertiaCacheKey, byte[]> values;
++        IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>> values;
+         try
+         {
+             if (keys.Count == 1)
+             {
+                 var key = props[0].Caching!.StoreKey;
+                 var value = await Store.GetAsync(key, cancellationToken);
+-                values = value is null ? new Dictionary<InertiaCacheKey, byte[]>() : new Dictionary<InertiaCacheKey, byte[]> { [key] = value };
++                values = value is null ? new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>() : new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>> { [key] = value };
+             }
+             else values = await store.GetManyAsync([.. keys], cancellationToken);
+         }
+@@ -690,10 +690,10 @@ internal static class CacheEntry
+         return entry;
+     }
+ 
+-    public static bool TryReadProp(byte[] entry, long now, out CachedProp prop)
++    public static bool TryReadProp(ReadOnlyMemory<byte> entry, long now, out CachedProp prop)
+     {
+         prop = default;
+-        if (!TryReadHeader(entry, PropKind, now, out var flags, out var stale))
++        if (!TryReadHeader(entry.Span, PropKind, now, out var flags, out var stale))
+         {
+             return false;
+         }
+@@ -707,8 +707,8 @@ internal static class CacheEntry
+                 return false;
+             }
+ 
+-            var length = BinaryPrimitives.ReadInt32LittleEndian(entry.AsSpan(HeaderSize));
+-            if (length < 0 || length > entry.Length - HeaderSize - LengthSize || !TryReadScroll(entry.AsSpan(HeaderSize + LengthSize, length), out scroll))
++            var length = BinaryPrimitives.ReadInt32LittleEndian(entry.Span[HeaderSize..]);
++            if (length < 0 || length > entry.Length - HeaderSize - LengthSize || !TryReadScroll(entry.Span.Slice(HeaderSize + LengthSize, length), out scroll))
+             {
+                 return false;
+             }
+@@ -721,7 +721,7 @@ internal static class CacheEntry
+             return false;
+         }
+ 
+-        prop = new CachedProp(entry.AsMemory(jsonStart), (flags & IsArrayFlag) != 0, scroll, stale);
++        prop = new CachedProp(entry[jsonStart..], (flags & IsArrayFlag) != 0, scroll, stale);
+         return true;
+     }
+ 
+@@ -739,7 +739,7 @@ internal static class CacheEntry
+     public static bool TryReadRender(byte[] entry, long now, out CachedRender render)
+     {
+         render = default;
+-        if (!TryReadHeader(entry, RenderKind, now, out _, out var stale) || entry.Length < HeaderSize + LengthSize)
++        if (!TryReadHeader(entry.AsSpan(), RenderKind, now, out _, out var stale) || entry.Length < HeaderSize + LengthSize)
+         {
+             return false;
+         }
+@@ -764,7 +764,7 @@ internal static class CacheEntry
+     }
+ 
+     // The entry's own expiry decides, whatever the store's clock does: an entry past it is a miss, one past its fresh time is stale.
+-    private static bool TryReadHeader(byte[] entry, byte kind, long now, out byte flags, out bool stale)
++    private static bool TryReadHeader(ReadOnlySpan<byte> entry, byte kind, long now, out byte flags, out bool stale)
+     {
+         flags = 0;
+         stale = false;
+@@ -773,14 +773,14 @@ internal static class CacheEntry
+             return false;
+         }
+ 
+-        var expiresAt = BinaryPrimitives.ReadInt64LittleEndian(entry.AsSpan(10));
++        var expiresAt = BinaryPrimitives.ReadInt64LittleEndian(entry[10..]);
+         if (now >= expiresAt)
+         {
+             return false;
+         }
+ 
+         flags = entry[1];
+-        stale = now >= BinaryPrimitives.ReadInt64LittleEndian(entry.AsSpan(2));
++        stale = now >= BinaryPrimitives.ReadInt64LittleEndian(entry[2..]);
+         return true;
+     }
+ 
+diff --git a/tests/Inertia.Net.Postgres.Tests/PostgresCacheStoreTests.cs b/tests/Inertia.Net.Postgres.Tests/PostgresCacheStoreTests.cs
+index f594dce..b85fc5b 100644
+--- a/tests/Inertia.Net.Postgres.Tests/PostgresCacheStoreTests.cs
++++ b/tests/Inertia.Net.Postgres.Tests/PostgresCacheStoreTests.cs
+@@ -103,7 +103,7 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
+         await expired.ExecuteNonQueryAsync(Ct);
+ 
+         var rows = await ((PostgresInertiaCacheStore)store).GetManyAsync([Prop("b"), Prop("missing"), Prop("a")], Ct);
+-        Assert.Equal([1], Assert.Single(rows).Value);
++        Assert.Equal([1], Assert.Single(rows).Value.ToArray());
+         Assert.Equal(Prop("a"), Assert.Single(rows).Key);
+     }
+ 
+diff --git a/tests/Inertia.Net.Redis.Tests/RedisCacheStoreTests.cs b/tests/Inertia.Net.Redis.Tests/RedisCacheStoreTests.cs
+index e7c79a6..83921f8 100644
+--- a/tests/Inertia.Net.Redis.Tests/RedisCacheStoreTests.cs
++++ b/tests/Inertia.Net.Redis.Tests/RedisCacheStoreTests.cs
+@@ -524,7 +524,7 @@ public sealed class RedisCacheStoreTests
+         // An MGET of keys in several slots fails with CROSSSLOT.
+         var values = await ((RedisInertiaCacheStore)Store(app)).GetManyAsync(keys, Ct);
+         Assert.Equal(16, values.Count);
+-        Assert.All(values.Values, value => Assert.Equal([7], value));
++        Assert.All(values.Values, value => Assert.Equal([7], value.ToArray()));
+     }
+ 
+     [Theory]
+diff --git a/tests/Inertia.Net.Tests/CachedPropsTests.cs b/tests/Inertia.Net.Tests/CachedPropsTests.cs
+index 06c0f32..6b5ea97 100644
+--- a/tests/Inertia.Net.Tests/CachedPropsTests.cs
++++ b/tests/Inertia.Net.Tests/CachedPropsTests.cs
+@@ -1252,7 +1252,7 @@ public sealed class CachedPropsTests
+         public bool BatchCancelled { get; private set; }
+         public int IndividualReads { get; private set; }
+ 
+-        public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
++        public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+         {
+             if (WaitForCancellation)
+             {
+@@ -1262,7 +1262,7 @@ public sealed class CachedPropsTests
+             await Task.Yield();
+             cancellationToken.ThrowIfCancellationRequested();
+             Batches.Add(keys);
+-            return keys.Where(_inner.Values.ContainsKey).ToDictionary(key => key, key => _inner.Values[key]);
++            return keys.Where(_inner.Values.ContainsKey).ToDictionary(key => key, key => (ReadOnlyMemory<byte>)_inner.Values[key]);
+         }
+ 
+         public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)

@@ -7,6 +7,30 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.13.3] - 2026-12-10
+
+### Performance
+
+- SSR: read the renderer's `{head, body}` response with a vectorized unescape for the common shape. This cuts .NET CPU per SSR render over HTTP by about 76% and per embedded V8 render by 14–34%. Unusual responses use the previous reader.
+- Props: faster writes of string, number and boolean leaves, synchronous loaders without an async state machine, smaller `InertiaProp` objects, Task loaders kept without an adapter, and pooled per-request async frames. Pages with many shared props no longer compare every key against every shared key. Wide pages render 15–17% faster, and pages with 30 or more shared props 16–47% faster.
+- Partial reloads with `only` skip unrequested lazy props before resolving them. The response is unchanged.
+- Memory cache store: entries with no tag beyond the built-in kind tag are written without the tag index or its lock. An untagged write is about 3.5x faster and its bookkeeping about half the size.
+- Redis cache store: build keys in one step, read bulk values without a second copy (−48% allocated for 16 × 4 KiB), and compress with Brotli quality 2 (about 2x faster writes, output within 1–6%).
+- PostgreSQL cache store: when the store builds its own pool from `ConnectionString`, it prepares its statements and skips the per-command connection reset. That halves PostgreSQL CPU per read. A setting the connection string names wins, so `Max Auto Prepare=0` opts out (needed for PgBouncer before 1.21 in transaction mode). On PostgreSQL 14 and later, the value column uses lz4 compression, which writes large values about 3x faster.
+- SSR cache keys for named mounts no longer allocate the mount name per request.
+- Antiforgery with `XsrfCookieRefresh.Lazy`: a validated token pair is remembered for a minute per user, which cuts a page load's CPU by about 65%. Unsafe requests are still fully validated. Lazy is now the recommended mode; `Always` stays the default.
+- Antiforgery marks only form-binding endpoints for endpoint routing, so other requests allocate no `HttpContext.Items`.
+- `AddInertia` no longer warms the Data Protection key ring at startup unless the app registered Data Protection itself. The ring loads on the first flash instead, which saves about 5 MB of memory at rest (JIT and Native AOT).
+- Live props: size the backplane and SSE event buffers from the payload, and write SSE events straight to the response.
+- SignalR: after a backplane outage, connections are aborted over 10 seconds instead of all at once, like the SSE transport's `retry:` spread.
+- The SSE client helper in the samples and templates keeps its open stream until the replacement connects when the channel set changes. Channels kept across a navigation no longer trigger a reload.
+
+### Documentation
+
+- Live props: how to keep a channel with many subscribers from reloading all at once, and when to prefer SSE over SignalR.
+- PostgreSQL cache: connection settings and the PgBouncer requirement.
+- Antiforgery: Lazy refresh is the faster mode.
+
 ## [1.13.2] - 2026-12-09
 
 ### SSR

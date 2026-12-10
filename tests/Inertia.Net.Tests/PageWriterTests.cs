@@ -50,6 +50,42 @@ public class PageWriterTests
         Assert.Equal(ExpectedOnlyPages[only], page.ToJsonString());
     }
 
+    // Recorded before unrequested lazy props were skipped on "only" reloads: their metadata must not change.
+    private static readonly Dictionary<string, string> ExpectedOnlyLazyPages = new()
+    {
+        ["b"] = """{"component":"TestComponent","props":{"errors":{},"b":3,"always":10},"url":"/","version":"","sharedProps":["errors","shared"]}""",
+        ["deferred"] = """{"component":"TestComponent","props":{"errors":{},"deferred":4,"always":10},"url":"/","version":"","sharedProps":["errors","shared"]}""",
+        ["once,merged"] = """{"component":"TestComponent","props":{"errors":{},"once":5,"merged":[6],"always":10},"url":"/","version":"","sharedProps":["errors","shared"],"mergeProps":["merged"],"onceProps":{"once":{"prop":"once","expiresAt":null}}}""",
+        ["live,scroll"] = """{"component":"TestComponent","props":{"errors":{},"scroll":{"data":[8]},"live":9,"always":10},"url":"/","version":"","sharedProps":["errors","shared"],"mergeProps":["scroll.data"],"scrollProps":{"scroll":{"pageName":"page","previousPage":null,"nextPage":2,"currentPage":1,"reset":false}},"liveProps":{"live":{"listeners":[{"channel":{"name":"orders.1","type":"private"},"events":["OrderUpdated"]}]}}}""",
+        ["missing"] = """{"component":"TestComponent","props":{"errors":{},"always":10},"url":"/","version":"","sharedProps":["errors","shared"]}""",
+    };
+
+    [Theory]
+    [InlineData("b")]
+    [InlineData("deferred")]
+    [InlineData("once,merged")]
+    [InlineData("live,scroll")]
+    [InlineData("missing")]
+    public async Task Only_reloads_keep_the_metadata_of_unrequested_lazy_props(string only)
+    {
+        var updated = new LiveEvent("OrderUpdated", LiveChannel.Private("orders.1"));
+        var harness = new Harness(o => o.Share("shared", Inertia.Prop(() => 0)));
+        var page = await harness.PageAsync(new InertiaProps
+        {
+            ["b"] = 3,
+            ["lazy"] = Inertia.Prop(() => 1),
+            ["optional"] = Inertia.Optional(() => 2),
+            ["deferred"] = Inertia.Defer(() => 4, "group"),
+            ["once"] = Inertia.Once(() => 5),
+            ["merged"] = Inertia.Merge(() => new[] { 6 }),
+            ["deep"] = Inertia.DeepMerge(() => new Dictionary<string, int> { ["k"] = 7 }),
+            ["scroll"] = Inertia.Scroll(() => new { data = new[] { 8 } }, metadata: new ScrollMetadata(NextPage: 2, CurrentPage: 1)),
+            ["live"] = Inertia.Prop(() => 9).Live(updated),
+            ["always"] = Inertia.Always(10),
+        }, c => c.AsPartial(only));
+        Assert.Equal(ExpectedOnlyLazyPages[only], page.ToJsonString());
+    }
+
     [Fact]
     public async Task A_page_key_overrides_a_shared_key_and_a_mask_collision_is_not_an_override()
     {

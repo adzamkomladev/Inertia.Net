@@ -464,3 +464,39 @@ public sealed class LiveSignalRTests
         }
     }
 }
+
+/// <summary>A backplane resync aborts the SignalR connections over a spread, not all at once.</summary>
+public sealed class LiveSignalRResyncTests
+{
+    [Fact]
+    public async Task A_resync_aborts_every_connection_spread_over_ten_seconds()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        using var services = new ServiceCollection().AddSingleton<TimeProvider>(clock).BuildServiceProvider();
+        var connections = new SignalRLiveConnections();
+        var contexts = Enumerable.Range(0, 50).Select(i => new FakeCaller($"c{i}")).ToArray();
+        foreach (var context in contexts) connections.Add(context);
+        var transport = new SignalRLiveTransport(null!, connections, services, Microsoft.Extensions.Options.Options.Create(new InertiaLiveSignalROptions()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SignalRLiveTransport>.Instance);
+
+        await transport.ResyncAsync(TestContext.Current.CancellationToken);
+        Assert.True(contexts.Count(c => c.Aborted) < contexts.Length / 2);
+
+        clock.Advance(SignalRLiveTransport.ResyncSpread);
+        for (var i = 0; i < 100 && contexts.Any(c => !c.Aborted); i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+        Assert.All(contexts, c => Assert.True(c.Aborted));
+    }
+
+    private sealed class FakeCaller(string id) : Microsoft.AspNetCore.SignalR.HubCallerContext
+    {
+        private readonly CancellationTokenSource _aborted = new();
+        public bool Aborted => _aborted.IsCancellationRequested;
+        public override string ConnectionId => id;
+        public override string? UserIdentifier => null;
+        public override ClaimsPrincipal? User => null;
+        public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
+        public override Microsoft.AspNetCore.Http.Features.IFeatureCollection Features { get; } = new Microsoft.AspNetCore.Http.Features.FeatureCollection();
+        public override CancellationToken ConnectionAborted => _aborted.Token;
+        public override void Abort() => _aborted.Cancel();
+    }
+}

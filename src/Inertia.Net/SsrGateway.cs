@@ -1,6 +1,10 @@
 using System.Buffers;
 using System.Diagnostics;
 using System.Net.Http.Headers;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
@@ -756,11 +760,21 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     /// body. Unescaping only shrinks, so the array never needs more than the JSON's length. Null when the JSON is malformed, not an object,
     /// or not valid UTF-8. The caller disposes the result to return the array.
     /// </summary>
+
     internal static SsrRender? ParseRender(ReadOnlySpan<byte> json)
     {
         var output = PooledBufferWriter.Rent(Math.Max(json.Length, 1));
         try
         {
+            // The stock server's shape ({"head": [strings], "body": string}) skips Utf8JsonReader, whose escaped-string scan is byte by byte.
+            if (FastRender.TryParse(json, output, out var fastHead, out var fastBody))
+            {
+                if (!System.Text.Unicode.Utf8.IsValid(output.AsSpan(fastHead)) || !System.Text.Unicode.Utf8.IsValid(output.AsSpan(fastBody))) return null;
+                var fast = new SsrRender(output, fastHead, fastBody);
+                output = null;
+                return fast;
+            }
+
             var reader = new Utf8JsonReader(json);
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
             {
@@ -809,6 +823,148 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             if (output is not null)
             {
                 PooledBufferWriter.Return(output);
+            }
+        }
+    }
+
+    // Accepts only the plain shape; anything else (other keys, non-string head entries, surrogate escapes, control characters,
+    // malformed input) returns false and the Utf8JsonReader path decides.
+    private static class FastRender
+    {
+        private static readonly SearchValues<byte> Special = SearchValues.Create([.. Enumerable.Range(0, 0x20).Select(b => (byte)b), (byte)'"', (byte)'\\']);
+
+        public static bool TryParse(ReadOnlySpan<byte> json, byte[] output, out Range head, out Range body)
+        {
+            head = body = default;
+            var written = 0;
+            var pos = Ws(json, 0);
+            if (pos >= json.Length || json[pos++] != '{') return false;
+            pos = Ws(json, pos);
+            if (pos < json.Length && json[pos] == '}') return Ws(json, pos + 1) == json.Length;
+            while (true)
+            {
+                if (pos >= json.Length || json[pos++] != '"') return false;
+                var end = json[pos..].IndexOfAny((byte)'"', (byte)'\\');
+                if (end < 0 || json[pos + end] != '"') return false;
+                var key = json.Slice(pos, end);
+                pos = Ws(json, pos + end + 1);
+                if (pos >= json.Length || json[pos++] != ':') return false;
+                pos = Ws(json, pos);
+                if (pos >= json.Length) return false;
+                if (key.SequenceEqual("body"u8))
+                {
+                    if (json[pos++] != '"') return false;
+                    var start = written;
+                    if (!String(json, ref pos, output, ref written)) return false;
+                    body = start..written;
+                }
+                else if (key.SequenceEqual("head"u8))
+                {
+                    if (json[pos++] != '[') return false;
+                    var start = written;
+                    pos = Ws(json, pos);
+                    if (pos < json.Length && json[pos] == ']') pos++;
+                    else
+                    {
+                        while (true)
+                        {
+                            if (pos >= json.Length || json[pos++] != '"') return false;
+                            if (written > start) output[written++] = (byte)'\n';
+                            if (!String(json, ref pos, output, ref written)) return false;
+                            pos = Ws(json, pos);
+                            if (pos >= json.Length) return false;
+                            var c = json[pos++];
+                            if (c == ']') break;
+                            if (c != ',') return false;
+                            pos = Ws(json, pos);
+                        }
+                    }
+
+                    head = start..written;
+                }
+                else return false;
+
+                pos = Ws(json, pos);
+                if (pos >= json.Length) return false;
+                var next = json[pos++];
+                if (next == '}') return Ws(json, pos) == json.Length;
+                if (next != ',') return false;
+                pos = Ws(json, pos);
+            }
+        }
+
+        private static int Ws(ReadOnlySpan<byte> json, int pos)
+        {
+            while (pos < json.Length && json[pos] is (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\r') pos++;
+            return pos;
+        }
+
+        // pos is just past the opening quote; on success it is just past the closing one.
+        private static bool String(ReadOnlySpan<byte> json, ref int pos, byte[] output, ref int written)
+        {
+            while (true)
+            {
+                // Scan and copy 16 bytes at a time: written <= pos always (unescaping shrinks), so the store stays inside output.
+                while (true)
+                {
+                    if (pos + 16 > json.Length)
+                    {
+                        var tail = json[pos..].IndexOfAny(Special);
+                        if (tail < 0) return false;
+                        json.Slice(pos, tail).CopyTo(output.AsSpan(written));
+                        written += tail;
+                        pos += tail;
+                        break;
+                    }
+
+                    var v = Vector128.LoadUnsafe(ref MemoryMarshal.GetReference(json), (nuint)pos);
+                    v.StoreUnsafe(ref MemoryMarshal.GetArrayDataReference(output), (nuint)written);
+                    var mask = (Vector128.Equals(v, Vector128.Create((byte)'"'))
+                        | Vector128.Equals(v, Vector128.Create((byte)'\\'))
+                        | Vector128.LessThan(v, Vector128.Create((byte)0x20))).ExtractMostSignificantBits();
+                    if (mask == 0)
+                    {
+                        pos += 16;
+                        written += 16;
+                        continue;
+                    }
+
+                    var at = BitOperations.TrailingZeroCount(mask);
+                    pos += at;
+                    written += at;
+                    break;
+                }
+
+                var c = json[pos];
+                if (c == '"')
+                {
+                    pos++;
+                    return true;
+                }
+
+                if (c != '\\' || pos + 1 >= json.Length) return false;
+                byte value;
+                switch (json[pos + 1])
+                {
+                    case (byte)'"': value = (byte)'"'; break;
+                    case (byte)'\\': value = (byte)'\\'; break;
+                    case (byte)'/': value = (byte)'/'; break;
+                    case (byte)'b': value = 8; break;
+                    case (byte)'f': value = 12; break;
+                    case (byte)'n': value = 10; break;
+                    case (byte)'r': value = 13; break;
+                    case (byte)'t': value = 9; break;
+                    case (byte)'u':
+                        if (pos + 6 > json.Length || !System.Buffers.Text.Utf8Parser.TryParse(json.Slice(pos + 2, 4), out ushort code, out var used, 'X') || used != 4
+                            || char.IsSurrogate((char)code)) return false;
+                        written += new Rune(code).EncodeToUtf8(output.AsSpan(written));
+                        pos += 6;
+                        continue;
+                    default: return false;
+                }
+
+                output[written++] = value;
+                pos += 2;
             }
         }
     }

@@ -1,0 +1,13 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index b2ce334..6de15c9 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -751,7 +751,7 @@ internal sealed class InertiaPageWriter
+ 
+     // The most "only" keys for which BuildProps skips unrequested plain page props. Measured: 8 keys still win on a 20-prop page
+     // (-7% instructions); 16 of 20 and 50 of 100 cost 7% more than listing every prop.
+-    private const int MaxOnlySkipKeys = 8;
++    private const int MaxOnlySkipKeys = 64;
+ 
+     // Whether an "only" list names the (undotted) key or a path below it: the props writer's own test at that segment.
+     private static bool OnlyRequests(string[] only, string key) => PropsWriter.MatchesAny(only, key) || PropsWriter.LeadsToAny(only, key);

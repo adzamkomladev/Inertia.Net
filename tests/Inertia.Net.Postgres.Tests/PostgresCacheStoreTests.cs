@@ -103,7 +103,7 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
         await expired.ExecuteNonQueryAsync(Ct);
 
         var rows = await ((PostgresInertiaCacheStore)store).GetManyAsync([Prop("b"), Prop("missing"), Prop("a")], Ct);
-        Assert.Equal([1], Assert.Single(rows).Value);
+        Assert.Equal([1], Assert.Single(rows).Value.ToArray());
         Assert.Equal(Prop("a"), Assert.Single(rows).Key);
     }
 
@@ -292,5 +292,22 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
         _app = new ServiceCollection().AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = _table; o.AutoCreateTable = false; }).BuildServiceProvider();
         await Store().SetAsync(Prop("k"), [1], Entry(), Ct);
         Assert.Equal([1], await Store().GetAsync(Prop("k"), Ct));
+    }
+}
+
+/// <summary>The pool the store builds from a connection string: prepared statements and no reset, unless the string says otherwise.</summary>
+public sealed class PostgresCacheSourceTests
+{
+    [Theory]
+    [InlineData("Host=localhost", 16, true)]
+    [InlineData("Host=localhost;Max Auto Prepare=0", 0, true)]
+    [InlineData("Host=localhost;MaxAutoPrepare=4", 4, true)]
+    [InlineData("Host=localhost;No Reset On Close=false", 16, false)]
+    public async Task The_owned_pool_prepares_statements_unless_the_connection_string_opts_out(string connectionString, int prepared, bool noReset)
+    {
+        await using var source = PostgresInertiaCacheStore.OwnedSource(connectionString);
+        var settings = new NpgsqlConnectionStringBuilder(source.ConnectionString);
+        Assert.Equal(prepared, settings.MaxAutoPrepare);
+        Assert.Equal(noReset, settings.NoResetOnClose);
     }
 }

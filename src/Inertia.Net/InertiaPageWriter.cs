@@ -196,6 +196,7 @@ internal sealed class InertiaPageWriter
     /// Resolves the props and writes the whole page object. With <paramref name="htmlSafe"/> the JSON can be embedded
     /// in a <c>&lt;script&gt;</c> element as-is. The caller disposes the returned buffer.
     /// </summary>
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
     public async ValueTask<PooledBufferWriter> WritePageAsync(HttpContext httpContext, string component, object? props, InertiaRequest request, bool htmlSafe)
     {
         _hints.TryGetValue(component, out var hints);
@@ -386,7 +387,20 @@ internal sealed class InertiaPageWriter
     /// The type's metadata and <see cref="ContainsProps"/> in one cached lookup, for the render path: the public
     /// <see cref="JsonSerializerOptions.GetTypeInfo"/> validates the type on every call before reaching its own cache.
     /// </summary>
-    public (JsonTypeInfo Info, bool ContainsProps) TypeEntry(Type type) =>
+    public (JsonTypeInfo Info, bool ContainsProps) TypeEntry(Type type)
+    {
+        // The common leaf types skip the dictionary lookup; they never hold props.
+        if (type == typeof(string)) return (_stringInfo ??= LookupType(type).Info, false);
+        if (type == typeof(int)) return (_int32Info ??= LookupType(type).Info, false);
+        if (type == typeof(bool)) return (_booleanInfo ??= LookupType(type).Info, false);
+        if (type == typeof(long)) return (_int64Info ??= LookupType(type).Info, false);
+        if (type == typeof(double)) return (_doubleInfo ??= LookupType(type).Info, false);
+        return LookupType(type);
+    }
+
+    private JsonTypeInfo? _stringInfo, _int32Info, _booleanInfo, _int64Info, _doubleInfo;
+
+    private (JsonTypeInfo Info, bool ContainsProps) LookupType(Type type) =>
         _types.GetOrAdd(type, static (t, self) =>
         {
             var info = self.SerializerOptions.GetTypeInfo(t);
@@ -612,7 +626,8 @@ internal sealed class InertiaPageWriter
         // does a page value that replaces a shared one. Above MaxOnlySkipKeys the per-key test costs more than listing the prop.
         var skipOnly = partial && request.Only is { Length: > 0 and <= MaxOnlySkipKeys } ? request.Only : null;
 
-        void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null)
+        Dictionary<string, object?>? optionKeys = null, requestKeys = null;
+        void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null, bool unique = false)
         {
             var position = -1;
             // Wide pages with many shared keys use the dictionary instead: no mask bit to compute.
@@ -621,7 +636,13 @@ internal sealed class InertiaPageWriter
             {
                 if (!sharedPositions.TryGetValue(key, out position)) position = -1;
             }
-            else if ((sharedMask & bit) != 0)
+            else if (unique)
+            {
+                // Option shares come from one dictionary: only the errors entry can have the same key.
+                if (string.Equals(entries[0].Key, key, StringComparison.Ordinal)) position = 0;
+            }
+            else if ((sharedMask & bit) != 0 && (sharedCount <= 8 || shared || key == "errors" || key == Options.Head.PropName
+                || (optionKeys?.ContainsKey(key) ?? false) || (requestKeys?.ContainsKey(key) ?? false)))
             {
                 for (var i = 0; i < sharedCount; i++)
                 {
@@ -634,7 +655,7 @@ internal sealed class InertiaPageWriter
             }
 
             // A dotted key can replace part of an Always parent when the page is unpacked: it is never skipped here.
-            if (position < 0 && skipOnly is not null && !shared && value is not InertiaProp && !key.Contains('.', StringComparison.Ordinal)
+            if (position < 0 && skipOnly is not null && !shared && value is not InertiaProp { IsAlways: true } && !key.Contains('.', StringComparison.Ordinal)
                 && !OnlyRequests(skipOnly, key))
             {
                 return;
@@ -665,12 +686,13 @@ internal sealed class InertiaPageWriter
         if (feature is not { SharedDefaultsCleared: true } and not { OmitSharedData: true })
         {
             var skipUnrequested = partial && Options.Props.SkipUnrequestedSharedFactories;
+            optionKeys = Options.SharedProps;
             foreach (var (key, value) in Options.SharedProps)
             {
                 httpContext.RequestAborted.ThrowIfCancellationRequested();
                 // A skipped factory keeps its key, so sharedProps still lists it; the partial filter drops the null value.
                 Set(key, value is Func<HttpContext, object?> factory ? (skipUnrequested && !Requested(key, request) ? null : factory(httpContext)) : value,
-                    typeof(object), shared: true);
+                    typeof(object), shared: true, unique: true);
             }
         }
 
@@ -680,6 +702,7 @@ internal sealed class InertiaPageWriter
             Set("errors", Inertia.Always(ErrorsResolver.Resolve(bags, Options.WithAllErrors, request.ErrorBag)), typeof(object), shared: true);
         if (feature is not { OmitSharedData: true } && feature?.SharedProps is { } requestShared)
         {
+            requestKeys = requestShared;
             foreach (var (key, value) in requestShared)
             {
                 var resolved = value is InertiaLazyEndpointShare lazy

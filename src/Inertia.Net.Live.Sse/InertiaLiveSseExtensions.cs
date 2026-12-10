@@ -132,8 +132,15 @@ public static class InertiaLiveSseExtensions
             response.Headers.Pragma = "no-cache";
             response.Headers.ContentEncoding = "identity";
             http.Features.GetRequiredFeature<IHttpResponseBodyFeature>().DisableBuffering();
-            await SseFormatter.WriteAsync(StreamAsync(connection, Connected(id, refused), options.HeartbeatInterval, expires, clock, aborted.Token),
-                response.Body, static (item, writer) => writer.Write(item.Data.Span), aborted.Token);
+            // Written straight to the response pipe: one copy per subscriber, and one flush per run of queued events.
+            var body = response.BodyWriter;
+            await foreach (var item in StreamAsync(connection, Connected(id, refused), options.HeartbeatInterval, expires, clock, aborted.Token))
+            {
+                WriteEvent(body, item);
+                if (!connection.Queue.Reader.TryPeek(out var next) || ReferenceEquals(next, Ping)) await body.FlushAsync(aborted.Token);
+            }
+
+            await body.FlushAsync(aborted.Token);
         }
         catch (OperationCanceledException) when (aborted.IsCancellationRequested)
         {
@@ -248,6 +255,27 @@ public static class InertiaLiveSseExtensions
                 if (!connection.Queue.Reader.Completion.IsCompleted) Timer?.Change(heartbeat, Timeout.InfiniteTimeSpan);
             }
         }
+    }
+
+    // The bytes SseFormatter writes for an item: "event: X\ndata: <data>\n[retry: N\n]\n". The data is one line of JSON.
+    internal static void WriteEvent(System.IO.Pipelines.PipeWriter writer, SseItem<ReadOnlyMemory<byte>> item)
+    {
+        writer.Write(item.EventType switch
+        {
+            "inertia" => "event: inertia\ndata: "u8,
+            "ping" => "event: ping\ndata: "u8,
+            _ => "event: connected\ndata: "u8,
+        });
+        writer.Write(item.Data.Span);
+        writer.Write("\n"u8);
+        if (item.ReconnectionInterval is { } retry)
+        {
+            writer.Write("retry: "u8);
+            writer.Write(System.Text.Encoding.ASCII.GetBytes(((long)retry.TotalMilliseconds).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            writer.Write("\n"u8);
+        }
+
+        writer.Write("\n"u8);
     }
 
     private static byte[] Connected(string id, List<string> refused)

@@ -19,24 +19,44 @@ public abstract class InertiaProp
     internal string Group = "default";
     internal bool IsAlways;
     internal bool IsOnce;
-    internal string? OnceKey;
-    internal long? OnceExpiryMilliseconds;
-    internal bool OnceExpiryIsAbsolute;
-    internal bool OnceFresh;
     internal bool IsMerge;
     internal bool IsDeepMerge;
-    internal bool AppendAtRoot = true;
-    private bool _explicitRootMerge;
-    internal List<string>? AppendPaths;
-    internal List<string>? PrependPaths;
-    internal List<string>? MatchOnKeys;
-    internal string? ScrollWrapper;
-    internal ScrollMetadata? ScrollMetadata;
     internal bool ShouldRescue;
     internal bool IsParallel;
     internal PropCaching? Caching; // one reference, set only by Cache(): 8 bytes per prop rather than 16
     internal LiveSpec? LiveSpec; // one reference, set only by Live(), like Caching
-    internal long TimeoutTicks; // set only by Timeout(); 0 for none
+    private Extras? _extras; // settings few props use, allocated by the first of them that is set
+
+    private Extras More => _extras ??= new();
+
+    internal string? OnceKey { get => _extras?.OnceKey; set => More.OnceKey = value; }
+    internal long? OnceExpiryMilliseconds { get => _extras?.OnceExpiryMilliseconds; set => More.OnceExpiryMilliseconds = value; }
+    internal bool OnceExpiryIsAbsolute { get => _extras?.OnceExpiryIsAbsolute ?? false; set => More.OnceExpiryIsAbsolute = value; }
+    internal bool OnceFresh { get => _extras?.OnceFresh ?? false; set => More.OnceFresh = value; }
+    internal bool AppendAtRoot { get => _extras?.AppendAtRoot ?? true; set => More.AppendAtRoot = value; }
+    private bool _explicitRootMerge { get => _extras?.ExplicitRootMerge ?? false; set => More.ExplicitRootMerge = value; }
+    internal List<string>? AppendPaths { get => _extras?.AppendPaths; set => More.AppendPaths = value; }
+    internal List<string>? PrependPaths { get => _extras?.PrependPaths; set => More.PrependPaths = value; }
+    internal List<string>? MatchOnKeys { get => _extras?.MatchOnKeys; set => More.MatchOnKeys = value; }
+    internal string? ScrollWrapper { get => _extras?.ScrollWrapper; set => More.ScrollWrapper = value; }
+    internal ScrollMetadata? ScrollMetadata { get => _extras?.ScrollMetadata; set => More.ScrollMetadata = value; }
+    internal long TimeoutTicks { get => _extras?.TimeoutTicks ?? 0; set => More.TimeoutTicks = value; } // 0 for none
+
+    private sealed class Extras
+    {
+        public string? OnceKey;
+        public long? OnceExpiryMilliseconds;
+        public bool OnceExpiryIsAbsolute;
+        public bool OnceFresh;
+        public bool AppendAtRoot = true;
+        public bool ExplicitRootMerge;
+        public List<string>? AppendPaths;
+        public List<string>? PrependPaths;
+        public List<string>? MatchOnKeys;
+        public string? ScrollWrapper;
+        public ScrollMetadata? ScrollMetadata;
+        public long TimeoutTicks;
+    }
 
     // Set once any prop is marked Parallel(): until then no render pays for the planning walk.
     internal static volatile bool ParallelUsed;
@@ -384,6 +404,12 @@ internal sealed class InertiaProp<T> : InertiaProp
         return new(default, loader);
     }
 
+    internal static InertiaProp<T> FromAnyLoader(Delegate loader)
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        return new(default, loader);
+    }
+
     internal static InertiaProp<T> FromLoader(Func<T> loader)
     {
         ArgumentNullException.ThrowIfNull(loader);
@@ -400,18 +426,27 @@ internal sealed class InertiaProp<T> : InertiaProp
 
     internal override Type ValueType => typeof(T);
 
-    internal override bool HasAsyncLoader => _loader is Func<CancellationToken, ValueTask<T>> or Func<IServiceProvider?, CancellationToken, ValueTask<T>>;
+    // Exact type: delegate variance makes a Func<Task<object>> a Func<object> too.
+    internal override bool HasAsyncLoader => _loader is not null && _loader.GetType() != typeof(Func<T>);
 
     internal override bool UsesServices => _loader is Func<IServiceProvider?, CancellationToken, ValueTask<T>>;
 
-    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
-    private protected override async ValueTask<object?> ResolveCoreAsync(IServiceProvider? services, CancellationToken cancellationToken) => _loader switch
+    // Values, synchronous loaders and loaders that complete at once skip the async state machine.
+    private protected override ValueTask<object?> ResolveCoreAsync(IServiceProvider? services, CancellationToken cancellationToken) => _loader switch
     {
-        null => _value,
-        Func<T> syncLoader => syncLoader(),
-        Func<CancellationToken, ValueTask<T>> loader => await loader(cancellationToken),
-        _ => await ((Func<IServiceProvider?, CancellationToken, ValueTask<T>>)_loader)(services, cancellationToken),
+        null => new(_value),
+        Func<T> syncLoader when syncLoader.GetType() == typeof(Func<T>) => new(syncLoader()),
+        Func<CancellationToken, ValueTask<T>> loader => Box(loader(cancellationToken)),
+        Func<Task<T>> loader => Box(new ValueTask<T>(loader())),
+        Func<CancellationToken, Task<T>> loader => Box(new ValueTask<T>(loader(cancellationToken))),
+        Func<ValueTask<T>> loader => Box(loader()),
+        _ => Box(((Func<IServiceProvider?, CancellationToken, ValueTask<T>>)_loader)(services, cancellationToken)),
     };
+
+    private static ValueTask<object?> Box(ValueTask<T> pending) => pending.IsCompletedSuccessfully ? new(pending.Result) : AwaitAsync(pending);
+
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+    private static async ValueTask<object?> AwaitAsync(ValueTask<T> pending) => await pending;
 }
 
 /// <summary>A scoped loader's service is not registered; the props writer rethrows it naming the prop path.</summary>

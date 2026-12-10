@@ -433,3 +433,51 @@ public sealed class LiveSseTests
         Assert.Equal(["private:orders.2"], connected["refused"]!.AsArray().Select(n => n!.GetValue<string>()));
     }
 }
+
+/// <summary>The SSE stream's bytes are written by hand: they must match what <see cref="System.Net.ServerSentEvents.SseFormatter"/> writes.</summary>
+public sealed class LiveSseWireTests
+{
+    public static TheoryData<string, string, int?> Items => new()
+    {
+        { "connected", """{"id":"a","refused":[]}""", null },
+        { "inertia", """{"channel":"public:feed","payload":{"n":"x\ny"}}""", null },
+        { "ping", "", null },
+        { "ping", "", 7345 },
+    };
+
+    [Theory]
+    [MemberData(nameof(Items))]
+    public async Task Events_are_written_as_the_formatter_writes_them(string type, string data, int? retryMilliseconds)
+    {
+        var item = new System.Net.ServerSentEvents.SseItem<ReadOnlyMemory<byte>>(System.Text.Encoding.UTF8.GetBytes(data), type)
+        {
+            ReconnectionInterval = retryMilliseconds is { } ms ? TimeSpan.FromMilliseconds(ms) : null,
+        };
+        using var expected = new MemoryStream();
+        await System.Net.ServerSentEvents.SseFormatter.WriteAsync(ToAsync(item), expected, static (i, w) => System.Buffers.BuffersExtensions.Write(w, i.Data.Span), TestContext.Current.CancellationToken);
+
+        var pipe = new System.IO.Pipelines.Pipe();
+        InertiaLiveSseExtensions.WriteEvent(pipe.Writer, item);
+        await pipe.Writer.CompleteAsync();
+        var read = await pipe.Reader.ReadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(System.Text.Encoding.UTF8.GetString(expected.ToArray()), System.Text.Encoding.UTF8.GetString(System.Buffers.BuffersExtensions.ToArray(read.Buffer)));
+    }
+
+    [Fact]
+    public async Task An_indented_payload_is_sent_on_one_data_line()
+    {
+        var connections = new SseLiveConnections();
+        var connection = new SseConnection("a", ["public:feed"], 4);
+        connections.Add(connection);
+        var payload = JsonDocument.Parse("{\n  \"n\": \"x\"\n}").RootElement;
+        await connections.DeliverAsync(new LiveMessage(new LiveEvent("E", LiveChannel.Public("feed")), payload), TestContext.Current.CancellationToken);
+        Assert.True(connection.Queue.Reader.TryRead(out var data));
+        Assert.DoesNotContain((byte)'\n', data);
+    }
+
+    private static async IAsyncEnumerable<T> ToAsync<T>(T item)
+    {
+        await Task.Yield();
+        yield return item;
+    }
+}

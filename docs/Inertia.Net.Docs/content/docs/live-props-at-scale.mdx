@@ -269,7 +269,7 @@ Neither backplane stores history. Recovery always works the same way: the affect
 
 | Situation | What happens |
 |---|---|
-| An instance's subscription drops and comes back | That instance resyncs: SSE closes its streams, each with a random `retry:` delay of 1 to 10 seconds so the reloads spread out, and SignalR aborts its connections. Clients reconnect and reload |
+| An instance's subscription drops and comes back | That instance resyncs: SSE closes its streams, each with a random `retry:` delay of 1 to 10 seconds so the reloads spread out, and SignalR aborts its connections over the next 10 seconds. Clients reconnect and reload |
 | A worker publishes while the store is down | `PublishAsync` throws. The job fails, and the job runner retries it (Runwick, Hangfire and Quartz all retry) |
 | The web app publishes while the store is down | `PublishAsync` throws and no client gets the event, this instance's included, so the caller can log or retry |
 | A message is over the `NOTIFY` limit (PostgreSQL) | Stored in the table and sent by reference; in `Reload` mode, sent without values |

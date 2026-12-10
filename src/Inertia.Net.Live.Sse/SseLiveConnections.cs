@@ -86,12 +86,14 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
 
     private static byte[] Event(string channel, JsonElement payload)
     {
-        var buffer = new ArrayBufferWriter<byte>(256);
+        // Sized for the whole event: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out.
+        var buffer = new ArrayBufferWriter<byte>(System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload).Length + channel.Length * 6 + 32);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
             writer.WriteString("channel", channel);
             writer.WritePropertyName("payload");
+            // WriteTo, not the raw bytes: an SSE data line must not contain the newlines an indented payload would carry.
             payload.WriteTo(writer);
             writer.WriteEndObject();
         }

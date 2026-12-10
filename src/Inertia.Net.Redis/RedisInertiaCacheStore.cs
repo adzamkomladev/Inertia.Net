@@ -173,11 +173,13 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     private readonly InertiaRedisCacheOptions _options;
     private bool? _sharesSlots;
     private volatile bool _mgetDenied;
+    private readonly string _prefix;
 
     public RedisInertiaCacheStore(IOptions<InertiaRedisCacheOptions> options, IServiceProvider services)
     {
         _options = options.Value;
         _ownsConnection = _options.Configuration is not null;
+        _prefix = _options.KeyPrefix + Version;
         _connection = _options.Configuration is { } configuration
             ? ConnectionMultiplexer.Connect(configuration)
             : (IConnectionMultiplexer?)services.GetService(typeof(IConnectionMultiplexer))
@@ -191,7 +193,10 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
 
     private IDatabase Database => _connection.GetDatabase(_options.Database);
 
-    private string Prefix => _options.KeyPrefix + Version;
+    private string Prefix => _prefix;
+
+    // The entry's Redis key in one string: no intermediate key.ToString().
+    private string Name(InertiaCacheKey key) => string.Concat(_prefix, key.Kind == InertiaCacheEntryKind.Ssr ? "inertia:ssr:" : "inertia:prop:", key.Value);
 
     // Without a cap no SSR index is kept, and removals send no sorted-set command (a cache ACL need not allow one). With it, removals
     // drop index members with pcall: a denied ZREM leaves a stale member that expires, never a half-done removal.
@@ -201,19 +206,19 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     {
         cancellationToken.ThrowIfCancellationRequested();
         // A lease: the reply is read into a pooled buffer and copied once, into the exact array the caller keeps.
-        using var lease = await Database.StringGetLeaseAsync(Prefix + key);
+        using var lease = await Database.StringGetLeaseAsync(Name(key));
         return lease is null ? null : Decode(lease.Span);
     }
 
     // One MGET for a page's cached props instead of a GET each. On Redis Cluster the keys share a slot only through a hash tag in KeyPrefix;
     // without one, or when an ACL or the client's CommandMap denies MGET, each key is read on its own (pipelined, as before).
-    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var names = new RedisKey[keys.Length];
-        for (var i = 0; i < keys.Length; i++) names[i] = Prefix + keys[i];
+        for (var i = 0; i < keys.Length; i++) names[i] = Name(keys[i]);
         var database = Database;
-        var values = new Dictionary<InertiaCacheKey, byte[]>(keys.Length);
+        var values = new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>(keys.Length);
         if (!_mgetDenied && SharesSlots)
         {
             try
@@ -221,7 +226,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
                 var stored = await database.StringGetAsync(names);
                 for (var i = 0; i < keys.Length; i++)
                 {
-                    if (Decode((byte[]?)stored[i]) is { } value) values[keys[i]] = value;
+                    if (DecodeMemory(stored[i]) is { } value) values[keys[i]] = value;
                 }
 
                 return values;
@@ -246,7 +251,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         {
             try
             {
-                if (Decode((byte[]?)await reads[i]) is { } value) values[keys[i]] = value;
+                if (DecodeMemory(await reads[i]) is { } value) values[keys[i]] = value;
                 succeeded++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -276,6 +281,14 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     internal static bool HasHashTag(string prefix) =>
         prefix.IndexOf('{', StringComparison.Ordinal) is var open and >= 0 && prefix.IndexOf('}', open + 1) is var close && close > open + 1;
 
+    // A raw value is a slice of the reply's own array: no second copy.
+    private static ReadOnlyMemory<byte>? DecodeMemory(RedisValue stored)
+    {
+        var memory = (ReadOnlyMemory<byte>)stored;
+        if (memory.Length > 0 && memory.Span[0] == Raw) return memory[1..];
+        return Decode(memory.Span) is { } decoded ? decoded : null;
+    }
+
     internal static byte[]? Decode(byte[]? stored) => stored is null ? null : Decode(stored.AsSpan());
 
     internal static byte[]? Decode(ReadOnlySpan<byte> stored)
@@ -297,7 +310,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
             try
             {
                 // Quality 4 compresses HTML and JSON several times over at a small fraction of the default quality's cost.
-                if (BrotliEncoder.TryCompress(value, buffer.AsSpan(5), out var written, quality: 4, window: 22) && written + 5 < value.Length)
+                if (BrotliEncoder.TryCompress(value, buffer.AsSpan(5), out var written, quality: 2, window: 22) && written + 5 < value.Length)
                 {
                     buffer[0] = Brotli;
                     BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(1), value.Length);

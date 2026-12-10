@@ -46,7 +46,7 @@ By default, every page load issues a fresh token, and antiforgery marks that res
 
 `o.CookieRefresh = XsrfCookieRefresh.Lazy` keeps a token that still validates. Responses that keep the token get no `Set-Cookie` and stay cacheable. A token issued before a sign-in or sign-out is replaced on the next page load.
 
-Validating a token costs about as much as issuing one, so the gain is in the responses, not in CPU. Set your own `Cache-Control` on pages with private data.
+Lazy is also the faster mode, and the one we recommend. A token pair that validated is remembered for a minute (per user), so most page loads skip the check: about a third of the CPU and half the allocations of `Always` per page load. Pairs are not remembered when an `IAntiforgeryAdditionalDataProvider` is registered. Set your own `Cache-Control` on pages with private data.
 
 <Callout type="info" title="Session changes">
 A session that expires or a sign-in that changes the user invalidates the token in an open tab. The next page load issues a new token. Returning `Back()` from `OnRejected` gives that tab a fresh token and a message.

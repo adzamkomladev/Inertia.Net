@@ -1,0 +1,66 @@
+diff --git a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+index b518725..60bf573 100644
+--- a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
++++ b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+@@ -173,11 +173,13 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+     private readonly InertiaRedisCacheOptions _options;
+     private bool? _sharesSlots;
+     private volatile bool _mgetDenied;
++    private readonly string _prefix;
+ 
+     public RedisInertiaCacheStore(IOptions<InertiaRedisCacheOptions> options, IServiceProvider services)
+     {
+         _options = options.Value;
+         _ownsConnection = _options.Configuration is not null;
++        _prefix = _options.KeyPrefix + Version;
+         _connection = _options.Configuration is { } configuration
+             ? ConnectionMultiplexer.Connect(configuration)
+             : (IConnectionMultiplexer?)services.GetService(typeof(IConnectionMultiplexer))
+@@ -191,7 +193,10 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+ 
+     private IDatabase Database => _connection.GetDatabase(_options.Database);
+ 
+-    private string Prefix => _options.KeyPrefix + Version;
++    private string Prefix => _prefix;
++
++    // The entry's Redis key in one string: no intermediate key.ToString().
++    private string Name(InertiaCacheKey key) => string.Concat(_prefix, key.Kind == InertiaCacheEntryKind.Ssr ? "inertia:ssr:" : "inertia:prop:", key.Value);
+ 
+     // Without a cap no SSR index is kept, and removals send no sorted-set command (a cache ACL need not allow one). With it, removals
+     // drop index members with pcall: a denied ZREM leaves a stale member that expires, never a half-done removal.
+@@ -201,7 +206,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+     {
+         cancellationToken.ThrowIfCancellationRequested();
+         // A lease: the reply is read into a pooled buffer and copied once, into the exact array the caller keeps.
+-        using var lease = await Database.StringGetLeaseAsync(Prefix + key);
++        using var lease = await Database.StringGetLeaseAsync(Name(key));
+         return lease is null ? null : Decode(lease.Span);
+     }
+ 
+@@ -211,7 +216,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+     {
+         cancellationToken.ThrowIfCancellationRequested();
+         var names = new RedisKey[keys.Length];
+-        for (var i = 0; i < keys.Length; i++) names[i] = Prefix + keys[i];
++        for (var i = 0; i < keys.Length; i++) names[i] = Name(keys[i]);
+         var database = Database;
+         var values = new Dictionary<InertiaCacheKey, byte[]>(keys.Length);
+         if (!_mgetDenied && SharesSlots)
+@@ -221,7 +226,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+                 var stored = await database.StringGetAsync(names);
+                 for (var i = 0; i < keys.Length; i++)
+                 {
+-                    if (Decode((byte[]?)stored[i]) is { } value) values[keys[i]] = value;
++                    if (Decode(((ReadOnlyMemory<byte>)stored[i]).Span) is { } value) values[keys[i]] = value;
+                 }
+ 
+                 return values;
+@@ -246,7 +251,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+         {
+             try
+             {
+-                if (Decode((byte[]?)await reads[i]) is { } value) values[keys[i]] = value;
++                if (Decode(((ReadOnlyMemory<byte>)await reads[i]).Span) is { } value) values[keys[i]] = value;
+                 succeeded++;
+             }
+             catch (Exception ex) when (ex is not OperationCanceledException)

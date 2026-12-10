@@ -164,6 +164,20 @@ await live.PublishAsync(OrderEvents.Updated(order.Id), new OrderProps(dto), AppJ
 - **With values**, the props named in the values are updated in place. The values are keyed by prop path (`"auth.user"` stays a flat key). Values use the page serializer options, so they match what a reload returns. Under Native AOT, the type needs to be in your registered JSON context, like any prop type.
 - **`exceptSocketId`** leaves one connection out, usually the client that made the change. The client sends its id as `X-Socket-Id`, and `HttpContext.InertiaRequest().SocketId` reads it. The client supplies the header, so it is only ever used to exclude a connection.
 
+### Channels with many subscribers
+
+A publish without values makes every subscriber reload at the same moment. On a channel that many clients watch:
+
+- publish values when everyone on the channel may see them, so nobody sends a request;
+- otherwise make the prop [cached](/docs/props#cached-props) and remove the cached value just before publishing. The first reload fills the cache and the others wait for it, so the loader runs once instead of once per client.
+
+```csharp
+await cache.RemovePropAsync("dashboard-stats", ct);
+await live.PublishAsync(DashboardEvents.Changed);
+```
+
+With 1,000 subscribers and a 2 ms query on a 16-connection pool, caching took the loader from 1,000 runs to one, and p99 reload latency from 254 ms to 69 ms.
+
 <Callout type="danger" title="Every subscriber sees the same values">
 A broadcast reaches every client on the channel. Only publish values that everyone allowed on the channel may see. When a value depends on the user, publish without values and let each client reload its own data.
 </Callout>
@@ -400,6 +414,8 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 | Extra infrastructure | none | Redis, or the PostgreSQL you run | none | Redis, or the PostgreSQL you run | none |
 | Client-to-server messages | no | no | yes | yes | n/a |
 | Latency | push | push | push | push | up to the interval |
+
+For large audiences, prefer SSE. An idle SSE stream holds about 14–16 KB of server memory against 21–26 KB for a SignalR connection, and a SignalR publish allocates about 2 KB per subscriber inside SignalR, where an SSE publish encodes the event once for everyone.
 
 Packages on NuGet: [Inertia.Net.Live.Sse](https://www.nuget.org/packages/Inertia.Net.Live.Sse), [Inertia.Net.Live.SignalR](https://www.nuget.org/packages/Inertia.Net.Live.SignalR), [Inertia.Net.Redis](https://www.nuget.org/packages/Inertia.Net.Redis) and [Inertia.Net.Postgres](https://www.nuget.org/packages/Inertia.Net.Postgres) for the backplanes.
 

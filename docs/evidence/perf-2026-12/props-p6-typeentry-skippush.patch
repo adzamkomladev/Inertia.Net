@@ -1,0 +1,69 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index b2ce334..41cf027 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -386,7 +386,20 @@ internal sealed class InertiaPageWriter
+     /// The type's metadata and <see cref="ContainsProps"/> in one cached lookup, for the render path: the public
+     /// <see cref="JsonSerializerOptions.GetTypeInfo"/> validates the type on every call before reaching its own cache.
+     /// </summary>
+-    public (JsonTypeInfo Info, bool ContainsProps) TypeEntry(Type type) =>
++    public (JsonTypeInfo Info, bool ContainsProps) TypeEntry(Type type)
++    {
++        // The common leaf types skip the dictionary lookup; they never hold props.
++        if (type == typeof(string)) return (_stringInfo ??= LookupType(type).Info, false);
++        if (type == typeof(int)) return (_int32Info ??= LookupType(type).Info, false);
++        if (type == typeof(bool)) return (_booleanInfo ??= LookupType(type).Info, false);
++        if (type == typeof(long)) return (_int64Info ??= LookupType(type).Info, false);
++        if (type == typeof(double)) return (_doubleInfo ??= LookupType(type).Info, false);
++        return LookupType(type);
++    }
++
++    private JsonTypeInfo? _stringInfo, _int32Info, _booleanInfo, _int64Info, _doubleInfo;
++
++    private (JsonTypeInfo Info, bool ContainsProps) LookupType(Type type) =>
+         _types.GetOrAdd(type, static (t, self) =>
+         {
+             var info = self.SerializerOptions.GetTypeInfo(t);
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index 119ecbe..c60f8b0 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -645,6 +645,16 @@ internal sealed partial class PropsWriter
+             return WriteEntryCoreAsync(key, index, prop, declaredType, parentWasResolved);
+         }
+ 
++        // Nothing reads the path of a plain value outside a partial reload or a DevTools capture: Decide includes it as is.
++        if (!_isPartial && _capture is null)
++        {
++            _cancellationToken.ThrowIfCancellationRequested();
++            ThrowIfPlanFailed();
++            if (key is not null) _writer.WritePropertyName(key);
++            WritePlain(prop, info);
++            return default;
++        }
++
+         var mark = key is null ? Push(index) : Push(key);
+         try
+         {
+@@ -929,6 +939,21 @@ internal sealed partial class PropsWriter
+             case bool flag when ReferenceEquals(info.Converter, JsonMetadataServices.BooleanConverter):
+                 _writer.WriteBooleanValue(flag);
+                 return;
++            case double number when double.IsFinite(number) && ReferenceEquals(info.Converter, JsonMetadataServices.DoubleConverter) && NumbersAsNumbers(info):
++                _writer.WriteNumberValue(number);
++                return;
++            case decimal number when ReferenceEquals(info.Converter, JsonMetadataServices.DecimalConverter) && NumbersAsNumbers(info):
++                _writer.WriteNumberValue(number);
++                return;
++            case DateTimeOffset date when ReferenceEquals(info.Converter, JsonMetadataServices.DateTimeOffsetConverter):
++                _writer.WriteStringValue(date);
++                return;
++            case DateTime date when ReferenceEquals(info.Converter, JsonMetadataServices.DateTimeConverter):
++                _writer.WriteStringValue(date);
++                return;
++            case Guid guid when ReferenceEquals(info.Converter, JsonMetadataServices.GuidConverter):
++                _writer.WriteStringValue(guid);
++                return;
+         }
+ 
+         JsonSerializer.Serialize(_writer, value, info);

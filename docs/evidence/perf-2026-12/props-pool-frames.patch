@@ -1,0 +1,72 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index b2ce334..414feb0 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -196,6 +196,7 @@ internal sealed class InertiaPageWriter
+     /// Resolves the props and writes the whole page object. With <paramref name="htmlSafe"/> the JSON can be embedded
+     /// in a <c>&lt;script&gt;</c> element as-is. The caller disposes the returned buffer.
+     /// </summary>
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+     public async ValueTask<PooledBufferWriter> WritePageAsync(HttpContext httpContext, string component, object? props, InertiaRequest request, bool htmlSafe)
+     {
+         _hints.TryGetValue(component, out var hints);
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index 119ecbe..5eab1a0 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -136,6 +136,7 @@ internal sealed partial class PropsWriter
+     // The current path as a string: the top-level key itself when the path is just that key.
+     private string PathString() => _rootKey is { } key && _pathLength == key.Length ? key : new string(Path);
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     public async ValueTask WritePropsAsync(List<PropEntry> props)
+     {
+         _stores.Begin(_owner.Caching.WriteSequence); // before any lookup of this render
+@@ -187,6 +188,7 @@ internal sealed partial class PropsWriter
+         }
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteEntriesAsync(List<PropEntry> props)
+     {
+         _writer.WriteStartObject();
+@@ -975,6 +977,7 @@ internal sealed partial class PropsWriter
+         finally { _pathLength = mark; }
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteObjectAsync(IEnumerable<KeyValuePair<string, object?>> entries, bool parentWasResolved)
+     {
+         _writer.WriteStartObject();
+@@ -986,6 +989,7 @@ internal sealed partial class PropsWriter
+         _writer.WriteEndObject();
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteObjectAsync(Dictionary<string, object?> entries, bool parentWasResolved)
+     {
+         _writer.WriteStartObject();
+@@ -997,6 +1001,7 @@ internal sealed partial class PropsWriter
+         _writer.WriteEndObject();
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteObjectAsync(object value, JsonTypeInfo info, bool parentWasResolved, object? discriminator, string? discriminatorName)
+     {
+         info.OnSerializing?.Invoke(value);
+@@ -1021,6 +1026,7 @@ internal sealed partial class PropsWriter
+     }
+ 
+     // A typed dictionary (Dictionary<TKey, TValue>) whose values can hold props: keyed like System.Text.Json, walked like an object.
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteDictionaryAsync(IDictionary dictionary, JsonTypeInfo info, bool parentWasResolved)
+     {
+         var keys = _owner.DictionaryKeys(dictionary, info);
+@@ -1035,6 +1041,7 @@ internal sealed partial class PropsWriter
+         _writer.WriteEndObject();
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteArrayAsync(IEnumerable items, Type elementType, bool parentWasResolved)
+     {
+         var previous = _arrayPathLength;

@@ -585,6 +585,9 @@ public sealed class SsrGatewayTests
     [InlineData("""{"body":"\u003Cp class=\"a\"\u003E\ud83d\ude00 \u00e9\/\n</p>","head":[]}""", "", "<p class=\"a\">😀 é/\n</p>")]
     [InlineData("""{"extra":{"deep":[1,{"x":2}]},"head":[1,null,"<a>",{"x":1},"<b>"],"body":"y"}""", "<a>\n<b>", "y")]
     [InlineData("""{"head":null,"body":"first","body":"last"}""", "", "last")]
+    [InlineData(""" { "head" : [ "<title>a \"b\"</title>" , "<meta name=\"x\">" ] , "body" : "<div class=\"a-class-name-longer-than-sixteen\">\u00e9\u4E2D\\\/\t</div>" } """,
+        "<title>a \"b\"</title>\n<meta name=\"x\">", "<div class=\"a-class-name-longer-than-sixteen\">é中\\/\t</div>")]
+    [InlineData("""{"bo\u0064y":"escaped key","head":[]}""", "", "escaped key")]
     public void Ssr_responses_parse_into_utf8_html(string json, string head, string body)
     {
         using var render = SsrGateway.ParseRender(Encoding.UTF8.GetBytes(json));
@@ -599,6 +602,9 @@ public sealed class SsrGatewayTests
     [InlineData("\"body\"")]
     [InlineData("""{"body":"unterminated""")]
     [InlineData("""{"body":"\ud800"}""")]
+    [InlineData("{\"body\":\"0123456789abcdef0123\u0001\"}")]
+    [InlineData("""{"body":"0123456789abcdef0123\x"}""")]
+    [InlineData("""{"body":"0123456789abcdef0123"} trailing""")]
     public void Malformed_ssr_responses_parse_as_null(string json) =>
         Assert.Null(SsrGateway.ParseRender(Encoding.UTF8.GetBytes(json)));
 

@@ -1,0 +1,454 @@
+diff --git a/src/Inertia.Net/SsrGateway.cs b/src/Inertia.Net/SsrGateway.cs
+index ed17c89..646e43a 100644
+--- a/src/Inertia.Net/SsrGateway.cs
++++ b/src/Inertia.Net/SsrGateway.cs
+@@ -1,6 +1,8 @@
+ using System.Buffers;
+ using System.Diagnostics;
+ using System.Net.Http.Headers;
++using System.Runtime.Intrinsics;
++using System.Text;
+ using System.Text.Json;
+ using System.Text.Json.Serialization;
+ using System.Threading.RateLimiting;
+@@ -756,11 +758,23 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
+     /// body. Unescaping only shrinks, so the array never needs more than the JSON's length. Null when the JSON is malformed, not an object,
+     /// or not valid UTF-8. The caller disposes the result to return the array.
+     /// </summary>
++    internal static bool DisableFastParse; // trial toggle
++    internal static bool UseVector = Environment.GetEnvironmentVariable("SSR_VECTOR") == "1"; // trial toggle
++
+     internal static SsrRender? ParseRender(ReadOnlySpan<byte> json)
+     {
+         var output = PooledBufferWriter.Rent(Math.Max(json.Length, 1));
+         try
+         {
++            // The stock server's shape ({"head": [strings], "body": string}) skips Utf8JsonReader, whose escaped-string scan is byte by byte.
++            if (!DisableFastParse && FastRender.TryParse(json, output, out var fastHead, out var fastBody))
++            {
++                if (!System.Text.Unicode.Utf8.IsValid(output.AsSpan(fastHead)) || !System.Text.Unicode.Utf8.IsValid(output.AsSpan(fastBody))) return null;
++                var fast = new SsrRender(output, fastHead, fastBody);
++                output = null;
++                return fast;
++            }
++
+             var reader = new Utf8JsonReader(json);
+             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+             {
+@@ -813,6 +827,159 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
+         }
+     }
+ 
++    // Accepts only the plain shape; anything else (other keys, non-string head entries, surrogate escapes, control characters,
++    // malformed input) returns false and the Utf8JsonReader path decides.
++    private static class FastRender
++    {
++        private static readonly SearchValues<byte> Special = SearchValues.Create([.. Enumerable.Range(0, 0x20).Select(b => (byte)b), (byte)'"', (byte)'\\']);
++
++        public static bool TryParse(ReadOnlySpan<byte> json, byte[] output, out Range head, out Range body)
++        {
++            head = body = default;
++            var written = 0;
++            var pos = Ws(json, 0);
++            if (pos >= json.Length || json[pos++] != '{') return false;
++            pos = Ws(json, pos);
++            if (pos < json.Length && json[pos] == '}') return Ws(json, pos + 1) == json.Length;
++            while (true)
++            {
++                if (pos >= json.Length || json[pos++] != '"') return false;
++                var end = json[pos..].IndexOfAny((byte)'"', (byte)'\\');
++                if (end < 0 || json[pos + end] != '"') return false;
++                var key = json.Slice(pos, end);
++                pos = Ws(json, pos + end + 1);
++                if (pos >= json.Length || json[pos++] != ':') return false;
++                pos = Ws(json, pos);
++                if (pos >= json.Length) return false;
++                if (key.SequenceEqual("body"u8))
++                {
++                    if (json[pos++] != '"') return false;
++                    var start = written;
++                    if (!String(json, ref pos, output, ref written)) return false;
++                    body = start..written;
++                }
++                else if (key.SequenceEqual("head"u8))
++                {
++                    if (json[pos++] != '[') return false;
++                    var start = written;
++                    pos = Ws(json, pos);
++                    if (pos < json.Length && json[pos] == ']') pos++;
++                    else
++                    {
++                        while (true)
++                        {
++                            if (pos >= json.Length || json[pos++] != '"') return false;
++                            if (written > start) output[written++] = (byte)'\n';
++                            if (!String(json, ref pos, output, ref written)) return false;
++                            pos = Ws(json, pos);
++                            if (pos >= json.Length) return false;
++                            var c = json[pos++];
++                            if (c == ']') break;
++                            if (c != ',') return false;
++                            pos = Ws(json, pos);
++                        }
++                    }
++
++                    head = start..written;
++                }
++                else return false;
++
++                pos = Ws(json, pos);
++                if (pos >= json.Length) return false;
++                var next = json[pos++];
++                if (next == '}') return Ws(json, pos) == json.Length;
++                if (next != ',') return false;
++                pos = Ws(json, pos);
++            }
++        }
++
++        private static int Ws(ReadOnlySpan<byte> json, int pos)
++        {
++            while (pos < json.Length && json[pos] is (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\r') pos++;
++            return pos;
++        }
++
++        // pos is just past the opening quote; on success it is just past the closing one.
++        private static bool String(ReadOnlySpan<byte> json, ref int pos, byte[] output, ref int written)
++        {
++            while (true)
++            {
++                if (SsrGateway.UseVector)
++                {
++                    // Scan and copy 16 bytes at a time: written <= pos always (unescaping shrinks), so the store stays inside output.
++                    while (true)
++                    {
++                        if (pos + 16 > json.Length)
++                        {
++                            var tail = json[pos..].IndexOfAny(Special);
++                            if (tail < 0) return false;
++                            json.Slice(pos, tail).CopyTo(output.AsSpan(written));
++                            written += tail;
++                            pos += tail;
++                            break;
++                        }
++
++                        var v = System.Runtime.Intrinsics.Vector128.LoadUnsafe(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(json), (nuint)pos);
++                        v.StoreUnsafe(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(output), (nuint)written);
++                        var mask = (System.Runtime.Intrinsics.Vector128.Equals(v, System.Runtime.Intrinsics.Vector128.Create((byte)'"'))
++                            | System.Runtime.Intrinsics.Vector128.Equals(v, System.Runtime.Intrinsics.Vector128.Create((byte)'\\'))
++                            | System.Runtime.Intrinsics.Vector128.LessThan(v, System.Runtime.Intrinsics.Vector128.Create((byte)0x20))).ExtractMostSignificantBits();
++                        if (mask == 0)
++                        {
++                            pos += 16;
++                            written += 16;
++                            continue;
++                        }
++
++                        var at = System.Numerics.BitOperations.TrailingZeroCount(mask);
++                        pos += at;
++                        written += at;
++                        break;
++                    }
++                }
++                else
++                {
++                    var i = json[pos..].IndexOfAny(Special);
++                    if (i < 0) return false;
++                    json.Slice(pos, i).CopyTo(output.AsSpan(written));
++                    written += i;
++                    pos += i;
++                }
++
++                var c = json[pos];
++                if (c == '"')
++                {
++                    pos++;
++                    return true;
++                }
++
++                if (c != '\\' || pos + 1 >= json.Length) return false;
++                byte value;
++                switch (json[pos + 1])
++                {
++                    case (byte)'"': value = (byte)'"'; break;
++                    case (byte)'\\': value = (byte)'\\'; break;
++                    case (byte)'/': value = (byte)'/'; break;
++                    case (byte)'b': value = 8; break;
++                    case (byte)'f': value = 12; break;
++                    case (byte)'n': value = 10; break;
++                    case (byte)'r': value = 13; break;
++                    case (byte)'t': value = 9; break;
++                    case (byte)'u':
++                        if (pos + 6 > json.Length || !System.Buffers.Text.Utf8Parser.TryParse(json.Slice(pos + 2, 4), out ushort code, out var used, 'X') || used != 4
++                            || char.IsSurrogate((char)code)) return false;
++                        written += new Rune(code).EncodeToUtf8(output.AsSpan(written));
++                        pos += 6;
++                        continue;
++                    default: return false;
++                }
++
++                output[written++] = value;
++                pos += 2;
++            }
++        }
++    }
++
+     private static Range Unescape(ref Utf8JsonReader reader, byte[] output, ref int written)
+     {
+         var start = written;
+diff --git a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+index 471d5fe..1ac674a 100644
+--- a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
++++ b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+@@ -19,5 +19,6 @@
+     <ProjectReference Include="..\..\src\Inertia.Net.Redis\Inertia.Net.Redis.csproj" />
+     <ProjectReference Include="..\..\src\Inertia.Net.Postgres\Inertia.Net.Postgres.csproj" />
+     <ProjectReference Include="..\..\src\Inertia.Net.Ssr.QuickJs\Inertia.Net.Ssr.QuickJs.csproj" />
++    <ProjectReference Include="..\..\src\Inertia.Net.Ssr.V8\Inertia.Net.Ssr.V8.csproj" />
+   </ItemGroup>
+ </Project>
+diff --git a/tests/Inertia.Net.Benchmarks/Program.cs b/tests/Inertia.Net.Benchmarks/Program.cs
+index bee38a3..c4ed94e 100644
+--- a/tests/Inertia.Net.Benchmarks/Program.cs
++++ b/tests/Inertia.Net.Benchmarks/Program.cs
+@@ -11,6 +11,7 @@ if (args is ["--perf-store", ..]) { await PerfStoreProbe.RunAsync(args); return;
+ if (args is ["--props-probe", .. var propsArgs]) { await PropsProbe.RunAsync(propsArgs); return; }
+ if (args is ["--startup-app", var startupMode]) { await StartupProbe.AppAsync(startupMode); return; }
+ if (args is ["--startup-probe", .. var startupArgs]) { await StartupProbe.RunAsync(startupArgs); return; }
++if (args is ["--ssr-perf", .. var ssrPerfArgs]) { await SsrPerfProbe.RunAsync(ssrPerfArgs); return; }
+ if (args is ["--render-probe"]) { await RenderProbe.RunAsync(); return; }
+ if (args is ["--quickjs-probe", var quickJsFixtures]) { Environment.ExitCode = await QuickJsProbe.RunAsync(quickJsFixtures); return; }
+ if (args is ["--mvc-probe"]) { MvcProbe.Run(); return; }
+diff --git a/tests/Inertia.Net.Benchmarks/SsrPerfProbe.cs b/tests/Inertia.Net.Benchmarks/SsrPerfProbe.cs
+new file mode 100644
+index 0000000..d3ab2c6
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/SsrPerfProbe.cs
+@@ -0,0 +1,228 @@
++using System.Diagnostics;
++using System.Net;
++using System.Text;
++using System.Text.Json;
++using Microsoft.AspNetCore.Http;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Logging.Abstractions;
++
++namespace Inertia.Net.Benchmarks;
++
++/// <summary>
++/// <c>--ssr-perf</c> (research probe): the SSR gateway with the fixture pages of tests/Inertia.Net.Ssr.QuickJs.Tests.
++/// <list type="bullet">
++/// <item><c>alloc</c>: gateway.RenderAsync over an in-memory handler (stock Node response shape, chunked), uncached and cached.</item>
++/// <item><c>http &lt;url&gt; &lt;concurrency&gt; &lt;seconds&gt;</c>: gateway.RenderAsync over loopback HTTP; .NET CPU and bytes per render.</item>
++/// <item><c>engine &lt;quickjs|v8&gt; &lt;framework&gt; &lt;concurrency&gt; &lt;seconds&gt;</c>: engine direct vs through the gateway.</item>
++/// </list>
++/// </summary>
++internal static class SsrPerfProbe
++{
++    private static readonly string Fixtures = Path.GetFullPath(Path.Join(AppContext.BaseDirectory, "../../../../Inertia.Net.Ssr.QuickJs.Tests/Fixtures"));
++
++    internal static async Task RunAsync(string[] args)
++    {
++        switch (args)
++        {
++            case ["parse", var framework, var page, var count, var variant]:
++                {
++                    var body = NodeResponse(framework, page);
++                    SsrGateway.DisableFastParse = variant == "reader";
++                    SsrGateway.UseVector = variant == "vector";
++                    for (var i = 0; i < int.Parse(count); i++) SsrGateway.ParseRender(body)!.Dispose();
++                    break;
++                }
++            case ["alloc", ..]:
++                await AllocAsync(args.Length > 1 ? args[1] : "todos-25");
++                break;
++            case ["http", var url, var concurrency, var seconds, ..]:
++                await HttpAsync(url, int.Parse(concurrency), double.Parse(seconds), args.Length > 4 ? args[4] : "todos-25");
++                break;
++            case ["engine", var engine, var framework, var concurrency, var seconds]:
++                await EngineAsync(engine, framework, int.Parse(concurrency), double.Parse(seconds));
++                break;
++            default:
++                throw new ArgumentException("--ssr-perf alloc | http <url> <c> <s> | engine <quickjs|v8> <framework> <c> <s>");
++        }
++    }
++
++    private static byte[] Page(string name) => File.ReadAllBytes(Path.Join(Fixtures, "pages", name + ".json"));
++
++    // The stock createServer's response for a fixture page: JSON.stringify({head, body}).
++    private static byte[] NodeResponse(string framework, string page) =>
++        File.ReadAllBytes(Path.Join(Environment.GetEnvironmentVariable("SSR_RESPONSES")!, $"{framework}-{page}.json"));
++
++    private static async Task AllocAsync(string page)
++    {
++        SsrGateway.DisableFastParse = Environment.GetEnvironmentVariable("SSR_SLOW_PARSE") == "1";
++        var pageJson = Page(page);
++        var response = NodeResponse("react", page);
++        Console.WriteLine($"page {pageJson.Length} B, response {response.Length} B");
++        foreach (var cache in new[] { false, true })
++        {
++            var services = BenchApp.CreateServices(o =>
++            {
++                o.Ssr.Mode = SsrMode.Preferred;
++                if (cache) o.Ssr.Cache.Duration = TimeSpan.FromMinutes(5);
++            }, s => s.AddHttpClient(InertiaSsr.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new ChunkedHandler(response)));
++            var renderer = services.GetRequiredService<IInertiaSsrRenderer>();
++            var http = BenchApp.CreateContext(services);
++            var context = new InertiaRootViewContext(http, "Todos/Index", "app.html", InertiaRootViewContext.EmptyViewData, pageJson, "app");
++            for (var round = 0; round < 3; round++)
++            {
++                const int n = 20000;
++                for (var i = 0; i < 2000; i++) (await renderer.RenderAsync(context))!.Dispose();
++                var before = GC.GetTotalAllocatedBytes(true);
++                var started = Stopwatch.GetTimestamp();
++                for (var i = 0; i < n; i++) (await renderer.RenderAsync(context))!.Dispose();
++                var elapsed = Stopwatch.GetElapsedTime(started);
++                Console.WriteLine($"{(cache ? "cached" : "uncached")} round={round}: {(GC.GetTotalAllocatedBytes(true) - before) / n} B/render, {elapsed.TotalMicroseconds / n:F2} us/render");
++            }
++        }
++
++        foreach (var framework in new[] { "react", "vue", "svelte" })
++        foreach (var name in new[] { "home", "todos-25", "todos-100" })
++        {
++            var parseBody = NodeResponse(framework, name);
++            SsrGateway.DisableFastParse = true;
++            using (var slow = SsrGateway.ParseRender(parseBody)!)
++            {
++                SsrGateway.DisableFastParse = false;
++                using var fast = SsrGateway.ParseRender(parseBody)!;
++                if (!slow.Head.Span.SequenceEqual(fast.Head.Span) || !slow.Body.Span.SequenceEqual(fast.Body.Span)) throw new InvalidOperationException("fast parse differs");
++            }
++
++            for (var round = 0; round < 3; round++)
++            {
++                var n = 200_000 / (parseBody.Length / 1000 + 1);
++                double Time(bool disable)
++                {
++                    SsrGateway.DisableFastParse = disable;
++                    for (var i = 0; i < n / 10; i++) SsrGateway.ParseRender(parseBody)!.Dispose();
++                    var started = Stopwatch.GetTimestamp();
++                    for (var i = 0; i < n; i++) SsrGateway.ParseRender(parseBody)!.Dispose();
++                    return Stopwatch.GetElapsedTime(started).TotalMicroseconds / n;
++                }
++                var before = Time(true);
++                var after = Time(false);
++                Console.WriteLine($"ParseRender {framework}-{name} ({parseBody.Length} B) round={round}: reader {before:F2} us, fast {after:F2} us ({before / after:F1}x)");
++            }
++        }
++        SsrGateway.DisableFastParse = Environment.GetEnvironmentVariable("SSR_SLOW_PARSE") == "1";
++
++        for (var round = 0; round < 3; round++)
++        {
++            const int n = 20000;
++            var before = GC.GetTotalAllocatedBytes(true);
++            var started = Stopwatch.GetTimestamp();
++            for (var i = 0; i < n; i++) InertiaCaching.SsrKey(null, pageJson);
++            Console.WriteLine($"SsrKey round={round}: {Stopwatch.GetElapsedTime(started).TotalMicroseconds / n:F2} us, {(GC.GetTotalAllocatedBytes(true) - before) / n} B");
++        }
++    }
++
++    private static async Task HttpAsync(string url, int concurrency, double seconds, string page)
++    {
++        SsrGateway.DisableFastParse = Environment.GetEnvironmentVariable("SSR_SLOW_PARSE") == "1";
++        var pageJson = Page(page);
++        var services = BenchApp.CreateServices(o =>
++        {
++            o.Ssr.Mode = SsrMode.Required;
++            o.Ssr.Urls.Add(url);
++            o.Ssr.Concurrency.MaxActive = 0;
++        });
++        var renderer = services.GetRequiredService<IInertiaSsrRenderer>();
++        await RunLoadAsync($"http {page}", concurrency, seconds, async http =>
++        {
++            var context = new InertiaRootViewContext(http, "Todos/Index", "app.html", InertiaRootViewContext.EmptyViewData, pageJson, "app");
++            using var render = await renderer.RenderAsync(context);
++            return render!.Body.Length;
++        }, services);
++    }
++
++    private static async Task EngineAsync(string engineName, string framework, int concurrency, double seconds)
++    {
++        SsrGateway.DisableFastParse = Environment.GetEnvironmentVariable("SSR_SLOW_PARSE") == "1";
++        var pageJson = Page("todos-25");
++        var bundle = Environment.GetEnvironmentVariable("SSR_BUNDLE") ?? Path.Join(Fixtures, framework, "embedded.js");
++        var services = BenchApp.CreateServices(o =>
++        {
++            o.Ssr.Mode = SsrMode.Required;
++            if (engineName == "quickjs") o.Ssr.UseQuickJs(q => { q.BundlePath = bundle; q.Workers = concurrency; q.RecycleAfterRenders = int.Parse(Environment.GetEnvironmentVariable("SSR_RECYCLE") ?? "1000"); });
++            else o.Ssr.UseV8(v => { v.BundlePath = bundle; v.Workers = concurrency; });
++        });
++        var startedAt = Stopwatch.GetTimestamp();
++        await services.GetRequiredService<SsrNodeProcess>().StartAsync(CancellationToken.None);
++        Console.WriteLine($"{engineName} {framework} workers={concurrency} start: {Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds:F0} ms, working set {Environment.WorkingSet / 1048576} MiB");
++        var engine = services.GetRequiredService<SsrNodeProcess>().Engine ?? throw new InvalidOperationException("engine did not start");
++        var renderer = services.GetRequiredService<IInertiaSsrRenderer>();
++        var only = Environment.GetEnvironmentVariable("SSR_ENGINE_PATH");
++        for (var round = 0; round < (only is null ? 3 : 1); round++)
++        {
++            if (only is null or "direct") await RunLoadAsync($"{engineName} {framework} direct", concurrency, seconds, async _ =>
++            {
++                var result = await engine.RenderAsync(pageJson, CancellationToken.None);
++                using var render = result.Render;
++                return render!.Body.Length;
++            }, services);
++            if (only is null or "gateway") await RunLoadAsync($"{engineName} {framework} gateway", concurrency, seconds, async http =>
++            {
++                var context = new InertiaRootViewContext(http, "Todos/Index", "app.html", InertiaRootViewContext.EmptyViewData, pageJson, "app");
++                using var render = await renderer.RenderAsync(context);
++                return render!.Body.Length;
++            }, services);
++        }
++    }
++
++    private static async Task RunLoadAsync(string name, int concurrency, double seconds, Func<HttpContext, Task<int>> render, IServiceProvider services)
++    {
++        // Warm-up.
++        var warmContext = BenchApp.CreateContext(services);
++        var warm = int.Parse(Environment.GetEnvironmentVariable("SSR_WARM") ?? "200");
++        for (var i = 0; i < warm; i++) await render(warmContext);
++
++        using var process = Process.GetCurrentProcess();
++        process.Refresh();
++        var cpu = process.TotalProcessorTime;
++        var allocated = GC.GetTotalAllocatedBytes(true);
++        var gen0 = GC.CollectionCount(0);
++        var started = Stopwatch.GetTimestamp();
++        var stopAt = started + (long)(seconds * Stopwatch.Frequency);
++        long count = 0;
++        var latencies = new List<double>[concurrency];
++        var tasks = Enumerable.Range(0, concurrency).Select(worker => Task.Run(async () =>
++        {
++            var http = BenchApp.CreateContext(services);
++            var mine = latencies[worker] = new List<double>(100_000);
++            var fixedCount = Environment.GetEnvironmentVariable("SSR_COUNT") is { } text ? int.Parse(text) / concurrency : -1;
++            while (fixedCount >= 0 ? fixedCount-- > 0 : Stopwatch.GetTimestamp() < stopAt)
++            {
++                var t = Stopwatch.GetTimestamp();
++                if (await render(http) <= 0) throw new InvalidOperationException("empty body");
++                mine.Add(Stopwatch.GetElapsedTime(t).TotalMicroseconds);
++                Interlocked.Increment(ref count);
++            }
++        })).ToArray();
++        await Task.WhenAll(tasks);
++        var elapsed = Stopwatch.GetElapsedTime(started);
++        process.Refresh();
++        var all = latencies.SelectMany(l => l).Order().ToArray();
++        Console.WriteLine($"{name} c={concurrency}: {count / elapsed.TotalSeconds:F0} renders/s, {(process.TotalProcessorTime - cpu).TotalMicroseconds / count:F1} us .NET CPU/render, " +
++            $"{(GC.GetTotalAllocatedBytes(true) - allocated) / count} B/render, gen0={GC.CollectionCount(0) - gen0}, p50={all[all.Length / 2]:F0} us, p99={all[(int)(all.Length * 0.99)]:F0} us");
++    }
++
++    // The stock Node server sends no Content-Length (chunked); this handler does the same.
++    private sealed class ChunkedHandler(byte[] body) : HttpMessageHandler
++    {
++        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
++        {
++            var content = new StreamContent(new MemoryStream(body, writable: false));
++            content.Headers.ContentType = new("application/json");
++            content.Headers.ContentLength = null;
++            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
++        }
++    }
++}
++
++[System.Text.Json.Serialization.JsonSerializable(typeof(Dictionary<string, object>))]
++[System.Text.Json.Serialization.JsonSerializable(typeof(string[]))]
++internal sealed partial class BenchSsrJson : System.Text.Json.Serialization.JsonSerializerContext;

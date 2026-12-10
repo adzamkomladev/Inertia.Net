@@ -115,6 +115,44 @@ public sealed class CachedPropsTests
         Assert.Null(await store.GetAsync(key, TestContext.Current.CancellationToken));
     }
 
+    [Theory]
+    [InlineData(InertiaCacheEntryKind.Prop, true)]
+    [InlineData(InertiaCacheEntryKind.Ssr, true)]
+    [InlineData(InertiaCacheEntryKind.Prop, false)]
+    [InlineData(InertiaCacheEntryKind.Ssr, false)]
+    public async Task Clearing_a_kind_removes_entries_written_with_only_the_kind_tag(InertiaCacheEntryKind kind, bool listable)
+    {
+        using var inner = new MemoryCache(new MemoryCacheOptions());
+        IMemoryCache memory = listable ? inner : new OpaqueMemoryCache(inner);
+        using var store = new MemoryInertiaCacheStore(memory, Options.Create(new InertiaOptions()), TimeProvider.System);
+        var ct = TestContext.Current.CancellationToken;
+        var kindTag = kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
+        var other = kind == InertiaCacheEntryKind.Ssr ? InertiaCacheEntryKind.Prop : InertiaCacheEntryKind.Ssr;
+        var untagged = new InertiaCacheKey(kind, "untagged");
+        var tagged = new InertiaCacheKey(kind, "tagged");
+        var otherKind = new InertiaCacheKey(other, "other");
+        inner.Set("app-entry", "kept");
+        await store.SetAsync(untagged, [1], new(TimeSpan.FromMinutes(1), [kindTag]), ct);
+        await store.SetAsync(tagged, [2], new(TimeSpan.FromMinutes(1), [kindTag, "user:1"]), ct);
+        await store.SetAsync(otherKind, [3], new(TimeSpan.FromMinutes(1), [other == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props]), ct);
+
+        await store.RemoveByTagAsync(kindTag, ct);
+
+        Assert.Null(await store.GetAsync(untagged, ct));
+        Assert.Null(await store.GetAsync(tagged, ct));
+        Assert.NotNull(await store.GetAsync(otherKind, ct));
+        Assert.Equal("kept", inner.Get<string>("app-entry"));
+    }
+
+    // An IMemoryCache whose keys cannot be listed: the store must keep indexing the kind tag.
+    private sealed class OpaqueMemoryCache(IMemoryCache inner) : IMemoryCache
+    {
+        public ICacheEntry CreateEntry(object key) => inner.CreateEntry(key);
+        public void Remove(object key) => inner.Remove(key);
+        public bool TryGetValue(object key, out object? value) => inner.TryGetValue(key, out value);
+        public void Dispose() { }
+    }
+
     [Fact]
     public async Task A_byte_cap_keeps_props_in_a_bounded_cache_of_their_own_and_evicts_past_it()
     {
@@ -1252,7 +1290,7 @@ public sealed class CachedPropsTests
         public bool BatchCancelled { get; private set; }
         public int IndividualReads { get; private set; }
 
-        public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+        public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
         {
             if (WaitForCancellation)
             {
@@ -1262,7 +1300,7 @@ public sealed class CachedPropsTests
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
             Batches.Add(keys);
-            return keys.Where(_inner.Values.ContainsKey).ToDictionary(key => key, key => _inner.Values[key]);
+            return keys.Where(_inner.Values.ContainsKey).ToDictionary(key => key, key => (ReadOnlyMemory<byte>)_inner.Values[key]);
         }
 
         public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)

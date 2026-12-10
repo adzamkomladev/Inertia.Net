@@ -1,0 +1,13 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index b2ce334..ad1b9ad 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -634,7 +634,7 @@ internal sealed class InertiaPageWriter
+             }
+ 
+             // A dotted key can replace part of an Always parent when the page is unpacked: it is never skipped here.
+-            if (position < 0 && skipOnly is not null && !shared && value is not InertiaProp && !key.Contains('.', StringComparison.Ordinal)
++            if (position < 0 && skipOnly is not null && !shared && value is not InertiaProp { IsAlways: true } && !key.Contains('.', StringComparison.Ordinal)
+                 && !OnlyRequests(skipOnly, key))
+             {
+                 return;

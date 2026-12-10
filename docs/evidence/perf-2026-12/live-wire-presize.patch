@@ -1,0 +1,54 @@
+diff --git a/src/Inertia.Net.Live.Sse/SseLiveConnections.cs b/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
+index f6d3fe4..12689cc 100644
+--- a/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
++++ b/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
+@@ -86,13 +86,14 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
+ 
+     private static byte[] Event(string channel, JsonElement payload)
+     {
+-        var buffer = new ArrayBufferWriter<byte>(256);
++        var raw = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload);
++        var buffer = new ArrayBufferWriter<byte>(raw.Length + channel.Length * 6 + 32);
+         using (var writer = new Utf8JsonWriter(buffer))
+         {
+             writer.WriteStartObject();
+             writer.WriteString("channel", channel);
+             writer.WritePropertyName("payload");
+-            payload.WriteTo(writer);
++            writer.WriteRawValue(raw, skipInputValidation: true);
+             writer.WriteEndObject();
+         }
+ 
+diff --git a/src/Inertia.Net/LiveBackplane.cs b/src/Inertia.Net/LiveBackplane.cs
+index 1b5213c..08110fd 100644
+--- a/src/Inertia.Net/LiveBackplane.cs
++++ b/src/Inertia.Net/LiveBackplane.cs
+@@ -77,7 +77,9 @@ public static class LiveWire
+     public static byte[] Write(LiveMessage message, string? origin = null, long? reference = null)
+     {
+         ArgumentNullException.ThrowIfNull(message);
+-        var buffer = new ArrayBufferWriter<byte>(256);
++        var payload = JsonMarshal.GetRawUtf8Value(message.Payload);
++        // Room for the whole message: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out.
++        var buffer = new ArrayBufferWriter<byte>(payload.Length + 256);
+         using (var writer = new Utf8JsonWriter(buffer))
+         {
+             writer.WriteStartObject();
+@@ -89,7 +91,7 @@ public static class LiveWire
+             if (reference is { } id) writer.WriteNumber("ref", id);
+             writer.WritePropertyName("payload");
+             // Raw, so the payload's bytes reach every instance unchanged (WriteTo would re-escape its strings).
+-            writer.WriteRawValue(JsonMarshal.GetRawUtf8Value(message.Payload), skipInputValidation: true);
++            writer.WriteRawValue(payload, skipInputValidation: true);
+             writer.WriteEndObject();
+         }
+ 
+@@ -220,7 +222,7 @@ public static class LiveWire
+ 
+         if (!root.TryGetProperty("payload", out var payload) || payload.ValueKind != JsonValueKind.Object
+             || !payload.TryGetProperty("__inertia", out var inertia) || inertia.ValueKind != JsonValueKind.Object
+-            || !inertia.TryGetProperty("event", out var inner) || inner.ValueKind != JsonValueKind.String || inner.GetString() != eventName
++            || !inertia.TryGetProperty("event", out var inner) || inner.ValueKind != JsonValueKind.String || !inner.ValueEquals(eventName)
+             || (inertia.TryGetProperty("props", out var props) && props.ValueKind != JsonValueKind.Object))
+         {
+             return "invalid payload";
