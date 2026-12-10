@@ -301,7 +301,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
             if (status == Status.ResponseTooLarge || length > _engine.MaxResponseBytes)
                 return SsrEngineResult.Failed(SsrFailure.ResponseTooLarge, "The V8 render exceeded Ssr.MaxResponseBytes.");
             if (status == Status.Ok && output != null && length > 0 &&
-                SsrGateway.ParseRender(new ReadOnlySpan<byte>(output, length)) is { } rendered)
+                SsrGateway.ParseEmbeddedRender(new ReadOnlySpan<byte>(output, length)) is { } rendered)
                 return SsrEngineResult.Rendered(rendered);
 
             replace = true;

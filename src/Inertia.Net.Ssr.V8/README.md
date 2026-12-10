@@ -16,7 +16,7 @@ builder.Services.AddInertia(options =>
 });
 ```
 
-Publish a trusted Vite classic-script SSR bundle with the app. The script must assign `globalThis.renderInertiaPage`. The function accepts a page JSON string and returns or resolves to JSON text containing a `head` array and a `body` string. Use the same embedded bundle contract as QuickJS. The V8 host does not provide Node.js APIs.
+Publish a trusted Vite classic-script SSR bundle with the app. The script must assign `globalThis.renderInertiaPage`. The function accepts a page JSON string and returns or resolves to an object with a `head` array of strings and a `body` string (JSON text of that object also works). Use the same embedded bundle contract as QuickJS. The V8 host does not provide Node.js APIs.
 
 The scaffold's shared render helper revives BigInt markers for pages that opt in to `PreserveBigIntegers`. It includes the shared Web API shims and an optional Node HTTP entry for the same built bundle. `ReloadBundleOnChange` enables opt-in bundle reload in Development. `LogJavaScriptConsole` enables bounded component-aware JavaScript console logging.
 

@@ -74,7 +74,7 @@ public static class InertiaServiceCollectionExtensions
         services.TryAddSingleton<IInertiaCache, InertiaCache>();
         services.TryAddSingleton<InertiaPageWriter>();
         services.TryAddSingleton<PageComponentCheck>();
-        if (firstMount)
+        if (firstMount && SsrHttp.IsSupported)
         {
             // Applications can supply their own primary handler or delegating handlers on this shared named client.
             // The transport recycles its own connections (PooledConnectionLifetime), so the factory never rebuilds the pool under load.

@@ -10,6 +10,10 @@
          C++ tools (Windows). The build reports code that Native AOT cannot run as warnings. -->
     <PublishAot>true</PublishAot>
 <!--#endif -->
+<!--#if (aot && (quickJsSsr || v8Ssr)) -->
+    <!-- Pages render in this process, so the published app leaves out SSR over HTTP (Development still renders through Vite). -->
+    <InertiaSsrHttp Condition="'$(Configuration)' == 'Release'">false</InertiaSsrHttp>
+<!--#endif -->
     <!-- Build warning INERTIA002 when Render/MapInertia names a component with no file here. -->
     <InertiaPagesDirectory>ClientApp/pages</InertiaPagesDirectory>
     <!-- Uncomment to rewrite ClientApp/types on every build (the app starts once without listening, then exits). -->

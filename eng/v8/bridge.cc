@@ -141,7 +141,7 @@ size_t near_heap_limit(void* data, size_t current, size_t) {
 }
 }  // namespace
 
-extern "C" int iv8_abi_version(void) { return 1; }
+extern "C" int iv8_abi_version(void) { return 2; }
 extern "C" const char* iv8_version(void) { return v8::V8::GetVersion(); }
 
 extern "C" void* iv8_create(uint64_t heap_limit) {
@@ -193,6 +193,68 @@ extern "C" int iv8_load(void* handle, const uint8_t* bundle, int length) {
     return IV8_OK;
 }
 
+// Writes a {head: string[], body: string} result as 0x00, the head's UTF-8 length (u32, little endian), the head entries joined
+// with \n, then the body: the HTML itself, so neither JSON.stringify in the bundle nor an unescape in .NET runs.
+static const uint8_t* render_object(Worker* worker, v8::Local<v8::Context> context, v8::Local<v8::Object> result,
+                                    int max_response_bytes, int* output_length, int* status) {
+    auto* isolate = worker->isolate;
+    v8::Local<v8::Value> head, body;
+    if (!result->Get(context, v8::String::NewFromUtf8Literal(isolate, "head")).ToLocal(&head) ||
+        !result->Get(context, v8::String::NewFromUtf8Literal(isolate, "body")).ToLocal(&body)) {
+        *status = worker->failure(IV8_EXECUTION_ERROR);
+        return nullptr;
+    }
+    if (!head->IsArray() || !body->IsString()) {
+        *status = worker->failure(IV8_INVALID_RESPONSE);
+        return nullptr;
+    }
+    auto entries = head.As<v8::Array>();
+    const auto count = entries->Length();
+    const auto limit = static_cast<size_t>(max_response_bytes);
+    worker->output.assign(5, '\0');
+    auto append = [&](v8::Local<v8::String> text) {
+        const auto start = worker->output.size();
+        const auto size = static_cast<size_t>(text->Utf8Length(isolate));
+        if (size > limit || start + size > limit) return false;
+        worker->output.resize(start + size);
+        const auto written = text->WriteUtf8(isolate, worker->output.data() + start, size,
+                                             v8::String::WriteFlags::kReplaceInvalidUtf8);
+        worker->output.resize(start + written);
+        return true;
+    };
+    try {
+        for (uint32_t i = 0; i < count; ++i) {
+            v8::Local<v8::Value> entry;
+            if (!entries->Get(context, i).ToLocal(&entry)) {
+                *status = worker->failure(IV8_EXECUTION_ERROR);
+                return nullptr;
+            }
+            if (!entry->IsString()) {
+                *status = worker->failure(IV8_INVALID_RESPONSE);
+                return nullptr;
+            }
+            if (i) worker->output.push_back('\n');
+            if (!append(entry.As<v8::String>())) {
+                *status = IV8_OUTPUT_TOO_LARGE;
+                return nullptr;
+            }
+        }
+        const auto head_length = static_cast<uint32_t>(worker->output.size() - 5);
+        for (int b = 0; b < 4; ++b) worker->output[1 + b] = static_cast<char>((head_length >> (8 * b)) & 0xff);
+        if (!append(body.As<v8::String>())) {
+            *status = IV8_OUTPUT_TOO_LARGE;
+            return nullptr;
+        }
+    } catch (...) {
+        *status = IV8_EXECUTION_ERROR;
+        return nullptr;
+    }
+    *status = worker->failure(IV8_OK);
+    if (*status != IV8_OK) return nullptr;
+    *output_length = static_cast<int>(worker->output.size());
+    return reinterpret_cast<const uint8_t*>(worker->output.data());
+}
+
 extern "C" const uint8_t* iv8_render(void* handle, const uint8_t* page, int length,
                                     int max_response_bytes, int* output_length, int* status) {
     *output_length = 0;
@@ -236,6 +298,9 @@ extern "C" const uint8_t* iv8_render(void* handle, const uint8_t* page, int leng
             return nullptr;
         }
         result = promise->Result();
+    }
+    if (result->IsObject() && !result->IsString()) {
+        return render_object(worker, context, result.As<v8::Object>(), max_response_bytes, output_length, status);
     }
     if (!result->IsString()) {
         *status = IV8_INVALID_RESPONSE;

@@ -11,6 +11,8 @@
     <IsPackable>false</IsPackable>
     <!-- Every trim/AOT warning fails the publish (IL2xxx/IL3xxx), including the ones only ILC reports. -->
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <!-- Only the QuickJS mount renders on the server, so SSR over HTTP and HttpClient are trimmed out (buildTransitive targets). -->
+    <InertiaSsrHttp>false</InertiaSsrHttp>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Inertia.Net\Inertia.Net.csproj" />
@@ -26,7 +28,7 @@
     <PackageReference Include="FastEndpoints.Generator" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
-    <!-- The SSR client never uses HTTP/3: trimming it out makes the binary smaller. -->
+    <!-- Data Protection's certificate code keeps HttpClient, which never uses HTTP/3 here: trimming that out makes the binary smaller. -->
     <RuntimeHostConfigurationOption Include="System.Net.SocketsHttpHandler.Http3Support" Value="false" Trim="true" />
   </ItemGroup>
   <ItemGroup>
@@ -35,4 +37,5 @@
     <Content Remove="wwwroot\build\.vite\manifest.json" />
     <None Include="..\Inertia.Net.Ssr.QuickJs.Tests\Fixtures\svelte\embedded.js" Link="ssr\embedded.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Import Project="..\..\src\Inertia.Net\buildTransitive\Inertia.Net.targets" />
 </Project>

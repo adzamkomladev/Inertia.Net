@@ -39,6 +39,8 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
         {
             Check(SsrPrewarmer.IsPath(path), "Ssr.Cache.PrewarmPaths entries must be app-relative paths with an optional query and no fragment.");
         }
+        Check(SsrHttp.IsSupported || ssr.Mode == SsrMode.Disabled || ssr.EngineFactory is not null,
+            "SSR over HTTP is turned off (<InertiaSsrHttp>false</InertiaSsrHttp>): render with an embedded engine (UseQuickJs, UseV8) or turn SSR off.");
         foreach (var url in ssr.Urls)
         {
             Check(Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps),

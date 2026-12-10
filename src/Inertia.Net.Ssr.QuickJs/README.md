@@ -17,7 +17,8 @@ builder.Services.AddInertia(o => o.Ssr.UseQuickJs(q =>
 ## The bundle
 
 QuickJS runs a classic script, not an ES module, and has no Node.js or Web APIs. Build the SSR entry as an IIFE that sets
-`globalThis.renderInertiaPage(json)` to a function returning (or resolving to) the JSON text of `{"head": [...], "body": "..."}`:
+`globalThis.renderInertiaPage(json)` to a function returning (or resolving to) `{ head: string[], body: string }`. The engine reads the
+HTML straight from that object; JSON text of the same object also works but costs an extra encode and decode:
 
 ```js
 // ClientApp/embedded.tsx (React)
@@ -28,7 +29,7 @@ import { renderToString } from 'react-dom/server'
 const pages = import.meta.glob('./pages/**/*.tsx', { eager: true })
 const render = createInertiaApp({ resolve: (name) => pages[`./pages/${name}.tsx`] })
 
-globalThis.renderInertiaPage = async (json) => JSON.stringify(await (await render)(JSON.parse(json), renderToString))
+globalThis.renderInertiaPage = async (json) => (await render)(JSON.parse(json), renderToString)
 ```
 
 While it renders, `@inertiajs/core` builds link URLs with `URL` and `URLSearchParams` and checks props with `instanceof File`, `Blob`,

@@ -2815,8 +2815,8 @@ Select a worker count, route and .NET build to see uncached SSR latency, uncache
 builder.Services.AddInertia(o => o.Ssr.UseQuickJs()); // ssr/embedded.js; Workers default to half the processor count, 1 to 8
 ```
 
-The bundle is a classic script (an IIFE) that sets `globalThis.renderInertiaPage(json)` and returns the JSON text of
-`{"head": [...], "body": "..."}`. QuickJS has no Web APIs, so the entry first imports `URL` and `URLSearchParams` from `core-js`
+The bundle is a classic script (an IIFE) that sets `globalThis.renderInertiaPage(json)` and returns
+`{ head: string[], body: string }` (or its JSON text). QuickJS has no Web APIs, so the entry first imports `URL` and `URLSearchParams` from `core-js`
 and defines empty `File`, `Blob`, `FileList` and `FormData` classes for `@inertiajs/core`. QuickJS interprets JavaScript without a
 JIT: one worker rendered a 25-row page in 8.1–9.1 ms CPU with React, 2.7–3.3 ms with Vue and 1.3–1.4 ms with Svelte (on a loaded
 test VM; 4.95, 1.56 and 0.81 ms on a GitHub-hosted runner), so pair it with the response cache. The package carries the native library for linux-x64/arm64 (glibc 2.28+),
@@ -3160,6 +3160,11 @@ The `FastEndpoints.Generator` package generates `DiscoveredTypes` in the namespa
   <RuntimeHostConfigurationOption Include="System.Net.SocketsHttpHandler.Http3Support" Value="false" Trim="true" />
 </ItemGroup>
 ```
+
+An app that renders only with [embedded SSR](#embedded-ssr), or not at all, can also set `<InertiaSsrHttp>false</InertiaSsrHttp>`. The
+trimmer then drops SSR over HTTP, about 0.3 MB. The Node server, `Ssr.Urls` and SSR through the Vite dev server stop working, and an
+app configured for one of them fails at startup. The setting also applies to `dotnet run`, so in Development pages render on the client
+unless you set it only for publishing, for example with `Condition="'$(Configuration)' == 'Release'"`.
 
 Cached props, the SSR cache, nonces, prefetching, `MapInertia`, the DevTools recorder and live props over SignalR are all AOT safe and covered by the smoke test.
 

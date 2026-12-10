@@ -5486,7 +5486,7 @@ An Inertia page starts as JSON containing a component name, props and page metad
 | File | Who uses it | What it does |
 |---|---|---|
 | `ClientApp/embedded.tsx` or `ClientApp/embedded.ts` | Vite at build time | Resolves the component and registers the framework's server renderer. |
-| `ssr/embedded.js` | QuickJS or V8 in ASP.NET Core | Exposes `globalThis.renderInertiaPage(json)`. It returns JSON text with a `head` array and a `body` string, either directly or through a promise. |
+| `ssr/embedded.js` | QuickJS or V8 in ASP.NET Core | Exposes `globalThis.renderInertiaPage(json)`. It returns an object with a `head` array of strings and a `body` string, either directly or through a promise. The engine reads the HTML from the object, so the bundle skips `JSON.stringify` and .NET skips decoding it. JSON text of the same object is still accepted. |
 | `wwwroot/build/` | The visitor's browser | Hydrates the HTML and handles later Inertia visits. It can also mount the page if SSR falls back. |
 
 The embedded build bundles dependencies into one classic script, commonly called an IIFE. The engine can load it directly from the app's content root. That process needs neither a Node module loader nor browser APIs. Keep the bundle outside `wwwroot` and deploy it alongside the published app. Build the client and embedded bundles from the same commit so the generated HTML and browser hydration agree.
@@ -8040,6 +8040,16 @@ The reference app is `tests/Inertia.Net.AotSmoke/Program.cs`. Run it end to end 
 ## 9. Embedded SSR
 
 [Embedded SSR](/docs/embedded-ssr) with `Inertia.Net.Ssr.QuickJs` supports Native AOT: the publish output gets the QuickJS library next to the executable, and the app renders pages without Node.js. Publish `ssr/embedded.js` as content, like `app.html`.
+
+An app that renders only with an embedded engine, or not at all, can turn off SSR over HTTP. The trimmer then drops the HTTP renderer, about 0.3 MB:
+
+```xml
+<PropertyGroup Condition="'$(Configuration)' == 'Release'">
+  <InertiaSsrHttp>false</InertiaSsrHttp>
+</PropertyGroup>
+```
+
+The Node server, `Ssr.Urls` and SSR through the Vite dev server stop working, and an app configured for one of them fails options validation at startup. The condition keeps SSR through the Vite dev server working in Development. `HttpClient` itself stays in the binary because Data Protection's certificate code uses it.
 
 ---
 

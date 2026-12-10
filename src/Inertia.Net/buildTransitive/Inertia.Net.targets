@@ -1,5 +1,14 @@
 <Project>
   <!--
+    <InertiaSsrHttp>false</InertiaSsrHttp>: an app that renders only with an embedded engine (or not at all) lets the trimmer drop SSR
+    over HTTP, about 0.3 MB of a Native AOT binary (HttpClient itself stays; Data Protection uses it). The Node server, Ssr.Urls and SSR through the Vite dev server stop
+    working; an app that uses one of them fails options validation at startup.
+  -->
+  <ItemGroup Condition="'$(InertiaSsrHttp)' == 'false'">
+    <RuntimeHostConfigurationOption Include="Inertia.Net.Ssr.Http.IsSupported" Value="false" Trim="true" />
+  </ItemGroup>
+
+  <!--
     <InertiaGenerateTypesOnBuild>true</InertiaGenerateTypesOnBuild>: after each build (dotnet build, and the build inside
     dotnet publish) the app runs once with the inertia-types flag and writes InertiaOptions.TypeScript.OutputPath and RoutesOutputPath.
     The app starts without listening on any port (Inertia.Net swaps in a server that never binds) and exits; its own startup code

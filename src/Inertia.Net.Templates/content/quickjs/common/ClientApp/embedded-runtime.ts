@@ -1,7 +1,7 @@
 type EmbeddedRender = { head: string[]; body: string }
 
 declare global {
-  var renderInertiaPage: (json: string) => Promise<string>
+  var renderInertiaPage: (json: string) => Promise<EmbeddedRender>
 }
 
 function reviveIntegers(value: unknown): unknown {
@@ -36,6 +36,7 @@ export function registerEmbeddedRender<Page>(render: (page: Page) => EmbeddedRen
       throw error
     }
 
-    return JSON.stringify(await render(page as Page))
+    // The engine reads the object itself, so the HTML is never JSON-encoded and decoded again.
+    return render(page as Page)
   }
 }

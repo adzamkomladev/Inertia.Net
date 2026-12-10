@@ -388,9 +388,9 @@ internal sealed partial class QuickJsEngine : ISsrEngine
                     }
                     else
                     {
-                        result = SsrGateway.ParseRender(bytes) is { } render
+                        result = SsrGateway.ParseEmbeddedRender(bytes) is { } render
                             ? SsrEngineResult.Rendered(render)
-                            : SsrEngineResult.Failed(SsrFailure.InvalidResponse, "renderInertiaPage did not return the JSON text of {\"head\": [...], \"body\": \"...\"}.");
+                            : SsrEngineResult.Failed(SsrFailure.InvalidResponse, "renderInertiaPage did not return {\"head\": [...], \"body\": \"...\"}, as an object or as JSON text.");
                     }
                 }
             }

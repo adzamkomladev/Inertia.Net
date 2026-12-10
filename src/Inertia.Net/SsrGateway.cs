@@ -72,7 +72,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
     private readonly SsrOptions _ssr;
     private readonly ViteAssets _vite;
-    private readonly IHttpClientFactory _httpClients;
+    private readonly IHttpClientFactory? _httpClients; // null when SsrHttp.IsSupported is off
     private readonly SsrNodeProcess _nodeProcess;
     private readonly TimeProvider _timeProvider;
     private readonly InertiaMetrics _metrics;
@@ -97,14 +97,14 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     public SsrGateway(
         IOptions<InertiaOptions> options,
         ViteAssets vite,
-        IHttpClientFactory httpClients,
         IHostEnvironment environment,
         SsrNodeProcess nodeProcess,
         TimeProvider timeProvider,
         InertiaMetrics metrics,
         InertiaRefreshQueue refreshes,
         InertiaCaching caching,
-        ILogger<SsrGateway> logger)
+        ILogger<SsrGateway> logger,
+        IHttpClientFactory? httpClients = null)
     {
         _ssr = options.Value.Ssr;
         _mount = options.Value.Mount;
@@ -532,9 +532,12 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             Attempt attempt;
             try
             {
-                attempt = _ssr.EngineFactory is null || endpoint.Instance is null
-                    ? await SendAsync(endpoint, pageJson, deadline, aborted) // the dev server renders in Development
-                    : await RenderOnEngineAsync(pageJson, deadline, aborted);
+                attempt = _ssr.EngineFactory is not null && endpoint.Instance is not null
+                    ? await RenderOnEngineAsync(pageJson, deadline, aborted)
+                    : SsrHttp.IsSupported && _httpClients is not null
+                        ? await SendAsync(endpoint, pageJson, deadline, aborted) // the dev server renders in Development
+                        : new Attempt(SsrFailure.Connection, "connection",
+                            $"SSR over HTTP is turned off (<InertiaSsrHttp>false</InertiaSsrHttp>), so {endpoint.DisplayUrl} is not called.");
             }
             finally
             {
@@ -613,7 +616,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             HttpResponseMessage response;
             try
             {
-                response = await _httpClients.CreateClient(HttpClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+                response = await _httpClients!.CreateClient(HttpClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             }
             catch (HttpRequestException ex)
             {
@@ -760,6 +763,23 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     /// body. Unescaping only shrinks, so the array never needs more than the JSON's length. Null when the JSON is malformed, not an object,
     /// or not valid UTF-8. The caller disposes the result to return the array.
     /// </summary>
+
+    /// <summary>
+    /// Reads an embedded engine's output: the JSON text <see cref="ParseRender"/> takes, or, when the bundle returned a
+    /// <c>{head, body}</c> object, 0x00, the head's UTF-8 length (u32, little endian), the head entries joined with <c>\n</c>, then the
+    /// body. JSON never starts with 0x00. Null when the output is malformed or not valid UTF-8.
+    /// </summary>
+    internal static SsrRender? ParseEmbeddedRender(ReadOnlySpan<byte> output)
+    {
+        if (output.IsEmpty || output[0] != 0) return ParseRender(output);
+        if (output.Length < 5) return null;
+        var headLength = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(output.Slice(1, 4));
+        var html = output[5..];
+        if (headLength > (uint)html.Length || !System.Text.Unicode.Utf8.IsValid(html)) return null;
+        var rented = PooledBufferWriter.Rent(Math.Max(html.Length, 1));
+        html.CopyTo(rented);
+        return new SsrRender(rented, ..(int)headLength, (int)headLength..html.Length);
+    }
 
     internal static SsrRender? ParseRender(ReadOnlySpan<byte> json)
     {
