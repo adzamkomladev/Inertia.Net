@@ -1,0 +1,516 @@
+diff --git a/src/Inertia.Net/Inertia.cs b/src/Inertia.Net/Inertia.cs
+index b5355a3..6171046 100644
+--- a/src/Inertia.Net/Inertia.cs
++++ b/src/Inertia.Net/Inertia.cs
+@@ -23,15 +23,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Prop{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Prop<T>(Func<CancellationToken, Task<T>> loader) => InertiaProp<T>.FromLoader(Wrap(loader));
++    public static InertiaProp Prop<T>(Func<CancellationToken, Task<T>> loader) => Wrap(loader);
+ 
+     /// <inheritdoc cref="Prop{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Prop<T>(Func<Task<T>> loader) => InertiaProp<T>.FromLoader(Wrap(loader));
++    public static InertiaProp Prop<T>(Func<Task<T>> loader) => Wrap(loader);
+ 
+     /// <inheritdoc cref="Prop{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Prop<T>(Func<ValueTask<T>> loader) => InertiaProp<T>.FromLoader(Wrap(loader));
++    public static InertiaProp Prop<T>(Func<ValueTask<T>> loader) => Wrap(loader);
+ 
+     /// <inheritdoc cref="Prop{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp Prop<T>(Func<T> loader) => InertiaProp<T>.FromLoader(loader);
+@@ -58,15 +58,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Optional{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Optional<T>(Func<CancellationToken, Task<T>> loader) => Optional(Wrap(loader));
++    public static InertiaProp Optional<T>(Func<CancellationToken, Task<T>> loader) => WithLoad(Wrap(loader), PropLoad.Optional);
+ 
+     /// <inheritdoc cref="Optional{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Optional<T>(Func<Task<T>> loader) => Optional(Wrap(loader));
++    public static InertiaProp Optional<T>(Func<Task<T>> loader) => WithLoad(Wrap(loader), PropLoad.Optional);
+ 
+     /// <inheritdoc cref="Optional{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Optional<T>(Func<ValueTask<T>> loader) => Optional(Wrap(loader));
++    public static InertiaProp Optional<T>(Func<ValueTask<T>> loader) => WithLoad(Wrap(loader), PropLoad.Optional);
+ 
+     /// <inheritdoc cref="Optional{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp Optional<T>(Func<T> loader) => WithLoad(InertiaProp<T>.FromLoader(loader), PropLoad.Optional);
+@@ -77,15 +77,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Defer{T}(Func{CancellationToken, ValueTask{T}}, string)"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Defer<T>(Func<CancellationToken, Task<T>> loader, string group = "default") => Defer(Wrap(loader), group);
++    public static InertiaProp Defer<T>(Func<CancellationToken, Task<T>> loader, string group = "default") => Wrap(loader).Defer(group);
+ 
+     /// <inheritdoc cref="Defer{T}(Func{CancellationToken, ValueTask{T}}, string)"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Defer<T>(Func<Task<T>> loader, string group = "default") => Defer(Wrap(loader), group);
++    public static InertiaProp Defer<T>(Func<Task<T>> loader, string group = "default") => Wrap(loader).Defer(group);
+ 
+     /// <inheritdoc cref="Defer{T}(Func{CancellationToken, ValueTask{T}}, string)"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Defer<T>(Func<ValueTask<T>> loader, string group = "default") => Defer(Wrap(loader), group);
++    public static InertiaProp Defer<T>(Func<ValueTask<T>> loader, string group = "default") => Wrap(loader).Defer(group);
+ 
+     /// <inheritdoc cref="Defer{T}(Func{CancellationToken, ValueTask{T}}, string)"/>
+     public static InertiaProp Defer<T>(Func<T> loader, string group = "default") => InertiaProp<T>.FromLoader(loader).Defer(group);
+@@ -99,15 +99,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Always{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Always<T>(Func<CancellationToken, Task<T>> loader) => Always(Wrap(loader));
++    public static InertiaProp Always<T>(Func<CancellationToken, Task<T>> loader) => WithAlways(Wrap(loader));
+ 
+     /// <inheritdoc cref="Always{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Always<T>(Func<Task<T>> loader) => Always(Wrap(loader));
++    public static InertiaProp Always<T>(Func<Task<T>> loader) => WithAlways(Wrap(loader));
+ 
+     /// <inheritdoc cref="Always{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Always<T>(Func<ValueTask<T>> loader) => Always(Wrap(loader));
++    public static InertiaProp Always<T>(Func<ValueTask<T>> loader) => WithAlways(Wrap(loader));
+ 
+     /// <inheritdoc cref="Always{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp Always<T>(Func<T> loader) => WithAlways(InertiaProp<T>.FromLoader(loader));
+@@ -121,15 +121,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Merge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Merge<T>(Func<CancellationToken, Task<T>> loader) => Merge(Wrap(loader));
++    public static InertiaProp Merge<T>(Func<CancellationToken, Task<T>> loader) => WithMerge(Wrap(loader));
+ 
+     /// <inheritdoc cref="Merge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Merge<T>(Func<Task<T>> loader) => Merge(Wrap(loader));
++    public static InertiaProp Merge<T>(Func<Task<T>> loader) => WithMerge(Wrap(loader));
+ 
+     /// <inheritdoc cref="Merge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Merge<T>(Func<ValueTask<T>> loader) => Merge(Wrap(loader));
++    public static InertiaProp Merge<T>(Func<ValueTask<T>> loader) => WithMerge(Wrap(loader));
+ 
+     /// <inheritdoc cref="Merge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp Merge<T>(Func<T> loader) => WithMerge(InertiaProp<T>.FromLoader(loader));
+@@ -143,15 +143,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="DeepMerge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp DeepMerge<T>(Func<CancellationToken, Task<T>> loader) => DeepMerge(Wrap(loader));
++    public static InertiaProp DeepMerge<T>(Func<CancellationToken, Task<T>> loader) => Wrap(loader).DeepMerge();
+ 
+     /// <inheritdoc cref="DeepMerge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp DeepMerge<T>(Func<Task<T>> loader) => DeepMerge(Wrap(loader));
++    public static InertiaProp DeepMerge<T>(Func<Task<T>> loader) => Wrap(loader).DeepMerge();
+ 
+     /// <inheritdoc cref="DeepMerge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp DeepMerge<T>(Func<ValueTask<T>> loader) => DeepMerge(Wrap(loader));
++    public static InertiaProp DeepMerge<T>(Func<ValueTask<T>> loader) => Wrap(loader).DeepMerge();
+ 
+     /// <inheritdoc cref="DeepMerge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp DeepMerge<T>(Func<T> loader) => InertiaProp<T>.FromLoader(loader).DeepMerge();
+@@ -162,15 +162,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Once{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Once<T>(Func<CancellationToken, Task<T>> loader) => Once(Wrap(loader));
++    public static InertiaProp Once<T>(Func<CancellationToken, Task<T>> loader) => Wrap(loader).Once();
+ 
+     /// <inheritdoc cref="Once{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Once<T>(Func<Task<T>> loader) => Once(Wrap(loader));
++    public static InertiaProp Once<T>(Func<Task<T>> loader) => Wrap(loader).Once();
+ 
+     /// <inheritdoc cref="Once{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Once<T>(Func<ValueTask<T>> loader) => Once(Wrap(loader));
++    public static InertiaProp Once<T>(Func<ValueTask<T>> loader) => Wrap(loader).Once();
+ 
+     /// <inheritdoc cref="Once{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp Once<T>(Func<T> loader) => InertiaProp<T>.FromLoader(loader).Once();
+@@ -216,17 +216,17 @@ public static class Inertia
+     /// <inheritdoc cref="Scroll{T}(Func{CancellationToken, ValueTask{T}}, string, ScrollMetadata?)"/>
+     [OverloadResolutionPriority(CtTask)]
+     public static InertiaProp Scroll<T>(Func<CancellationToken, Task<T>> loader, string wrapper = "data", ScrollMetadata? metadata = null) =>
+-        Scroll(Wrap(loader), wrapper, metadata);
++        WithScroll(Wrap(loader), wrapper, metadata);
+ 
+     /// <inheritdoc cref="Scroll{T}(Func{CancellationToken, ValueTask{T}}, string, ScrollMetadata?)"/>
+     [OverloadResolutionPriority(NoCtTask)]
+     public static InertiaProp Scroll<T>(Func<Task<T>> loader, string wrapper = "data", ScrollMetadata? metadata = null) =>
+-        Scroll(Wrap(loader), wrapper, metadata);
++        WithScroll(Wrap(loader), wrapper, metadata);
+ 
+     /// <inheritdoc cref="Scroll{T}(Func{CancellationToken, ValueTask{T}}, string, ScrollMetadata?)"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+     public static InertiaProp Scroll<T>(Func<ValueTask<T>> loader, string wrapper = "data", ScrollMetadata? metadata = null) =>
+-        Scroll(Wrap(loader), wrapper, metadata);
++        WithScroll(Wrap(loader), wrapper, metadata);
+ 
+     /// <inheritdoc cref="Scroll{T}(Func{CancellationToken, ValueTask{T}}, string, ScrollMetadata?)"/>
+     public static InertiaProp Scroll<T>(Func<T> loader, string wrapper = "data", ScrollMetadata? metadata = null) =>
+@@ -264,23 +264,12 @@ public static class Inertia
+     /// </summary>
+     public static InertiaBackResult Back(string fallback = "~/") => new(fallback);
+ 
+-    private static Func<CancellationToken, ValueTask<T>> Wrap<T>(Func<CancellationToken, Task<T>> loader)
+-    {
+-        ArgumentNullException.ThrowIfNull(loader);
+-        return ct => new ValueTask<T>(loader(ct));
+-    }
++    // Task loaders are kept as given (no adapter delegate per prop); InertiaProp<T> calls each kind directly.
++    private static InertiaProp<T> Wrap<T>(Func<CancellationToken, Task<T>> loader) => InertiaProp<T>.FromAnyLoader(loader);
+ 
+-    private static Func<CancellationToken, ValueTask<T>> Wrap<T>(Func<Task<T>> loader)
+-    {
+-        ArgumentNullException.ThrowIfNull(loader);
+-        return _ => new ValueTask<T>(loader());
+-    }
++    private static InertiaProp<T> Wrap<T>(Func<Task<T>> loader) => InertiaProp<T>.FromAnyLoader(loader);
+ 
+-    private static Func<CancellationToken, ValueTask<T>> Wrap<T>(Func<ValueTask<T>> loader)
+-    {
+-        ArgumentNullException.ThrowIfNull(loader);
+-        return _ => loader();
+-    }
++    private static InertiaProp<T> Wrap<T>(Func<ValueTask<T>> loader) => InertiaProp<T>.FromAnyLoader(loader);
+ 
+     private static InertiaProp WithLoad(InertiaProp prop, PropLoad load)
+     {
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index b2ce334..d49bec9 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -196,6 +196,7 @@ internal sealed class InertiaPageWriter
+     /// Resolves the props and writes the whole page object. With <paramref name="htmlSafe"/> the JSON can be embedded
+     /// in a <c>&lt;script&gt;</c> element as-is. The caller disposes the returned buffer.
+     /// </summary>
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+     public async ValueTask<PooledBufferWriter> WritePageAsync(HttpContext httpContext, string component, object? props, InertiaRequest request, bool htmlSafe)
+     {
+         _hints.TryGetValue(component, out var hints);
+@@ -386,7 +387,20 @@ internal sealed class InertiaPageWriter
+     /// The type's metadata and <see cref="ContainsProps"/> in one cached lookup, for the render path: the public
+     /// <see cref="JsonSerializerOptions.GetTypeInfo"/> validates the type on every call before reaching its own cache.
+     /// </summary>
+-    public (JsonTypeInfo Info, bool ContainsProps) TypeEntry(Type type) =>
++    public (JsonTypeInfo Info, bool ContainsProps) TypeEntry(Type type)
++    {
++        // The common leaf types skip the dictionary lookup; they never hold props.
++        if (type == typeof(string)) return (_stringInfo ??= LookupType(type).Info, false);
++        if (type == typeof(int)) return (_int32Info ??= LookupType(type).Info, false);
++        if (type == typeof(bool)) return (_booleanInfo ??= LookupType(type).Info, false);
++        if (type == typeof(long)) return (_int64Info ??= LookupType(type).Info, false);
++        if (type == typeof(double)) return (_doubleInfo ??= LookupType(type).Info, false);
++        return LookupType(type);
++    }
++
++    private JsonTypeInfo? _stringInfo, _int32Info, _booleanInfo, _int64Info, _doubleInfo;
++
++    private (JsonTypeInfo Info, bool ContainsProps) LookupType(Type type) =>
+         _types.GetOrAdd(type, static (t, self) =>
+         {
+             var info = self.SerializerOptions.GetTypeInfo(t);
+@@ -612,7 +626,8 @@ internal sealed class InertiaPageWriter
+         // does a page value that replaces a shared one. Above MaxOnlySkipKeys the per-key test costs more than listing the prop.
+         var skipOnly = partial && request.Only is { Length: > 0 and <= MaxOnlySkipKeys } ? request.Only : null;
+ 
+-        void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null)
++        Dictionary<string, object?>? optionKeys = null, requestKeys = null;
++        void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null, bool unique = false)
+         {
+             var position = -1;
+             // Wide pages with many shared keys use the dictionary instead: no mask bit to compute.
+@@ -621,7 +636,13 @@ internal sealed class InertiaPageWriter
+             {
+                 if (!sharedPositions.TryGetValue(key, out position)) position = -1;
+             }
+-            else if ((sharedMask & bit) != 0)
++            else if (unique)
++            {
++                // Option shares come from one dictionary: only the errors entry can have the same key.
++                if (string.Equals(entries[0].Key, key, StringComparison.Ordinal)) position = 0;
++            }
++            else if ((sharedMask & bit) != 0 && (sharedCount <= 8 || shared || key == "errors" || key == Options.Head.PropName
++                || (optionKeys?.ContainsKey(key) ?? false) || (requestKeys?.ContainsKey(key) ?? false)))
+             {
+                 for (var i = 0; i < sharedCount; i++)
+                 {
+@@ -634,7 +655,7 @@ internal sealed class InertiaPageWriter
+             }
+ 
+             // A dotted key can replace part of an Always parent when the page is unpacked: it is never skipped here.
+-            if (position < 0 && skipOnly is not null && !shared && value is not InertiaProp && !key.Contains('.', StringComparison.Ordinal)
++            if (position < 0 && skipOnly is not null && !shared && value is not InertiaProp { IsAlways: true } && !key.Contains('.', StringComparison.Ordinal)
+                 && !OnlyRequests(skipOnly, key))
+             {
+                 return;
+@@ -665,12 +686,13 @@ internal sealed class InertiaPageWriter
+         if (feature is not { SharedDefaultsCleared: true } and not { OmitSharedData: true })
+         {
+             var skipUnrequested = partial && Options.Props.SkipUnrequestedSharedFactories;
++            optionKeys = Options.SharedProps;
+             foreach (var (key, value) in Options.SharedProps)
+             {
+                 httpContext.RequestAborted.ThrowIfCancellationRequested();
+                 // A skipped factory keeps its key, so sharedProps still lists it; the partial filter drops the null value.
+                 Set(key, value is Func<HttpContext, object?> factory ? (skipUnrequested && !Requested(key, request) ? null : factory(httpContext)) : value,
+-                    typeof(object), shared: true);
++                    typeof(object), shared: true, unique: true);
+             }
+         }
+ 
+@@ -680,6 +702,7 @@ internal sealed class InertiaPageWriter
+             Set("errors", Inertia.Always(ErrorsResolver.Resolve(bags, Options.WithAllErrors, request.ErrorBag)), typeof(object), shared: true);
+         if (feature is not { OmitSharedData: true } && feature?.SharedProps is { } requestShared)
+         {
++            requestKeys = requestShared;
+             foreach (var (key, value) in requestShared)
+             {
+                 var resolved = value is InertiaLazyEndpointShare lazy
+diff --git a/src/Inertia.Net/InertiaProp.cs b/src/Inertia.Net/InertiaProp.cs
+index 722e70b..cb0adfa 100644
+--- a/src/Inertia.Net/InertiaProp.cs
++++ b/src/Inertia.Net/InertiaProp.cs
+@@ -19,24 +19,44 @@ public abstract class InertiaProp
+     internal string Group = "default";
+     internal bool IsAlways;
+     internal bool IsOnce;
+-    internal string? OnceKey;
+-    internal long? OnceExpiryMilliseconds;
+-    internal bool OnceExpiryIsAbsolute;
+-    internal bool OnceFresh;
+     internal bool IsMerge;
+     internal bool IsDeepMerge;
+-    internal bool AppendAtRoot = true;
+-    private bool _explicitRootMerge;
+-    internal List<string>? AppendPaths;
+-    internal List<string>? PrependPaths;
+-    internal List<string>? MatchOnKeys;
+-    internal string? ScrollWrapper;
+-    internal ScrollMetadata? ScrollMetadata;
+     internal bool ShouldRescue;
+     internal bool IsParallel;
+     internal PropCaching? Caching; // one reference, set only by Cache(): 8 bytes per prop rather than 16
+     internal LiveSpec? LiveSpec; // one reference, set only by Live(), like Caching
+-    internal long TimeoutTicks; // set only by Timeout(); 0 for none
++    private Extras? _extras; // settings few props use, allocated by the first of them that is set
++
++    private Extras More => _extras ??= new();
++
++    internal string? OnceKey { get => _extras?.OnceKey; set => More.OnceKey = value; }
++    internal long? OnceExpiryMilliseconds { get => _extras?.OnceExpiryMilliseconds; set => More.OnceExpiryMilliseconds = value; }
++    internal bool OnceExpiryIsAbsolute { get => _extras?.OnceExpiryIsAbsolute ?? false; set => More.OnceExpiryIsAbsolute = value; }
++    internal bool OnceFresh { get => _extras?.OnceFresh ?? false; set => More.OnceFresh = value; }
++    internal bool AppendAtRoot { get => _extras?.AppendAtRoot ?? true; set => More.AppendAtRoot = value; }
++    private bool _explicitRootMerge { get => _extras?.ExplicitRootMerge ?? false; set => More.ExplicitRootMerge = value; }
++    internal List<string>? AppendPaths { get => _extras?.AppendPaths; set => More.AppendPaths = value; }
++    internal List<string>? PrependPaths { get => _extras?.PrependPaths; set => More.PrependPaths = value; }
++    internal List<string>? MatchOnKeys { get => _extras?.MatchOnKeys; set => More.MatchOnKeys = value; }
++    internal string? ScrollWrapper { get => _extras?.ScrollWrapper; set => More.ScrollWrapper = value; }
++    internal ScrollMetadata? ScrollMetadata { get => _extras?.ScrollMetadata; set => More.ScrollMetadata = value; }
++    internal long TimeoutTicks { get => _extras?.TimeoutTicks ?? 0; set => More.TimeoutTicks = value; } // 0 for none
++
++    private sealed class Extras
++    {
++        public string? OnceKey;
++        public long? OnceExpiryMilliseconds;
++        public bool OnceExpiryIsAbsolute;
++        public bool OnceFresh;
++        public bool AppendAtRoot = true;
++        public bool ExplicitRootMerge;
++        public List<string>? AppendPaths;
++        public List<string>? PrependPaths;
++        public List<string>? MatchOnKeys;
++        public string? ScrollWrapper;
++        public ScrollMetadata? ScrollMetadata;
++        public long TimeoutTicks;
++    }
+ 
+     // Set once any prop is marked Parallel(): until then no render pays for the planning walk.
+     internal static volatile bool ParallelUsed;
+@@ -384,6 +404,12 @@ internal sealed class InertiaProp<T> : InertiaProp
+         return new(default, loader);
+     }
+ 
++    internal static InertiaProp<T> FromAnyLoader(Delegate loader)
++    {
++        ArgumentNullException.ThrowIfNull(loader);
++        return new(default, loader);
++    }
++
+     internal static InertiaProp<T> FromLoader(Func<T> loader)
+     {
+         ArgumentNullException.ThrowIfNull(loader);
+@@ -400,18 +426,27 @@ internal sealed class InertiaProp<T> : InertiaProp
+ 
+     internal override Type ValueType => typeof(T);
+ 
+-    internal override bool HasAsyncLoader => _loader is Func<CancellationToken, ValueTask<T>> or Func<IServiceProvider?, CancellationToken, ValueTask<T>>;
++    // Exact type: delegate variance makes a Func<Task<object>> a Func<object> too.
++    internal override bool HasAsyncLoader => _loader is not null && _loader.GetType() != typeof(Func<T>);
+ 
+     internal override bool UsesServices => _loader is Func<IServiceProvider?, CancellationToken, ValueTask<T>>;
+ 
+-    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+-    private protected override async ValueTask<object?> ResolveCoreAsync(IServiceProvider? services, CancellationToken cancellationToken) => _loader switch
++    // Values, synchronous loaders and loaders that complete at once skip the async state machine.
++    private protected override ValueTask<object?> ResolveCoreAsync(IServiceProvider? services, CancellationToken cancellationToken) => _loader switch
+     {
+-        null => _value,
+-        Func<T> syncLoader => syncLoader(),
+-        Func<CancellationToken, ValueTask<T>> loader => await loader(cancellationToken),
+-        _ => await ((Func<IServiceProvider?, CancellationToken, ValueTask<T>>)_loader)(services, cancellationToken),
++        null => new(_value),
++        Func<T> syncLoader when syncLoader.GetType() == typeof(Func<T>) => new(syncLoader()),
++        Func<CancellationToken, ValueTask<T>> loader => Box(loader(cancellationToken)),
++        Func<Task<T>> loader => Box(new ValueTask<T>(loader())),
++        Func<CancellationToken, Task<T>> loader => Box(new ValueTask<T>(loader(cancellationToken))),
++        Func<ValueTask<T>> loader => Box(loader()),
++        _ => Box(((Func<IServiceProvider?, CancellationToken, ValueTask<T>>)_loader)(services, cancellationToken)),
+     };
++
++    private static ValueTask<object?> Box(ValueTask<T> pending) => pending.IsCompletedSuccessfully ? new(pending.Result) : AwaitAsync(pending);
++
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
++    private static async ValueTask<object?> AwaitAsync(ValueTask<T> pending) => await pending;
+ }
+ 
+ /// <summary>A scoped loader's service is not registered; the props writer rethrows it naming the prop path.</summary>
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index 119ecbe..d7f291b 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -136,6 +136,7 @@ internal sealed partial class PropsWriter
+     // The current path as a string: the top-level key itself when the path is just that key.
+     private string PathString() => _rootKey is { } key && _pathLength == key.Length ? key : new string(Path);
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     public async ValueTask WritePropsAsync(List<PropEntry> props)
+     {
+         _stores.Begin(_owner.Caching.WriteSequence); // before any lookup of this render
+@@ -187,6 +188,7 @@ internal sealed partial class PropsWriter
+         }
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteEntriesAsync(List<PropEntry> props)
+     {
+         _writer.WriteStartObject();
+@@ -645,6 +647,16 @@ internal sealed partial class PropsWriter
+             return WriteEntryCoreAsync(key, index, prop, declaredType, parentWasResolved);
+         }
+ 
++        // Nothing reads the path of a plain value outside a partial reload or a DevTools capture: Decide includes it as is.
++        if (!_isPartial && _capture is null)
++        {
++            _cancellationToken.ThrowIfCancellationRequested();
++            ThrowIfPlanFailed();
++            if (key is not null) _writer.WritePropertyName(key);
++            WritePlain(prop, info);
++            return default;
++        }
++
+         var mark = key is null ? Push(index) : Push(key);
+         try
+         {
+@@ -929,6 +941,21 @@ internal sealed partial class PropsWriter
+             case bool flag when ReferenceEquals(info.Converter, JsonMetadataServices.BooleanConverter):
+                 _writer.WriteBooleanValue(flag);
+                 return;
++            case double number when double.IsFinite(number) && ReferenceEquals(info.Converter, JsonMetadataServices.DoubleConverter) && NumbersAsNumbers(info):
++                _writer.WriteNumberValue(number);
++                return;
++            case decimal number when ReferenceEquals(info.Converter, JsonMetadataServices.DecimalConverter) && NumbersAsNumbers(info):
++                _writer.WriteNumberValue(number);
++                return;
++            case DateTimeOffset date when ReferenceEquals(info.Converter, JsonMetadataServices.DateTimeOffsetConverter):
++                _writer.WriteStringValue(date);
++                return;
++            case DateTime date when ReferenceEquals(info.Converter, JsonMetadataServices.DateTimeConverter):
++                _writer.WriteStringValue(date);
++                return;
++            case Guid guid when ReferenceEquals(info.Converter, JsonMetadataServices.GuidConverter):
++                _writer.WriteStringValue(guid);
++                return;
+         }
+ 
+         JsonSerializer.Serialize(_writer, value, info);
+@@ -975,6 +1002,7 @@ internal sealed partial class PropsWriter
+         finally { _pathLength = mark; }
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteObjectAsync(IEnumerable<KeyValuePair<string, object?>> entries, bool parentWasResolved)
+     {
+         _writer.WriteStartObject();
+@@ -986,6 +1014,7 @@ internal sealed partial class PropsWriter
+         _writer.WriteEndObject();
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteObjectAsync(Dictionary<string, object?> entries, bool parentWasResolved)
+     {
+         _writer.WriteStartObject();
+@@ -997,6 +1026,7 @@ internal sealed partial class PropsWriter
+         _writer.WriteEndObject();
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteObjectAsync(object value, JsonTypeInfo info, bool parentWasResolved, object? discriminator, string? discriminatorName)
+     {
+         info.OnSerializing?.Invoke(value);
+@@ -1021,6 +1051,7 @@ internal sealed partial class PropsWriter
+     }
+ 
+     // A typed dictionary (Dictionary<TKey, TValue>) whose values can hold props: keyed like System.Text.Json, walked like an object.
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteDictionaryAsync(IDictionary dictionary, JsonTypeInfo info, bool parentWasResolved)
+     {
+         var keys = _owner.DictionaryKeys(dictionary, info);
+@@ -1035,6 +1066,7 @@ internal sealed partial class PropsWriter
+         _writer.WriteEndObject();
+     }
+ 
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+     private async ValueTask WriteArrayAsync(IEnumerable items, Type elementType, bool parentWasResolved)
+     {
+         var previous = _arrayPathLength;
+@@ -1076,8 +1108,29 @@ internal sealed partial class PropsWriter
+         }
+     }
+ 
++    // A loader that completes at once, outside the planner and without Rescue(), needs no state machine here.
++    private ValueTask<(bool Resolved, object? Value)> ResolveUntimedAsync(InertiaProp prop, bool cached)
++    {
++        if (cached || _planner is not null || prop.ShouldRescue) return ResolveUntimedCoreAsync(prop, cached);
++        _cancellationToken.ThrowIfCancellationRequested();
++        ValueTask<object?> pending;
++        try { pending = prop.ResolveAsync(_services, _cancellationToken); }
++        catch (MissingPropServiceException ex) { throw MissingService(ex); }
++        return pending.IsCompletedSuccessfully ? new((true, pending.Result)) : AwaitResolvedAsync(pending);
++    }
++
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
++    private async ValueTask<(bool Resolved, object? Value)> AwaitResolvedAsync(ValueTask<object?> pending)
++    {
++        try { return (true, await pending); }
++        catch (MissingPropServiceException ex) { throw MissingService(ex); }
++    }
++
++    private InvalidOperationException MissingService(MissingPropServiceException ex) =>
++        new($"The prop '{new string(Path)}' loads with {ex.ServiceType}, which is not registered.", ex);
++
+     [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+-    private async ValueTask<(bool Resolved, object? Value)> ResolveUntimedAsync(InertiaProp prop, bool cached)
++    private async ValueTask<(bool Resolved, object? Value)> ResolveUntimedCoreAsync(InertiaProp prop, bool cached)
+     {
+         _cancellationToken.ThrowIfCancellationRequested();
+         try

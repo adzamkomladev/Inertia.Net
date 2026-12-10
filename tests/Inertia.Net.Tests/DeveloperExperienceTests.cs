@@ -27,6 +27,22 @@ public sealed class DeveloperExperienceTests : IDisposable
     private Harness Pages(string environment = "Development") =>
         new(o => o.Pages.Directory = "ClientApp/pages", contentRoot: _root.Path, environment: environment);
 
+    [Theory]
+    [InlineData("none", false)]
+    [InlineData("twice", false)]
+    [InlineData("before", true)]
+    [InlineData("after", true)]
+    public void The_key_ring_is_warmed_at_startup_only_when_the_app_registers_data_protection(string app, bool warmed)
+    {
+        var services = new ServiceCollection();
+        if (app == "before") Microsoft.Extensions.DependencyInjection.DataProtectionServiceCollectionExtensions.AddDataProtection(services);
+        services.AddInertia();
+        if (app == "twice") services.AddInertia();
+        if (app == "after") Microsoft.Extensions.DependencyInjection.DataProtectionServiceCollectionExtensions.AddDataProtection(services);
+        Assert.Equal(warmed, services.Any(d => d.ImplementationType?.Name == "DataProtectionHostedService"));
+        Assert.Contains(services, d => d.ServiceType == typeof(Microsoft.AspNetCore.DataProtection.IDataProtectionProvider));
+    }
+
     [Fact]
     public void Repeated_AddInertia_registers_each_hosted_service_once()
     {

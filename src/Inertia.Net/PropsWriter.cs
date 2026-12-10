@@ -136,6 +136,7 @@ internal sealed partial class PropsWriter
     // The current path as a string: the top-level key itself when the path is just that key.
     private string PathString() => _rootKey is { } key && _pathLength == key.Length ? key : new string(Path);
 
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask WritePropsAsync(List<PropEntry> props)
     {
         _stores.Begin(_owner.Caching.WriteSequence); // before any lookup of this render
@@ -187,6 +188,7 @@ internal sealed partial class PropsWriter
         }
     }
 
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteEntriesAsync(List<PropEntry> props)
     {
         _writer.WriteStartObject();
@@ -645,6 +647,16 @@ internal sealed partial class PropsWriter
             return WriteEntryCoreAsync(key, index, prop, declaredType, parentWasResolved);
         }
 
+        // Nothing reads the path of a plain value outside a partial reload or a DevTools capture: Decide includes it as is.
+        if (!_isPartial && _capture is null)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            ThrowIfPlanFailed();
+            if (key is not null) _writer.WritePropertyName(key);
+            WritePlain(prop, info);
+            return default;
+        }
+
         var mark = key is null ? Push(index) : Push(key);
         try
         {
@@ -929,6 +941,21 @@ internal sealed partial class PropsWriter
             case bool flag when ReferenceEquals(info.Converter, JsonMetadataServices.BooleanConverter):
                 _writer.WriteBooleanValue(flag);
                 return;
+            case double number when double.IsFinite(number) && ReferenceEquals(info.Converter, JsonMetadataServices.DoubleConverter) && NumbersAsNumbers(info):
+                _writer.WriteNumberValue(number);
+                return;
+            case decimal number when ReferenceEquals(info.Converter, JsonMetadataServices.DecimalConverter) && NumbersAsNumbers(info):
+                _writer.WriteNumberValue(number);
+                return;
+            case DateTimeOffset date when ReferenceEquals(info.Converter, JsonMetadataServices.DateTimeOffsetConverter):
+                _writer.WriteStringValue(date);
+                return;
+            case DateTime date when ReferenceEquals(info.Converter, JsonMetadataServices.DateTimeConverter):
+                _writer.WriteStringValue(date);
+                return;
+            case Guid guid when ReferenceEquals(info.Converter, JsonMetadataServices.GuidConverter):
+                _writer.WriteStringValue(guid);
+                return;
         }
 
         JsonSerializer.Serialize(_writer, value, info);
@@ -975,6 +1002,7 @@ internal sealed partial class PropsWriter
         finally { _pathLength = mark; }
     }
 
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteObjectAsync(IEnumerable<KeyValuePair<string, object?>> entries, bool parentWasResolved)
     {
         _writer.WriteStartObject();
@@ -986,6 +1014,7 @@ internal sealed partial class PropsWriter
         _writer.WriteEndObject();
     }
 
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteObjectAsync(Dictionary<string, object?> entries, bool parentWasResolved)
     {
         _writer.WriteStartObject();
@@ -997,6 +1026,7 @@ internal sealed partial class PropsWriter
         _writer.WriteEndObject();
     }
 
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteObjectAsync(object value, JsonTypeInfo info, bool parentWasResolved, object? discriminator, string? discriminatorName)
     {
         info.OnSerializing?.Invoke(value);
@@ -1021,6 +1051,7 @@ internal sealed partial class PropsWriter
     }
 
     // A typed dictionary (Dictionary<TKey, TValue>) whose values can hold props: keyed like System.Text.Json, walked like an object.
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteDictionaryAsync(IDictionary dictionary, JsonTypeInfo info, bool parentWasResolved)
     {
         var keys = _owner.DictionaryKeys(dictionary, info);
@@ -1035,6 +1066,7 @@ internal sealed partial class PropsWriter
         _writer.WriteEndObject();
     }
 
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteArrayAsync(IEnumerable items, Type elementType, bool parentWasResolved)
     {
         var previous = _arrayPathLength;
@@ -1076,8 +1108,29 @@ internal sealed partial class PropsWriter
         }
     }
 
+    // A loader that completes at once, outside the planner and without Rescue(), needs no state machine here.
+    private ValueTask<(bool Resolved, object? Value)> ResolveUntimedAsync(InertiaProp prop, bool cached)
+    {
+        if (cached || _planner is not null || prop.ShouldRescue) return ResolveUntimedCoreAsync(prop, cached);
+        _cancellationToken.ThrowIfCancellationRequested();
+        ValueTask<object?> pending;
+        try { pending = prop.ResolveAsync(_services, _cancellationToken); }
+        catch (MissingPropServiceException ex) { throw MissingService(ex); }
+        return pending.IsCompletedSuccessfully ? new((true, pending.Result)) : AwaitResolvedAsync(pending);
+    }
+
     [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
-    private async ValueTask<(bool Resolved, object? Value)> ResolveUntimedAsync(InertiaProp prop, bool cached)
+    private async ValueTask<(bool Resolved, object? Value)> AwaitResolvedAsync(ValueTask<object?> pending)
+    {
+        try { return (true, await pending); }
+        catch (MissingPropServiceException ex) { throw MissingService(ex); }
+    }
+
+    private InvalidOperationException MissingService(MissingPropServiceException ex) =>
+        new($"The prop '{new string(Path)}' loads with {ex.ServiceType}, which is not registered.", ex);
+
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<(bool Resolved, object? Value)> ResolveUntimedCoreAsync(InertiaProp prop, bool cached)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         try

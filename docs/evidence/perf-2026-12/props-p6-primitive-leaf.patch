@@ -1,0 +1,26 @@
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index 119ecbe..0a9318f 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -929,6 +929,21 @@ internal sealed partial class PropsWriter
+             case bool flag when ReferenceEquals(info.Converter, JsonMetadataServices.BooleanConverter):
+                 _writer.WriteBooleanValue(flag);
+                 return;
++            case double number when double.IsFinite(number) && ReferenceEquals(info.Converter, JsonMetadataServices.DoubleConverter) && NumbersAsNumbers(info):
++                _writer.WriteNumberValue(number);
++                return;
++            case decimal number when ReferenceEquals(info.Converter, JsonMetadataServices.DecimalConverter) && NumbersAsNumbers(info):
++                _writer.WriteNumberValue(number);
++                return;
++            case DateTimeOffset date when ReferenceEquals(info.Converter, JsonMetadataServices.DateTimeOffsetConverter):
++                _writer.WriteStringValue(date);
++                return;
++            case DateTime date when ReferenceEquals(info.Converter, JsonMetadataServices.DateTimeConverter):
++                _writer.WriteStringValue(date);
++                return;
++            case Guid guid when ReferenceEquals(info.Converter, JsonMetadataServices.GuidConverter):
++                _writer.WriteStringValue(guid);
++                return;
+         }
+ 
+         JsonSerializer.Serialize(_writer, value, info);

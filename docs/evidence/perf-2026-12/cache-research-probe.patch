@@ -1,0 +1,24 @@
+diff --git a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+index 471d5fe..2131931 100644
+--- a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
++++ b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+@@ -10,6 +10,7 @@
+   <ItemGroup>
+     <PackageReference Include="BenchmarkDotNet" />
+     <PackageReference Include="MemoryPack" />
++    <PackageReference Include="System.IO.Hashing" VersionOverride="10.0.2" />
+   </ItemGroup>
+   <ItemGroup>
+     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+diff --git a/tests/Inertia.Net.Benchmarks/Program.cs b/tests/Inertia.Net.Benchmarks/Program.cs
+index bee38a3..679872a 100644
+--- a/tests/Inertia.Net.Benchmarks/Program.cs
++++ b/tests/Inertia.Net.Benchmarks/Program.cs
+@@ -6,6 +6,7 @@ if (args is ["--load-server"]) { await LoadProbe.ServerAsync(); return; }
+ if (args is ["--process-memory", var processMode, var processOutput]) { await ProcessMemoryProbe.RunAsync(processMode, processOutput); return; }
+ if (args is [var hot, ..] && hot.StartsWith("--hot-", StringComparison.Ordinal)) { await HotProbe.RunAsync(args); return; }
+ if (args is ["--perf-review", .. var perfArgs]) { await PerfReviewProbe.RunAsync(perfArgs); return; }
++if (args is ["--cache-research", ..]) { await CacheResearchProbe.RunAsync(args); return; }
+ if (args is ["--perf-cache", ..]) { await PerfCacheProbe.RunAsync(args); return; }
+ if (args is ["--perf-store", ..]) { await PerfStoreProbe.RunAsync(args); return; }
+ if (args is ["--props-probe", .. var propsArgs]) { await PropsProbe.RunAsync(propsArgs); return; }

@@ -21,6 +21,7 @@ const channelKey = (channel: LiveChannel) => `${channel.type}:${channel.name}`
 export function sse({ url = '/inertia-live', onConnection, ...options }: SseOptions = {}): LiveOptions {
   const subscriptions = new Map<string, Subscription>()
   let source: EventSource | null = null
+  let draining: EventSource | null = null
   let streamChannels = new Set<string>()
   let socketId: string | null = null
   let connected = false
@@ -47,6 +48,8 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
   }
 
   const close = () => {
+    draining?.close()
+    draining = null
     source?.close()
     source = null
     socketId = null
@@ -64,13 +67,22 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
     clearTimeout(restartTimer)
     const channels = new Set(subscriptions.keys())
     if (source && channels.size === streamChannels.size && [...channels].every((key) => streamChannels.has(key))) return
-    // Retained channels can miss events between the two requests. Signal one reconnect so Inertia reloads them.
-    if (source && [...channels].some((key) => streamChannels.has(key))) setConnected(false)
     streamChannels = channels
-    source?.close()
+    // A connected stream keeps delivering until its replacement is connected, so retained channels miss nothing and Inertia
+    // does not have to reload them.
+    // Only a stream that has connected can drain; a replacement still connecting is dropped and the earlier stream keeps draining.
+    if (source && socketId) {
+      draining?.close()
+      draining = source
+    } else {
+      source?.close()
+    }
     source = null
     socketId = null
     if (subscriptions.size === 0) {
+      // A page swap can drop every subscription for a moment: report the gap, so the next stream's channels reload what it missed.
+      draining?.close()
+      draining = null
       setConnected(false)
       return
     }
@@ -80,6 +92,8 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
     source = stream
     stream.addEventListener('connected', (event) => {
       if (source !== stream) return
+      draining?.close()
+      draining = null
       const { socketId: id, refused } = JSON.parse((event as MessageEvent<string>).data) as { socketId: string; refused: string[] }
       socketId = id
       restartAttempt = 0
@@ -88,12 +102,20 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
       setConnected(true)
     })
     stream.addEventListener('inertia', (event) => {
-      if (source !== stream) return
+      if (source !== stream && draining !== stream) return
       const { channel, payload } = JSON.parse((event as MessageEvent<string>).data) as { channel: string; payload: unknown }
       subscriptions.get(channel)?.handlers.forEach((handler) => handler(payload))
     })
     stream.onerror = () => {
+      if (draining === stream) {
+        draining.close()
+        draining = null
+        setConnected(false) // the replacement is not connected yet, so events on retained channels can be missed
+        return
+      }
       if (source !== stream) return
+      draining?.close()
+      draining = null
       socketId = null
       setConnected(false)
       // EventSource retries a dropped stream itself; a refused one (403, 400) is closed for good, so try again with a backoff.

@@ -979,6 +979,11 @@
           "depth": 2
         },
         {
+          "id": "channels-with-many-subscribers",
+          "text": "Channels with many subscribers",
+          "depth": 3
+        },
+        {
           "id": "resolve-values-for-a-broadcast",
           "text": "Resolve values for a broadcast",
           "depth": 2
@@ -1716,6 +1721,11 @@
         {
           "id": "how-entries-are-stored",
           "text": "How entries are stored",
+          "depth": 2
+        },
+        {
+          "id": "connection-settings",
+          "text": "Connection settings",
           "depth": 2
         },
         {

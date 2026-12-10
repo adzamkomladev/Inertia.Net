@@ -4,14 +4,14 @@
 
 ## Configure the renderer
 
-Start with the template or add the package to an existing Inertia.Net 1.13.2 project.
+Start with the template or add the package to an existing Inertia.Net 1.13.3 project.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.2
+dotnet new install Inertia.Net.Templates@1.13.3
 dotnet new inertia --framework vue --ssr-engine v8
 ```
 
-For an existing app, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.2`. To build from source, run the native build and pack the project with `-p:PackV8=true`. [Native build instructions](../eng/v8/README.md)
+For an existing app, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.3`. To build from source, run the native build and pack the project with `-p:PackV8=true`. [Native build instructions](../eng/v8/README.md)
 
 Add the renderer to your Inertia registration.
 

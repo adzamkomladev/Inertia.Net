@@ -103,12 +103,27 @@ public static class InertiaServiceCollectionExtensions
             services.AddSingleton<Microsoft.AspNetCore.Hosting.Server.IServer, GenerateOnlyServer>();
         }
         services.TryAddSingleton<VersionProvider>();
+        // Only the state cookie needs Data Protection: leave out its key-ring warm-up at startup (System.Private.Xml, about 5 MB of RSS),
+        // so the ring loads on the first flash. An app that registered Data Protection first keeps it, and a later AddDataProtection()
+        // (cookie auth, antiforgery, the app) adds it back.
+        var appWarmsKeyRing = services.Any(IsKeyRingWarmUp);
         services.AddDataProtection();
+        if (!appWarmsKeyRing)
+        {
+            for (var i = services.Count - 1; i >= 0; i--)
+            {
+                if (IsKeyRingWarmUp(services[i])) services.RemoveAt(i);
+            }
+        }
         services.TryAddSingleton<IInertiaStateStore>(sp => sp.GetRequiredService<IOptions<InertiaOptions>>().Value.State.UsesSession
             ? ActivatorUtilities.CreateInstance<SessionInertiaStateStore>(sp)
             : ActivatorUtilities.CreateInstance<CookieInertiaStateStore>(sp));
         return services;
     }
+
+    private static bool IsKeyRingWarmUp(ServiceDescriptor descriptor) =>
+        descriptor.ServiceType == typeof(IHostedService)
+        && descriptor.ImplementationType?.FullName == "Microsoft.AspNetCore.DataProtection.Internal.DataProtectionHostedService";
 
     private static InertiaMounts GetMounts(IServiceCollection services)
     {
@@ -213,4 +228,5 @@ internal sealed class InertiaErrorPagesRegistration
 internal sealed class InertiaMounts
 {
     public HashSet<string> Names { get; } = new(StringComparer.Ordinal);
+
 }

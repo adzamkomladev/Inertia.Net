@@ -1,0 +1,11 @@
+# Core findings (from core investigator). Real Kestrel + raw socket client; instr:u per req, exact alloc B/req, strace sends, RSS. Base 7e859c7 net10.0.
+G1 M: Lazy XSRF: memo successful token-pair check (key: AF cookie + XSRF cookie + identity), bounded 10k, skip if custom IAntiforgeryAdditionalDataProvider. InertiaAntiforgery.cs:170-199, wired :101-108. Lazy HTML page w/ cookies 344.3k->121.3k instr (-65%), 4,809->2,835 B. Only decides cookie reissue; unsafe requests still validated. Needs TTL (key revocation -> 419). Patch core-af-lazy-memo.patch (incl G3).
+G1b S: Lazy default or docs recommend. InertiaAntiforgery.cs:36-38,108-111. Always mode page: 357k instr, 5.7-5.9 KB vs 87.9k/672 B w/o AF (~4x small page). Product decision (Set-Cookie + no-store every page).
+G2 S: remove DataProtectionHostedService only if DP not registered before AddInertia. InertiaServiceCollectionExtensions.cs:106. JIT RSS 90.1->84.9 MB; AOT 35.1->30.1 MB (-14%). Key ring loads on first flash (unmeasured). Patch core-lazy-dp-keyring.patch.
+G3 S: set __AntiforgeryMiddlewareWithEndpointInvoked only for endpoints with RequiresValidation:true. InertiaAntiforgery.cs:148-154. /healthz 288->24 B, 53.4k->49.5k instr. Verify EndpointMiddleware semantics per ASP.NET version. Patch core-af-items.patch.
+G4 M: AOT feature switch for SSR-over-HTTP (HttpClient +3.09 MB); DP +5.88 MB. Plain 9.49 vs Inertia 18.36 MB. InertiaServiceCollectionExtensions.cs:76-86. No patch.
+G5 measured: flash/errors round trip consuming req 83.1k->215.5k instr, 792->5,610 B; ~70% DataProtection key derivation. No cheap fix.
+G6 measured: MVC +7% instr, +1.1 KB vs Minimal API (MVC invoker). FastEndpoints pass-through. Nothing to do.
+Negative: P8 Content-Length -> drop (1.007 vs 1.000 sends/resp). Middleware on non-Inertia ~3.9k instr/~1us, Inertia code 1-5% of server instr. HTML vs JSON no gap. 409/303 cheap. ParseValue no-Clone state restore worse. Metrics/DevTools off negligible. AOT startup too noisy.
+Not run: repo test suites on patches, eng/aot-smoke.sh (scratch AOT app instead), FastEndpoints load, first-flash latency after G2.
+Probe: core-probes.patch (--core-server/--core-client/--core-state), core-run.sh, core-strace.sh, core-perf.sh, aotapp/.

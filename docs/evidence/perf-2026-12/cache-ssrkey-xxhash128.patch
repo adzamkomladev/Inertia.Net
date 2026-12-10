@@ -1,0 +1,51 @@
+diff --git a/src/Inertia.Net/Inertia.Net.csproj b/src/Inertia.Net/Inertia.Net.csproj
+index 10a140b..31abc19 100644
+--- a/src/Inertia.Net/Inertia.Net.csproj
++++ b/src/Inertia.Net/Inertia.Net.csproj
+@@ -32,4 +32,5 @@
+     <InternalsVisibleTo Include="Inertia.Net.Ssr.V8" />
+     <InternalsVisibleTo Include="Inertia.Net.Ssr.QuickJs.Tests" />
+   </ItemGroup>
++  <ItemGroup><PackageReference Include="System.IO.Hashing" VersionOverride="10.0.2" /></ItemGroup>
+ </Project>
+diff --git a/src/Inertia.Net/InertiaCache.cs b/src/Inertia.Net/InertiaCache.cs
+index 4ada8cb..ec492bf 100644
+--- a/src/Inertia.Net/InertiaCache.cs
++++ b/src/Inertia.Net/InertiaCache.cs
+@@ -229,26 +229,23 @@ internal sealed partial class InertiaCaching
+     /// </summary>
+     internal static InertiaCacheKey SsrKey(string? mount, ReadOnlySpan<byte> pageJson)
+     {
+-        // One hash object per thread: GetHashAndReset leaves it ready for the next key.
+-        var sha = t_sha ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+-        // The mount's UTF-8 length (-1 for the default mount) prefixes its bytes, so no mount name and page JSON pair can collide.
++        // TRIAL: XxHash128 instead of SHA-256 (a real change must verify the page JSON stored in the entry, see findings).
++        var hash = new System.IO.Hashing.XxHash128();
+         Span<byte> length = stackalloc byte[sizeof(int)];
+         BinaryPrimitives.WriteInt32LittleEndian(length, mount is null ? -1 : System.Text.Encoding.UTF8.GetByteCount(mount));
+-        sha.AppendData(length);
+-        if (mount is not null) sha.AppendData(System.Text.Encoding.UTF8.GetBytes(mount));
+-        sha.AppendData(pageJson);
+-        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+-        sha.GetHashAndReset(hash);
+-        return new(InertiaCacheEntryKind.Ssr, string.Create(2 + 2 * SHA256.HashSizeInBytes, hash, static (chars, bytes) =>
+-        {
+-            chars[0] = '2';
++        hash.Append(length);
++        if (mount is not null) hash.Append(System.Text.Encoding.UTF8.GetBytes(mount));
++        hash.Append(pageJson);
++        Span<byte> digest = stackalloc byte[16];
++        hash.GetHashAndReset(digest);
++        return new(InertiaCacheEntryKind.Ssr, string.Create(2 + 2 * 16, digest, static (chars, bytes) =>
++        {
++            chars[0] = '3';
+             chars[1] = '.';
+             Convert.TryToHexString(bytes, chars[2..], out _);
+         }));
+     }
+ 
+-    [ThreadStatic]
+-    private static IncrementalHash? t_sha;
+ 
+     /// <summary>The tags followed by <paramref name="tag"/>, in one array.</summary>
+     internal static string[] WithTag(IEnumerable<string> tags, string tag)

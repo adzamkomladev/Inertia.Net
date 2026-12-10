@@ -100,12 +100,17 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
         ArgumentException.ThrowIfNullOrEmpty(options.CookieName, nameof(options.CookieName));
         var antiforgery = GetAntiforgery(app);
         var headerName = app.ApplicationServices.GetService<IOptions<AntiforgeryOptions>>()?.Value.HeaderName;
+        var antiforgeryCookie = app.ApplicationServices.GetService<IOptions<AntiforgeryOptions>>()?.Value.Cookie.Name;
+        // Lazy refresh remembers token pairs that validated. Not when an additional-data provider takes part: its verdict can change per request.
+        var memo = options.CookieRefresh == XsrfCookieRefresh.Lazy && antiforgeryCookie is not null
+            && app.ApplicationServices.GetService<IAntiforgeryAdditionalDataProvider>()?.GetType().Name is null or "DefaultAntiforgeryAdditionalDataProvider"
+            ? new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal) : null;
         return app.Use(async (httpContext, next) =>
         {
             var method = httpContext.Request.Method;
             if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method) || HttpMethods.IsTrace(method))
             {
-                if (options.CookieRefresh == XsrfCookieRefresh.Always || headerName is null || !await HoldsValidTokenAsync(antiforgery, options, headerName, httpContext))
+                if (options.CookieRefresh == XsrfCookieRefresh.Always || headerName is null || !await HoldsValidTokenAsync(antiforgery, options, headerName, httpContext, antiforgeryCookie, memo))
                 {
                     IssueToken(antiforgery, options, httpContext);
                 }
@@ -137,6 +142,9 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
         });
     }
 
+    internal const int MemoLimit = 4096;
+    internal const long MemoMilliseconds = 60_000;
+
     private static readonly IResult Rejected = Results.Text("The page expired. Reload the page and try again.", "text/plain", statusCode: PageExpired);
 
     // The key ASP.NET Core's own UseAntiforgery() sets, which endpoint routing checks before running an endpoint that binds a form.
@@ -147,7 +155,9 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
 
     private static void MarkHandled(HttpContext httpContext)
     {
-        if (httpContext.GetEndpoint() is not null)
+        // Routing only reads the key for an endpoint that binds a form (antiforgery metadata requiring validation): any other
+        // request would allocate the Items dictionary for nothing.
+        if (httpContext.GetEndpoint()?.Metadata.GetMetadata<IAntiforgeryMetadata>() is { RequiresValidation: true })
         {
             httpContext.Items[AntiforgeryMiddlewareInvokedKey] = True;
         }
@@ -167,7 +177,8 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
 
     // Lazy refresh: validates the token the client holds in the cookie as if it had sent it in the header, so a token issued for
     // another user or another antiforgery cookie is replaced. Requests that are not page loads count as holding one (nothing is issued).
-    private static async ValueTask<bool> HoldsValidTokenAsync(IAntiforgery antiforgery, InertiaAntiforgeryOptions options, string headerName, HttpContext httpContext)
+    private static async ValueTask<bool> HoldsValidTokenAsync(IAntiforgery antiforgery, InertiaAntiforgeryOptions options, string headerName, HttpContext httpContext,
+        string? antiforgeryCookie = null, System.Collections.Concurrent.ConcurrentDictionary<string, long>? memo = null)
     {
         var request = httpContext.Request;
         if (!IsPageLoad(request))
@@ -180,12 +191,30 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
             return false;
         }
 
+        string? key = null;
+        if (memo is not null && request.Cookies[antiforgeryCookie!] is { Length: > 0 } cookieToken)
+        {
+            var user = httpContext.User.Identity is { IsAuthenticated: true } identity
+                ? identity.AuthenticationType + "\n" + identity.Name + "\n" + httpContext.User.FindFirst("sub")?.Value + "\n"
+                    + httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                : "";
+            key = string.Concat(cookieToken, "\n", token, "\n", user);
+            if (memo.TryGetValue(key, out var until) && Environment.TickCount64 < until) return true;
+        }
+
         var headers = request.Headers;
         var sent = headers[headerName];
         headers[headerName] = token;
         try
         {
             await antiforgery.ValidateRequestAsync(httpContext);
+            if (key is not null)
+            {
+                // Bounded in size and age: a pair stays remembered for a minute, so a revoked key or signed-out user is noticed soon.
+                if (memo!.Count >= MemoLimit) memo.Clear();
+                memo[key] = Environment.TickCount64 + MemoMilliseconds;
+            }
+
             return true;
         }
         catch (AntiforgeryValidationException)

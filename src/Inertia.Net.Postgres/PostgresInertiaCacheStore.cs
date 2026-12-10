@@ -56,6 +56,14 @@ public sealed class InertiaPostgresCacheOptions
             CREATE INDEX IF NOT EXISTS {name}_tags_idx ON {table} USING gin (tags);
             CREATE INDEX IF NOT EXISTS {name}_expires_at_idx ON {table} (expires_at);
             CREATE INDEX IF NOT EXISTS {name}_ssr_expires_at_idx ON {table} (expires_at) WHERE starts_with(key, 'inertia:ssr:');
+            DO $inertia$ BEGIN
+              -- lz4 TOAST (PostgreSQL 14+, built with lz4) writes large values about 3x faster than pglz and reads them faster; left as is elsewhere.
+              IF current_setting('server_version_num')::int >= 140000 AND EXISTS (SELECT 1 FROM pg_attribute
+                  WHERE attrelid = to_regclass('{table}') AND attname = 'value' AND attcompression = '') THEN
+                ALTER TABLE {table} ALTER COLUMN value SET COMPRESSION lz4;
+              END IF;
+            EXCEPTION WHEN feature_not_supported OR invalid_parameter_value THEN NULL;
+            END $inertia$;
             """;
     }
 }
@@ -117,7 +125,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         var table = PostgresLiveBackplane.ValidTableName(options.TableName, nameof(options.TableName));
         if (options.ConnectionString is { } connectionString)
         {
-            _source = new NpgsqlSlimDataSourceBuilder(connectionString).EnableTransportSecurity().EnableArrays().Build();
+            _source = OwnedSource(connectionString);
             _ownsSource = true;
         }
         else
@@ -188,14 +196,26 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         return await command.ExecuteScalarAsync(cancellationToken) as byte[];
     }
 
-    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+    // A handful of fixed statements on a pool only this store uses, which never changes session state: prepare them once per connection
+    // (a read skips parse and plan) and skip the reset each pooled connection would otherwise run before its next command. Settings the
+    // connection string names win, so "Max Auto Prepare=0" opts out (needed for PgBouncer before 1.21 in transaction mode).
+    internal static NpgsqlDataSource OwnedSource(string connectionString)
+    {
+        var builder = new NpgsqlSlimDataSourceBuilder(connectionString).EnableTransportSecurity().EnableArrays();
+        var given = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
+        if (!given.ContainsKey("Max Auto Prepare") && !given.ContainsKey("MaxAutoPrepare")) builder.ConnectionStringBuilder.MaxAutoPrepare = 16;
+        if (!given.ContainsKey("No Reset On Close") && !given.ContainsKey("NoResetOnClose")) builder.ConnectionStringBuilder.NoResetOnClose = true;
+        return builder.Build();
+    }
+
+    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
     {
         await EnsureTableAsync(cancellationToken);
         var names = keys.ToDictionary(static key => key.ToString(), StringComparer.Ordinal);
         await using var command = _source.CreateCommand(_getMany);
         command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. names.Keys] });
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var values = new Dictionary<InertiaCacheKey, byte[]>();
+        var values = new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>();
         while (await reader.ReadAsync(cancellationToken))
             values.Add(names[reader.GetString(0)], reader.GetFieldValue<byte[]>(1));
         return values;

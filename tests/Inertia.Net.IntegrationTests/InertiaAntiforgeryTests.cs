@@ -248,6 +248,33 @@ public sealed class LazyXsrfCookieTests
     }
 
     [Fact]
+    public async Task A_remembered_valid_pair_is_not_reused_for_another_user()
+    {
+        await using var app = await ConformanceApp.StartAsync<Host>();
+        var client = app.CreateClient();
+        await InertiaAntiforgeryTests.TokenAsync(client);
+        // Validated once and remembered; the second load is answered from the memo.
+        Assert.False(SetsToken(await client.InertiaGetAsync("/page")));
+        Assert.False(SetsToken(await client.InertiaGetAsync("/page")));
+
+        var ann = await client.InertiaGetAsync("/page", r => r.WithHeader("X-Test-User", "ann"));
+        Assert.True(SetsToken(ann));
+        Assert.False(SetsToken(await client.InertiaGetAsync("/page", r => r.WithHeader("X-Test-User", "ann"))));
+        Assert.False(SetsToken(await client.InertiaGetAsync("/page", r => r.WithHeader("X-Test-User", "ann"))));
+
+        // Ann's remembered pair says nothing about Bob.
+        Assert.True(SetsToken(await client.InertiaGetAsync("/page", r => r.WithHeader("X-Test-User", "bob"))));
+    }
+
+    [Fact]
+    public async Task A_request_to_an_endpoint_that_binds_no_form_gets_no_items()
+    {
+        await using var app = await ConformanceApp.StartAsync<Host>();
+        var response = await app.CreateClient().GetStringAsync("/items", TestContext.Current.CancellationToken);
+        Assert.Equal("none", response);
+    }
+
+    [Fact]
     public async Task Always_reissues_on_every_page_load()
     {
         await using var app = await ConformanceApp.StartAsync<InertiaAntiforgeryTests.Host>();
@@ -277,6 +304,7 @@ public sealed class LazyXsrfCookieTests
             app.UseInertiaAntiforgery(o => o.CookieRefresh = XsrfCookieRefresh.Lazy);
             app.MapGet("/page", () => Render("Page"));
             app.MapPost("/save", () => Results.Text("saved"));
+            app.MapGet("/items", (HttpContext context) => Results.Text(context.Items.Count == 0 ? "none" : "some"));
         }
     }
 }

@@ -1,0 +1,19 @@
+diff --git a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+index 0a72d17..9474aea 100644
+--- a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
++++ b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+@@ -56,6 +56,14 @@ public sealed class InertiaPostgresCacheOptions
+             CREATE INDEX IF NOT EXISTS {name}_tags_idx ON {table} USING gin (tags);
+             CREATE INDEX IF NOT EXISTS {name}_expires_at_idx ON {table} (expires_at);
+             CREATE INDEX IF NOT EXISTS {name}_ssr_expires_at_idx ON {table} (expires_at) WHERE starts_with(key, 'inertia:ssr:');
++            DO $inertia$ BEGIN
++              -- lz4 TOAST (PostgreSQL 14+, built with lz4) writes large values about 3x faster than pglz and reads them faster; left as is elsewhere.
++              IF current_setting('server_version_num')::int >= 140000 AND EXISTS (SELECT 1 FROM pg_attribute
++                  WHERE attrelid = to_regclass('{table}') AND attname = 'value' AND attcompression = '') THEN
++                ALTER TABLE {table} ALTER COLUMN value SET COMPRESSION lz4;
++              END IF;
++            EXCEPTION WHEN feature_not_supported OR invalid_parameter_value THEN NULL;
++            END $inertia$;
+             """;
+     }
+ }

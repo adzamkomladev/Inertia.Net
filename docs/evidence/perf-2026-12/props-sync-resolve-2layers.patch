@@ -1,0 +1,65 @@
+diff --git a/src/Inertia.Net/InertiaProp.cs b/src/Inertia.Net/InertiaProp.cs
+index 722e70b..aead6c2 100644
+--- a/src/Inertia.Net/InertiaProp.cs
++++ b/src/Inertia.Net/InertiaProp.cs
+@@ -404,14 +404,19 @@ internal sealed class InertiaProp<T> : InertiaProp
+ 
+     internal override bool UsesServices => _loader is Func<IServiceProvider?, CancellationToken, ValueTask<T>>;
+ 
+-    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+-    private protected override async ValueTask<object?> ResolveCoreAsync(IServiceProvider? services, CancellationToken cancellationToken) => _loader switch
++    // Values, synchronous loaders and loaders that complete at once skip the async state machine.
++    private protected override ValueTask<object?> ResolveCoreAsync(IServiceProvider? services, CancellationToken cancellationToken) => _loader switch
+     {
+-        null => _value,
+-        Func<T> syncLoader => syncLoader(),
+-        Func<CancellationToken, ValueTask<T>> loader => await loader(cancellationToken),
+-        _ => await ((Func<IServiceProvider?, CancellationToken, ValueTask<T>>)_loader)(services, cancellationToken),
++        null => new(_value),
++        Func<T> syncLoader => new(syncLoader()),
++        Func<CancellationToken, ValueTask<T>> loader => Box(loader(cancellationToken)),
++        _ => Box(((Func<IServiceProvider?, CancellationToken, ValueTask<T>>)_loader)(services, cancellationToken)),
+     };
++
++    private static ValueTask<object?> Box(ValueTask<T> pending) => pending.IsCompletedSuccessfully ? new(pending.Result) : AwaitAsync(pending);
++
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
++    private static async ValueTask<object?> AwaitAsync(ValueTask<T> pending) => await pending;
+ }
+ 
+ /// <summary>A scoped loader's service is not registered; the props writer rethrows it naming the prop path.</summary>
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index 119ecbe..8c821f1 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -1076,8 +1076,29 @@ internal sealed partial class PropsWriter
+         }
+     }
+ 
++    // A loader that completes at once, outside the planner and without Rescue(), needs no state machine here.
++    private ValueTask<(bool Resolved, object? Value)> ResolveUntimedAsync(InertiaProp prop, bool cached)
++    {
++        if (cached || _planner is not null || prop.ShouldRescue) return ResolveUntimedCoreAsync(prop, cached);
++        _cancellationToken.ThrowIfCancellationRequested();
++        ValueTask<object?> pending;
++        try { pending = prop.ResolveAsync(_services, _cancellationToken); }
++        catch (MissingPropServiceException ex) { throw MissingService(ex); }
++        return pending.IsCompletedSuccessfully ? new((true, pending.Result)) : AwaitResolvedAsync(pending);
++    }
++
++    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
++    private async ValueTask<(bool Resolved, object? Value)> AwaitResolvedAsync(ValueTask<object?> pending)
++    {
++        try { return (true, await pending); }
++        catch (MissingPropServiceException ex) { throw MissingService(ex); }
++    }
++
++    private InvalidOperationException MissingService(MissingPropServiceException ex) =>
++        new($"The prop '{new string(Path)}' loads with {ex.ServiceType}, which is not registered.", ex);
++
+     [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+-    private async ValueTask<(bool Resolved, object? Value)> ResolveUntimedAsync(InertiaProp prop, bool cached)
++    private async ValueTask<(bool Resolved, object? Value)> ResolveUntimedCoreAsync(InertiaProp prop, bool cached)
+     {
+         _cancellationToken.ThrowIfCancellationRequested();
+         try

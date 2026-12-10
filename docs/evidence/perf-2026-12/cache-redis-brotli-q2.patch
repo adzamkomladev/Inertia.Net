@@ -1,0 +1,13 @@
+diff --git a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+index b518725..32c3274 100644
+--- a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
++++ b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+@@ -297,7 +297,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+             try
+             {
+                 // Quality 4 compresses HTML and JSON several times over at a small fraction of the default quality's cost.
+-                if (BrotliEncoder.TryCompress(value, buffer.AsSpan(5), out var written, quality: 4, window: 22) && written + 5 < value.Length)
++                if (BrotliEncoder.TryCompress(value, buffer.AsSpan(5), out var written, quality: 2, window: 22) && written + 5 < value.Length)
+                 {
+                     buffer[0] = Brotli;
+                     BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(1), value.Length);

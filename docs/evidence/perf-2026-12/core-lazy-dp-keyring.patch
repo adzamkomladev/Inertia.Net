@@ -1,0 +1,23 @@
+diff --git a/src/Inertia.Net/InertiaServiceCollectionExtensions.cs b/src/Inertia.Net/InertiaServiceCollectionExtensions.cs
+index 4f04c63..d8640f6 100644
+--- a/src/Inertia.Net/InertiaServiceCollectionExtensions.cs
++++ b/src/Inertia.Net/InertiaServiceCollectionExtensions.cs
+@@ -103,7 +103,18 @@ public static class InertiaServiceCollectionExtensions
+             services.AddSingleton<Microsoft.AspNetCore.Hosting.Server.IServer, GenerateOnlyServer>();
+         }
+         services.TryAddSingleton<VersionProvider>();
++        var hadDataProtection = services.Any(d => d.ServiceType == typeof(Microsoft.AspNetCore.DataProtection.IDataProtectionProvider));
+         services.AddDataProtection();
++        if (!hadDataProtection)
++        {
++            // Only the state cookie needs Data Protection: skip the eager key-ring load at startup (System.Private.Xml, ~5 MB RSS)
++            // until the first flash. A later AddDataProtection() (cookie auth, antiforgery, the app) adds the warm-up back.
++            for (var i = services.Count - 1; i >= 0; i--)
++            {
++                if (services[i].ServiceType == typeof(IHostedService) && services[i].ImplementationType?.FullName == "Microsoft.AspNetCore.DataProtection.Internal.DataProtectionHostedService")
++                    services.RemoveAt(i);
++            }
++        }
+         services.TryAddSingleton<IInertiaStateStore>(sp => sp.GetRequiredService<IOptions<InertiaOptions>>().Value.State.UsesSession
+             ? ActivatorUtilities.CreateInstance<SessionInertiaStateStore>(sp)
+             : ActivatorUtilities.CreateInstance<CookieInertiaStateStore>(sp));

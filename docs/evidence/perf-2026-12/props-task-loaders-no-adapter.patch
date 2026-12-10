@@ -1,0 +1,222 @@
+diff --git a/src/Inertia.Net/Inertia.cs b/src/Inertia.Net/Inertia.cs
+index b5355a3..6171046 100644
+--- a/src/Inertia.Net/Inertia.cs
++++ b/src/Inertia.Net/Inertia.cs
+@@ -23,15 +23,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Prop{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Prop<T>(Func<CancellationToken, Task<T>> loader) => InertiaProp<T>.FromLoader(Wrap(loader));
++    public static InertiaProp Prop<T>(Func<CancellationToken, Task<T>> loader) => Wrap(loader);
+ 
+     /// <inheritdoc cref="Prop{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Prop<T>(Func<Task<T>> loader) => InertiaProp<T>.FromLoader(Wrap(loader));
++    public static InertiaProp Prop<T>(Func<Task<T>> loader) => Wrap(loader);
+ 
+     /// <inheritdoc cref="Prop{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Prop<T>(Func<ValueTask<T>> loader) => InertiaProp<T>.FromLoader(Wrap(loader));
++    public static InertiaProp Prop<T>(Func<ValueTask<T>> loader) => Wrap(loader);
+ 
+     /// <inheritdoc cref="Prop{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp Prop<T>(Func<T> loader) => InertiaProp<T>.FromLoader(loader);
+@@ -58,15 +58,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Optional{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Optional<T>(Func<CancellationToken, Task<T>> loader) => Optional(Wrap(loader));
++    public static InertiaProp Optional<T>(Func<CancellationToken, Task<T>> loader) => WithLoad(Wrap(loader), PropLoad.Optional);
+ 
+     /// <inheritdoc cref="Optional{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Optional<T>(Func<Task<T>> loader) => Optional(Wrap(loader));
++    public static InertiaProp Optional<T>(Func<Task<T>> loader) => WithLoad(Wrap(loader), PropLoad.Optional);
+ 
+     /// <inheritdoc cref="Optional{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Optional<T>(Func<ValueTask<T>> loader) => Optional(Wrap(loader));
++    public static InertiaProp Optional<T>(Func<ValueTask<T>> loader) => WithLoad(Wrap(loader), PropLoad.Optional);
+ 
+     /// <inheritdoc cref="Optional{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp Optional<T>(Func<T> loader) => WithLoad(InertiaProp<T>.FromLoader(loader), PropLoad.Optional);
+@@ -77,15 +77,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Defer{T}(Func{CancellationToken, ValueTask{T}}, string)"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Defer<T>(Func<CancellationToken, Task<T>> loader, string group = "default") => Defer(Wrap(loader), group);
++    public static InertiaProp Defer<T>(Func<CancellationToken, Task<T>> loader, string group = "default") => Wrap(loader).Defer(group);
+ 
+     /// <inheritdoc cref="Defer{T}(Func{CancellationToken, ValueTask{T}}, string)"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Defer<T>(Func<Task<T>> loader, string group = "default") => Defer(Wrap(loader), group);
++    public static InertiaProp Defer<T>(Func<Task<T>> loader, string group = "default") => Wrap(loader).Defer(group);
+ 
+     /// <inheritdoc cref="Defer{T}(Func{CancellationToken, ValueTask{T}}, string)"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Defer<T>(Func<ValueTask<T>> loader, string group = "default") => Defer(Wrap(loader), group);
++    public static InertiaProp Defer<T>(Func<ValueTask<T>> loader, string group = "default") => Wrap(loader).Defer(group);
+ 
+     /// <inheritdoc cref="Defer{T}(Func{CancellationToken, ValueTask{T}}, string)"/>
+     public static InertiaProp Defer<T>(Func<T> loader, string group = "default") => InertiaProp<T>.FromLoader(loader).Defer(group);
+@@ -99,15 +99,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Always{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Always<T>(Func<CancellationToken, Task<T>> loader) => Always(Wrap(loader));
++    public static InertiaProp Always<T>(Func<CancellationToken, Task<T>> loader) => WithAlways(Wrap(loader));
+ 
+     /// <inheritdoc cref="Always{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Always<T>(Func<Task<T>> loader) => Always(Wrap(loader));
++    public static InertiaProp Always<T>(Func<Task<T>> loader) => WithAlways(Wrap(loader));
+ 
+     /// <inheritdoc cref="Always{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Always<T>(Func<ValueTask<T>> loader) => Always(Wrap(loader));
++    public static InertiaProp Always<T>(Func<ValueTask<T>> loader) => WithAlways(Wrap(loader));
+ 
+     /// <inheritdoc cref="Always{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp Always<T>(Func<T> loader) => WithAlways(InertiaProp<T>.FromLoader(loader));
+@@ -121,15 +121,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Merge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Merge<T>(Func<CancellationToken, Task<T>> loader) => Merge(Wrap(loader));
++    public static InertiaProp Merge<T>(Func<CancellationToken, Task<T>> loader) => WithMerge(Wrap(loader));
+ 
+     /// <inheritdoc cref="Merge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Merge<T>(Func<Task<T>> loader) => Merge(Wrap(loader));
++    public static InertiaProp Merge<T>(Func<Task<T>> loader) => WithMerge(Wrap(loader));
+ 
+     /// <inheritdoc cref="Merge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Merge<T>(Func<ValueTask<T>> loader) => Merge(Wrap(loader));
++    public static InertiaProp Merge<T>(Func<ValueTask<T>> loader) => WithMerge(Wrap(loader));
+ 
+     /// <inheritdoc cref="Merge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp Merge<T>(Func<T> loader) => WithMerge(InertiaProp<T>.FromLoader(loader));
+@@ -143,15 +143,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="DeepMerge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp DeepMerge<T>(Func<CancellationToken, Task<T>> loader) => DeepMerge(Wrap(loader));
++    public static InertiaProp DeepMerge<T>(Func<CancellationToken, Task<T>> loader) => Wrap(loader).DeepMerge();
+ 
+     /// <inheritdoc cref="DeepMerge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp DeepMerge<T>(Func<Task<T>> loader) => DeepMerge(Wrap(loader));
++    public static InertiaProp DeepMerge<T>(Func<Task<T>> loader) => Wrap(loader).DeepMerge();
+ 
+     /// <inheritdoc cref="DeepMerge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp DeepMerge<T>(Func<ValueTask<T>> loader) => DeepMerge(Wrap(loader));
++    public static InertiaProp DeepMerge<T>(Func<ValueTask<T>> loader) => Wrap(loader).DeepMerge();
+ 
+     /// <inheritdoc cref="DeepMerge{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp DeepMerge<T>(Func<T> loader) => InertiaProp<T>.FromLoader(loader).DeepMerge();
+@@ -162,15 +162,15 @@ public static class Inertia
+ 
+     /// <inheritdoc cref="Once{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(CtTask)]
+-    public static InertiaProp Once<T>(Func<CancellationToken, Task<T>> loader) => Once(Wrap(loader));
++    public static InertiaProp Once<T>(Func<CancellationToken, Task<T>> loader) => Wrap(loader).Once();
+ 
+     /// <inheritdoc cref="Once{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtTask)]
+-    public static InertiaProp Once<T>(Func<Task<T>> loader) => Once(Wrap(loader));
++    public static InertiaProp Once<T>(Func<Task<T>> loader) => Wrap(loader).Once();
+ 
+     /// <inheritdoc cref="Once{T}(Func{CancellationToken, ValueTask{T}})"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+-    public static InertiaProp Once<T>(Func<ValueTask<T>> loader) => Once(Wrap(loader));
++    public static InertiaProp Once<T>(Func<ValueTask<T>> loader) => Wrap(loader).Once();
+ 
+     /// <inheritdoc cref="Once{T}(Func{CancellationToken, ValueTask{T}})"/>
+     public static InertiaProp Once<T>(Func<T> loader) => InertiaProp<T>.FromLoader(loader).Once();
+@@ -216,17 +216,17 @@ public static class Inertia
+     /// <inheritdoc cref="Scroll{T}(Func{CancellationToken, ValueTask{T}}, string, ScrollMetadata?)"/>
+     [OverloadResolutionPriority(CtTask)]
+     public static InertiaProp Scroll<T>(Func<CancellationToken, Task<T>> loader, string wrapper = "data", ScrollMetadata? metadata = null) =>
+-        Scroll(Wrap(loader), wrapper, metadata);
++        WithScroll(Wrap(loader), wrapper, metadata);
+ 
+     /// <inheritdoc cref="Scroll{T}(Func{CancellationToken, ValueTask{T}}, string, ScrollMetadata?)"/>
+     [OverloadResolutionPriority(NoCtTask)]
+     public static InertiaProp Scroll<T>(Func<Task<T>> loader, string wrapper = "data", ScrollMetadata? metadata = null) =>
+-        Scroll(Wrap(loader), wrapper, metadata);
++        WithScroll(Wrap(loader), wrapper, metadata);
+ 
+     /// <inheritdoc cref="Scroll{T}(Func{CancellationToken, ValueTask{T}}, string, ScrollMetadata?)"/>
+     [OverloadResolutionPriority(NoCtValueTask)]
+     public static InertiaProp Scroll<T>(Func<ValueTask<T>> loader, string wrapper = "data", ScrollMetadata? metadata = null) =>
+-        Scroll(Wrap(loader), wrapper, metadata);
++        WithScroll(Wrap(loader), wrapper, metadata);
+ 
+     /// <inheritdoc cref="Scroll{T}(Func{CancellationToken, ValueTask{T}}, string, ScrollMetadata?)"/>
+     public static InertiaProp Scroll<T>(Func<T> loader, string wrapper = "data", ScrollMetadata? metadata = null) =>
+@@ -264,23 +264,12 @@ public static class Inertia
+     /// </summary>
+     public static InertiaBackResult Back(string fallback = "~/") => new(fallback);
+ 
+-    private static Func<CancellationToken, ValueTask<T>> Wrap<T>(Func<CancellationToken, Task<T>> loader)
+-    {
+-        ArgumentNullException.ThrowIfNull(loader);
+-        return ct => new ValueTask<T>(loader(ct));
+-    }
++    // Task loaders are kept as given (no adapter delegate per prop); InertiaProp<T> calls each kind directly.
++    private static InertiaProp<T> Wrap<T>(Func<CancellationToken, Task<T>> loader) => InertiaProp<T>.FromAnyLoader(loader);
+ 
+-    private static Func<CancellationToken, ValueTask<T>> Wrap<T>(Func<Task<T>> loader)
+-    {
+-        ArgumentNullException.ThrowIfNull(loader);
+-        return _ => new ValueTask<T>(loader());
+-    }
++    private static InertiaProp<T> Wrap<T>(Func<Task<T>> loader) => InertiaProp<T>.FromAnyLoader(loader);
+ 
+-    private static Func<CancellationToken, ValueTask<T>> Wrap<T>(Func<ValueTask<T>> loader)
+-    {
+-        ArgumentNullException.ThrowIfNull(loader);
+-        return _ => loader();
+-    }
++    private static InertiaProp<T> Wrap<T>(Func<ValueTask<T>> loader) => InertiaProp<T>.FromAnyLoader(loader);
+ 
+     private static InertiaProp WithLoad(InertiaProp prop, PropLoad load)
+     {
+diff --git a/src/Inertia.Net/InertiaProp.cs b/src/Inertia.Net/InertiaProp.cs
+index 722e70b..2ce401d 100644
+--- a/src/Inertia.Net/InertiaProp.cs
++++ b/src/Inertia.Net/InertiaProp.cs
+@@ -384,6 +384,12 @@ internal sealed class InertiaProp<T> : InertiaProp
+         return new(default, loader);
+     }
+ 
++    internal static InertiaProp<T> FromAnyLoader(Delegate loader)
++    {
++        ArgumentNullException.ThrowIfNull(loader);
++        return new(default, loader);
++    }
++
+     internal static InertiaProp<T> FromLoader(Func<T> loader)
+     {
+         ArgumentNullException.ThrowIfNull(loader);
+@@ -400,7 +406,7 @@ internal sealed class InertiaProp<T> : InertiaProp
+ 
+     internal override Type ValueType => typeof(T);
+ 
+-    internal override bool HasAsyncLoader => _loader is Func<CancellationToken, ValueTask<T>> or Func<IServiceProvider?, CancellationToken, ValueTask<T>>;
++    internal override bool HasAsyncLoader => _loader is not null and not Func<T>;
+ 
+     internal override bool UsesServices => _loader is Func<IServiceProvider?, CancellationToken, ValueTask<T>>;
+ 
+@@ -410,6 +416,9 @@ internal sealed class InertiaProp<T> : InertiaProp
+         null => _value,
+         Func<T> syncLoader => syncLoader(),
+         Func<CancellationToken, ValueTask<T>> loader => await loader(cancellationToken),
++        Func<Task<T>> loader => await loader(),
++        Func<CancellationToken, Task<T>> loader => await loader(cancellationToken),
++        Func<ValueTask<T>> loader => await loader(),
+         _ => await ((Func<IServiceProvider?, CancellationToken, ValueTask<T>>)_loader)(services, cancellationToken),
+     };
+ }

@@ -1,0 +1,65 @@
+diff --git a/src/Inertia.Net/MemoryInertiaCacheStore.cs b/src/Inertia.Net/MemoryInertiaCacheStore.cs
+index bcaefb4..e500b8e 100644
+--- a/src/Inertia.Net/MemoryInertiaCacheStore.cs
++++ b/src/Inertia.Net/MemoryInertiaCacheStore.cs
+@@ -47,8 +47,20 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
+             return RemoveAsync(key, cancellationToken);
+         }
+ 
+-        // Publish the entry and its tags together; invalidation must not consume an index before publication.
++        // The kind tag is implied by the cache the entry lives in: clearing a kind enumerates that cache, so an entry with no other tag
++        // needs no index, no eviction callback and no lock.
+         var tags = options.Tags;
++        var implied = key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
++        if (Enumerable(key) is not null && OnlyTag(tags, implied))
++        {
++            using var plain = Cache(key).CreateEntry(CacheKey(key));
++            plain.Value = value;
++            plain.Size = value.Length;
++            if (options.Expiration < MaxExpiration) plain.AbsoluteExpirationRelativeToNow = options.Expiration;
++            return default;
++        }
++
++        // Publish the entry and its tags together; invalidation must not consume an index before publication.
+         lock (_lock)
+         {
+             var cache = Cache(key);
+@@ -95,6 +107,18 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
+ 
+     public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
+     {
++        if (tag is InertiaCacheTags.Props or InertiaCacheTags.Ssr)
++        {
++            var kind = tag == InertiaCacheTags.Ssr ? InertiaCacheEntryKind.Ssr : InertiaCacheEntryKind.Prop;
++            if (Enumerable(new InertiaCacheKey(kind, "")) is { } cache)
++            {
++                foreach (var cacheKey in cache.Keys)
++                {
++                    if (kind == InertiaCacheEntryKind.Ssr || cacheKey is PropKey) cache.Remove(cacheKey);
++                }
++            }
++        }
++
+         lock (_lock)
+         {
+             if (!_tags.Remove(tag, out var tagged))
+@@ -123,6 +147,19 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
+         _boundedProps?.Dispose();
+     }
+ 
++    // The cache a kind lives in, when its keys can be listed (the app's IMemoryCache may be another implementation).
++    private MemoryCache? Enumerable(InertiaCacheKey key) => key.Kind == InertiaCacheEntryKind.Ssr ? _renders : _props as MemoryCache;
++
++    private static bool OnlyTag(IReadOnlyList<string> tags, string implied)
++    {
++        foreach (var tag in tags)
++        {
++            if (tag != implied) return false;
++        }
++
++        return true;
++    }
++
+     private IMemoryCache Cache(InertiaCacheKey key) => key.Kind == InertiaCacheEntryKind.Ssr ? _renders : _props;
+ 
+     // Renders are keyed by their hash in the private cache; props by a key no app entry can equal.

@@ -8,18 +8,21 @@ namespace Inertia.Net.Live.SignalR;
 
 /// <summary>
 /// This instance's SignalR transport: delivers live messages to the members of the channel's group (<c>"{type}:{name}"</c>), and after
-/// a backplane gap aborts every connection, so each client reconnects, rejoins its channels and reloads its live props.
+/// a backplane gap aborts every connection, spread over <see cref="ResyncSpread"/>, so each client reconnects, rejoins its channels and
+/// reloads its live props without all of them arriving at once.
 /// </summary>
 internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
 {
     private readonly IHubContext<InertiaLiveHub> _hub;
     private readonly SignalRLiveConnections _connections;
+    private readonly TimeProvider _clock;
 
     public SignalRLiveTransport(IHubContext<InertiaLiveHub> hub, SignalRLiveConnections connections, IServiceProvider services,
         IOptions<InertiaLiveSignalROptions> options, ILogger<SignalRLiveTransport> logger)
     {
         _hub = hub;
         _connections = connections;
+        _clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
         // Groups are local to the instance with the default lifetime manager; SignalR's own backplane (Redis, Azure SignalR) would
         // deliver every backplane message a second time.
         if (services.GetService<IInertiaLiveBackplane>() is not null
@@ -46,8 +49,18 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
 
     public ValueTask ResyncAsync(CancellationToken cancellationToken = default)
     {
-        foreach (var connection in _connections.All) connection.Abort();
+        // The client reconnects at once and then reloads its live props: abort over a spread, like the SSE transport's retry delays,
+        // so the reloads after a backplane failover do not arrive together.
+        foreach (var connection in _connections.All) _ = AbortLaterAsync(connection, TimeSpan.FromMilliseconds(Random.Shared.Next(0, (int)ResyncSpread.TotalMilliseconds)));
         return default;
+    }
+
+    internal static readonly TimeSpan ResyncSpread = TimeSpan.FromSeconds(10);
+
+    private async Task AbortLaterAsync(HubCallerContext connection, TimeSpan delay)
+    {
+        await Task.Delay(delay, _clock, connection.ConnectionAborted).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        connection.Abort();
     }
 
     [LoggerMessage(1, LogLevel.Warning, "InertiaLiveHub uses {Manager} beside an Inertia.Net live backplane: live events can arrive twice (AllowExternalHubLifetimeManager is set).")]

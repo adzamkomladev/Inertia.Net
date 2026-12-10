@@ -1,0 +1,154 @@
+diff --git a/tests/Inertia.Net.Benchmarks/HotProbe.cs b/tests/Inertia.Net.Benchmarks/HotProbe.cs
+index db61c50..ac31778 100644
+--- a/tests/Inertia.Net.Benchmarks/HotProbe.cs
++++ b/tests/Inertia.Net.Benchmarks/HotProbe.cs
+@@ -25,8 +25,80 @@ internal static class HotProbe
+     private static readonly Dictionary<string, object?> PlainPage = BenchApp.PlainPage();
+     private static readonly InertiaProps Props = BenchApp.Props20();
+ 
++    private static DefaultHttpContext _xJson = null!, _xShared10 = null!, _xShared30 = null!, _xOnly12 = null!;
++    private static readonly InertiaProps XFlat20 = XFlat(20), XFlat100 = XFlat(100);
++    private static readonly InertiaProps XDotted = new() { ["title"] = "Users", ["auth.user"] = "ada", ["auth.can"] = true, ["meta.count"] = 3 };
++
++    private static InertiaProps XFlat(int n)
++    {
++        var props = new InertiaProps();
++        for (var i = 0; i < n; i++) props["p" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)] = (i % 5) switch
++        {
++            0 => i, 1 => "value " + i.ToString(System.Globalization.CultureInfo.InvariantCulture), 2 => i % 2 == 0, 3 => i * 1.5, _ => (object)((long)i << 33),
++        };
++        return props;
++    }
++
++    private static InertiaProps YieldProps(int n, bool task)
++    {
++        var props = new InertiaProps();
++        for (var i = 0; i < n; i++)
++        {
++            var index = i;
++            props["a" + i] = task ? Prop(async () => { await Task.Yield(); return index; }) : Prop(async ct => { await Task.Yield(); return index; });
++        }
++        return props;
++    }
++
++    private static InertiaProps SyncProps(int n)
++    {
++        var props = new InertiaProps();
++        for (var i = 0; i < n; i++)
++        {
++            var index = i;
++            props["a" + i] = Prop(() => Task.FromResult(index));
++        }
++        return props;
++    }
++
++    private static InertiaProps Tiny(bool parallel)
++    {
++        var props = new InertiaProps();
++        for (var i = 0; i < 20; i++)
++        {
++            var value = i;
++            var prop = Prop(_ => ValueTask.FromResult(value));
++            props["tiny" + i] = parallel ? prop.Parallel() : prop;
++        }
++        return props;
++    }
++
++    private static Task X(DefaultHttpContext context, Func<InertiaProps> props)
++    {
++        context.Response.Headers.Clear();
++        return Render(BenchApp.Component, props()).ExecuteAsync(context);
++    }
++
++    private static void XSetup()
++    {
++        var plain = BenchApp.CreateServices();
++        var version = BenchApp.Version(plain);
++        (string, string) x = (InertiaHeaders.Inertia, "true"), v = (InertiaHeaders.Version, version);
++        _xJson = BenchApp.CreateContext(plain, "/users", x, v);
++        _xOnly12 = BenchApp.CreateContext(plain, "/users", x, v, (InertiaHeaders.PartialComponent, BenchApp.Component),
++            (InertiaHeaders.PartialData, string.Join(',', Enumerable.Range(0, 12).Select(i => "p" + (i * 8)))));
++        DefaultHttpContext Shared(int count)
++        {
++            var services = BenchApp.CreateServices(o => { for (var i = 0; i < count; i++) o.Share("s" + i, i % 2 == 0 ? (object)i : "shared " + i); });
++            return BenchApp.CreateContext(services, "/users", x, (InertiaHeaders.Version, BenchApp.Version(services)));
++        }
++        _xShared10 = Shared(10);
++        _xShared30 = Shared(30);
++    }
++
+     private static Dictionary<string, Func<Task>> Setup()
+     {
++        XSetup();
+         _render = new RenderBenchmarks();
+         _render.Setup();
+         (_withInertia, _scopes, _version) = Build(useInertia: true);
+@@ -56,6 +128,18 @@ internal static class HotProbe
+             ["p-health-cookies"] = () => Run(_withInertia, _scopes, "GET", "/healthz", ("Cookie", Cookies)),
+             ["p-health-cookies-noinertia"] = () => Run(_withoutInertia, _plainScopes, "GET", "/healthz", ("Cookie", Cookies)),
+             ["p-empty-noinertia"] = () => Run(_withoutInertia, _plainScopes, "GET", "/empty"),
++            // Research rows (props pipeline).
++            ["x-build20"] = () => { GC.KeepAlive(BenchApp.Props20()); return Task.CompletedTask; },
++            ["x-yield4"] = () => X(_xJson, () => YieldProps(4, task: false)),
++            ["x-yield4-task"] = () => X(_xJson, () => YieldProps(4, task: true)),
++            ["x-sync4"] = () => X(_xJson, () => SyncProps(4)),
++            ["x-shared10"] = () => X(_xShared10, () => XFlat20),
++            ["x-shared30"] = () => X(_xShared30, () => XFlat20),
++            ["x-dotted"] = () => X(_xJson, () => XDotted),
++            ["x-tinypar"] = () => X(_xJson, () => Tiny(parallel: true)),
++            ["x-tinyseq"] = () => X(_xJson, () => Tiny(parallel: false)),
++            ["x-only12"] = () => X(_xOnly12, () => XFlat100),
++            ["x-flat100"] = () => X(_xJson, () => XFlat100),
+         };
+     }
+ 
+diff --git a/tests/Inertia.Net.Benchmarks/PropsProbe.cs b/tests/Inertia.Net.Benchmarks/PropsProbe.cs
+index 0358250..ed19591 100644
+--- a/tests/Inertia.Net.Benchmarks/PropsProbe.cs
++++ b/tests/Inertia.Net.Benchmarks/PropsProbe.cs
+@@ -25,10 +25,11 @@ internal static class PropsProbe
+         foreach (var row in Rows())
+         {
+             if (filter is not null && !row.Name.Contains(filter, StringComparison.Ordinal)) continue;
++            if (check && row.Context is null) continue;
+             if (check)
+             {
+                 var body = new MemoryStream();
+-                row.Context.Response.Body = body;
++                row.Context!.Response.Body = body;
+                 await Execute(row);
+                 Console.WriteLine($"{row.Name}: {Convert.ToHexString(SHA256.HashData(body.ToArray()))[..16]}");
+                 continue;
+@@ -76,6 +77,7 @@ internal static class PropsProbe
+ 
+     private static Task Execute(Row row)
+     {
++        if (row.Context is null) { row.Props(); return Task.CompletedTask; }
+         row.Context.Response.Headers.Clear();
+         return Render(BenchApp.Component, row.Props()).ExecuteAsync(row.Context);
+     }
+@@ -111,6 +113,24 @@ internal static class PropsProbe
+             yield return new Row($"flat {n}", json, () => props, Iterations(n));
+         }
+ 
++        // Reference: System.Text.Json writing the same flat values as a Dictionary<string, object?> (no Inertia), into a reused buffer.
++        var stjOptions = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<InertiaPageWriter>(plain).SerializerOptions;
++        var stjInfo = stjOptions.GetTypeInfo(typeof(Dictionary<string, object?>));
++        var stjBuffer = new System.Buffers.ArrayBufferWriter<byte>(1 << 16);
++        var stjWriter = new System.Text.Json.Utf8JsonWriter(stjBuffer);
++        foreach (var n in new[] { 5, 20, 100, 1000 })
++        {
++            Dictionary<string, object?> props = Flat(n);
++            yield return new Row($"stj flat {n}", null!, () =>
++            {
++                stjBuffer.ResetWrittenCount();
++                stjWriter.Reset(stjBuffer);
++                System.Text.Json.JsonSerializer.Serialize(stjWriter, props, stjInfo);
++                stjWriter.Flush();
++                return null!;
++            }, Iterations(n));
++        }
++
+         foreach (var shared in new[] { 3, 10, 30, 64 })
+         {
+             var services = BenchApp.CreateServices(o =>

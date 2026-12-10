@@ -38,7 +38,7 @@ public interface IInertiaCacheStore
 internal interface IInertiaBulkPropStore
 {
     // The planner passes distinct keys; missing and expired entries are omitted.
-    ValueTask<IReadOnlyDictionary<InertiaCacheKey, byte[]>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken);
 }
 
 /// <summary>What a cache entry holds.</summary>
@@ -233,9 +233,16 @@ internal sealed partial class InertiaCaching
         var sha = t_sha ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         // The mount's UTF-8 length (-1 for the default mount) prefixes its bytes, so no mount name and page JSON pair can collide.
         Span<byte> length = stackalloc byte[sizeof(int)];
-        BinaryPrimitives.WriteInt32LittleEndian(length, mount is null ? -1 : System.Text.Encoding.UTF8.GetByteCount(mount));
+        var mountLength = mount is null ? -1 : System.Text.Encoding.UTF8.GetByteCount(mount);
+        BinaryPrimitives.WriteInt32LittleEndian(length, mountLength);
         sha.AppendData(length);
-        if (mount is not null) sha.AppendData(System.Text.Encoding.UTF8.GetBytes(mount));
+        if (mount is not null)
+        {
+            // Mount names are short: no array per cache hit.
+            Span<byte> name = mountLength <= 256 ? stackalloc byte[mountLength] : new byte[mountLength];
+            System.Text.Encoding.UTF8.GetBytes(mount, name);
+            sha.AppendData(name);
+        }
         sha.AppendData(pageJson);
         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
         sha.GetHashAndReset(hash);
@@ -321,14 +328,14 @@ internal sealed partial class InertiaCaching
 
         var hits = new CachedProp?[props.Count];
         var started = metrics.PropLookupDurationEnabled ? Stopwatch.GetTimestamp() : 0;
-        IReadOnlyDictionary<InertiaCacheKey, byte[]> values;
+        IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>> values;
         try
         {
             if (keys.Count == 1)
             {
                 var key = props[0].Caching!.StoreKey;
                 var value = await Store.GetAsync(key, cancellationToken);
-                values = value is null ? new Dictionary<InertiaCacheKey, byte[]>() : new Dictionary<InertiaCacheKey, byte[]> { [key] = value };
+                values = value is null ? new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>() : new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>> { [key] = value };
             }
             else values = await store.GetManyAsync([.. keys], cancellationToken);
         }
@@ -690,10 +697,10 @@ internal static class CacheEntry
         return entry;
     }
 
-    public static bool TryReadProp(byte[] entry, long now, out CachedProp prop)
+    public static bool TryReadProp(ReadOnlyMemory<byte> entry, long now, out CachedProp prop)
     {
         prop = default;
-        if (!TryReadHeader(entry, PropKind, now, out var flags, out var stale))
+        if (!TryReadHeader(entry.Span, PropKind, now, out var flags, out var stale))
         {
             return false;
         }
@@ -707,8 +714,8 @@ internal static class CacheEntry
                 return false;
             }
 
-            var length = BinaryPrimitives.ReadInt32LittleEndian(entry.AsSpan(HeaderSize));
-            if (length < 0 || length > entry.Length - HeaderSize - LengthSize || !TryReadScroll(entry.AsSpan(HeaderSize + LengthSize, length), out scroll))
+            var length = BinaryPrimitives.ReadInt32LittleEndian(entry.Span[HeaderSize..]);
+            if (length < 0 || length > entry.Length - HeaderSize - LengthSize || !TryReadScroll(entry.Span.Slice(HeaderSize + LengthSize, length), out scroll))
             {
                 return false;
             }
@@ -721,7 +728,7 @@ internal static class CacheEntry
             return false;
         }
 
-        prop = new CachedProp(entry.AsMemory(jsonStart), (flags & IsArrayFlag) != 0, scroll, stale);
+        prop = new CachedProp(entry[jsonStart..], (flags & IsArrayFlag) != 0, scroll, stale);
         return true;
     }
 
@@ -739,7 +746,7 @@ internal static class CacheEntry
     public static bool TryReadRender(byte[] entry, long now, out CachedRender render)
     {
         render = default;
-        if (!TryReadHeader(entry, RenderKind, now, out _, out var stale) || entry.Length < HeaderSize + LengthSize)
+        if (!TryReadHeader(entry.AsSpan(), RenderKind, now, out _, out var stale) || entry.Length < HeaderSize + LengthSize)
         {
             return false;
         }
@@ -764,7 +771,7 @@ internal static class CacheEntry
     }
 
     // The entry's own expiry decides, whatever the store's clock does: an entry past it is a miss, one past its fresh time is stale.
-    private static bool TryReadHeader(byte[] entry, byte kind, long now, out byte flags, out bool stale)
+    private static bool TryReadHeader(ReadOnlySpan<byte> entry, byte kind, long now, out byte flags, out bool stale)
     {
         flags = 0;
         stale = false;
@@ -773,14 +780,14 @@ internal static class CacheEntry
             return false;
         }
 
-        var expiresAt = BinaryPrimitives.ReadInt64LittleEndian(entry.AsSpan(10));
+        var expiresAt = BinaryPrimitives.ReadInt64LittleEndian(entry[10..]);
         if (now >= expiresAt)
         {
             return false;
         }
 
         flags = entry[1];
-        stale = now >= BinaryPrimitives.ReadInt64LittleEndian(entry.AsSpan(2));
+        stale = now >= BinaryPrimitives.ReadInt64LittleEndian(entry[2..]);
         return true;
     }
 

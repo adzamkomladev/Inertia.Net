@@ -1,0 +1,18 @@
+diff --git a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+index 0a72d17..af1bb4d 100644
+--- a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
++++ b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+@@ -117,7 +117,12 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
+         var table = PostgresLiveBackplane.ValidTableName(options.TableName, nameof(options.TableName));
+         if (options.ConnectionString is { } connectionString)
+         {
+-            _source = new NpgsqlSlimDataSourceBuilder(connectionString).EnableTransportSecurity().EnableArrays().Build();
++            var builder = new NpgsqlSlimDataSourceBuilder(connectionString).EnableTransportSecurity().EnableArrays();
++            // A handful of fixed statements on a pool only this store uses, which never changes session state: prepare them once per
++            // connection (a read skips parse and plan) and skip the reset each pooled connection would otherwise run before its next command.
++            if (builder.ConnectionStringBuilder.MaxAutoPrepare == 0) builder.ConnectionStringBuilder.MaxAutoPrepare = 16;
++            builder.ConnectionStringBuilder.NoResetOnClose = true;
++            _source = builder.Build();
+             _ownsSource = true;
+         }
+         else

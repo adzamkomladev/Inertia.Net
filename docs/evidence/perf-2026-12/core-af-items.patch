@@ -1,0 +1,15 @@
+diff --git a/src/Inertia.Net/InertiaAntiforgery.cs b/src/Inertia.Net/InertiaAntiforgery.cs
+index 9824ff2..76f64d8 100644
+--- a/src/Inertia.Net/InertiaAntiforgery.cs
++++ b/src/Inertia.Net/InertiaAntiforgery.cs
+@@ -147,7 +147,9 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
+ 
+     private static void MarkHandled(HttpContext httpContext)
+     {
+-        if (httpContext.GetEndpoint() is not null)
++        // Routing only reads the key for an endpoint that binds a form (antiforgery metadata requiring validation): any other
++        // request would allocate the Items dictionary for nothing.
++        if (httpContext.GetEndpoint()?.Metadata.GetMetadata<IAntiforgeryMetadata>() is { RequiresValidation: true })
+         {
+             httpContext.Items[AntiforgeryMiddlewareInvokedKey] = True;
+         }

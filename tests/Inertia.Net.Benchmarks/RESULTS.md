@@ -1,5 +1,39 @@
 # Inertia.Net benchmark results
 
+## 1.13.3: SSR, caching, props, live props and the core path — 2026-12-10
+
+Measured on an 8-core EPYC (Linux, .NET 10) against 1.13.2. Most rows were measured while other benchmarks shared the
+machine, so they use counts that load does not change: user-mode instructions (`perf stat -e instructions:u`), allocated bytes,
+statement and send counts, and RSS. The method, commands and trial patches are in
+[docs/evidence/perf-2026-12](../../docs/evidence/perf-2026-12/) and [the plan](../../docs/plan-performance-2026-12-10.md).
+
+| Operation | 1.13.2 | 1.13.3 |
+| --- | ---: | ---: |
+| SSR response parse, React todos-25 (24 KB) | 714k instr | 113k instr |
+| SSR render through the gateway over loopback HTTP (.NET side) | ~790k instr | ~188k instr |
+| Embedded V8 render, Svelte todos-25 | 1.82M instr | 1.21M instr |
+| Props: 100 flat scalar props | 130k instr | 111k instr |
+| Props: page with 30 shared props | baseline | −26% instr |
+| Props: 20 small lazy props | 8,104 B | 6,824 B |
+| Antiforgery Lazy page load with valid cookies | 344k instr, 4,809 B | 121k instr, 2,835 B |
+| GET through `UseInertiaAntiforgery` to a non-form endpoint | 288 B | 24 B |
+| RSS at rest (JIT / Native AOT), no app Data Protection | 90.1 / 35.1 MB | 84.9 / 30.1 MB |
+| Memory cache store, untagged write | 1.78 µs, 388 B | 0.49 µs, 146 B |
+| Redis cache bulk read, 16 × 4 KiB | 138,152 B | 71,984 B |
+| Redis Brotli encode, 64 KiB | 735 µs | 388 µs |
+| PostgreSQL CPU per cache GET hit | 561–758 µs | 229–373 µs |
+| PostgreSQL 72 KB value write (server time) | 1.75–1.84 ms | 0.52–0.58 ms |
+| `LiveWire.Write`, small message | 5,176 B | 904 B |
+| SignalR resync, 1,000 clients reconnecting in the first 100 ms | 1,000 | about 10 |
+
+Wall-clock render probe (`--render-probe`), quiet machine, three interleaved runs per side: the 20-prop JSON, POCO, partial and
+HTML rows overlap between versions (about ±15% spread), with identical allocations. The gains above show on wide pages and on
+pages with many shared props, not on these small pages.
+
+Looked at and dropped: Content-Length on HTML (1.007 vs 1.000 sends per response), embedded-engine thread hand-offs (a trivial render
+including the hand-off takes 3–4 µs at p50, against 226 µs for a Svelte page on V8 and 995 µs on QuickJS), and a non-cryptographic
+SSR cache key.
+
 ## 1.10.1: mixed page sizes and SSE fan-out — 2026-11-28
 
 In-process allocation probes on .NET 10.0.14 ran against 1.10.0 and 1.10.1. The page probe reused the same
