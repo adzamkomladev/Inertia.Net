@@ -62,9 +62,11 @@ const server = createServer(async (request, response) => {
       return json(response, 400, { error: 'Expected a UTF-8 page JSON object.' })
     }
     const output = await render(page)
-    if (typeof output !== 'string') throw new TypeError('The renderer must return a JSON string.')
+    // Bundles return the {head, body} object, or (before 1.13.3) its JSON text.
+    const text = typeof output === 'string' ? output : JSON.stringify(output)
+    if (typeof text !== 'string') throw new TypeError('The renderer must return a {head, body} object or its JSON text.')
     response.writeHead(200, { 'Content-Type': 'application/json' })
-    response.end(output)
+    response.end(text)
   } catch (error) {
     if (request.aborted || response.destroyed) return
     if (error?.name === 'InertiaPageError') return json(response, 400, { error: 'Expected a page JSON object.' })

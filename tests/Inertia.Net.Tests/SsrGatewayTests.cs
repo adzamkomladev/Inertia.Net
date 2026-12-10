@@ -627,6 +627,25 @@ public sealed class SsrGatewayTests
     }
 
     [Fact]
+    public void An_embedded_head_and_body_object_is_read_as_html()
+    {
+        byte[] output = [0, 7, 0, 0, 0, .. "<a>\n<b><p>é</p>"u8];
+        using var render = SsrGateway.ParseEmbeddedRender(output);
+        Assert.NotNull(render);
+        Assert.Equal("<a>\n<b>", Encoding.UTF8.GetString(render.Head.Span));
+        Assert.Equal("<p>é</p>", Encoding.UTF8.GetString(render.Body.Span));
+        using var json = SsrGateway.ParseEmbeddedRender("{\"head\":[\"<a>\"],\"body\":\"b\"}"u8);
+        Assert.Equal("b", Encoding.UTF8.GetString(json!.Body.Span));
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0 })]
+    [InlineData(new byte[] { 0, 9, 0, 0, 0, 0x61 })]
+    [InlineData(new byte[] { 0, 0, 0, 0, 0, 0xC3, 0x28 })]
+    public void A_malformed_embedded_head_and_body_object_is_not_a_render(byte[] output) =>
+        Assert.Null(SsrGateway.ParseEmbeddedRender(output));
+
+    [Fact]
     public async Task Inertia_json_requests_never_call_ssr()
     {
         var handler = Ok();

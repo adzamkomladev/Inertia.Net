@@ -35,6 +35,7 @@ typedef struct {
     qb_runtime *r;
     JSContext *ctx;
     JSValue fn;
+    char *object_out; // the last {head, body} render's output, freed by qb_release
 } qb_context;
 
 // The first parameter is the JSRuntime in Bellard's QuickJS and the JSContext in quickjs-ng; unused either way.
@@ -252,6 +253,7 @@ QB_API qb_context *qb_context_new(qb_runtime *r, const uint8_t *bytecode, size_t
     c->r = r;
     c->ctx = ctx;
     c->fn = fn;
+    c->object_out = NULL;
     return c;
 }
 
@@ -262,6 +264,116 @@ QB_API void qb_context_free(qb_context *c) {
 }
 
 // Calls the render function with the page JSON and runs pending jobs until its promise (or plain value) settles, then the jobs left.
+#ifdef QUICKJS_NG_BUILD
+#define qb_is_array(ctx, value) JS_IsArray(value)
+#else
+#define qb_is_array(ctx, value) (JS_IsArray(ctx, value) > 0)
+#endif
+
+// Appends a JS string's UTF-8 to the buffer; 0 with *failure set when it throws or memory runs out.
+static int append_text(qb_context *c, JSValueConst value, char **buffer, size_t *length, size_t *capacity, int *failure) {
+    size_t size;
+    const char *text = JS_ToCStringLen(c->ctx, &size, value);
+    if (!text) {
+        record(c->r, c->ctx, "render", JS_GetException(c->ctx));
+        *failure = classify(c->r);
+        return 0;
+    }
+    if (*length + size > *capacity) {
+        size_t grown = (*length + size) * 2;
+        char *next = js_realloc(c->ctx, *buffer, grown);
+        if (!next) {
+            JS_FreeCString(c->ctx, text);
+            JS_FreeValue(c->ctx, JS_GetException(c->ctx));
+            snprintf(c->r->error, sizeof c->r->error, "render: out of memory");
+            *failure = QB_OUT_OF_MEMORY;
+            return 0;
+        }
+        *buffer = next;
+        *capacity = grown;
+    }
+    memcpy(*buffer + *length, text, size);
+    *length += size;
+    JS_FreeCString(c->ctx, text);
+    return 1;
+}
+
+// A {head: string[], body: string} result as 0x00, the head's UTF-8 length (u32, little endian), the head entries joined with \n,
+// then the body: the HTML itself, so neither JSON.stringify in the bundle nor an unescape in .NET runs.
+static const char *render_object(qb_context *c, JSValueConst result, size_t *out_len, int *failure) {
+    JSContext *ctx = c->ctx;
+    JSValue head = JS_GetPropertyStr(ctx, result, "head"), body = JS_UNDEFINED, entry = JS_UNDEFINED;
+    char *buffer = NULL;
+    size_t length = 5, capacity = 0;
+    int64_t count = 0;
+    if (JS_IsException(head) || JS_IsException(body = JS_GetPropertyStr(ctx, result, "body"))) {
+        record(c->r, ctx, "render", JS_GetException(ctx));
+        *failure = classify(c->r);
+        goto fail;
+    }
+    if (qb_is_array(ctx, head) && JS_IsString(body)) {
+        JSValue size = JS_GetPropertyStr(ctx, head, "length");
+        int bad = JS_IsException(size) || JS_ToInt64(ctx, &count, size) < 0;
+        JS_FreeValue(ctx, size);
+        if (bad) {
+            record(c->r, ctx, "render", JS_GetException(ctx));
+            *failure = classify(c->r);
+            goto fail;
+        }
+    } else {
+        snprintf(c->r->error, sizeof c->r->error, "render: the result needs a head array of strings and a body string");
+        *failure = QB_ERROR;
+        goto fail;
+    }
+    capacity = 4096;
+    if (!(buffer = js_malloc(ctx, capacity))) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        snprintf(c->r->error, sizeof c->r->error, "render: out of memory");
+        *failure = QB_OUT_OF_MEMORY;
+        goto fail;
+    }
+    for (int64_t i = 0; i < count; ++i) {
+        entry = JS_GetPropertyUint32(ctx, head, (uint32_t)i);
+        if (JS_IsException(entry)) {
+            record(c->r, ctx, "render", JS_GetException(ctx));
+            *failure = classify(c->r);
+            goto fail;
+        }
+        if (!JS_IsString(entry)) {
+            snprintf(c->r->error, sizeof c->r->error, "render: the result needs a head array of strings and a body string");
+            *failure = QB_ERROR;
+            goto fail;
+        }
+        if (i) {
+            if (length == capacity) {
+                char *next = js_realloc(ctx, buffer, capacity * 2);
+                if (!next) { snprintf(c->r->error, sizeof c->r->error, "render: out of memory"); *failure = QB_OUT_OF_MEMORY; goto fail; }
+                buffer = next;
+                capacity *= 2;
+            }
+            buffer[length++] = '\n';
+        }
+        if (!append_text(c, entry, &buffer, &length, &capacity, failure)) goto fail;
+        JS_FreeValue(ctx, entry);
+        entry = JS_UNDEFINED;
+    }
+    uint32_t head_length = (uint32_t)(length - 5);
+    buffer[0] = 0;
+    for (int b = 0; b < 4; ++b) buffer[1 + b] = (char)((head_length >> (8 * b)) & 0xff);
+    if (!append_text(c, body, &buffer, &length, &capacity, failure)) goto fail;
+    JS_FreeValue(ctx, head);
+    JS_FreeValue(ctx, body);
+    c->object_out = buffer;
+    *out_len = length;
+    return buffer;
+fail:
+    JS_FreeValue(ctx, entry);
+    JS_FreeValue(ctx, head);
+    JS_FreeValue(ctx, body);
+    if (buffer) js_free(ctx, buffer);
+    return NULL;
+}
+
 // Returns its string result as UTF-8 (free with qb_release), or NULL with *failure set (QB_*) and the message in qb_error.
 QB_API const char *qb_render(qb_context *c, const char *json, size_t len, size_t *out_len, int *failure) {
     qb_runtime *r = c->r;
@@ -321,8 +433,12 @@ QB_API const char *qb_render(qb_context *c, const char *json, size_t len, size_t
         }
         result = JS_PromiseResult(ctx, p);
     }
+    if (JS_IsObject(result)) {
+        out = render_object(c, result, out_len, failure);
+        goto done;
+    }
     if (!JS_IsString(result)) {
-        snprintf(r->error, sizeof r->error, "render: the render function did not return a string");
+        snprintf(r->error, sizeof r->error, "render: the render function did not return a string or a {head, body} object");
         *failure = QB_ERROR;
         goto done;
     }
@@ -337,4 +453,11 @@ done:
     return out;
 }
 
-QB_API void qb_release(qb_context *c, const char *p) { JS_FreeCString(c->ctx, p); }
+QB_API void qb_release(qb_context *c, const char *p) {
+    if (p && p == c->object_out) {
+        js_free(c->ctx, c->object_out);
+        c->object_out = NULL;
+    } else {
+        JS_FreeCString(c->ctx, p);
+    }
+}

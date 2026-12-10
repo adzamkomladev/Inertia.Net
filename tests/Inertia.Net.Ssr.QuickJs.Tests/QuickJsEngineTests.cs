@@ -72,6 +72,60 @@ public sealed class QuickJsEngineTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("react", "todos-25")]
+    [InlineData("vue", "todos-25")]
+    [InlineData("svelte", "todos-100")]
+    public async Task A_head_and_body_object_renders_the_same_page_as_its_json_text(string framework, string page)
+    {
+        // The fixture bundles return JSON text; this one returns the object that text encodes.
+        var bundle = Bundle(File.ReadAllText(Fixture(framework, "embedded.js")) + """
+            ;{ const render = globalThis.renderInertiaPage; globalThis.renderInertiaPage = async json => JSON.parse(await render(json)) }
+            """);
+        using var engine = await StartAsync(bundle);
+        var golden = File.ReadAllText(Fixture(framework, page + ".html")).TrimEnd('\n', '\r');
+        for (var i = 0; i < 2; i++)
+        {
+            using var render = Assert.IsType<SsrRender>((await RenderAsync(engine, Page(page))).Render);
+            Assert.Equal(golden, Normalize(render));
+        }
+    }
+
+    [Theory]
+    [InlineData("""({ head: ["<title>é</title>", "<meta>"], body: "<div>✓</div>" })""", "<title>é</title>\n<meta>\n<!--inertia-body-->\n<div>✓</div>")]
+    [InlineData("""Promise.resolve({ head: [], body: "" })""", "\n<!--inertia-body-->\n")]
+    public async Task A_head_and_body_object_is_read_without_json(string value, string expected)
+    {
+        using var engine = await StartAsync(Bundle($"globalThis.renderInertiaPage = () => {value}"));
+        using var render = Assert.IsType<SsrRender>((await RenderAsync(engine, "{}"u8.ToArray())).Render);
+        Assert.Equal(expected, Normalize(render));
+    }
+
+    [Theory]
+    [InlineData("""({ head: "<title>", body: "" })""", "RenderError")]
+    [InlineData("""({ head: [1], body: "" })""", "RenderError")]
+    [InlineData("""({ head: [], body: 1 })""", "RenderError")]
+    [InlineData("""({ get head() { throw new Error("no head") }, body: "" })""", "RenderError")]
+    [InlineData("""({ head: [], body: "\uD800" })""", "InvalidResponse")]
+    public async Task Head_and_body_objects_of_the_wrong_shape_fail_and_the_worker_recovers(string value, string failure)
+    {
+        using var engine = await StartAsync(Bundle($$"""
+            let calls = 0
+            globalThis.renderInertiaPage = () => ++calls === 1 ? {{value}} : { head: [], body: "ok" }
+            """));
+        Assert.Equal(Enum.Parse<SsrFailure>(failure), (await RenderAsync(engine, "{}"u8.ToArray())).Failure);
+        using var render = Assert.IsType<SsrRender>((await RenderAsync(engine, "{}"u8.ToArray())).Render);
+        Assert.Equal("ok", Encoding.UTF8.GetString(render.Body.Span));
+    }
+
+    [Fact]
+    public async Task A_head_and_body_object_over_the_response_limit_is_too_large()
+    {
+        using var engine = await StartAsync(Bundle("""globalThis.renderInertiaPage = () => ({ head: [], body: "x".repeat(1000) })"""),
+            ssr: new SsrOptions { MaxResponseBytes = 100 });
+        Assert.Equal(SsrFailure.ResponseTooLarge, (await RenderAsync(engine, "{}"u8.ToArray())).Failure);
+    }
+
     [Fact]
     public async Task A_synchronous_render_function_is_supported()
     {

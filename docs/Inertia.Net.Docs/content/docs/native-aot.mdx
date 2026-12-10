@@ -118,3 +118,13 @@ The reference app is `tests/Inertia.Net.AotSmoke/Program.cs`. Run it end to end 
 ## 9. Embedded SSR
 
 [Embedded SSR](/docs/embedded-ssr) with `Inertia.Net.Ssr.QuickJs` supports Native AOT: the publish output gets the QuickJS library next to the executable, and the app renders pages without Node.js. Publish `ssr/embedded.js` as content, like `app.html`.
+
+An app that renders only with an embedded engine, or not at all, can turn off SSR over HTTP. The trimmer then drops the HTTP renderer, about 0.3 MB:
+
+```xml
+<PropertyGroup Condition="'$(Configuration)' == 'Release'">
+  <InertiaSsrHttp>false</InertiaSsrHttp>
+</PropertyGroup>
+```
+
+The Node server, `Ssr.Urls` and SSR through the Vite dev server stop working, and an app configured for one of them fails options validation at startup. The condition keeps SSR through the Vite dev server working in Development. `HttpClient` itself stays in the binary because Data Protection's certificate code uses it.

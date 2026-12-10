@@ -215,7 +215,7 @@ Settled on 2026-12-10:
 1. **C3:** keep SHA-256 for the SSR cache key. Only the mount stackalloc fix (C3a) ships.
 2. **G1b:** `Always` stays the default XSRF refresh mode. G1 ships, and the docs recommend Lazy.
 3. **C1:** auto-prepare and `NoResetOnClose` are on by default for the data source the Postgres store builds itself, unless the connection string sets `Max Auto Prepare`. The PgBouncer caveat and the opt-out go in the docs. App-registered data sources are only documented.
-4. **S2 and G4:** backlog. Revisit when there is demand or when embedded throughput becomes a goal.
+4. **S2 and G4:** first deferred, then shipped in 1.13.3 on request. S2 keeps the JSON text contract working alongside the object.
 
 ## Order of work
 
@@ -226,7 +226,7 @@ Settled on 2026-12-10:
 | 3 | G1, G2, C1, C4 | Antiforgery, startup and Postgres changes that need extra tests or docs |
 | 4 | L1, L3, G1b docs, SSE-for-large-audiences docs | Client helpers (Playwright) and documentation |
 | 5 | S3 | Only if a quiet-machine measurement shows a latency gain |
-| Backlog | S2, G4 | Deferred by decision |
+| 6 | S2, G4 | Deferred at first, then done before the release |
 | Rejected | C3 | Keep SHA-256 |
 
 Every item ships with:
@@ -244,7 +244,7 @@ Before each release, run the full verification: the `-warnaserror` build and ful
 | ID | Status | Shipped as | Numbers |
 |---|---|---|---|
 | S1 | Shipped | Vectorized fast path in `ParseRender` | Parse 714k → 113k instr (todos-25); gateway render −76% |
-| S2 | Backlog | — | — |
+| S2 | Shipped | Bundles may return the `{head, body}` object; the bridges write HTML as 0x00, head length, head, body. JSON text still accepted; V8 ABI 2 | Not measured locally; run the SSR benchmark workflow on GitHub |
 | S3 | Dropped | — | Quiet machine: a trivial embedded render, hand-off included, takes 3–4 µs at p50 against 226 µs (V8) and 995 µs (QuickJS) for a Svelte page |
 | C1 | Shipped | `MaxAutoPrepare=16` and `NoResetOnClose` on the store's own pool, unless the connection string names them | PG CPU per hit −50 to −67% |
 | C2 | Shipped | Kind-only entries skip the tag index; kind clears list the cache's keys | Untagged write 1.78 → 0.49 µs |
@@ -263,4 +263,4 @@ Before each release, run the full verification: the `-warnaserror` build and ful
 | G1b | Shipped (docs) | Lazy recommended; `Always` stays the default | — |
 | G2 | Shipped | Key-ring warm-up left out unless the app registered Data Protection | −5 MB RSS |
 | G3 | Shipped | Routing key only for form-binding endpoints | 288 → 24 B |
-| G4 | Backlog | — | — |
+| G4 | Shipped, revised | `InertiaSsrHttp=false` feature switch | Minimal AOT app 18.47 → 18.18 MB. The planned 3 MB was wrong: Data Protection's X509 chain code keeps `HttpClient` anyway |

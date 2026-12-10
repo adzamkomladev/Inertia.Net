@@ -5,7 +5,7 @@ namespace Inertia.Net;
 internal static partial class V8Native
 {
     private const string Library = "inertia_v8";
-    internal const int Abi = 1;
+    internal const int Abi = 2;
 
     internal enum Status
     {

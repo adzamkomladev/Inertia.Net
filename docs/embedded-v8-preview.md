@@ -28,7 +28,7 @@ builder.Services.AddInertia(options =>
 });
 ```
 
-Relative bundle paths resolve from the app's content root. Include the bundle in published output. The bundle assigns `globalThis.renderInertiaPage` to a function accepting the page JSON string and returning or resolving to JSON with `head` and `body` fields. Promises need to settle while V8 drains its microtask queue. Use Node for bundles that need Node's built-in modules or host APIs. [Build an embedded SSR bundle](Inertia.Net.Docs/content/docs/embedded-ssr.mdx)
+Relative bundle paths resolve from the app's content root. Include the bundle in published output. The bundle assigns `globalThis.renderInertiaPage` to a function accepting the page JSON string and returning or resolving to an object with `head` and `body` fields, or its JSON text. Promises need to settle while V8 drains its microtask queue. Use Node for bundles that need Node's built-in modules or host APIs. [Build an embedded SSR bundle](Inertia.Net.Docs/content/docs/embedded-ssr.mdx)
 
 Both embedded engines share the generated JavaScript helpers and the Vite `embedded-ssr` build mode. To debug embedded rendering in Development, stop the Vite dev server, turn on `ReloadBundleOnChange`, and rebuild the bundle in watch mode. Turn on `LogJavaScriptConsole` to capture bounded JavaScript console output with component context. [Embedded development and same-bundle Node setup](Inertia.Net.Docs/content/docs/embedded-ssr.mdx)
 

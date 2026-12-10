@@ -21,11 +21,11 @@ namespace Inertia.Net;
 internal sealed partial class SsrNodeProcess(
     IOptions<InertiaOptions> options,
     ViteAssets vite,
-    IHttpClientFactory httpClients,
     IHostEnvironment environment,
     InertiaMetrics metrics,
     ILoggerFactory loggers,
-    IServiceProvider services) : IHostedService, IDisposable
+    IServiceProvider services,
+    IHttpClientFactory? httpClients = null) : IHostedService, IDisposable
 {
     private static readonly string[] BundleCandidates = ["ssr/ssr.js", "ssr/ssr.mjs", "bootstrap/ssr/ssr.js", "bootstrap/ssr/ssr.mjs", "dist/ssr.js", "dist/ssr.mjs"];
     private static readonly TimeSpan MinRestartDelay = TimeSpan.FromSeconds(1);
@@ -628,6 +628,8 @@ internal sealed partial class SsrNodeProcess(
 
     private async Task<bool> PingAsync(string url, TimeSpan timeout, CancellationToken cancellationToken)
     {
+        if (!SsrHttp.IsSupported) return false; // on its own, so the trimmer drops the rest; the validator refuses UseNodeProcess() without it
+        if (httpClients is null) return false;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
         try

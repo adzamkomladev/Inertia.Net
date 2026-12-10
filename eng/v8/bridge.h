@@ -23,7 +23,9 @@ const char* iv8_version(void);
 void* iv8_create(uint64_t heap_limit);
 int iv8_load(void* worker, const uint8_t* bundle, int length);
 // Returned bytes belong to the worker and are valid until the next call to
-// render or free. No script or exception text crosses the ABI.
+// render or free. No script or exception text crosses the ABI. A string result
+// is returned as its UTF-8; a {head, body} object as 0x00, the head's length
+// (u32 LE), the head entries joined with \n, then the body.
 const uint8_t* iv8_render(void* worker, const uint8_t* page, int length,
                           int max_response_bytes, int* output_length, int* status);
 void iv8_interrupt(void* worker);
