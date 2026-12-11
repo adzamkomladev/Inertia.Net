@@ -31,10 +31,10 @@ public class ResultTests
     public async Task Json_pages_keep_non_ascii_text_with_the_default_http_json_options()
     {
         var context = _harness.Context().AsInertia();
-        var body = await Harness.ExecuteAsync(context, Inertia.Render("Home", new InertiaProps { ["t"] = "æ—¥æœ¬èªž ÐŸÑ€Ð¸Ð²ÐµÑ‚ Ã© <a>&'+`" }));
+        var body = await Harness.ExecuteAsync(context, Inertia.Render("Home", new InertiaProps { ["t"] = "日本語 Привет é <a>&'+`" }));
 
-        Assert.Contains("\"t\":\"æ—¥æœ¬èªž ÐŸÑ€Ð¸Ð²ÐµÑ‚ Ã© ", body, StringComparison.Ordinal);
-        Assert.Equal("æ—¥æœ¬èªž ÐŸÑ€Ð¸Ð²ÐµÑ‚ Ã© <a>&'+`", (string?)Harness.ParsePage(body)["props"]!["t"]);
+        Assert.Contains("\"t\":\"日本語 Привет é ", body, StringComparison.Ordinal);
+        Assert.Equal("日本語 Привет é <a>&'+`", (string?)Harness.ParsePage(body)["props"]!["t"]);
     }
 
     [Fact]
@@ -141,6 +141,20 @@ public class ResultTests
         headers.Vary = "*";
         InertiaHeaders.AppendVary(headers, InertiaHeaders.Purpose);
         Assert.Equal("*", headers.Vary);
+    }
+
+    [Fact]
+    public void Custom_view_string_matches_streamed_markup_after_reuse()
+    {
+        var json = System.Text.Encoding.UTF8.GetBytes("""{"title":"héllo"}""");
+        var view = new InertiaRootViewContext(_harness.Context(), "Page", "App", InertiaRootViewContext.EmptyViewData,
+            json, "app&more", cspNonce: new string('a', 500));
+        var output = new System.Buffers.ArrayBufferWriter<byte>();
+        view.WriteBody(output);
+        var html = view.GetBodyHtml();
+        Array.Fill(json, (byte)'x');
+        Assert.NotEqual(html, view.GetBodyHtml());
+        Assert.Equal(System.Text.Encoding.UTF8.GetString(output.WrittenSpan), html);
     }
 
     [Fact]

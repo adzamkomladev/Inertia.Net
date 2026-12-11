@@ -96,9 +96,9 @@ public sealed class InertiaRootViewContext
     /// <summary>Returns the same markup as <see cref="WriteBody"/> as a string.</summary>
     public string GetBodyHtml()
     {
-        var buffer = new ArrayBufferWriter<byte>(PageJson.Length + 128);
+        using var buffer = new PooledBufferWriter(PageJson.Length + 128);
         WriteBody(buffer);
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return Encoding.UTF8.GetString(buffer.WrittenMemory.Span);
     }
 
     private static void Write(IBufferWriter<byte> writer, string text)
