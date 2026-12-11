@@ -4,7 +4,7 @@
     <IsAotCompatible>true</IsAotCompatible>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable Condition="'$(PackV8)' != 'true'">false</IsPackable>
-    <Description>Embedded V8 server-side rendering for Inertia.Net on Linux x64.</Description>
+    <Description>Embedded V8 server-side rendering for Inertia.Net on Linux x64 and Windows x64 and arm64.</Description>
     <PackageTags>$(PackageTags) ssr v8</PackageTags>
     <_V8Library>$(MSBuildThisFileDirectory)../../artifacts/native/linux-x64/libinertia_v8.so</_V8Library>
   </PropertyGroup>
@@ -17,9 +17,16 @@
           Condition="Exists('$(_V8Library)')" />
     <None Include="../../artifacts/native/linux-x64/inertia_v8_notices.txt"
           Pack="true" PackagePath="/" Condition="Exists('../../artifacts/native/linux-x64/inertia_v8_notices.txt')" />
+    <!-- Windows libraries from eng/v8/build-native.sh win-x64|win-arm64, each with the notices of its own build. -->
+    <None Include="../../artifacts/native/**/inertia_v8.dll;../../artifacts/native/**/inertia_v8_notices.txt"
+          Exclude="../../artifacts/native/linux-x64/**" Pack="true" PackagePath="runtimes/%(RecursiveDir)native/" Visible="false" />
+    <!-- The build machine's library next to the app for project references (smoke test, samples); packages use runtimes/. -->
+    <None Include="../../artifacts/native/$(NETCoreSdkRuntimeIdentifier)/inertia_v8.dll" Link="inertia_v8.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="false" Visible="false"
+          Condition="$([MSBuild]::IsOSPlatform('Windows')) And Exists('../../artifacts/native/$(NETCoreSdkRuntimeIdentifier)/inertia_v8.dll')" />
   </ItemGroup>
   <Target Name="_CheckV8NativeAsset" BeforeTargets="GenerateNuspec" Condition="'$(IsPackable)' == 'true'">
-    <Error Condition="!Exists('$(_V8Library)')" Text="Build the native V8 library with eng/v8/build-native.sh before packing." />
+    <Error Condition="!Exists('$(_V8Library)')" Text="Build the Linux x64 V8 library with eng/v8/build-native.sh before packing." />
     <Error Condition="!Exists('$(MSBuildThisFileDirectory)../../artifacts/native/linux-x64/inertia_v8_notices.txt')" Text="The V8 third-party notices are missing." />
   </Target>
 </Project>

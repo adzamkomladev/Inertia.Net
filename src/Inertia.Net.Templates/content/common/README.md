@@ -55,7 +55,7 @@ yourself, start the `ssr` script and replace `o.Ssr.UseNodeProcess()` with `o.Ss
 QuickJS renders the first visit to a page inside the app's process. The engine is configured by `o.Ssr.UseQuickJs()`.
 <!--#else -->
 V8 renders the first visit to a page inside the app's process. The engine is configured by `o.Ssr.UseV8()`. The native package
-runs on Linux x64 with glibc 2.39 or later.
+runs on Linux x64 with glibc 2.39 or later and on Windows x64 and arm64.
 <!--#endif -->
 
 The `build` script uses the `embedded-ssr` mode in `vite.config.ts` to write `ssr/embedded.js` from `ClientApp/embedded`.

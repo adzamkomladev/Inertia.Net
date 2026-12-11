@@ -85,7 +85,7 @@
         },
         {
           "choice": "v8",
-          "description": "V8 in the app's process on Linux x64 with glibc 2.39 or newer"
+          "description": "V8 in the app's process on Linux x64 with glibc 2.39 or newer, or Windows x64 or arm64"
         }
       ]
     },

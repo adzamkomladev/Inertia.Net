@@ -36,8 +36,9 @@ jobs:
       - run: for dir in artifacts/native/quickjs-native-*; do mv "$dir" "artifacts/native/${dir##*/quickjs-native-}"; done
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: v8-native-linux-x64
-          path: artifacts/native/linux-x64
+          pattern: v8-native-*
+          path: artifacts/native
+      - run: for dir in artifacts/native/v8-native-*; do mv "$dir" "artifacts/native/${dir##*/v8-native-}"; done
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -81,6 +82,10 @@ jobs:
           unzip -Z1 "Inertia.Net.Ssr.V8.$VERSION.nupkg" > v8-assets.txt
           grep -Fx 'runtimes/linux-x64/native/libinertia_v8.so' v8-assets.txt
           grep -Fx 'inertia_v8_notices.txt' v8-assets.txt
+          for rid in win-x64 win-arm64; do
+            grep -Fx "runtimes/$rid/native/inertia_v8.dll" v8-assets.txt
+            grep -Fx "runtimes/$rid/native/inertia_v8_notices.txt" v8-assets.txt
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
