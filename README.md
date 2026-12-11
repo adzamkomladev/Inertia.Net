@@ -286,7 +286,7 @@ Add these options to `dotnet new inertia` when you need them:
   process the app starts and supervises outside Development (`o.Ssr.UseNodeProcess()`), and a one-minute SSR response cache. In
   Development the Vite dev server renders the pages. Publishing copies the bundle, `package.json` and the lock file; install the
   production dependencies where the app runs.
-- `--ssr-engine quickjs` or `--ssr-engine v8` uses [embedded SSR](#embedded-ssr). Both options build `ssr/embedded.js` through the main Vite config and include it when publishing. The V8 option supports Linux x64 with glibc 2.39 or newer.
+- `--ssr-engine quickjs` or `--ssr-engine v8` uses [embedded SSR](#embedded-ssr). Both options build `ssr/embedded.js` through the main Vite config and include it when publishing. The V8 option supports Linux x64 with glibc 2.39 or newer and Windows x64 and arm64.
 - `--live sse` or `--live signalr` makes the Todos list a [live prop](#live-props): the endpoints that change it publish
   `TodosChanged`, and every other open tab reloads it. It adds the transport package, its endpoint and `live: sse()` or
   `live: signalr()` in `ClientApp/app`.
@@ -444,7 +444,7 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Redis`](https://www.nuget.org/packages/Inertia.Net.Redis) | you share cached props and SSR renders across app instances (`AddInertiaRedisCache`), or carry live props across them (`AddRedisBackplane`) |
 | [`Inertia.Net.Postgres`](https://www.nuget.org/packages/Inertia.Net.Postgres) | you carry [live props across instances](#live-props-at-scale) and workers over PostgreSQL `LISTEN`/`NOTIFY` (`AddPostgresBackplane`), with publish on commit, or keep cached props and SSR renders in PostgreSQL (`AddInertiaPostgresCache`) |
 | [`Inertia.Net.Ssr.QuickJs`](https://www.nuget.org/packages/Inertia.Net.Ssr.QuickJs) | you use [embedded SSR](#embedded-ssr): pages rendered in the app's process with QuickJS (`o.Ssr.UseQuickJs()`), with no Node.js where the app runs |
-| [`Inertia.Net.Ssr.V8`](https://www.nuget.org/packages/Inertia.Net.Ssr.V8) | you use [embedded SSR](#embedded-ssr) with V8 on Linux x64 with glibc 2.39 or newer |
+| [`Inertia.Net.Ssr.V8`](https://www.nuget.org/packages/Inertia.Net.Ssr.V8) | you use [embedded SSR](#embedded-ssr) with V8 on Linux x64 with glibc 2.39 or newer, or Windows x64 or arm64 |
 | [`Inertia.Net.Testing`](https://www.nuget.org/packages/Inertia.Net.Testing) | in your test project: fluent assertions over Inertia responses, `FakeBackplane` |
 | [`Inertia.Net.Templates`](https://www.nuget.org/packages/Inertia.Net.Templates) | `dotnet new install Inertia.Net.Templates`: `dotnet new inertia` starts an app (React, Vue or Svelte; `--ssr`, `--ssr-engine quickjs`, `--ssr-engine v8`, `--live`, `--aot`), `dotnet new inertia-page` adds a page, `dotnet new inertia-crud` adds list, create, edit and delete pages |
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
@@ -461,7 +461,7 @@ dotnet add package Inertia.Net.Redis --version 1.13.3 # Redis cache store and li
 dotnet add package Inertia.Net.Postgres --version 1.13.3 # PostgreSQL live backplane and cache store
 dotnet add package Inertia.Net.MongoDB --version 1.13.3 # MongoDB pagination
 dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.3 # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.13.3      # V8 SSR on Linux x64
+dotnet add package Inertia.Net.Ssr.V8 --version 1.13.3      # V8 SSR on Linux x64 or Windows
 dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.3 # in a .NET Aspire AppHost
 ```
 

@@ -24,9 +24,10 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+        if (!(OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64) &&
+            !(OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64))
         {
-            LogStartupFailure(logger, "The embedded V8 engine requires Linux x64 with glibc 2.39 or newer.", null);
+            LogStartupFailure(logger, "The embedded V8 engine requires Linux x64 with glibc 2.39 or newer, or Windows x64 or arm64.", null);
             return;
         }
 

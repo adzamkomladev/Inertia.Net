@@ -9,7 +9,7 @@ dotnet new inertia -n MyApp --framework vue       # or svelte
 dotnet new inertia -n MyApp --auth                # with cookie sign-in
 dotnet new inertia -n MyApp --ssr                 # with server-side rendering
 dotnet new inertia -n MyApp --ssr-engine quickjs  # embedded QuickJS
-dotnet new inertia -n MyApp --ssr-engine v8       # embedded V8 on supported Linux x64
+dotnet new inertia -n MyApp --ssr-engine v8       # embedded V8 on Linux x64 or Windows
 dotnet new inertia -n MyApp --live sse            # the Todos list as a live prop (or --live signalr)
 dotnet new inertia -n MyApp --aot                 # publish with Native AOT
 cd MyApp
@@ -50,7 +50,7 @@ renders the pages. Identical pages share a render for a minute (`o.Ssr.Cache.Dur
 `package.json` and the lock file: install the production dependencies where the app runs.
 
 Both `--ssr-engine quickjs` and `--ssr-engine v8` enable embedded SSR and work with `--aot`. QuickJS uses `o.Ssr.UseQuickJs()` from
-`Inertia.Net.Ssr.QuickJs`. V8 uses `o.Ssr.UseV8()` from `Inertia.Net.Ssr.V8` and requires Linux x64 with glibc 2.39 or later.
+`Inertia.Net.Ssr.QuickJs`. V8 uses `o.Ssr.UseV8()` from `Inertia.Net.Ssr.V8` and requires Linux x64 with glibc 2.39 or later, or Windows x64 or arm64.
 The application runs the chosen engine in its own process in production. In Development, Vite handles SSR through `ClientApp/ssr`.
 
 The `build` script runs `vite build --mode embedded-ssr` through the existing `vite.config.ts`. It writes `ssr/embedded.js` from
