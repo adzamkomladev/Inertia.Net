@@ -38,7 +38,8 @@ jobs:
         with:
           pattern: v8-native-*
           path: artifacts/native
-      - run: for dir in artifacts/native/v8-native-*; do mv "$dir" "artifacts/native/${dir##*/v8-native-}"; done
+      # Merged into the QuickJS folders of the same RID (a plain mv would nest them inside).
+      - run: for dir in artifacts/native/v8-native-*; do rid="artifacts/native/${dir##*/v8-native-}"; mkdir -p "$rid" && cp -R "$dir"/. "$rid"/ && rm -rf "$dir"; done
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
