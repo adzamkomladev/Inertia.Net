@@ -48,7 +48,7 @@ def launch(command, expected_exit=0, **settings):
     with tempfile.TemporaryDirectory() as directory, open(Path(directory) / "app.log", "wb") as output:
         # A separate read leaves the descriptor used by the child where it is.
         def read_log():
-            return Path(output.name).read_bytes().decode(errors="replace")
+            return Path(output.name).read_bytes().decode(errors="replace").replace("\r\n", "\n")
 
         with subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT, **group) as proc:
             clean = False
