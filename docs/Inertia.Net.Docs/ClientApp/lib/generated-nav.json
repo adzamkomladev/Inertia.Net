@@ -139,10 +139,20 @@
       "slug": "installation",
       "url": "/docs/installation",
       "title": "Installation",
-      "description": "Install Inertia.Net, the optional MVC, FastEndpoints, SSE, SignalR, Redis, PostgreSQL or MongoDB package, and the testing helpers.",
+      "description": "Choose the packages for your ASP.NET Core app, client, data store and rendering engine on .NET 10 or .NET 11.",
       "section": "Get started",
       "order": 4,
       "headings": [
+        {
+          "id": "choose-packages-by-feature",
+          "text": "Choose packages by feature",
+          "depth": 2
+        },
+        {
+          "id": "install-from-the-command-line",
+          "text": "Install from the command line",
+          "depth": 2
+        },
         {
           "id": "requirements",
           "text": "Requirements",

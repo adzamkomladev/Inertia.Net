@@ -1,6 +1,6 @@
 # Inertia.Net.Aspire.Hosting
 
-[.NET Aspire](https://aspire.dev) AppHost support for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net) apps.
+[.NET Aspire](https://aspire.dev) AppHost support for [Inertia.Net](https://inertia-dotnet.temtem.dev/) apps.
 `WithInertiaVite()` runs the app's Vite dev server as its own AppHost resource and passes its URL to the app, so the pages load
 their scripts from it with hot reload.
 

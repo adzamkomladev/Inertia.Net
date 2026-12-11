@@ -1,6 +1,6 @@
 # Inertia.Net.Ssr.QuickJs
 
-Embedded server-side rendering for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net): full page loads are
+Embedded server-side rendering for [Inertia.Net](https://inertia-dotnet.temtem.dev/): full page loads are
 rendered inside the app's own process by [QuickJS](https://bellard.org/quickjs/), a small JavaScript engine made for embedding. There is
 no Node.js or Bun server to install, start, supervise or call over HTTP, so you deploy one app. QuickJS interprets bytecode and has no JIT
 compiler, so rendering is usually slower than on Node.js: pair it with the response cache. The

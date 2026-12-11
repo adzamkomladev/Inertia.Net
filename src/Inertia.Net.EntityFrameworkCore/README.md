@@ -1,23 +1,9 @@
 # Inertia.Net.EntityFrameworkCore
 
-`ToCappedPageAsync` skips the count when the rows and lookahead already prove there are strictly more matches than the cap.
-
-For Npgsql, use a row-value comparison when both keys use the same direction and large groups share the first key:
-
-```csharp
-var page = await db.Posts.Where(p => p.Published).ToCursorPageWithComparisonAsync(
-    p => p.Priority, p => p.Id, request,
-    (left, leftId, right, rightId) => EF.Functions.GreaterThan(
-        ValueTuple.Create(left, leftId), ValueTuple.Create(right, rightId)),
-    ct: ct);
-```
-
-The comparison describes **ascending** lexicographic order; `descending: true` and backward traversal swap operands as needed. Declare a composite index matching the filters and order, and check its execution plan. The ordinary cursor APIs and mixed-direction `CursorOrder<T>` still use the portable predicate.
-
-Page EF Core queries with [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net#pagination). Install this package alongside an EF Core provider:
+Page EF Core queries with [Inertia.Net](https://inertia-dotnet.temtem.dev/docs/pagination). Install this package alongside an EF Core provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.9.8
+dotnet add package Inertia.Net.EntityFrameworkCore
 ```
 
 The following uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token.
@@ -40,3 +26,19 @@ Each result contains the current group in `data`. Send a cursor marker back unch
 Choose a stable, fully unique ordering, adding a unique tie-breaker for duplicate first keys. Nullable keys are unsupported. Cursor key types are documented in [Pagination](https://github.com/adzamkomladev/Inertia.Net#cursors); translation and ordering depend on your EF provider, for example, SQLite needs a suitable value conversion to order `DateTimeOffset`.
 
 This package is not marked Native AOT compatible. EF Core has its own compiled-model requirements; Native AOT apps can instead use the core delegate paginators with an AOT-compatible data source. See [Pagination](https://github.com/adzamkomladev/Inertia.Net#with-ef-core).
+
+## Count limits and PostgreSQL cursors
+
+`ToCappedPageAsync` skips the count when the rows and lookahead already prove there are strictly more matches than the cap.
+
+For Npgsql, use a row-value comparison when both keys use the same direction and large groups share the first key:
+
+```csharp
+var page = await db.Posts.Where(p => p.Published).ToCursorPageWithComparisonAsync(
+    p => p.Priority, p => p.Id, request,
+    (left, leftId, right, rightId) => EF.Functions.GreaterThan(
+        ValueTuple.Create(left, leftId), ValueTuple.Create(right, rightId)),
+    ct: ct);
+```
+
+The comparison describes **ascending** lexicographic order; `descending: true` and backward traversal swap operands as needed. Declare a composite index matching the filters and order, and check its execution plan. The ordinary cursor APIs and mixed-direction `CursorOrder<T>` still use the portable predicate.

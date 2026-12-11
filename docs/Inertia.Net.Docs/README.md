@@ -1,4 +1,4 @@
-# Inertia.Net documentation
+# [Inertia.Net documentation](https://inertia-dotnet.temtem.dev/)
 
 The documentation site is an Inertia.Net app: an ASP.NET Core Minimal API renders `Home`, `Docs/Show` and `NotFound`; the client is React 19 with the Inertia v3 client, Tailwind CSS and MDX content. Bun 1.4+ installs packages, builds the client and SSR bundles, and runs the SSR server. The production container ships Bun and does not need Node.
 

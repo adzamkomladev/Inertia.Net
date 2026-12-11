@@ -1,6 +1,6 @@
 # Inertia.Net.Ssr.V8
 
-Embedded V8 renders Inertia pages inside an ASP.NET Core app. It targets .NET 10 and .NET 11 on Linux x64 with glibc 2.39 or newer and on Windows x64 and arm64, with JIT and Native AOT host builds. Ubuntu 24.04 and Windows Server 2025 (x64) and Windows 11 (arm64) are the verified baselines. On Windows the library needs the Microsoft Visual C++ 2015–2022 runtime (`vcruntime140.dll`), which most machines already have; install the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) on a minimal image or Windows container.
+Embedded V8 renders [Inertia.Net](https://inertia-dotnet.temtem.dev/) pages inside an ASP.NET Core app. It targets .NET 10 and .NET 11 on Linux x64 with glibc 2.39 or newer and on Windows x64 and arm64, with JIT and Native AOT host builds. Ubuntu 24.04 and Windows Server 2025 (x64) and Windows 11 (arm64) are the verified baselines. On Windows the library needs the Microsoft Visual C++ 2015–2022 runtime (`vcruntime140.dll`), which most machines already have; install the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) on a minimal image or Windows container.
 
 `dotnet new inertia --ssr-engine v8` prepares the registration and the shared Vite build for React, Vue or Svelte. Run `npm run build` to produce the browser assets and `ssr/embedded.js` before publishing.
 

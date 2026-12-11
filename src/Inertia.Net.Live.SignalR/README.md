@@ -1,10 +1,10 @@
 # Inertia.Net.Live.SignalR
 
-[Live props](https://github.com/adzamkomladev/Inertia.Net#live-props) need the Inertia client 3.11.0 or later.
-
-The SignalR transport for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net) live props: a hub the browser subscribes to,
+The SignalR transport for [Inertia.Net](https://inertia-dotnet.temtem.dev/) live props: a hub the browser subscribes to,
 channel authorization, and the `IInertiaLiveBroadcaster` that `IInertiaLive` publishes through. Nothing else to host: the hub runs in
 your app. Native AOT compatible.
+
+[Live props](https://inertia-dotnet.temtem.dev/docs/live-props) need the Inertia client 3.11.0 or later.
 
 ```sh
 dotnet add package Inertia.Net.Live.SignalR

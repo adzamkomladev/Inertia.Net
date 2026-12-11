@@ -1,8 +1,10 @@
 # InertiaStarter
 
-An ASP.NET Core Minimal API app with an Inertia.js v3 client, built on [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net).
+An ASP.NET Core Minimal API app with an Inertia.js v3 client, built on [Inertia.Net](https://inertia-dotnet.temtem.dev/).
 
 ## Run it
+
+Use the SDK that matches the target framework in `InertiaStarter.csproj` and Node.js 22.12 or newer for the npm commands. To check the installed SDKs, run `dotnet --list-sdks`. The [first app guide](https://inertia-dotnet.temtem.dev/docs/first-10-minutes) walks through the Todos form and its validation rules.
 
 Install dependencies with the package manager you use for your app. npm, Bun, pnpm and Yarn are supported:
 

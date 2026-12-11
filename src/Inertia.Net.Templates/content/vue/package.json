@@ -21,19 +21,19 @@
   "dependencies": {
     "@inertiajs/vite": "^3.11.0",
     "@inertiajs/vue3": "^3.11.0",
-    "@microsoft/signalr": "^10.0.0",
-    "vue": "^3.5.44"
+    "@microsoft/signalr": "^11.0.0",
+    "vue": "^3.5.47"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
-    "@vitejs/plugin-vue": "^6.0.10",
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.1",
     //#if (embeddedSsr)
     "core-js": "^3.51.0",
     //#endif
-    "oxfmt": "^0.80.0",
-    "oxlint": "^1.95.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
     "typescript": "^6.0.3",
-    "vite": "^8.3.4",
-    "vue-tsc": "^3.3.14"
+    "vite": "^8.4.2",
+    "vue-tsc": "^3.4.1"
   }
 }

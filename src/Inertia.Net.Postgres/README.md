@@ -1,8 +1,6 @@
 # Inertia.Net.Postgres
 
-With `AddInertiaPostgresCache`, the first write and every 1,024 successful writes after it signal a coalesced background sweep of at most 4,096 expired rows. Replicas use a nonblocking advisory lock on the table; writes do not wait for cleanup. If maintenance is handled separately, set `AutoRemoveExpired = false`. Reads still ignore expired rows.
-
-A PostgreSQL backplane for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net) [live props](https://github.com/adzamkomladev/Inertia.Net#live-props).
+A PostgreSQL backplane for [Inertia.Net](https://inertia-dotnet.temtem.dev/) [live props](https://inertia-dotnet.temtem.dev/docs/live-props).
 It carries every published event to every app instance and worker over `LISTEN`/`NOTIFY`, so you can run several instances with
 the database you already have. It can publish inside your transaction, so clients hear about a change only once it commits.
 Native AOT compatible.
@@ -38,6 +36,8 @@ builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Confi
   cap) limits them: the background sweep (on the first write, then every 1,024) deletes SSR rows past the cap, closest to expiring first, so the table can
   hold up to 1,024 more per app instance until the next sweep or until they expire. The sweep runs when `AutoRemoveExpired` or `MaxSsrEntries` is set.
 - A failing store is logged while a page renders, which then renders without the cache; `IInertiaCache` calls throw.
+
+With `AddInertiaPostgresCache`, the first write and every 1,024 successful writes after it signal a coalesced background sweep of at most 4,096 expired rows. Replicas use a nonblocking advisory lock on the table; writes do not wait for cleanup. If maintenance is handled separately, set `AutoRemoveExpired = false`. Reads still ignore expired rows.
 
 ## Setup
 

@@ -1,10 +1,10 @@
 # Inertia.Net.Live.Sse
 
-[Live props](https://github.com/adzamkomladev/Inertia.Net#live-props) need the Inertia client 3.11.0 or later.
-
-The Server-Sent Events transport for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net) live props. The app serves one
+The Server-Sent Events transport for [Inertia.Net](https://inertia-dotnet.temtem.dev/) live props. The app serves one
 `text/event-stream` endpoint, and the browser reads it with its built-in `EventSource`. There is no client library to install and no
 hub. Native AOT compatible.
+
+[Live props](https://inertia-dotnet.temtem.dev/docs/live-props) need the Inertia client 3.11.0 or later.
 
 **Several instances.** On its own, a publish reaches the clients connected to the instance that publishes it. Add a backplane and
 every instance delivers every event, including events published by a worker, with no sticky sessions:

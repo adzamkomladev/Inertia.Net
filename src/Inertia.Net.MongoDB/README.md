@@ -1,18 +1,11 @@
 # Inertia.Net.MongoDB
 
-For cursor feeds over large documents, use `ToProjectedCursorPageAsync` to send a projection to MongoDB. Keep both sort keys in the projection and return their unchanged values through the two accessors:
-
-```csharp
-var feed = await posts.Find(p => p.Published).ToProjectedCursorPageAsync(
-    p => p.CreatedAt, p => p.Id,
-    p => new PostSummary(p.Id, p.CreatedAt, p.Title),
-    row => row.CreatedAt, row => row.Id, request, ct: ct);
-```
-
-It accepts the existing cursor encoding, including `ObjectId` tie-breakers. Use a fresh, unsorted find for each page. For numbered pages, `ToCappedPageAsync` omits the count when lookahead already proves the capped lower bound.
-
-Pagination for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net) on MongoDB finds: the same `Page<T>` and `CursorPage<T>`
+Pagination for [Inertia.Net](https://inertia-dotnet.temtem.dev/) on MongoDB finds: the same `Page<T>` and `CursorPage<T>`
 values as `Inertia.Net.EntityFrameworkCore`, built from `IFindFluent<T, T>`.
+
+```sh
+dotnet add package Inertia.Net.MongoDB
+```
 
 ```csharp
 ["users"] = await users.Find(u => u.Active).SortBy(u => u.Name).ThenBy(u => u.Id)
@@ -41,3 +34,14 @@ var page = await articles.Find(a => a.Published)
     .Project(a => new ArticleSummary(a.Id, a.Title))
     .ToProjectedPageAsync(request, ct: ct);
 ```
+
+For cursor feeds over large documents, use `ToProjectedCursorPageAsync` to send a projection to MongoDB. Keep both sort keys in the projection and return their unchanged values through the two accessors:
+
+```csharp
+var feed = await posts.Find(p => p.Published).ToProjectedCursorPageAsync(
+    p => p.CreatedAt, p => p.Id,
+    p => new PostSummary(p.Id, p.CreatedAt, p.Title),
+    row => row.CreatedAt, row => row.Id, request, ct: ct);
+```
+
+It accepts the existing cursor encoding, including `ObjectId` tie-breakers. Use a fresh, unsorted find for each page. For numbered pages, `ToCappedPageAsync` omits the count when lookahead already proves the capped lower bound.

@@ -1,10 +1,18 @@
 # Inertia.Net.Templates
 
-`dotnet new` templates for [Inertia.js](https://inertiajs.com) v3 apps on ASP.NET Core with [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net).
+`dotnet new` templates for [Inertia.js](https://inertiajs.com) v3 apps on ASP.NET Core with [Inertia.Net](https://inertia-dotnet.temtem.dev/).
 
 ```sh
 dotnet new install Inertia.Net.Templates
 dotnet new inertia -n MyApp                       # React (default)
+cd MyApp
+npm install
+dotnet watch
+```
+
+To change the starter, choose one of these commands in place of the React creation step. Add `--tfm net11.0` for .NET 11.
+
+```sh
 dotnet new inertia -n MyApp --framework vue       # or svelte
 dotnet new inertia -n MyApp --auth                # with cookie sign-in
 dotnet new inertia -n MyApp --ssr                 # with server-side rendering
@@ -12,8 +20,11 @@ dotnet new inertia -n MyApp --ssr-engine quickjs  # embedded QuickJS
 dotnet new inertia -n MyApp --ssr-engine v8       # embedded V8 on Linux x64 or Windows
 dotnet new inertia -n MyApp --live sse            # the Todos list as a live prop (or --live signalr)
 dotnet new inertia -n MyApp --aot                 # publish with Native AOT
-cd MyApp
-dotnet watch                                      # the app and Vite: http://localhost:5180
+```
+
+Run these commands from the app directory to add pages to an existing starter.
+
+```sh
 dotnet new inertia-page --component Users/Index   # add a page record and its page file (--framework vue|svelte)
 dotnet new inertia-crud --entity Product          # add list and create/edit pages for an entity (--framework vue|svelte)
 ```
@@ -21,14 +32,14 @@ dotnet new inertia-crud --entity Product          # add list and create/edit pag
 The app is a Minimal API with a typed Todos page: validation that redirects back with errors, flash messages, a deferred prop,
 generated TypeScript types for the pages and shared props, CSRF protection, compression, immutable caching of the Vite assets,
 chunk prefetching and the Inertia DevTools in Development. Use your package manager to install dependencies and run the `build` script for production. In Development `dotnet watch` also starts
-the `dev` script (`o.Vite.StartDevServer = true`) and stops it with the app. npm, Bun, pnpm and Yarn are supported. See the [starter README](content/common/README.md) for commands.
+the `dev` script (`o.Vite.StartDevServer = true`) and stops it with the app. npm, Bun, pnpm and Yarn are supported. See the [starter README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/Inertia.Net.Templates/content/common/README.md) for commands.
 
 The client is linted with [oxlint](https://oxc.rs) and formatted with oxfmt (`lint`, `format` and `format:check` scripts). The
 React starter type-checks with TypeScript 7 (`tsc`). Svelte type-checks with TypeScript 7 through `svelte-check --tsgo`, which also
 needs TypeScript 6 installed for its own use. Vue (`vue-tsc`) uses TypeScript 6. Outside
 Development the app redirects to HTTPS and sends HSTS.
 
-For [live props](https://github.com/adzamkomladev/Inertia.Net#live-props) the app ships two client transports. For SignalR
+For [live props](https://inertia-dotnet.temtem.dev/docs/live-props) the app ships two client transports. For SignalR
 (`ClientApp/lib/inertia-signalr.ts`), add `Inertia.Net.Live.SignalR`, call `AddInertiaLive().AddSignalR()` and `MapInertiaLiveHub()`,
 and uncomment `live: signalr()` in `ClientApp/app`. For Server-Sent Events from one app instance (`ClientApp/lib/inertia-sse.ts`),
 add `Inertia.Net.Live.Sse`, call `AddInertiaLive().AddSse()` and `MapInertiaLiveSse()`, and use `live: sse()` instead. `ClientApp/lib/inertia-live-reload.ts` reloads `Scroll` and `Merge` props, which cannot be live,
