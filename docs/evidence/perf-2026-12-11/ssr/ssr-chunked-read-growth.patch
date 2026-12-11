@@ -1,0 +1,16 @@
+diff --git a/src/Inertia.Net/SsrGateway.cs b/src/Inertia.Net/SsrGateway.cs
+index 310a3a4..863fce4 100644
+--- a/src/Inertia.Net/SsrGateway.cs
++++ b/src/Inertia.Net/SsrGateway.cs
+@@ -642,8 +642,10 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
+                 byte[]? extra = null;
+                 while (true)
+                 {
+-                    // A zero-byte read into an empty buffer cannot distinguish EOF from a full buffer.
++                    // A zero-byte read into an empty buffer cannot distinguish EOF from a full buffer. A chunked response grows the buffer
++                    // instead: a 1-byte read would refill the connection's 4 KiB buffer and every later read would copy through it.
+                     var remaining = buffer.FreeMemory;
++                    if (remaining.IsEmpty && length is null) remaining = buffer.GetMemory(1);
+                     if (remaining.IsEmpty)
+                     {
+                         extra ??= new byte[1];

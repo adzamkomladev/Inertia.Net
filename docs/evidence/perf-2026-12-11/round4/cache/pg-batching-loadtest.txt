@@ -1,0 +1,236 @@
+PostgreSQL cache write batching (c9190cf, release/1.13.4) vs v1.13.3 (origin/main 0b6b645): load and failure test
+Date: 2026-12-11. Probe: pg-batching-loadtest-probe.patch (--pg-batch). Suggested fix: pg-batching-fix.patch.
+
+VERDICT: yes-with-fix. Batching holds up as the default for small and medium values (200 B, 4 KB) at every concurrency
+tested, direct and through PgBouncer. It has two correctness bugs that v1.13.3 did not have: one bad row fails every write in
+the batch, and two replicas batching the same keys can deadlock. The fix patch removes both (sorted keys, error barriers,
+retry each write alone after a server error). Head-of-line blocking on a locked row stays by design; it is documented below.
+At 64 KB values, batching gives no throughput gain and lowers it at c=64 (-25% direct). It is not a blocker.
+
+SETUP
+- postgres:18 (pg_stat_statements, max_connections=300) at 127.0.0.1:55432; edoburu/pgbouncer 1.26.1 at 127.0.0.1:56432,
+  pool_mode=transaction, max_prepared_statements=200, default_pool_size=40. Npgsql 10.0.3, default pool (100), net10.0 Release.
+- Two builds of the same probe: "base" = 0b6b645, "batch" = c9190cf, "fix" = c9190cf + fix patch.
+- load: C workers in a closed loop. Each "page" makes 16 cache misses with unique keys. Mode page = the real path (Render with
+  16 Prop(...).Cache(...) props: base stores with SetAsync, batch fills with AddAsync). Mode store = 16 parallel
+  IInertiaCacheStore.SetAsync calls, timed per write. Values are random bytes, so TOAST cannot compress them.
+  Each run: TRUNCATE; 1.5 s warm-up; 5 s measured. pg CPU comes from the container's cgroup usage_usec, and statement counts from
+  pg_stat_statements (reset after the warm-up). Errors: exceptions plus logged store failures (the page path logs them and does not throw).
+- Runs were paired and interleaved (base/batch in alternating order each rep). Page matrix: 3 reps; store matrix: 2 reps.
+  Medians are shown; n<3 means a run timed out (120 s) or finished no page in the window.
+- NOISE WARNING: the 8-core host was shared with other benchmark sessions. Load average was 30-95 during the matrix.
+  Absolute numbers swing by about +-30% between reps; only large paired differences mean anything.
+  Four bouncer runs at c=256 timed out (2 base, 2 batch, store matrix rep 2), and two batch runs did (page matrix rep 3:
+  bouncer c=16/64 KB and c=256/200 B). A rerun of one hung config completed normally. Both builds hit this, so it is
+  attributed to host starvation, not batching.
+
+KEY NUMBERS (page mode, real fill path; median of 3)
+path    c    bytes  build  pages/s  page p50  page p99 (ms)  pgCPU/page(us)  INSERT stmts/page  errors
+direct  1    200    base      37      21.9      90.7          9525            16.09              0
+direct  1    200    batch    109       7.3      36.5          3101             2.08              0
+direct  16   200    base     131     103.7     420.8          9147            16.27              0
+direct  16   200    batch    354      36.4     151.9          1305             0.38              0
+direct  64   4096   base     157     348.3    1214.2          9856            16.89              0
+direct  64   4096   batch    481     124.8     337.4          1990             0.07              0
+direct  256  200    base     142    1674.7    2689.6          8258            21.45              0
+direct  256  200    batch    583     394.7     927.5          1981             0.02              0
+direct  64   65536  base     108     529.4    1373.4         11891            17.95              0
+direct  64   65536  batch     80     843.9    1600.2         10134             0.07              0
+direct  256  65536  base      63    3347.8    3884.4         18593            29.09              0
+direct  256  65536  batch     51    4056.8    5451.1         15962             0.02              0
+bouncer 64   200    base     146     392.4    1129.5         13537            16.97              0
+bouncer 64   200    batch    707      84.9     211.5          2088             0.08              0
+bouncer 256  4096   base     101    2578.3    4368.7         14088            24.06              0
+bouncer 256  4096   batch    226    1200.1    1811.7          3681             0.02              0
+bouncer 64   65536  base      42    1602.0    3163.3         23299            20.13              0
+bouncer 64   65536  batch     38    1898.4    2536.8         14515             0.08              0
+(Base sends more than 16 INSERTs per page at high concurrency because the probe counts statements still running from warm-up.)
+
+Summary:
+- 200 B and 4 KB: throughput is 1.6-4.8x base and p99 is 2-5x lower. Postgres CPU per page drops 67-87%.
+  INSERT statements per page drop from 16 to 0.02-2.4: at c=256 one statement carries about 50 pages.
+- 64 KB: no gain. Throughput is -25%..+12%, p50 is higher, and pg CPU per page is 15-40% lower.
+  Client-side JSON of the 1 MB pages and the host load are the limit here, and batching puts every write through one
+  statement at a time. A tested variant that sent values over 16 KB alone matched base throughput, but it brought back
+  base's tail latency. It is not in the fix patch: the numbers do not justify the extra code.
+- PgBouncer (transaction mode, max_prepared_statements=200): same picture as direct, with no protocol errors.
+  The NpgsqlBatch (two commands, one Sync) works through the bouncer.
+
+Full page matrix (medians):
+path      c bytes build n pages/s  pg p50  pg p99  pg max wr p50 wr p99 wr max pgCPU/pg INS/pg INSms/pg  err
+bouncer   1   200 base  3      46    17.1    72.7     103    nan    nan    nan    14560  16.07     2.66    0
+bouncer   1   200 batch 3      95     6.9    43.1      73    nan    nan    nan     2822   2.13     0.71    0
+bouncer   1  4096 base  3      44    17.6    91.4     164    nan    nan    nan    17593  16.07     3.84    0
+bouncer   1  4096 batch 3     115     7.7    29.8      60    nan    nan    nan     3176   2.03     0.76    0
+bouncer   1 65536 base  3      31    22.8    78.6      94    nan    nan    nan    25804  16.07     3.67    0
+bouncer   1 65536 batch 3      36    22.5    77.0     101    nan    nan    nan    10427   2.12     1.34    0
+bouncer  16   200 base  3     173    83.3   224.2     308    nan    nan    nan    12235  16.24    18.10    0
+bouncer  16   200 batch 3     491    28.4   122.8     221    nan    nan    nan     1896   0.32     0.78    0
+bouncer  16  4096 base  3     125   113.4   325.3     408    nan    nan    nan    12805  16.32    18.52    0
+bouncer  16  4096 batch 3     326    45.5   110.5     210    nan    nan    nan     2020   0.28     0.72    0
+bouncer  16 65536 base  3      58   261.9   609.0    1093    nan    nan    nan    19153  16.83     8.52    0
+bouncer  16 65536 batch 2      50   294.0   587.0     590    nan    nan    nan    13844   0.25     2.81    0
+bouncer  64   200 base  3     146   392.4  1129.5    1275    nan    nan    nan    13537  16.97    19.76    0
+bouncer  64   200 batch 3     707    84.9   211.5     445    nan    nan    nan     2088   0.08     0.87    0
+bouncer  64  4096 base  3     127   464.1  1307.4    1420    nan    nan    nan    12179  17.01    17.44    0
+bouncer  64  4096 batch 3     288   217.2   404.5     579    nan    nan    nan     2549   0.07     1.34    0
+bouncer  64 65536 base  3      42  1602.0  3163.3    3383    nan    nan    nan    23299  20.13    15.61    0
+bouncer  64 65536 batch 3      38  1898.4  2536.8    2592    nan    nan    nan    14515   0.08     3.95    0
+bouncer 256   200 base  3     101  2042.2  3615.8    3647    nan    nan    nan    14356  23.88    30.83    0
+bouncer 256   200 batch 2     504   494.8   959.3    1005    nan    nan    nan     2764   0.03     1.16    0
+bouncer 256  4096 base  3     101  2578.3  4368.7    4722    nan    nan    nan    14088  24.06    38.32    0
+bouncer 256  4096 batch 3     226  1200.1  1811.7    1824    nan    nan    nan     3681   0.02     1.57    0
+bouncer 256 65536 base  2      50  4717.5  5958.8    6162    nan    nan    nan    19522  32.37    42.34    0
+bouncer 256 65536 batch 2      26  4455.5  4565.4    4566    nan    nan    nan   100764   0.23    33.12    0
+direct    1   200 base  3      37    21.9    90.7     115    nan    nan    nan     9525  16.09     4.22    0
+direct    1   200 batch 3     109     7.3    36.5      80    nan    nan    nan     3101   2.08     0.85    0
+direct    1  4096 base  3      37    22.2   185.4     282    nan    nan    nan    11477  16.09     5.59    0
+direct    1  4096 batch 3      61    11.6    75.9     167    nan    nan    nan     3826   2.26     1.20    0
+direct    1 65536 base  3      12    66.1   292.2     292    nan    nan    nan    14724  16.25     4.78    0
+direct    1 65536 batch 3      19    36.9   388.9     389    nan    nan    nan     7349   2.42     1.73    0
+direct   16   200 base  3     131   103.7   420.8     655    nan    nan    nan     9147  16.27    27.21    0
+direct   16   200 batch 3     354    36.4   151.9     263    nan    nan    nan     1305   0.38     0.83    0
+direct   16  4096 base  3     119   107.6   495.9     692    nan    nan    nan    10371  16.67    31.69    0
+direct   16  4096 batch 3     257    48.4   283.2     417    nan    nan    nan     1668   0.30     0.83    0
+direct   16 65536 base  2      34   701.5  1775.3    1901    nan    nan    nan    21502  18.51    60.13    0
+direct   16 65536 batch 3      38   406.7   811.7     837    nan    nan    nan    10557   0.25     4.24    0
+direct   64   200 base  3     192   309.8   819.0    1453    nan    nan    nan     7537  16.99    34.95    0
+direct   64   200 batch 3     613    87.5   346.1     418    nan    nan    nan     1616   0.08     0.96    0
+direct   64  4096 base  2     157   348.3  1214.2    1590    nan    nan    nan     9856  16.89    27.51    0
+direct   64  4096 batch 2     481   124.8   337.4     420    nan    nan    nan     1990   0.07     0.81    0
+direct   64 65536 base  3     108   529.4  1373.4    1963    nan    nan    nan    11891  17.95    13.51    0
+direct   64 65536 batch 3      80   843.9  1600.2    1610    nan    nan    nan    10134   0.07     2.92    0
+direct  256   200 base  3     142  1674.7  2689.6    2861    nan    nan    nan     8258  21.45    26.76    0
+direct  256   200 batch 3     583   394.7   927.5    1597    nan    nan    nan     1981   0.02     0.89    0
+direct  256  4096 base  3     129  1761.9  2720.1    3235    nan    nan    nan     9219  22.30    39.05    0
+direct  256  4096 batch 3     321   654.1  1246.6    1331    nan    nan    nan     2175   0.02     0.77    0
+direct  256 65536 base  3      63  3347.8  3884.4    3913    nan    nan    nan    18593  29.09    70.13    0
+direct  256 65536 batch 3      51  4056.8  5451.1    5466    nan    nan    nan    15962   0.02     5.47    0
+
+Full store matrix (direct SetAsync; wr = per-write latency, ms; median of 2):
+path      c bytes build n pages/s  pg p50  pg p99  pg max wr p50 wr p99 wr max pgCPU/pg INS/pg INSms/pg  err
+bouncer   1   200 base  2     106     7.8    36.5      77    4.2   24.9     76     7914  16.01     4.72    0
+bouncer   1   200 batch 2     173     4.0    32.6     194    3.5   31.9    194     2198   2.01     0.92    0
+bouncer   1  4096 base  2      89    10.6    43.1     121    5.8   27.0    117     9448  16.02    12.13    0
+bouncer   1  4096 batch 2     136     5.7    37.0      94    5.2   36.1     94     2933   2.00     1.46    0
+bouncer   1 65536 base  2      32    26.6   123.7     221   17.7   96.2    218    26630  16.11    88.63    0
+bouncer   1 65536 batch 2      42    21.6    57.3      70   20.8   55.5     69     9625   2.00     6.60    0
+bouncer  16   200 base  2     237    76.3   259.5     336   50.8  154.3    336     6007  16.23    51.87    0
+bouncer  16   200 batch 2     906    15.4    57.5     103   15.4   57.5    103      650   0.12     0.61    0
+bouncer  16  4096 base  2     209    70.7   286.2     400   47.9  215.8    400     7190  16.17    82.10    0
+bouncer  16  4096 batch 2     451    31.9   140.1     192   31.9  140.0    192     1278   0.12     1.06    0
+bouncer  16 65536 base  2      49   319.3   747.5     777  262.9  609.5    777    16426  16.97   556.34    0
+bouncer  16 65536 batch 2      47   332.6   445.4     445  332.6  445.4    445    12130   0.13     8.33    0
+bouncer  64   200 base  2     224   313.3   591.6     682  285.5  504.4    682     6072  16.98    48.65    0
+bouncer  64   200 batch 2    1208    50.7   149.7     208   50.6  149.7    208      564   0.03     0.64    0
+bouncer  64  4096 base  2     164   579.9   977.2    1033  525.9  920.7   1033     8875  18.38   169.43    0
+bouncer  64  4096 batch 2     377   174.7   359.9     366  174.4  359.9    366     1326   0.03     1.96    0
+bouncer  64 65536 base  2      42  3656.6  3771.8    3786 3146.1 3735.1   3758   229286 222.18 21093.43    0
+bouncer  64 65536 batch 2      38  3864.2  4113.9    4114 3858.8 3970.1   3987    24043   0.04    60.40    0
+bouncer 256   200 base  2     187  1476.5  2404.3    2492 1449.3 2314.4   2492     7338  21.45    77.93    0
+bouncer 256   200 batch 1    1491   168.8   254.7     268  168.6  254.4    268      569   0.01     0.52    0
+bouncer 256  4096 base  1     331   767.9  1008.1    1037  754.3  974.4   1037     6732  18.44    47.49    0
+bouncer 256  4096 batch 2     365   886.0  1294.3    1301  885.7 1294.2   1298     1918   0.01     2.12    0
+bouncer 256 65536 base  1      60  3362.3  4433.1    4445 3339.6 4377.1   4445    18699  29.57   667.71    0
+bouncer 256 65536 batch 1      62  4787.8  4821.6    4832 4787.2 4816.5   4826    14019   0.02    13.05    0
+direct    1   200 base  2     102     7.9    45.8     109    3.9   23.5     97     5640  16.01     5.55    0
+direct    1   200 batch 2     184     4.2    57.7     209    3.7   48.6    166     1549   2.21     0.96    0
+direct    1  4096 base  2     106     8.8    41.2      74    4.2   26.5     73     7064  16.03    11.29    0
+direct    1  4096 batch 2     138     8.2    35.1      71    6.1   30.2     69     2204   2.94     1.41    0
+direct    1 65536 base  2      39    25.6   154.1     195    9.0   63.5    194    19306  16.09    77.35    0
+direct    1 65536 batch 2      42    24.2   106.4     154   22.1  106.1    153     8632   2.14     7.18    0
+direct   16   200 base  2     323    46.0   192.5     907   21.7  124.9    884     4828  16.13    57.15    0
+direct   16   200 batch 2     864    17.4    72.6     122   17.3   72.5    122      621   0.13     0.60    0
+direct   16  4096 base  2     250    49.0   259.9     343   20.4  181.1    339     6210  16.11   150.02    0
+direct   16  4096 batch 2     466    31.2    91.7     177   31.1   91.7    177     1219   0.12     1.26    0
+direct   16 65536 base  2      86   195.4  1060.4    1152   43.2  463.6   1126    16782  16.17   912.50    0
+direct   16 65536 batch 2      70   226.1   342.3     362  226.1  339.1    362    10442   0.13     8.01    0
+direct   64   200 base  2     395   157.9   377.7     483  132.0  318.9    483     4649  16.49    87.03    0
+direct   64   200 batch 2    1001    56.3   207.2     240   56.2  207.2    240      573   0.03     0.73    0
+direct   64  4096 base  2     233   249.2   863.9    1598  215.5  669.8   1574     6368  16.87   162.31    0
+direct   64  4096 batch 2     608    98.3   273.0     274   98.2  272.9    274     1166   0.03     1.17    0
+direct   64 65536 base  2      97   620.4  1227.9    1392  532.8 1134.8   1391    16200  17.99   972.16    0
+direct   64 65536 batch 2      75   893.9   985.5     986  893.9  985.5    986    12347   0.03     7.29    0
+direct  256   200 base  2     382   674.2  1502.2    1552  638.8 1455.8   1550     4904  18.12    82.83    0
+direct  256   200 batch 2    1649   153.1   247.8     263  152.4  247.8    258      479   0.01     0.49    0
+direct  256  4096 base  2     234   896.3  2159.4    2199  865.5 2093.0   2199     6516  19.56   240.63    0
+direct  256  4096 batch 2     582   451.8   741.9     751  451.6  737.3    751     1491   0.01     1.19    0
+direct  256 65536 base  2      62  3445.9  4292.4    4428 3404.4 4208.5   4427    21922  29.37  2340.48    0
+direct  256 65536 batch 2      63  3924.1  3977.2    3990 3924.1 3971.4   3983    14091   0.01    17.50    0
+
+Fix build vs base vs batch (direct, page mode, 2 reps; the fix build here also had the >16 KB bypass, which was then dropped from the patch):
+path      c bytes build n pages/s  pg p50  pg p99  pg max wr p50 wr p99 wr max pgCPU/pg INS/pg INSms/pg  err
+direct   16 65536 base  2      82   211.2  1715.8    2584    nan    nan    nan    13887  16.42   179.11    0
+direct   16 65536 batch 2      70   238.6   362.3     367    nan    nan    nan     8822   0.25     3.58    0
+direct   16 65536 fix   2      94   149.1  1325.7    2008    nan    nan    nan     8738  16.37    40.44    0
+direct   64   200 base  2     244   244.3  1002.2    1515    nan    nan    nan     6916  16.55    31.08    0
+direct   64   200 batch 2     542   114.6   335.8     396    nan    nan    nan     1396   0.08     1.16    0
+direct   64   200 fix   2     408   174.0   899.2    1088    nan    nan    nan     1396   0.07     1.51    0
+direct   64 65536 base  2      77   841.8  2908.1    3054    nan    nan    nan    11958  18.55   180.10    0
+direct   64 65536 batch 2      66  1056.7  1496.8    1568    nan    nan    nan    11148   0.07     3.60    0
+direct   64 65536 fix   2      87   756.9  3313.5    3513    nan    nan    nan    12992  18.44   239.36    0
+(No behavior change below 16 KB, and the 200 B difference between batch and fix is noise: pg CPU/page is identical.)
+
+FAILURE TESTS (direct; base / batch / fix)
+1. One bad write in a batch (fail-key). One 4 MB write is in flight; 16 writes queue behind it, one of them with a
+   6,400-char key, which is over the btree row limit. Keys are not hashed, so a long user .Cache("...") key reaches this.
+     base : bad write fails (54000 index row size exceeds btree maximum); 15/15 unrelated ok
+     batch: bad write fails; 0/15 unrelated ok. All 15 fail with the same 54000 error.        <-- BUG 1
+     fix  : bad write fails; 15/15 unrelated ok
+   On the page path these failures are logged ("store failure") and the page still renders, so the cost is 15 lost
+   cache stores per occurrence, plus 15 misses next time. That repeats on every page that shares a batch with the bad key.
+2. A cancelled write in the middle of a batch (fail-cancel): it is dropped before the statement runs. 15/15 unrelated ok in all
+   builds. A queued write does not watch its token while it waits; it only finds out when its batch starts.
+3. Two replicas over the same 16 hot keys in opposite orders, 4 loops each, 10 s (deadlock):
+     base : 24,720 ok, 0 failed
+     batch: 12,916 ok, 300 failed (40P01 deadlock detected, ~7 deadlocks x ~43 writes)               <-- BUG 2
+     fix  : 117,616 ok, 0 failed, 0 new deadlocks (pg_stat_database.deadlocks unchanged)
+   Cause: the unnest upsert locks rows in arrival order. Two instances whose batches overlap in different orders lock in
+   opposite orders. The set and add statements also share one implicit transaction (a single Sync), so their locks stack.
+   A popular page expiring on every replica at once is exactly this pattern.
+4. A row lock held by another session (lock): FOR UPDATE on one key; this instance writes that key, while 8 workers write
+   unrelated keys.
+     base , 8 s hold: 15,241 unrelated writes completed during the hold, p99 15.7 ms, max 120 ms
+     batch, 8 s hold: 0 unrelated writes completed during the hold; all waited about 8.2 s (max 8,209 ms)
+     batch, 40 s hold: 30.3 s stall until the default 30 s CommandTimeout failed the locked write (it was the lone first
+            write, so only it failed). Had it been inside a batch, the whole batch would have failed with the timeout
+            (an NpgsqlException; the fix's retry only covers PostgresException).
+   This is the head-of-line risk, and it is real: one write statement in flight per store instance means one blocked row
+   stalls every cache write in the process for up to CommandTimeout. Cache rows are normally locked only briefly
+   (another replica's upsert of the same key; the sweep uses SKIP LOCKED). The fix's lock ordering removes the deadlock
+   case. Not fixed: manual locks, or a long transaction on the cache table, will freeze cache writes for that instance.
+   Document this, or lower the store's CommandTimeout.
+5. Postgres restart under load (16 workers x 16 writes, docker restart at ~8 s):
+     direct, base : ~3 s of errors (connect refused / 57P01 / 57P03), then recovered
+     direct, batch: ~2 s of errors, then recovered at full rate. No stuck queue.
+     bouncer, base: 15 s of fast failures (08P01 "server login has been failing"), then recovered
+     bouncer, batch: 15 s with 0 ok and 0 failed. Writes hung behind the single in-flight statement while PgBouncer held
+                    the client waiting for a server, then all completed and the rate recovered.
+   Both recover. Behind PgBouncer, batching turns an outage into waiting rather than fast failures, and request
+   latency equals the outage length (bounded by PgBouncer query_wait_timeout / Npgsql timeouts).
+
+POSTGRES TESTS (tests/Inertia.Net.Postgres.Tests, POSTGRES_URL against the throwaway container, net10.0 Release)
+- c9190cf, direct: 35/35 passed. Fix patch applied, direct: 35/35 passed.
+- c9190cf, PostgresCacheStoreTests through PgBouncer (transaction mode): 13/13 passed. The backplane tests were not run through the bouncer:
+  LISTEN needs session pooling.
+
+BUGS AND SUGGESTED FIX (pg-batching-fix.patch, applies to c9190cf, 16 lines)
+1. A bad row fails the whole batch. On a PostgresException from a multi-write batch, retry each unfinished write alone,
+   so only the bad one fails. A batch of N costs N extra round trips, and only on this error path.
+2. Cross-replica deadlocks. Sort each statement's rows by key (ordinal), and set NpgsqlBatch.EnableErrorBarriers = true
+   so the set and add statements commit separately (no lock stacking; a failing one does not roll back the other).
+   Side effect: after a retry, an add that the batch had already stored reports false (not stored by this call). That
+   only happens on the error path and is harmless: the row holds this value.
+Not bugs, but worth noting:
+- The background batch loop inherits the ExecutionContext of the request whose write started it, so Activity.Current and
+  AsyncLocals flow into later batches, and Npgsql tracing spans attach to an unrelated request. Starting it with
+  ExecutionContext.SuppressFlow() would avoid that.
+- Batch size is unbounded. At c=256 x 16 x 64 KB a single statement carried up to about 256 MB of parameters. That
+  worked, but it is one large allocation and one long statement.
+
+NOT RUN / LIMITS
+- Multi-process replicas under load (only the two-instance deadlock test), net11.0, and Postgres other than 18.
+- Per-write latency on the page path. Page mode times pages; per-write latency is from store mode with SetAsync, which
+  shares the batch path with AddAsync.
+- Statement-level PgBouncer stats (SHOW STATS): admin access was refused by the image's config.
+- Host noise (load 30-95 from other sessions) limits precision. Re-run on a quiet host before quoting absolute numbers.

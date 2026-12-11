@@ -1,0 +1,517 @@
+diff --git a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+index 471d5fe..1ac674a 100644
+--- a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
++++ b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+@@ -19,5 +19,6 @@
+     <ProjectReference Include="..\..\src\Inertia.Net.Redis\Inertia.Net.Redis.csproj" />
+     <ProjectReference Include="..\..\src\Inertia.Net.Postgres\Inertia.Net.Postgres.csproj" />
+     <ProjectReference Include="..\..\src\Inertia.Net.Ssr.QuickJs\Inertia.Net.Ssr.QuickJs.csproj" />
++    <ProjectReference Include="..\..\src\Inertia.Net.Ssr.V8\Inertia.Net.Ssr.V8.csproj" />
+   </ItemGroup>
+ </Project>
+diff --git a/tests/Inertia.Net.Benchmarks/Program.cs b/tests/Inertia.Net.Benchmarks/Program.cs
+index bee38a3..c4ed94e 100644
+--- a/tests/Inertia.Net.Benchmarks/Program.cs
++++ b/tests/Inertia.Net.Benchmarks/Program.cs
+@@ -11,6 +11,7 @@ if (args is ["--perf-store", ..]) { await PerfStoreProbe.RunAsync(args); return;
+ if (args is ["--props-probe", .. var propsArgs]) { await PropsProbe.RunAsync(propsArgs); return; }
+ if (args is ["--startup-app", var startupMode]) { await StartupProbe.AppAsync(startupMode); return; }
+ if (args is ["--startup-probe", .. var startupArgs]) { await StartupProbe.RunAsync(startupArgs); return; }
++if (args is ["--ssr-perf", .. var ssrPerfArgs]) { await SsrPerfProbe.RunAsync(ssrPerfArgs); return; }
+ if (args is ["--render-probe"]) { await RenderProbe.RunAsync(); return; }
+ if (args is ["--quickjs-probe", var quickJsFixtures]) { Environment.ExitCode = await QuickJsProbe.RunAsync(quickJsFixtures); return; }
+ if (args is ["--mvc-probe"]) { MvcProbe.Run(); return; }
+diff --git a/tests/Inertia.Net.Benchmarks/SsrPerfProbe.cs b/tests/Inertia.Net.Benchmarks/SsrPerfProbe.cs
+new file mode 100644
+index 0000000..ca02766
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/SsrPerfProbe.cs
+@@ -0,0 +1,215 @@
++using System.Diagnostics;
++using System.Net;
++using System.Text;
++using System.Text.Json;
++using Microsoft.AspNetCore.Http;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Logging.Abstractions;
++
++namespace Inertia.Net.Benchmarks;
++
++/// <summary>
++/// <c>--ssr-perf</c> (research probe): the SSR gateway with the fixture pages of tests/Inertia.Net.Ssr.QuickJs.Tests.
++/// <list type="bullet">
++/// <item><c>alloc</c>: gateway.RenderAsync over an in-memory handler (stock Node response shape, chunked), uncached and cached.</item>
++/// <item><c>http &lt;url&gt; &lt;concurrency&gt; &lt;seconds&gt;</c>: gateway.RenderAsync over loopback HTTP; .NET CPU and bytes per render.</item>
++/// <item><c>engine &lt;quickjs|v8&gt; &lt;framework&gt; &lt;concurrency&gt; &lt;seconds&gt;</c>: engine direct vs through the gateway.</item>
++/// </list>
++/// </summary>
++internal static class SsrPerfProbe
++{
++    private static readonly string Fixtures = Environment.GetEnvironmentVariable("SSR_FIXTURES")
++        ?? Path.GetFullPath(Path.Join(AppContext.BaseDirectory, "../../../../Inertia.Net.Ssr.QuickJs.Tests/Fixtures"));
++
++    internal static async Task RunAsync(string[] args)
++    {
++        switch (args)
++        {
++            case ["alloc", ..]:
++                await AllocAsync(args.Length > 1 ? args[1] : "todos-25");
++                break;
++            case ["http", var url, var concurrency, var seconds, ..]:
++                await HttpAsync(url, int.Parse(concurrency), double.Parse(seconds), args.Length > 4 ? args[4] : "todos-25");
++                break;
++            case ["idle", var url, var count, var delayMs]:
++                await IdleAsync(url, int.Parse(count), int.Parse(delayMs));
++                break;
++            case ["engine", var engine, var framework, var concurrency, var seconds]:
++                await EngineAsync(engine, framework, int.Parse(concurrency), double.Parse(seconds));
++                break;
++            default:
++                throw new ArgumentException("--ssr-perf alloc | http <url> <c> <s> | engine <quickjs|v8> <framework> <c> <s>");
++        }
++    }
++
++    private static byte[] Page(string name) => File.ReadAllBytes(Path.Join(Fixtures, "pages", name + ".json"));
++
++    // The stock createServer's response for a fixture page: JSON.stringify({head, body}).
++    private static byte[] NodeResponse(string framework, string page) =>
++        File.ReadAllBytes(Path.Join(Environment.GetEnvironmentVariable("SSR_RESPONSES")!, $"{framework}-{page}.json"));
++
++    private static async Task AllocAsync(string page)
++    {
++        var pageJson = Page(page);
++        var response = NodeResponse("react", page);
++        Console.WriteLine($"page {pageJson.Length} B, response {response.Length} B");
++        foreach (var cache in new[] { false, true })
++        {
++            var services = BenchApp.CreateServices(o =>
++            {
++                o.Ssr.Mode = SsrMode.Preferred;
++                if (cache) o.Ssr.Cache.Duration = TimeSpan.FromMinutes(5);
++            }, s => s.AddHttpClient(InertiaSsr.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new ChunkedHandler(response)));
++            var renderer = services.GetRequiredService<IInertiaSsrRenderer>();
++            var http = BenchApp.CreateContext(services);
++            var context = new InertiaRootViewContext(http, "Todos/Index", "app.html", InertiaRootViewContext.EmptyViewData, pageJson, "app");
++            for (var round = 0; round < 3; round++)
++            {
++                const int n = 20000;
++                for (var i = 0; i < 2000; i++) (await renderer.RenderAsync(context))!.Dispose();
++                var before = GC.GetTotalAllocatedBytes(true);
++                var started = Stopwatch.GetTimestamp();
++                for (var i = 0; i < n; i++) (await renderer.RenderAsync(context))!.Dispose();
++                var elapsed = Stopwatch.GetElapsedTime(started);
++                Console.WriteLine($"{(cache ? "cached" : "uncached")} round={round}: {(GC.GetTotalAllocatedBytes(true) - before) / n} B/render, {elapsed.TotalMicroseconds / n:F2} us/render");
++            }
++        }
++
++        for (var round = 0; round < 3; round++)
++        {
++            const int n = 20000;
++            var before = GC.GetTotalAllocatedBytes(true);
++            var started = Stopwatch.GetTimestamp();
++            for (var i = 0; i < n; i++) InertiaCaching.SsrKey(null, pageJson);
++            Console.WriteLine($"SsrKey round={round}: {Stopwatch.GetElapsedTime(started).TotalMicroseconds / n:F2} us, {(GC.GetTotalAllocatedBytes(true) - before) / n} B");
++        }
++    }
++
++    // Renders with a pause between them, e.g. around the Node server's 5 s keep-alive timeout: counts renders that fell back.
++    private static async Task IdleAsync(string url, int count, int delayMs)
++    {
++        var pageJson = Page("todos-25");
++        var services = BenchApp.CreateServices(o =>
++        {
++            o.Ssr.Mode = SsrMode.Preferred;
++            o.Ssr.Urls.Add(url);
++        });
++        var renderer = services.GetRequiredService<IInertiaSsrRenderer>();
++        var http = BenchApp.CreateContext(services);
++        var context = new InertiaRootViewContext(http, "Todos/Index", "app.html", InertiaRootViewContext.EmptyViewData, pageJson, "app");
++        var failed = 0;
++        for (var i = 0; i < count; i++)
++        {
++            var started = Stopwatch.GetTimestamp();
++            using var render = await renderer.RenderAsync(context);
++            if (render is null) failed++;
++            Console.WriteLine($"idle render {i}: {(render is null ? "FALLBACK" : "ok")} {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F2} ms");
++            await Task.Delay(delayMs);
++        }
++        Console.WriteLine($"idle: {failed}/{count} fell back");
++    }
++
++    private static async Task HttpAsync(string url, int concurrency, double seconds, string page)
++    {
++        var pageJson = Page(page);
++        var services = BenchApp.CreateServices(o =>
++        {
++            o.Ssr.Mode = SsrMode.Required;
++            foreach (var u in url.Split(',')) o.Ssr.Urls.Add(u);
++            o.Ssr.Concurrency.MaxActive = 0;
++        });
++        var renderer = services.GetRequiredService<IInertiaSsrRenderer>();
++        await RunLoadAsync($"http {page}", concurrency, seconds, async http =>
++        {
++            var context = new InertiaRootViewContext(http, "Todos/Index", "app.html", InertiaRootViewContext.EmptyViewData, pageJson, "app");
++            using var render = await renderer.RenderAsync(context);
++            return render!.Body.Length;
++        }, services);
++    }
++
++    private static async Task EngineAsync(string engineName, string framework, int concurrency, double seconds)
++    {
++        var pageJson = Page("todos-25");
++        var bundle = Environment.GetEnvironmentVariable("SSR_BUNDLE") ?? Path.Join(Fixtures, framework, "embedded.js");
++        var services = BenchApp.CreateServices(o =>
++        {
++            o.Ssr.Mode = SsrMode.Required;
++            if (engineName == "quickjs") o.Ssr.UseQuickJs(q => { q.BundlePath = bundle; q.Workers = concurrency; q.RecycleAfterRenders = int.Parse(Environment.GetEnvironmentVariable("SSR_RECYCLE") ?? "1000"); });
++            else o.Ssr.UseV8(v => { v.BundlePath = bundle; v.Workers = concurrency; });
++        });
++        var startedAt = Stopwatch.GetTimestamp();
++        await services.GetRequiredService<SsrNodeProcess>().StartAsync(CancellationToken.None);
++        Console.WriteLine($"{engineName} {framework} workers={concurrency} start: {Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds:F0} ms, working set {Environment.WorkingSet / 1048576} MiB");
++        var engine = services.GetRequiredService<SsrNodeProcess>().Engine ?? throw new InvalidOperationException("engine did not start");
++        var renderer = services.GetRequiredService<IInertiaSsrRenderer>();
++        var only = Environment.GetEnvironmentVariable("SSR_ENGINE_PATH");
++        for (var round = 0; round < (only is null ? 3 : 1); round++)
++        {
++            if (only is null or "direct") await RunLoadAsync($"{engineName} {framework} direct", concurrency, seconds, async _ =>
++            {
++                var result = await engine.RenderAsync(pageJson, CancellationToken.None);
++                using var render = result.Render;
++                return render!.Body.Length;
++            }, services);
++            if (only is null or "gateway") await RunLoadAsync($"{engineName} {framework} gateway", concurrency, seconds, async http =>
++            {
++                var context = new InertiaRootViewContext(http, "Todos/Index", "app.html", InertiaRootViewContext.EmptyViewData, pageJson, "app");
++                using var render = await renderer.RenderAsync(context);
++                return render!.Body.Length;
++            }, services);
++        }
++    }
++
++    private static async Task RunLoadAsync(string name, int concurrency, double seconds, Func<HttpContext, Task<int>> render, IServiceProvider services)
++    {
++        // Warm-up.
++        var warmContext = BenchApp.CreateContext(services);
++        var warm = int.Parse(Environment.GetEnvironmentVariable("SSR_WARM") ?? "200");
++        for (var i = 0; i < warm; i++) await render(warmContext);
++
++        using var process = Process.GetCurrentProcess();
++        process.Refresh();
++        var cpu = process.TotalProcessorTime;
++        var allocated = GC.GetTotalAllocatedBytes(true);
++        var gen0 = GC.CollectionCount(0);
++        var started = Stopwatch.GetTimestamp();
++        var stopAt = started + (long)(seconds * Stopwatch.Frequency);
++        long count = 0;
++        var latencies = new List<double>[concurrency];
++        var tasks = Enumerable.Range(0, concurrency).Select(worker => Task.Run(async () =>
++        {
++            var http = BenchApp.CreateContext(services);
++            var mine = latencies[worker] = new List<double>(100_000);
++            var fixedCount = Environment.GetEnvironmentVariable("SSR_COUNT") is { } text ? int.Parse(text) / concurrency : -1;
++            while (fixedCount >= 0 ? fixedCount-- > 0 : Stopwatch.GetTimestamp() < stopAt)
++            {
++                var t = Stopwatch.GetTimestamp();
++                if (await render(http) <= 0) throw new InvalidOperationException("empty body");
++                mine.Add(Stopwatch.GetElapsedTime(t).TotalMicroseconds);
++                Interlocked.Increment(ref count);
++            }
++        })).ToArray();
++        await Task.WhenAll(tasks);
++        var elapsed = Stopwatch.GetElapsedTime(started);
++        process.Refresh();
++        var all = latencies.SelectMany(l => l).Order().ToArray();
++        Console.WriteLine($"{name} c={concurrency}: {count / elapsed.TotalSeconds:F0} renders/s, {(process.TotalProcessorTime - cpu).TotalMicroseconds / count:F1} us .NET CPU/render, " +
++            $"{(GC.GetTotalAllocatedBytes(true) - allocated) / count} B/render, gen0={GC.CollectionCount(0) - gen0}, p50={all[all.Length / 2]:F0} us, p99={all[(int)(all.Length * 0.99)]:F0} us");
++    }
++
++    // The stock Node server sends no Content-Length (chunked); this handler does the same.
++    private sealed class ChunkedHandler(byte[] body) : HttpMessageHandler
++    {
++        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
++        {
++            var content = new StreamContent(new MemoryStream(body, writable: false));
++            content.Headers.ContentType = new("application/json");
++            content.Headers.ContentLength = null;
++            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
++        }
++    }
++}
++
++[System.Text.Json.Serialization.JsonSerializable(typeof(Dictionary<string, object>))]
++[System.Text.Json.Serialization.JsonSerializable(typeof(string[]))]
++internal sealed partial class BenchSsrJson : System.Text.Json.Serialization.JsonSerializerContext;
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/ab.sh b/tests/Inertia.Net.Benchmarks/ssr/ab.sh
+new file mode 100755
+index 0000000..859db4b
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/ab.sh
+@@ -0,0 +1,21 @@
++#!/usr/bin/env bash
++# ab.sh <port[,port]> <concurrency> <page> <rounds> <variant...>: .NET instructions:u per SSR render over HTTP, interleaved by round.
++# Per render = (instructions at N2 - instructions at N1) / (N2 - N1): process startup, JIT and warm-up cancel out. Variants are
++# directories under ../ab holding a built Inertia.Net.Benchmarks. Tiered JIT and thread-pool spinning off to cut the noise.
++set -euo pipefail
++export SSR_FIXTURES=${SSR_FIXTURES:-$(cd "$(dirname "$0")/../../.." && pwd)/tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures}
++dir=$(cd "$(dirname "$0")" && pwd); root=$(cd "$dir/../../.." && pwd)
++ports=$1; c=$2; page=$3; rounds=$4; shift 4
++urls=$(echo "$ports" | tr ',' '\n' | sed 's|^|http://127.0.0.1:|' | paste -sd,)
++n1=${N1:-1000}; n2=${N2:-5000}
++count() { # variant n -> instructions
++  DOTNET_TieredCompilation=0 DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0 SSR_WARM=500 SSR_COUNT=$2 \
++    perf stat -x, -e instructions:u -o /dev/stdout dotnet "$root/.perf/ab/$1/Inertia.Net.Benchmarks.dll" --ssr-perf http "$urls" "$c" 1 "$page" \
++    | awk -F, '$3 ~ /instructions/ {print $1} / renders\/s/ {printf "%s ", $0 > "/dev/stderr"}'
++}
++for ((r = 1; r <= rounds; r++)); do
++  for v in "$@"; do
++    a=$(count "$v" "$n1" 2>/dev/null); b=$(count "$v" "$n2" 2>/tmp/ab-last.txt)
++    echo "r$r $v $page c=$c: $(( (b - a) / (n2 - n1) )) instr/render | $(sed -E 's/.*c=[0-9]+: //; s/, [0-9.]+ us .NET CPU\/render//' /tmp/ab-last.txt)"
++  done
++done
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/ab2.sh b/tests/Inertia.Net.Benchmarks/ssr/ab2.sh
+new file mode 100755
+index 0000000..34f8a87
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/ab2.sh
+@@ -0,0 +1,27 @@
++#!/usr/bin/env bash
++# ab2.sh <concurrency> <page> <rounds> <label=variant@port...>: per SSR render over HTTP, interleaved by round:
++#   .NET instructions:u = (count at N2 - count at N1) / (N2 - N1) (startup, JIT and warm-up cancel out);
++#   server instructions:u = perf stat on the server process during the N2 run / (warm + N2) (exact).
++set -euo pipefail
++dir=$(cd "$(dirname "$0")" && pwd); root=$(cd "$dir/../../.." && pwd)
++export SSR_FIXTURES=$(cd "$dir/../../.." && pwd)/tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
++c=$1; page=$2; rounds=$3; shift 3
++n1=${N1:-1000}; n2=${N2:-5000}; warm=500
++count() { # variant port n -> instructions
++  DOTNET_TieredCompilation=0 DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0 SSR_WARM=$warm SSR_COUNT=$3 \
++    perf stat -x, -e instructions:u -o /dev/stdout dotnet "$root/.perf/ab/$1/Inertia.Net.Benchmarks.dll" --ssr-perf http "http://127.0.0.1:$2" "$c" 1 "$page" \
++    | awk -F, '$3 ~ /instructions/ {print $1} / renders\/s/ {printf "%s ", $0 > "/dev/stderr"}'
++}
++for ((r = 1; r <= rounds; r++)); do
++  for arg in "$@"; do
++    label=${arg%%=*}; v=${arg#*=}; variant=${v%@*}; port=${v#*@}
++    pid=$(ss -ltnpH "sport = :$port" | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
++    a=$(count "$variant" "$port" "$n1" 2>/dev/null)
++    perf stat -x, -e instructions:u -p "$pid" -o /tmp/ab2-server.txt & sp=$!
++    sleep 0.2
++    b=$(count "$variant" "$port" "$n2" 2>/tmp/ab2-last.txt)
++    kill -INT $sp; wait $sp || true
++    s=$(awk -F, -v t=$((warm + n2)) '$3 ~ /instructions/ {printf "%.0f", $1 / t}' /tmp/ab2-server.txt)
++    echo "r$r $label $page c=$c: .NET $(( (b - a) / (n2 - n1) )) instr/render, server $s instr/render | $(sed -E 's/.*c=[0-9]+: //; s/, [0-9.]+ us .NET CPU\/render//' /tmp/ab2-last.txt)"
++  done
++done
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/bundles.py b/tests/Inertia.Net.Benchmarks/ssr/bundles.py
+new file mode 100644
+index 0000000..6ebd719
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/bundles.py
+@@ -0,0 +1,10 @@
++# Writes object-result variants of the QuickJS fixture bundles (renderInertiaPage returns {head, body}, no JSON.stringify) to
++# .perf/ssr/bundles/<framework>-object.js, for engine-ab.sh and server.mjs SSR_VARIANT=raw. Run from the repository root.
++import os, re
++F = 'tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures'
++os.makedirs('.perf/ssr/bundles', exist_ok=True)
++for fw in ['react', 'vue', 'svelte']:
++    s = open(f'{F}/{fw}/embedded.js').read()
++    t, n = re.subn(r'(renderInertiaPage\s*=\s*async\s*\(?\w+\)?\s*=>\s*)JSON\.stringify\((await\s*\(?await [^;]*?\)\([^;]*?\))\)', r'\1\2', s, count=1)
++    assert n == 1, fw
++    open(f'.perf/ssr/bundles/{fw}-object.js', 'w').write(t)
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/e2e.sh b/tests/Inertia.Net.Benchmarks/ssr/e2e.sh
+new file mode 100755
+index 0000000..1f4b474
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/e2e.sh
+@@ -0,0 +1,21 @@
++#!/usr/bin/env bash
++# e2e.sh <port[,port...]> <concurrency> <count> <page> [label]
++# --ssr-perf http against Node servers on the given loopback ports: SSR_WARM (default 500) warm-up renders, then <count> timed renders.
++# perf stat covers each Node process for the whole probe run, so Node instructions/render = total / (warm + count): exact.
++# The .NET side is perf stat-ed as a whole process (with DOTNET_TieredCompilation=0); diff two counts to remove startup.
++set -euo pipefail
++root=$(cd "$(dirname "$0")/../../.." && pwd)
++dll=${PROBE_DLL:-$root/tests/Inertia.Net.Benchmarks/bin/Release/net10.0/Inertia.Net.Benchmarks.dll}
++ports=$1; c=$2; n=$3; page=$4; label=${5:-}
++warm=${SSR_WARM:-500}
++urls=$(echo "$ports" | tr ',' '\n' | sed 's|^|http://127.0.0.1:|' | paste -sd,)
++pids=$(for p in ${ports//,/ }; do ss -ltnpH "sport = :$p" | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2; done | paste -sd,)
++out=$(mktemp); dout=$(mktemp)
++perf stat -x, -e instructions:u,task-clock -p "$pids" 2> "$out" &
++perfpid=$!
++sleep 0.3
++DOTNET_TieredCompilation=${TC:-0} SSR_WARM=$warm SSR_COUNT=$n perf stat -x, -e instructions:u,cycles:u,cycles:k,task-clock -o "$dout" dotnet "$dll" --ssr-perf http "$urls" "$c" 1 "$page" | sed "s/^/$label /"
++kill -INT $perfpid; wait $perfpid || true
++awk -F, -v l="$label" -v t=$((warm + n)) '$3 ~ /instructions|task-clock/ {printf "%s node %s/render: %.1f\n", l, $3, $1 / t}' "$out"
++awk -F, -v l="$label" '$3 ~ /instructions|cycles|task-clock/ {printf "%s dotnet-total %s: %.0f\n", l, $3, $1}' "$dout"
++rm -f "$out" "$dout"
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/engine-ab.sh b/tests/Inertia.Net.Benchmarks/ssr/engine-ab.sh
+new file mode 100755
+index 0000000..69d1276
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/engine-ab.sh
+@@ -0,0 +1,23 @@
++#!/usr/bin/env bash
++# engine-ab.sh <quickjs|v8> <workers> <direct|gateway> <rounds> <label=bundle-or-variant...>: process instructions:u per embedded render,
++# (count at N2 - count at N1) / (N2 - N1), interleaved by round. A label=path whose path is a directory under ../ab selects a build
++# variant (with the fixture bundle); a .js path selects a bundle (with the base build). Page: SSR_PAGE (todos-25). Framework: FW (react).
++set -euo pipefail
++dir=$(cd "$(dirname "$0")" && pwd); root=$(cd "$dir/../../.." && pwd)
++export SSR_FIXTURES=$root/tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures
++export LD_LIBRARY_PATH=${NATIVE_DIR:-$root/artifacts/native/linux-x64}
++engine=$1; workers=$2; path=$3; rounds=$4; shift 4
++n1=${N1:-300}; n2=${N2:-1500}; fw=${FW:-react}
++count() { # label=target n
++  local target=${1#*=}; [ -e "$target" ] && target=$(realpath "$target"); local build=base bundle=$SSR_FIXTURES/$fw/embedded.js
++  if [ -d "$root/.perf/ab/$target" ]; then build=$target; else bundle=$target; fi
++  DOTNET_TieredCompilation=0 SSR_ENGINE_PATH=$path SSR_WARM=${WARM:-200} SSR_COUNT=$2 SSR_BUNDLE=$bundle \
++    perf stat -x, -e instructions:u -o /dev/stdout dotnet "$root/.perf/ab/$build/Inertia.Net.Benchmarks.dll" --ssr-perf engine "$engine" "$fw" "$workers" 1 \
++    | awk -F, '$3 ~ /instructions/ {print $1} / renders\/s| start:/ {printf "%s ", $0 > "/dev/stderr"}'
++}
++for ((r = 1; r <= rounds; r++)); do
++  for v in "$@"; do
++    a=$(count "$v" "$n1" 2>/dev/null); b=$(count "$v" "$n2" 2>/tmp/engine-ab-last.txt)
++    echo "r$r ${v%%=*} $engine $fw $path w=$workers: $(( (b - a) / (n2 - n1) )) instr/render | $(sed -E 's/.*c=[0-9]+: //' /tmp/engine-ab-last.txt)"
++  done
++done
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/mkvariant.sh b/tests/Inertia.Net.Benchmarks/ssr/mkvariant.sh
+new file mode 100755
+index 0000000..81d9768
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/mkvariant.sh
+@@ -0,0 +1,12 @@
++#!/usr/bin/env bash
++# mkvariant.sh <name> [patch]: builds Inertia.Net.Benchmarks (Release, net10.0) with the patch applied to src/, into .perf/ab/<name>.
++set -euo pipefail
++root=$(cd "$(dirname "$0")/../../.." && pwd)
++cd "$root"
++git diff --quiet -- src eng || { echo "src/ or eng/ is dirty" >&2; exit 1; }
++if [ -n "${2:-}" ]; then git apply "$2"; fi
++trap 'git checkout -q -- src eng' EXIT
++dotnet build tests/Inertia.Net.Benchmarks -c Release -f net10.0 2>&1 | grep -E " error |rror\(s\)" | head -5
++mkdir -p .perf/ab
++rm -rf ".perf/ab/$1"
++cp -r tests/Inertia.Net.Benchmarks/bin/Release/net10.0 ".perf/ab/$1"
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/nodes.sh b/tests/Inertia.Net.Benchmarks/ssr/nodes.sh
+new file mode 100755
+index 0000000..ba65b81
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/nodes.sh
+@@ -0,0 +1,11 @@
++#!/usr/bin/env bash
++# nodes.sh <framework> <first-port> <count> [node args...]: runs <count> stock-like SSR servers on consecutive loopback ports until killed.
++set -euo pipefail
++dir=$(cd "$(dirname "$0")" && pwd)
++fw=$1; first=$2; count=$3; shift 3
++bundle=$dir/../../../tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures/$fw/embedded.js
++trap 'kill $(jobs -p) 2>/dev/null' EXIT
++for ((i = 0; i < count; i++)); do
++  BENCH_BUNDLE=$bundle INERTIA_SSR_PORT=$((first + i)) ${NODE:-node} "$@" "$dir/server.mjs" &
++done
++wait
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/server.mjs b/tests/Inertia.Net.Benchmarks/ssr/server.mjs
+new file mode 100644
+index 0000000..71d33b1
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/server.mjs
+@@ -0,0 +1,75 @@
++// Stock @inertiajs/core 3.11 createServer request path (dist/server.js handleRender), with a fixture bundle's renderInertiaPage
++// (= JSON.stringify(await render(JSON.parse(text))), what parsePage + render + JSON.stringify do in the stock server).
++// SSR_VARIANT: stock (writeHead + write + end: chunked) | end (res.end(json): Content-Length) | raw (object bundle; 0x00 + head length + head + body).
++// SSR_CLUSTER=n: stock cluster mode. GET /stats: renders, CPU, RSS. Start several with nodes.sh.
++import { createServer } from 'node:http'
++import { readFileSync } from 'node:fs'
++import { runInThisContext } from 'node:vm'
++import cluster from 'node:cluster'
++
++// SSR_CLUSTER=n: the stock cluster mode (primary forks n workers that share the port; the stock server forks availableParallelism()).
++const workers = Number(process.env.SSR_CLUSTER ?? 0)
++if (workers > 0 && cluster.isPrimary) {
++  for (let i = 0; i < workers; i++) cluster.fork()
++} else {
++
++runInThisContext(readFileSync(process.env.BENCH_BUNDLE, 'utf8'))
++const variant = process.env.SSR_VARIANT ?? 'stock'
++const readableToString = (readable) => new Promise((resolve, reject) => {
++  let data = ''
++  readable.setEncoding('utf8')
++  readable.on('data', (chunk) => data += chunk)
++  readable.on('end', () => resolve(data))
++  readable.on('error', (err) => reject(err))
++})
++let renders = 0
++const handleRender = async (request, response) => {
++  renders++
++  const text = await readableToString(request)
++  const originalWarn = console.warn
++  console.warn = () => {}
++  try {
++    const json = await globalThis.renderInertiaPage(text)
++    if (variant === 'raw') {
++      // An object bundle ({head, body}) answered like the embedded bridges: 0x00, head UTF-8 length (u32 LE), head lines joined
++      // with \n, body. No JSON.stringify here and no unescape in .NET. Content-Length, one corked write.
++      const head = json.head.join('\n')
++      const prefix = Buffer.allocUnsafe(5)
++      prefix[0] = 0
++      prefix.writeUInt32LE(Buffer.byteLength(head), 1)
++      response.setHeader('Content-Type', 'application/octet-stream')
++      response.setHeader('Content-Length', 5 + Buffer.byteLength(head) + Buffer.byteLength(json.body))
++      response.cork()
++      response.write(prefix)
++      response.write(head)
++      response.end(json.body)
++      return
++    }
++    if (variant === 'end') {
++      // No writeHead: with the headers still unsent, end(data) sets Content-Length instead of chunking.
++      response.setHeader('Content-Type', 'application/json')
++      response.setHeader('Server', 'Inertia.js SSR')
++      response.end(json)
++      return
++    }
++    response.writeHead(200, { 'Content-Type': 'application/json', Server: 'Inertia.js SSR' })
++    response.write(json)
++  } finally {
++    console.warn = originalWarn
++  }
++}
++const routes = {
++  '/health': async () => ({ status: 'OK', timestamp: Date.now() }),
++  '/stats': async () => ({ pid: process.pid, renders, cpu: process.cpuUsage(), rss: process.memoryUsage().rss }),
++  '/render': handleRender,
++  '/404': async () => ({ status: 'NOT_FOUND', timestamp: Date.now() }),
++}
++createServer(async (request, response) => {
++  const result = await (routes[request.url] ?? routes['/404'])(request, response)
++  if (!response.headersSent) {
++    response.writeHead(200, { 'Content-Type': 'application/json', Server: 'Inertia.js SSR' })
++    response.write(JSON.stringify(result))
++  }
++  if (!response.writableEnded) response.end()
++}).listen({ port: Number(process.env.INERTIA_SSR_PORT), host: '127.0.0.1' }, () => console.log('Inertia SSR server started.'))
++}
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/spread.sh b/tests/Inertia.Net.Benchmarks/ssr/spread.sh
+new file mode 100755
+index 0000000..12929c2
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/spread.sh
+@@ -0,0 +1,19 @@
++#!/usr/bin/env bash
++# spread.sh <port,port,...> <concurrency> <seconds> <page> [label]: timed --ssr-perf http run, then each Node's renders and CPU ms during it.
++set -euo pipefail
++root=$(cd "$(dirname "$0")/../../.." && pwd)
++dll=${PROBE_DLL:-$root/tests/Inertia.Net.Benchmarks/bin/Release/net10.0/Inertia.Net.Benchmarks.dll}
++ports=$1; c=$2; s=$3; page=$4; label=${5:-}
++urls=$(echo "$ports" | tr ',' '\n' | sed 's|^|http://127.0.0.1:|' | paste -sd,)
++stats() { for p in ${ports//,/ }; do curl -s "http://127.0.0.1:$p/stats"; echo; done; }
++before=$(stats)
++dotnet "$dll" --ssr-perf http "$urls" "$c" "$s" "$page" | sed "s/^/$label /"
++after=$(stats)
++python3 -c '
++import json,sys
++b=[json.loads(l) for l in sys.argv[1].splitlines() if l]; a=[json.loads(l) for l in sys.argv[2].splitlines() if l]
++r=[y["renders"]-x["renders"] for x,y in zip(b,a)]
++cpu=[(y["cpu"]["user"]+y["cpu"]["system"]-x["cpu"]["user"]-x["cpu"]["system"])/1000 for x,y in zip(b,a)]
++t=sum(r) or 1
++print(sys.argv[3], "node renders", r, "share", [round(x/t,3) for x in r], "node cpu ms/render %.3f" % (sum(cpu)/t), "rss MiB", [y["rss"]>>20 for y in a])
++' "$before" "$after" "$label"

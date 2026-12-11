@@ -313,6 +313,16 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
             if (batch is [var one]) one.TrySetResult(await WriteOneAsync(one.Key, one.Value, one.Ttl, one.Tags, one.IfAbsent, one.CancellationToken));
             else if (batch.Count > 1) await WriteManyAsync(batch);
         }
+        catch (PostgresException) when (batch.Count > 1)
+        {
+            // The server refused the statement (one row over the index size limit, a deadlock): retry each write alone, so only its own fails.
+            foreach (var write in batch)
+            {
+                if (write.Task.IsCompleted) continue;
+                try { write.TrySetResult(await WriteOneAsync(write.Key, write.Value, write.Ttl, write.Tags, write.IfAbsent, write.CancellationToken)); }
+                catch (Exception one) { write.TrySetException(one); }
+            }
+        }
         catch (Exception ex)
         {
             foreach (var write in batch) write.TrySetException(ex);
@@ -326,7 +336,8 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
     // Replacements first (the last of a key wins), then fills (the first of a key; one replaced in this batch keeps its value), in one round trip.
     private async Task WriteManyAsync(List<Write> batch)
     {
-        Dictionary<string, Write> sets = new(StringComparer.Ordinal), adds = new(StringComparer.Ordinal);
+        // Sorted: two instances' batches over the same keys then take the row locks in the same order and cannot deadlock.
+        SortedDictionary<string, Write> sets = new(StringComparer.Ordinal), adds = new(StringComparer.Ordinal);
         foreach (var write in batch)
         {
             if (!write.IfAbsent) sets[write.Key] = write;
@@ -334,7 +345,8 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         }
 
         await using var connection = await _source.OpenConnectionAsync().ConfigureAwait(false);
-        await using var command = new NpgsqlBatch(connection);
+        // A Sync after each statement: replacements and fills commit apart, so locks of one are not held while the other waits.
+        await using var command = new NpgsqlBatch(connection) { EnableErrorBarriers = true };
         if (sets.Count > 0) command.BatchCommands.Add(Rows(_setMany, sets.Values));
         if (adds.Count > 0) command.BatchCommands.Add(Rows(_addMany, adds.Values));
         var stored = new HashSet<string>(StringComparer.Ordinal);

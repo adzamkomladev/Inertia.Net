@@ -1,0 +1,73 @@
+diff --git a/src/Inertia.Net/InertiaOutputCachePolicy.cs b/src/Inertia.Net/InertiaOutputCachePolicy.cs
+--- a/src/Inertia.Net/InertiaOutputCachePolicy.cs
++++ b/src/Inertia.Net/InertiaOutputCachePolicy.cs
+@@ -57,6 +57,21 @@
+         var request = context.HttpContext.Request;
+         context.CacheVaryByRules.VaryByValues["inertia-url"] = request.PathBase.Value + request.Path.Value + request.QueryString.Value;
+ 
++        // A stored entry's bytes never change while it lives, so a random tag per rendered response is enough: a browser revalidating its
++        // copy (Inertia's fetches go through its HTTP cache) gets a 304 from the output cache instead of the body. Set before the handler
++        // runs, as the entry keeps the headers of the body's first write; a hit replaces it with the entry's own.
++        if (context.AllowCacheStorage && !context.HttpContext.Response.Headers.ContainsKey(HeaderNames.ETag))
++        {
++            context.HttpContext.Response.Headers.ETag = string.Create(20, 0, static (chars, _) =>
++            {
++                Span<byte> bytes = stackalloc byte[8];
++                System.Security.Cryptography.RandomNumberGenerator.Fill(bytes);
++                "W/\"".CopyTo(chars);
++                Convert.TryToHexStringLower(bytes, chars[3..], out _);
++                chars[^1] = '"';
++            });
++        }
++
+         return ValueTask.CompletedTask;
+     }
+ 
+diff --git a/tests/Inertia.Net.IntegrationTests/OutputCacheTests.cs b/tests/Inertia.Net.IntegrationTests/OutputCacheTests.cs
+--- a/tests/Inertia.Net.IntegrationTests/OutputCacheTests.cs
++++ b/tests/Inertia.Net.IntegrationTests/OutputCacheTests.cs
+@@ -70,6 +70,44 @@
+         await Visit("/p/x?t=2&t=1");
+         await Visit("/p/x?t=2&t=1");
+         Assert.Equal(13, calls);
++        await app.StopAsync(TestContext.Current.CancellationToken);
++    }
++
++    // A stored page carries an ETag: a revalidating browser gets a 304 from the output cache, without the body.
++    [Fact]
++    public async Task Stored_pages_answer_a_matching_If_None_Match_with_304()
++    {
++        var calls = 0;
++        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = Path.GetTempPath() });
++        builder.WebHost.UseTestServer();
++        builder.Services.AddInertia(o => o.Version = "1");
++        builder.Services.AddOutputCache();
++        await using var app = builder.Build();
++        app.UseInertia();
++        app.UseOutputCache();
++        app.MapGet("/about", () => { calls++; return Inertia.Render("About", new InertiaProps { ["n"] = calls }); }).CacheInertiaOutput(TimeSpan.FromMinutes(1));
++        await app.StartAsync(TestContext.Current.CancellationToken);
++        var client = app.GetTestClient();
++        HttpRequestMessage Visit(string? etag = null)
++        {
++            var request = new HttpRequestMessage(HttpMethod.Get, "/about");
++            request.Headers.Add(InertiaHeaders.Inertia, "true");
++            request.Headers.Add(InertiaHeaders.Version, "1");
++            if (etag is not null) request.Headers.TryAddWithoutValidation("If-None-Match", etag);
++            return request;
++        }
++
++        using var first = await client.SendAsync(Visit(), TestContext.Current.CancellationToken);
++        var etag = first.Headers.ETag?.ToString();
++        Assert.NotNull(etag);
++        using var hit = await client.SendAsync(Visit(), TestContext.Current.CancellationToken);
++        Assert.Equal(etag, hit.Headers.ETag?.ToString());
++        using var revalidated = await client.SendAsync(Visit(etag), TestContext.Current.CancellationToken);
++        Assert.Equal(System.Net.HttpStatusCode.NotModified, revalidated.StatusCode);
++        Assert.Empty(await revalidated.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
++        using var other = await client.SendAsync(Visit("W/\"0000000000000000\""), TestContext.Current.CancellationToken);
++        Assert.Equal(System.Net.HttpStatusCode.OK, other.StatusCode);
++        Assert.Equal(1, calls);
+         await app.StopAsync(TestContext.Current.CancellationToken);
+     }
+ 

@@ -1,0 +1,483 @@
+diff --git a/README.md b/README.md
+index 269f4f3..77b922c 100644
+--- a/README.md
++++ b/README.md
+@@ -951,7 +951,7 @@ The root template is the HTML file for the first visit. The default root view pa
+ 
+ Inertia.Net leaves other `@` characters alone, for example in CSS at-rules and e-mail addresses. Token arguments use single or double quotes.
+ 
+-The page JSON is not HTML-entity encoded. `<`, `>`, `&` and `/` are written as `\uXXXX` escapes, so `</script>` in the page JSON can never close the script element. This holds whatever your `JavaScriptEncoder` setting is.
++The page JSON is not HTML-entity encoded. Every `<` is written as `\u003C`, so `</script>` in the page JSON can never close the script element. This holds whatever your `JavaScriptEncoder` setting is. Other characters use JSON's own escapes, as in a JSON response.
+ 
+ Per-response overrides:
+ 
+diff --git a/docs/protocol.md b/docs/protocol.md
+index 11f37b5..a5e63bb 100644
+--- a/docs/protocol.md
++++ b/docs/protocol.md
+@@ -249,7 +249,7 @@ random `retry:` field of 1,000 to 10,000 ms, so `EventSource` clients spread the
+ 
+ - The JSON is **not** HTML-entity encoded.
+ - The guarantee below also holds when the application configures a relaxed encoder (`UnsafeRelaxedJsonEscaping`): declared property names, which System.Text.Json pre-encodes with the options encoder, then use the HTML-safe encoder too.
+-- `<`, `>`, `&` and `/` are escaped as `<`, `>`, `&` and `/` (or `\/`), so `</script>` cannot appear.
++- Every `<` is escaped as `\u003C` (after the page is written, so also inside raw values), so neither `</script>` nor `<!--` can appear. Other characters keep JSON's own escapes (`\"`, and `/`, `&`, `'` as they are), as in a JSON response (deliberate deviation 18).
+ - The root id `app` is configurable. The `data-page` value equals the id.
+ 
+ **With SSR,** the SSR `body` already contains the script element plus `<div data-server-rendered="true" id="app">…</div>`. Echo it verbatim and do not emit a second script. The SSR `head` (`string[]`) is joined with `"\n"` and output wherever the `@inertiaHead` token appears.
+@@ -364,3 +364,4 @@ runs this protocol unchanged with its own options, asset version and state cooki
+ 15. **`Location(url)` accepts only relative and `http(s)` URLs** and throws `ArgumentException` otherwise, because the client assigns the URL to `window.location` and a `javascript:` or `data:` URL would run script. The scheme is read as a browser does (tabs, newlines and leading spaces are ignored).
+ 16. **Partial-reload header lists are capped at 256 entries.** `X-Inertia-Partial-Data`, `X-Inertia-Partial-Except`, `X-Inertia-Reset` and `X-Inertia-Except-Once-Props` with more entries are ignored: an oversized `X-Inertia-Partial-Data` matches no prop (treating it as absent would resolve optional and deferred props too), and the other lists count as absent.
+ 17. **A managed SSR process is ready only after it prints `Inertia SSR server started.`** (`SsrNodeProcessOptions.ReadyOutput`, `null` turns it off); an answer on `/health` alone is not trusted, since another local user could own the port.
++18. **The initial page JSON escapes only `<`.** Laravel's `json_encode` escapes `/` as `\/`; escaping `<` is enough to keep the script element closed, and quotes, `&`, `'` and `/` then cost 1–2 bytes instead of 6.
+diff --git a/samples/Mvc.Vue/AppState.cs b/samples/Mvc.Vue/AppState.cs
+index 4887b14..770e62c 100644
+--- a/samples/Mvc.Vue/AppState.cs
++++ b/samples/Mvc.Vue/AppState.cs
+@@ -1,4 +1,6 @@
+ using System.ComponentModel.DataAnnotations;
++using System.Text.Json;
++using System.Text.Json.Serialization;
+ 
+ namespace Mvc.Vue;
+ 
+@@ -49,6 +51,22 @@ public sealed class NewsletterForm
+     public string? Email { get; set; }
+ }
+ 
++/// <summary>
++/// The props' JSON contracts. Inertia writes props with the HTTP JSON options (<c>ConfigureHttpJsonOptions</c>), also in an MVC app:
++/// with this context the values go through generated serialization code instead of reflection metadata.
++/// </summary>
++[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
++[JsonSerializable(typeof(Stats))]
++[JsonSerializable(typeof(Plans))]
++[JsonSerializable(typeof(Page<Post>))]
++[JsonSerializable(typeof(CursorPage<Post>))]
++[JsonSerializable(typeof(Page<User>))]
++[JsonSerializable(typeof(LoginPage))]
++[JsonSerializable(typeof(Flash))]
++[JsonSerializable(typeof(Counter))]
++[JsonSerializable(typeof(Inbox))]
++internal sealed partial class AppJsonContext : JsonSerializerContext;
++
+ /// <summary>In-memory demo state shared by all requests (a sample, not a database).</summary>
+ internal static class AppState
+ {
+diff --git a/samples/Mvc.Vue/Program.cs b/samples/Mvc.Vue/Program.cs
+index 3668589..ba0490f 100644
+--- a/samples/Mvc.Vue/Program.cs
++++ b/samples/Mvc.Vue/Program.cs
+@@ -10,6 +10,7 @@ var ssr = Environment.GetEnvironmentVariable("INERTIA_SSR") == "1";
+ 
+ var builder = WebApplication.CreateBuilder(args);
+ 
++builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default));
+ builder.Services.AddValidation(); // for the Minimal API login demo (LoginDemo.cs); MVC validates with ModelState
+ LoginDemo.AddServices(builder.Services);
+ // Keep a named in-memory database alive; request-scoped contexts use their own connections.
+diff --git a/src/Inertia.Net/BigIntegerConverters.cs b/src/Inertia.Net/BigIntegerConverters.cs
+index f137e09..c003d1e 100644
+--- a/src/Inertia.Net/BigIntegerConverters.cs
++++ b/src/Inertia.Net/BigIntegerConverters.cs
+@@ -40,7 +40,10 @@ internal static class BigIntegerConverters
+                         continue;
+                     }
+ 
+-                    writer.WritePropertyName(property.Name);
++                    // The raw name is the written one unless it holds escapes: no string for it.
++                    var name = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8PropertyName(property);
++                    if (name.Contains((byte)'\\')) writer.WritePropertyName(property.Name);
++                    else writer.WritePropertyName(name);
+                     WriteElement(writer, property.Value);
+                 }
+                 writer.WriteEndObject();
+@@ -50,9 +53,10 @@ internal static class BigIntegerConverters
+                 foreach (var item in element.EnumerateArray()) WriteElement(writer, item);
+                 writer.WriteEndArray();
+                 break;
+-            case JsonValueKind.Number when IsUnsafeInteger(element, out var number):
++            case JsonValueKind.Number when IsUnsafeInteger(element):
++                // A JSON integer token is already the canonical digits (no '+', no leading zeros) that BigInteger.ToString writes.
+                 writer.WriteStartObject();
+-                writer.WriteString("$bigint", number.ToString(CultureInfo.InvariantCulture));
++                writer.WriteString("$bigint"u8, System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(element));
+                 writer.WriteEndObject();
+                 break;
+             default:
+@@ -93,28 +97,18 @@ internal static class BigIntegerConverters
+     private static bool IsVerbatim(JsonElement element) => element.ValueKind switch
+     {
+         JsonValueKind.Object or JsonValueKind.Array => false,
+-        JsonValueKind.Number => !IsUnsafeInteger(element, out _),
++        JsonValueKind.Number => !IsUnsafeInteger(element),
+         _ => true,
+     };
+ 
+-    private static bool IsUnsafeInteger(JsonElement element, out BigInteger number)
++    private static bool IsUnsafeInteger(JsonElement element)
+     {
+-        number = default;
+-        if (element.TryGetInt64(out var safe) && safe >= -MaxSafeInteger && safe <= MaxSafeInteger)
+-        {
+-            return false;
+-        }
++        if (element.TryGetInt64(out var value)) return value is < -MaxSafeInteger or > MaxSafeInteger;
+ 
+-        // A fraction or an exponent is not an integer token: skip the parse (and the raw text string it used to need).
+-        var raw = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(element);
+-        return raw.IndexOfAny((byte)'.', (byte)'e', (byte)'E') < 0
+-            && TryParse(raw, out number)
+-            && BigInteger.Abs(number) > MaxSafeInteger;
++        // Not an Int64: an integer token (no fraction, no exponent) is beyond the Int64 range, so beyond ±(2^53−1) too.
++        return System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(element).IndexOfAny((byte)'.', (byte)'e', (byte)'E') < 0;
+     }
+ 
+-    private static bool TryParse<T>(ReadOnlySpan<byte> utf8, out T number) where T : INumberBase<T> =>
+-        T.TryParse(utf8, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out number!);
+-
+     internal static void WriteNode(Utf8JsonWriter writer, JsonNode node, JsonSerializerOptions options)
+     {
+         switch (node)
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index d49bec9..256bf16 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -2,6 +2,7 @@ using System.Buffers;
+ using System.Collections;
+ using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
++using System.Numerics;
+ using System.Runtime.CompilerServices;
+ using System.Text.Encodings.Web;
+ using System.Text.Json;
+@@ -49,7 +50,7 @@ internal sealed class InertiaPageWriter
+     private readonly ConcurrentDictionary<Type, bool> _containsProps = new();
+     private readonly ConcurrentDictionary<Type, (JsonTypeInfo Info, bool ContainsProps)> _types = new();
+     private readonly ConcurrentDictionary<Type, JsonPropertyInfo[]> _propSlots = new();
+-    private readonly JsonSerializerContext? _generated;
++    private readonly (JsonSerializerContext Context, bool Matches)[] _generated;
+     private readonly ConcurrentDictionary<(JsonPropertyInfo Property, JsonNumberHandling? Handling), JsonTypeInfo> _propertySerializers = new();
+     private readonly ConcurrentDictionary<(JsonConverter? Converter, JsonNumberHandling? Handling), JsonSerializerOptions> _memberOptions = new();
+     private readonly ConcurrentDictionary<Type, object> _defaultValues = new();
+@@ -60,6 +61,7 @@ internal sealed class InertiaPageWriter
+     private readonly ObjectPool<PropsWriter> _propsWriters;
+     private readonly JsonWriterOptions _jsonWriterOptions;
+     private readonly JsonWriterOptions _htmlWriterOptions;
++    private readonly JsonWriterOptions _htmlPageWriterOptions;
+ 
+     private readonly VersionProvider _versionProvider;
+     private readonly Lazy<InertiaPageWriter> _alternateIntegers;
+@@ -115,10 +117,11 @@ internal sealed class InertiaPageWriter
+ 
+         serializerOptions.MakeReadOnly();
+         SerializerOptions = serializerOptions;
+-        _generated = PreserveBigIntegers ? null : GeneratedContext(source);
++        _generated = GeneratedContexts(source);
+         var maxDepth = serializerOptions.MaxDepth == 0 ? 64 : serializerOptions.MaxDepth;
+         _jsonWriterOptions = new JsonWriterOptions { Encoder = source.Encoder, Indented = serializerOptions.WriteIndented, MaxDepth = maxDepth };
+         _htmlWriterOptions = new JsonWriterOptions { Encoder = HtmlSafeEncoder, MaxDepth = maxDepth };
++        _htmlPageWriterOptions = new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, MaxDepth = maxDepth };
+         _propsWriters = new DefaultObjectPool<PropsWriter>(new PropsWriterPolicy(this));
+     }
+ 
+@@ -143,6 +146,13 @@ internal sealed class InertiaPageWriter
+     /// <summary>Writer options whose output is valid JSON and safe inside a <c>&lt;script&gt;</c> element.</summary>
+     public JsonWriterOptions HtmlWriterOptions => _htmlWriterOptions;
+ 
++    /// <summary>
++    /// Writer options for the page <c>&lt;script&gt;</c> of an HTML response. Only <c>&lt;</c> needs escaping there, and
++    /// <see cref="PooledBufferWriter.EscapeHtmlScriptData"/> escapes every one after the page is written, so values keep the short JSON
++    /// escapes (<c>\"</c>, and <c>/</c>, <c>&amp;</c>, <c>'</c> as they are) instead of six-byte <c>\uXXXX</c> ones.
++    /// </summary>
++    public JsonWriterOptions HtmlPageWriterOptions => _htmlPageWriterOptions;
++
+     /// <summary>Writer options for JSON responses (the app's encoder and indentation).</summary>
+     public JsonWriterOptions JsonWriterOptions => _jsonWriterOptions;
+ 
+@@ -407,7 +417,8 @@ internal sealed class InertiaPageWriter
+             var containsProps = self.ContainsProps(t);
+             // A value that cannot hold props is serialized whole: through the app's generated context when the output is the same, so
+             // System.Text.Json can use the generated serialization code instead of its metadata converters.
+-            if (!containsProps && self._generated?.GetTypeInfo(t) is { } generated && self.HasPlainNames(info, []))
++            if (!containsProps && self.GeneratedInfo(t) is { } generated && self.HasPlainNames(info, [])
++                && !(self.PreserveBigIntegers && self.MayHoldBigIntegers(info, [])))
+             {
+                 info = generated;
+             }
+@@ -433,18 +444,43 @@ internal sealed class InertiaPageWriter
+         return true;
+     }
+ 
+-    // The app's source-generated context, when Inertia's options would write exactly what the context's own options write: it is the
+-    // first resolver (so it supplies every type it knows), and the settings that change the output are the same. The encoders differ,
+-    // but values go through the writer's encoder either way; names are checked per type by HasPlainNames.
+-    private static JsonSerializerContext? GeneratedContext(JsonSerializerOptions source)
++    // The source-generated contexts that lead the app's resolver chain, each with whether Inertia's options would write exactly what the
++    // context's own options write: the settings that change the output are the same. The encoders differ, but values go through the
++    // writer's encoder either way; names are checked per type by HasPlainNames. A later resolver that is not a context ends the list,
++    // since it may supply any type. ASP.NET Core's AddProblemDetails() (also called by AddValidation() and AddInertiaErrorPages())
++    // inserts its own context first, so a type is matched against the first context that knows it, not against the first context.
++    private static (JsonSerializerContext, bool)[] GeneratedContexts(JsonSerializerOptions source)
++    {
++        var contexts = new List<(JsonSerializerContext, bool)>();
++        foreach (var resolver in source.TypeInfoResolverChain)
++        {
++            if (resolver is not JsonSerializerContext context) break;
++            contexts.Add((context, WritesTheSame(source, context.Options)));
++        }
++
++        return [.. contexts];
++    }
++
++    // The type's generated metadata when the first leading context that knows the type writes what Inertia's options would.
++    private JsonTypeInfo? GeneratedInfo(Type type)
++    {
++        foreach (var (context, matches) in _generated)
++        {
++            if (context.GetTypeInfo(type) is { } info) return matches ? info : null;
++        }
++
++        return null;
++    }
++
++    private static bool WritesTheSame(JsonSerializerOptions source, JsonSerializerOptions generated)
+     {
+-        if (source.TypeInfoResolverChain is not [JsonSerializerContext context, ..]) return null;
+-        var generated = context.Options;
++        // AllowReadingFromString only changes reading: Web options have it and a context declared with a camelCase policy alone does not.
++        const JsonNumberHandling written = JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowNamedFloatingPointLiterals;
+ #pragma warning disable SYSLIB0020 // IgnoreNullValues is obsolete but still changes the output.
+         return source.Converters.Count == 0 && generated.Converters.Count == 0
+             && source.IgnoreNullValues == generated.IgnoreNullValues
+ #pragma warning restore SYSLIB0020
+-            && source.NumberHandling == generated.NumberHandling
++            && (source.NumberHandling & written) == (generated.NumberHandling & written)
+             && source.ReferenceHandler is null && generated.ReferenceHandler is null
+             && source.DefaultIgnoreCondition == generated.DefaultIgnoreCondition
+             && source.RespectNullableAnnotations == generated.RespectNullableAnnotations
+@@ -453,9 +489,7 @@ internal sealed class InertiaPageWriter
+             && source.IncludeFields == generated.IncludeFields
+             && source.PropertyNamingPolicy == generated.PropertyNamingPolicy
+             && source.DictionaryKeyPolicy == generated.DictionaryKeyPolicy
+-            && source.MaxDepth == generated.MaxDepth
+-            ? context
+-            : null;
++            && source.MaxDepth == generated.MaxDepth;
+     }
+ 
+     // Generated code writes property names pre-encoded with the default encoder; Inertia's encoder writes them differently only for
+@@ -477,6 +511,29 @@ internal sealed class InertiaPageWriter
+         return info.ElementType is not { } element || HasPlainNames(SerializerOptions.GetTypeInfo(element), visiting);
+     }
+ 
++    // With PreserveBigIntegers, Inertia's options add converters the generated code does not use: for the 64-bit and larger integers, and
++    // for the values that can hold one. A type whose members can hold none of them writes the same through the generated context. A
++    // custom converter may write members through the options, so any type with one is treated as holding them.
++    private bool MayHoldBigIntegers(JsonTypeInfo info, HashSet<Type> visiting)
++    {
++        var type = Nullable.GetUnderlyingType(info.Type) ?? info.Type;
++        if (type == typeof(long) || type == typeof(ulong) || type == typeof(Int128) || type == typeof(UInt128) || type == typeof(BigInteger)
++            || type == typeof(object) || type == typeof(JsonElement) || typeof(JsonNode).IsAssignableFrom(type))
++        {
++            return true;
++        }
++
++        if (!visiting.Add(type)) return false;
++        if (info.PolymorphismOptions is not null || info.Converter.GetType().Assembly != typeof(JsonSerializer).Assembly) return true;
++        foreach (var property in info.Properties)
++        {
++            if (property.CustomConverter is not null || MayHoldBigIntegers(SerializerOptions.GetTypeInfo(property.PropertyType), visiting)) return true;
++        }
++
++        return (info.ElementType is { } element && MayHoldBigIntegers(SerializerOptions.GetTypeInfo(element), visiting))
++            || (info.KeyType is { } key && MayHoldBigIntegers(SerializerOptions.GetTypeInfo(key), visiting));
++    }
++
+     /// <summary>Reads a POCO property the way System.Text.Json would write it.</summary>
+     public bool TryGetPropertyValue(JsonPropertyInfo property, object target, out object? value)
+     {
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index d7f291b..8d6c581 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -78,7 +78,7 @@ internal sealed partial class PropsWriter
+     public Utf8JsonWriter Begin(IBufferWriter<byte> buffer, bool htmlSafe, InertiaRequest request, string component, bool plan, IServiceProvider services, CancellationToken cancellationToken, bool broadcast = false, DevToolsCapture? capture = null)
+     {
+         var writer = htmlSafe
+-            ? _htmlWriter ??= new Utf8JsonWriter(buffer, _owner.HtmlWriterOptions)
++            ? _htmlWriter ??= new Utf8JsonWriter(buffer, _owner.HtmlPageWriterOptions)
+             : _jsonWriter ??= new Utf8JsonWriter(buffer, _owner.JsonWriterOptions);
+         writer.Reset(buffer);
+         _writer = writer;
+diff --git a/tests/Inertia.Net.Tests/GeneratedSerializerTests.cs b/tests/Inertia.Net.Tests/GeneratedSerializerTests.cs
+index 702edaf..63bcaa3 100644
+--- a/tests/Inertia.Net.Tests/GeneratedSerializerTests.cs
++++ b/tests/Inertia.Net.Tests/GeneratedSerializerTests.cs
+@@ -73,6 +73,37 @@ public sealed class GeneratedSerializerTests
+         Assert.NotSame(WebTestContext.Default.Options, Entry(harness, typeof(WebRow)).Options);
+     }
+ 
++    [Fact]
++    public async Task A_context_after_the_problem_details_context_is_used()
++    {
++        // AddProblemDetails() (and AddValidation(), AddInertiaErrorPages()) inserts ASP.NET Core's own context ahead of the app's.
++        var harness = new Harness(configureServices: services =>
++        {
++            services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, WebTestContext.Default));
++            services.AddProblemDetails();
++        });
++        Assert.Same(WebTestContext.Default.Options, Entry(harness, typeof(WebRow[])).Options);
++        Assert.Equal(await RenderAsync(Create(o => o.SerializerOptions.Converters.Add(new UnusedConverter())), inertia: true),
++            await RenderAsync(harness, inertia: true));
++    }
++
++    [Fact]
++    public void A_context_whose_options_differ_only_in_reading_is_used()
++    {
++        // A camelCase policy alone leaves NumberHandling strict, where the Web options allow reading numbers from strings.
++        var harness = Create(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, CamelTestContext.Default));
++        Assert.Same(CamelTestContext.Default.Options, Entry(harness, typeof(CamelRow)).Options);
++    }
++
++    [Fact]
++    public void A_type_an_earlier_context_knows_is_not_taken_from_a_later_one()
++    {
++        // The earlier context writes other names (no naming policy), and it supplies the type in the app's chain.
++        var harness = Create(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, PlainTestContext.Default));
++        Assert.NotSame(WebTestContext.Default.Options, Entry(harness, typeof(WebRow[])).Options);
++        Assert.NotSame(PlainTestContext.Default.Options, Entry(harness, typeof(WebRow[])).Options);
++    }
++
+     [Fact]
+     public void Types_with_names_the_encoders_write_differently_are_not_used()
+     {
+@@ -82,11 +113,34 @@ public sealed class GeneratedSerializerTests
+     }
+ 
+     [Fact]
+-    public void Preserving_big_integers_turns_it_off()
++    public async Task Preserving_big_integers_turns_it_off_for_types_that_can_hold_them()
+     {
+-        var harness = new Harness(o => o.PreserveBigIntegers = true, configureServices: services =>
+-            services.PostConfigure<JsonOptions>(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, WebTestContext.Default)));
+-        Assert.NotSame(WebTestContext.Default.Options, Entry(harness, typeof(WebRow)).Options);
++        static Harness Preserving(Action<JsonOptions>? configure = null) => new(o => o.PreserveBigIntegers = true, configureServices: services =>
++            services.PostConfigure<JsonOptions>(o =>
++            {
++                o.SerializerOptions.TypeInfoResolverChain.Insert(0, WebTestContext.Default);
++                configure?.Invoke(o);
++            }));
++        var harness = Preserving();
++        Assert.NotSame(WebTestContext.Default.Options, Entry(harness, typeof(BigRow[])).Options);
++        Assert.Same(WebTestContext.Default.Options, Entry(harness, typeof(WebRow[])).Options);
++
++        var slow = Preserving(o => o.SerializerOptions.Converters.Add(new UnusedConverter()));
++        Assert.NotSame(WebTestContext.Default.Options, Entry(slow, typeof(WebRow[])).Options);
++        var props = new InertiaProps { ["rows"] = Rows, ["big"] = new[] { new BigRow(9007199254740993L, [1L << 60]) } };
++        foreach (var inertia in new[] { false, true })
++        {
++            async Task<string> Render(Harness h)
++            {
++                var context = h.Context("/rows");
++                if (inertia) context.AsInertia();
++                return await Harness.ExecuteAsync(context, Inertia.Render("Rows", props));
++            }
++
++            var fast = await Render(harness);
++            Assert.Contains("9007199254740993", fast, StringComparison.Ordinal);
++            Assert.Equal(await Render(slow), fast);
++        }
+     }
+ 
+     private sealed class UnusedConverter : JsonConverter<Guid>
+@@ -101,9 +155,21 @@ public enum WebStatus { Open, Closed }
+ 
+ public sealed record WebRow(int Id, string? Title, string Text, WebStatus Status, DateTime At);
+ 
++public sealed record BigRow(long Id, List<long> Values);
++
+ public sealed record OddName([property: JsonPropertyName("a/b")] int Value);
+ 
+ [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+ [JsonSerializable(typeof(WebRow[]))]
+ [JsonSerializable(typeof(OddName[]))]
++[JsonSerializable(typeof(BigRow[]))]
+ internal sealed partial class WebTestContext : JsonSerializerContext;
++
++public sealed record CamelRow(int Id, string Name);
++
++[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
++[JsonSerializable(typeof(CamelRow))]
++internal sealed partial class CamelTestContext : JsonSerializerContext;
++
++[JsonSerializable(typeof(WebRow[]))]
++internal sealed partial class PlainTestContext : JsonSerializerContext;
+diff --git a/tests/Inertia.Net.Tests/PageWriterTests.cs b/tests/Inertia.Net.Tests/PageWriterTests.cs
+index 95fec38..9a95629 100644
+--- a/tests/Inertia.Net.Tests/PageWriterTests.cs
++++ b/tests/Inertia.Net.Tests/PageWriterTests.cs
+@@ -374,13 +374,10 @@ public class PageWriterTests
+         var html = await Harness.ExecuteAsync(context, Inertia.Render("</script>", new InertiaProps { ["corpus"] = corpus, ["</script>"] = 1 }));
+ 
+         var json = Harness.ExtractPageJson(html);
++        // Without '<' the script data can hold neither "</script" nor "<!--"; the other characters are written as JSON allows.
+         Assert.DoesNotContain('<', json);
+-        Assert.DoesNotContain('>', json);
+-        Assert.DoesNotContain('&', json);
+-        Assert.DoesNotContain('\'', json);
+-        Assert.DoesNotContain((char)0x2028, json);
+-        Assert.DoesNotContain((char)0x2029, json);
+         Assert.Equal(1, CountOf(html, "</script>"));
++        Assert.Contains("a/b", json, StringComparison.Ordinal);
+ 
+         var page = JsonNode.Parse(json)!;
+         Assert.Equal(corpus, page["props"]!["corpus"]!.AsArray().Select(n => (string)n!));
+diff --git a/tests/Inertia.Net.Tests/ResponseTests.cs b/tests/Inertia.Net.Tests/ResponseTests.cs
+index 58af40d..b6ca261 100644
+--- a/tests/Inertia.Net.Tests/ResponseTests.cs
++++ b/tests/Inertia.Net.Tests/ResponseTests.cs
+@@ -49,7 +49,7 @@ public class ResponseTests
+     {
+         var html = await Html("User/Edit", UserProps());
+         Assert.Equal(
+-            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"\u002Fuser\u002F123","version":"123"}""" + Div,
++            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"/user/123","version":"123"}""" + Div,
+             html);
+     }
+ 
+@@ -58,7 +58,7 @@ public class ResponseTests
+     {
+         var html = await Html("User/Edit", UserProps(("foo", Inertia.Defer(() => "bar", "default"))));
+         Assert.Equal(
+-            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"\u002Fuser\u002F123","version":"123","deferredProps":{"default":["foo"]}}""" + Div,
++            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"/user/123","version":"123","deferredProps":{"default":["foo"]}}""" + Div,
+             html);
+     }
+ 
+@@ -97,7 +97,7 @@ public class ResponseTests
+     {
+         var html = await Html("User/Edit", UserProps(("foo", Inertia.Merge("foo value")), ("bar", Inertia.Merge("bar value"))));
+         Assert.Equal(
+-            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"},"foo":"foo value","bar":"bar value"},"url":"\u002Fuser\u002F123","version":"123","mergeProps":["foo","bar"]}""" + Div,
++            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"},"foo":"foo value","bar":"bar value"},"url":"/user/123","version":"123","mergeProps":["foo","bar"]}""" + Div,
+             html);
+     }
+ 
+@@ -144,7 +144,7 @@ public class ResponseTests
+     {
+         var html = await Html("User/Edit", UserProps(("foo", Inertia.Defer(() => "foo value").Append()), ("bar", Inertia.Merge("bar value"))));
+         Assert.Equal(
+-            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"},"bar":"bar value"},"url":"\u002Fuser\u002F123","version":"123","mergeProps":["foo","bar"],"deferredProps":{"default":["foo"]}}""" + Div,
++            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"},"bar":"bar value"},"url":"/user/123","version":"123","mergeProps":["foo","bar"],"deferredProps":{"default":["foo"]}}""" + Div,
+             html);
+     }
+ 
+@@ -354,7 +354,7 @@ public class ResponseTests
+     {
+         var html = await Html("User/Edit", new InertiaProps { ["foo"] = Inertia.Once(() => "bar") });
+         Assert.Equal(
+-            Script + """{"component":"User\u002FEdit","props":{"errors":{},"foo":"bar"},"url":"\u002Fuser\u002F123","version":"123","onceProps":{"foo":{"prop":"foo","expiresAt":null}}}""" + Div,
++            Script + """{"component":"User/Edit","props":{"errors":{},"foo":"bar"},"url":"/user/123","version":"123","onceProps":{"foo":{"prop":"foo","expiresAt":null}}}""" + Div,
+             html);
+     }
+ 

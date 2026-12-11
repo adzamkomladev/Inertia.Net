@@ -1,0 +1,46 @@
+== base r1
+healthz         instr/req    40400  status=200 bytes=171 alloc=24 B/req wall=743.5 us/req
+json-small      instr/req    81369  status=200 bytes=557 alloc=793 B/req wall=804.3 us/req
+put-303         instr/req    53572  status=303 bytes=134 alloc=568 B/req wall=749.7 us/req
+flash-post      instr/req   173900  status=302 bytes=446 alloc=5921 B/req wall=1180.3 us/req
+consume-errors  instr/req   187768  status=200 bytes=693 alloc=4905 B/req wall=1360.6 us/req
+rt-flash        instr/req   369433  status=pair alloc=12082 B/pair wall=2011.5 us/pair
+rt-errors       instr/req   400422  status=pair alloc=13239 B/pair wall=2533.4 us/pair
+af-html         instr/req   104849  status=200 bytes=1097 alloc=2873 B/req wall=1069.9 us/req
+== all r1
+healthz         instr/req    39588  status=200 bytes=171 alloc=24 B/req wall=668.1 us/req
+json-small      instr/req    81249  status=200 bytes=557 alloc=792 B/req wall=751.2 us/req
+put-303         instr/req    50564  status=303 bytes=134 alloc=456 B/req wall=888.0 us/req
+flash-post      instr/req   175731  status=302 bytes=446 alloc=5967 B/req wall=901.3 us/req
+consume-errors  instr/req   184426  status=200 bytes=693 alloc=4897 B/req wall=848.6 us/req
+rt-flash        instr/req   280457  status=pair alloc=10650 B/pair wall=1681.1 us/pair
+rt-errors       instr/req   310270  status=pair alloc=11974 B/pair wall=2040.9 us/pair
+af-html         instr/req   100878  status=200 bytes=1097 alloc=1801 B/req wall=808.5 us/req
+== base r2
+healthz         instr/req    40668  status=200 bytes=171 alloc=25 B/req wall=664.1 us/req
+json-small      instr/req    79559  status=200 bytes=557 alloc=793 B/req wall=1197.0 us/req
+put-303         instr/req    52141  status=303 bytes=134 alloc=568 B/req wall=1031.0 us/req
+flash-post      instr/req   174200  status=302 bytes=446 alloc=5921 B/req wall=1231.4 us/req
+consume-errors  instr/req   188500  status=200 bytes=693 alloc=4905 B/req wall=1125.2 us/req
+rt-flash        instr/req   368080  status=pair alloc=12082 B/pair wall=2210.0 us/pair
+rt-errors       instr/req   399386  status=pair alloc=13239 B/pair wall=2202.9 us/pair
+af-html         instr/req   104986  status=200 bytes=1097 alloc=2873 B/req wall=785.1 us/req
+== all r2
+healthz         instr/req    39496  status=200 bytes=171 alloc=25 B/req wall=692.9 us/req
+json-small      instr/req    81129  status=200 bytes=557 alloc=793 B/req wall=838.2 us/req
+put-303         instr/req    51454  status=303 bytes=134 alloc=456 B/req wall=711.1 us/req
+flash-post      instr/req   176651  status=302 bytes=446 alloc=5972 B/req wall=983.5 us/req
+consume-errors  instr/req   183898  status=200 bytes=693 alloc=4897 B/req wall=1278.3 us/req
+rt-flash        instr/req   281112  status=pair alloc=10650 B/pair wall=1837.0 us/pair
+rt-errors       instr/req   311791  status=pair alloc=11974 B/pair wall=1788.2 us/pair
+af-html         instr/req   101843  status=200 bytes=1097 alloc=1800 B/req wall=773.8 us/req
+html-small identical
+put-303 identical
+flash-post identical
+consume-state identical
+consume-errors identical
+invalid-post identical
+rt-flash identical
+rt-errors identical
+af-html identical
+af-fresh identical

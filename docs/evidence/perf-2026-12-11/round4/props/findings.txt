@@ -1,0 +1,115 @@
+Props round 4 (props investigator, 2026-12-11). Base c041477. instructions:u on the render thread, min/median of 7 rounds after a 5 s warm-up
+(PROPS_WARMUP_MS=5000), exact B/op, response bytes. Box shared and loaded (load 5-7); wall times below are labelled and noisy.
+Patches are git diffs against c041477, each applies alone (git apply --check). props-r4-combined.patch = P1+P2+P3+P4+P5 (P3 merged onto P1).
+Probe: props-r4-probe.patch (round-3 probe + round-4 rows: "fp ", "bigint", "config", "rich", "typical deferred group", and modes
+"--props-probe dump" and "--props-probe compress").
+
+== Headline: the generated fast path is off in every sample and template app today ==
+ASP.NET Core's AddProblemDetails() setup (called by AddValidation() and Inertia's own AddInertiaErrorPages()) inserts
+ProblemDetailsJsonContext at index 0 of the HTTP JSON resolver chain when it runs after the app's ConfigureHttpJsonOptions. Inertia only
+uses the app context when it is chain[0] (InertiaPageWriter.cs:443), so it never does. Measured by instrumenting LookupType and running
+the samples (7 pages each):
+  MinimalApi.React     chain=ProblemDetailsJsonContext,AppJsonContext  generated DTO types 0/6 (base) -> 6/6 (P1)
+  FastEndpoints.Svelte chain=ProblemDetailsJsonContext,AppJsonContext  0/6 -> 6/6 (P1)
+  Mvc.Vue              chain=ProblemDetailsJsonContext only            0/6 -> 0/6 (P1); 6/6 with P1+P5
+  Template (content/common/Program.cs:21-22) and benchmarks/frameworks/inertianet (Program.cs:13,39): same order, not run (static).
+JSON bodies of all 7 pages byte-identical base vs P1 (React) and P1 vs P1+P5 (MVC).
+Second miss: the check compares NumberHandling exactly. Web options have AllowReadingFromString; a context declared with
+PropertyNamingPolicy=CamelCase alone has Strict. Reading-only, but it disables the path.
+
+== P1 (M) InertiaPageWriter.cs:52,118,410,439-460 ==
+Change: per-type match. The leading JsonSerializerContexts of the chain are kept with whether their options write what Inertia's would; a
+type uses the first leading context that knows it, and only if that context matches (a non-context resolver ends the list). NumberHandling
+compared on the write bits only (WriteAsString | AllowNamedFloatingPointLiterals).
+                                   base                 P1
+  web+pd 1000 rows (JSON)          2,289,569 / 497 B    1,289,568 / 185 B   -43.7%
+  web+pd 25 rows                   77,131 / 496 B       52,038 / 184 B      -32.5%
+  camelCase-only context 1000      2,309,929 / 497 B    1,289,580 / 185 B   -44.2%
+  camelCase-only context 25        77,711               52,154              -32.9%
+  typical page web+pd JSON         139,142 / 3,688 B    102,426 / 3,032 B   -26.4%
+  typical page web+pd HTML         147,293 / 3,752 B    110,531 / 3,096 B   -25.0%
+  context already first (fp web)   1,290,245            1,289,572           unchanged
+Verified: --check, --props-probe check (117 rows), --hot-check, --feature-probe check byte-identical; 3 new GeneratedSerializerTests
+(problem details context first, camelCase-only context, earlier context that knows the type wins); the first two fail on c041477.
+Risk: a type supplied by an earlier non-matching context is still written by that context's metadata (test). Context-level converters of an
+earlier context are not looked at (they do not apply on Inertia's options either). No API or protocol change.
+Patch: P1-generated-context-per-type.patch
+
+== P2 (S, policy) InertiaPageWriter.cs:121, PropsWriter.cs:81 ==
+Change: the HTML page writer uses JavaScriptEncoder.UnsafeRelaxedJsonEscaping; the existing EscapeHtmlScriptData pass already escapes
+every '<' after the page is written (PooledBufferWriter.cs:51), which alone keeps </script and <!-- out. JavaScriptEncoder.Create cannot
+drop the 6-byte escapes of " ' & > + ` (always escaped; measured), so the relaxed encoder is the only way. Cache entries keep the HTML-safe encoder.
+                                   base                                   P2
+  rich html (article + 25 links)   8,671 B, br 921, gzip 1,150; 280,119   5,756 B (-33.6%), br 842 (-8.6%), gzip 1,044 (-9.2%); 170,381 (-39.2%)
+  typical html                     3,765 B; 140,117                       3,755 B; 137,392 (-1.9%)
+  React sample /users HTML         3,195 B, br 1,435, gzip 1,689          3,049 (-4.6%), 1,387 (-3.3%), 1,634 (-3.3%); other 6 pages -0.3..-0.9% raw
+JSON responses unchanged (all JSON rows identical). HTML rows change: "/" -> "/", """ -> "\"" etc.
+Verified: JSON rows of all four checks identical, HTML rows differ as intended; Inertia.Net.Tests (5 ResponseTests expectations and one
+PageWriterTests assertion updated: '<' absent, one </script>, round trip), IntegrationTests, Testing.Tests pass.
+Risk: protocol.md section 5 and README promise <, >, & and / escaped: doc change + deviation 18 in the patch. A custom IInertiaRootView
+that puts PageJson in an attribute (not the documented script element) would break. Laravel escapes '/' as '\/' instead. Needs a decision.
+Patch: P2-html-page-json-short-escapes.patch
+
+== P3 (S) InertiaPageWriter.cs:118,410 (+MayHoldBigIntegers) ==
+Change: with PreserveBigIntegers the generated path stays on for types whose graph holds no long/ulong/Int128/UInt128/BigInteger/object/
+JsonElement/JsonNode, no custom converter and no polymorphism (today: off for every type).
+                                   base (same row order)        P3
+  PreserveBigIntegers dto 1000     2,086,818-2,116,912 / 497 B  1,288,491-1,291,494 / 185 B  -38..-39%
+  PreserveBigIntegers typical      132,040-133,079 / 3,688 B    128,656-128,798 / 3,376 B    -2.5% (Page<T> has long fields)
+  long rows 1000 (filtered run)    1,570,220                    1,566,106                    unchanged
+  (On top of P1, PD-first app: dto 1000 2,289,416 -> 1,288,609; typical 139,417 -> 130,051.)
+Note: cross-row JIT order moves "long rows" between 1.48M and 1.57M on base too; compare filtered runs.
+Cost of the option itself (P1 build): typical +36%, dto 1000 +78% before this patch.
+Verified: four checks byte-identical; test reworked (types with longs off, others on, output equal to the converter-forced path); fails on base.
+Risk: graph walk must cover every way a big integer reaches a converter; conservative on object, custom converters, keys. No API change.
+Patch: P3-bigintegers-keep-generated-path.patch
+
+== P4 (S) BigIntegerConverters.cs:30-60,92-108 ==
+Change: the DOM walk under PreserveBigIntegers writes property names from the raw UTF-8 name (property.Name only when it holds escapes) and
+the $bigint digits from the raw token (a JSON integer token is canonical); unsafe check without a BigInteger parse. Used for JsonElement/
+JsonNode props and for every cached prop hit under the option (PropsWriter.cs:819-823).
+  element rows 100, option on      1,308,844 instr / 18,832 B   743,003 / 432 B   -43.2%, -98% alloc
+  BigIntegerDomProbe rows-100      18,400 B/render, 115.8 us    0 B, 52.0 us (wall, loaded box)
+  BigIntegerDomProbe 500 ints      18.9 us                      12.9 us (wall)
+Verified: same output hashes (probe + BigIntegerDomProbe), four checks identical, BigIntegerConverterTests (escaped names, UInt128 max,
+-0, 1.00, 1e20) pass.
+Risk: relies on JSON integer tokens having no '+' or leading zeros (the reader rejects them). No API change.
+Patch: P4-bigint-dom-no-strings.patch
+
+== P5 (S, sample) samples/Mvc.Vue/AppState.cs, Program.cs ==
+Change: the MVC sample registers a Web AppJsonContext in the HTTP JSON options (it used reflection metadata; README:617 already says MVC
+apps must use ConfigureHttpJsonOptions). Needs P1 (AddValidation puts the problem details context first).
+  reflection vs generated, 25 rows   72,986 -> 51,998 (-28.8%); 1000 rows 2,112,243 -> 1,290,388 (-38.9%)
+Verified: Mvc.Vue builds -warnaserror; with P1, 6/6 DTO types generated; JSON of 7 pages byte-identical. Playwright not run.
+Patch: P5-mvc-sample-json-context.patch
+
+== Measured, left alone ==
+- Shared/static props (20 settings): increment over an empty page (18,270): InertiaProps dict +15.0k, typed record (generated) +6.7k,
+  JsonElement +11.2k, Prop(...).Cache() on the memory store +3.5k, raw UTF-8 splice (scratch prototype, not a patch) +1.8k. No raw-JSON API
+  exists; .Cache() already splices raw bytes. A new API would save ~1.7k per 20-key object over Cache(): not worth new public API. Docs:
+  typed record or .Cache() for app config/flags.
+- Compression (System.IO.Compression, ResponseCompression default level Fastest), typical JSON page 3,215 B, render 101k instr:
+  gzip 1,049 B 83k; br 829 B 117k; gzip Optimal 779 B 246k; br Optimal 689 B 449k. 1000 rows 72.5 KB (render 1.29M): gzip 12.8 KB 0.68M;
+  br 5.4 KB 1.13M; br Optimal 2.9 KB 3.6M. Compression costs about as much as rendering. Inertia's write: page buffered (no partial 200, by
+  design), one copy to the body writer; that copy is negligible next to compression (estimate, not measured). Docs only.
+- Deferred groups: @inertiajs/core 3.11.0 loadDeferredProps (dist/index.js:4133) issues one doReload({only}) per group. The server cannot
+  merge them within the protocol. Typical page: 2 groups = 2 requests of 27.4k instr / 182 B each, vs 31.9k / 213 B if one group: each extra
+  group ~ +23k render instr plus a full HTTP request. Requests per first view = 1 + groups. Docs: few groups.
+- Payload: scroll reload sends only the requested page (2,150 B vs 3,215 B first visit); merge props resend what the app passes (app-side);
+  sharedProps (38 B) on partials, errors {} and onceProps expiresAt:null are protocol. Null omission is app-chosen and honored by P1.
+- IAsyncEnumerable props throw NotSupportedException ("can only be serialized using async serialization methods") from WritePlain
+  (PropsWriter.cs:961). The page is fully buffered, so streaming would gain nothing; support = materializing. Not perf; docs.
+- MongoDB helpers (mongo:8.0, 100k docs, wall us min-median, noisy): ToPageAsync with count 23,117-27,319 (CountDocuments 20,321-22,994);
+  countTotal:false 764-1,008; ToCappedPageAsync(1000) 3,049-4,941; ToCursorPageAsync 841-1,220; EstimatedDocumentCount 826-882. Helper vs
+  hand-written: +1-2 KB alloc/call, time within noise. Parallel find+count: no gain at 100k (count-bound). All 29 Mongo tests pass.
+  Lever is docs (capped, cursor, countTotal:false for big collections); EstimatedDocumentCount is approximate, not proposed. Container removed.
+
+== Verified (combined state) ==
+dotnet build src/Inertia.Net -warnaserror --no-incremental (net10.0, net11.0); Inertia.Net.Tests 1244/1244 net10, 1247/1247 net11;
+IntegrationTests 964/964 net10; Testing.Tests 73/73 net10; Mvc.Vue build -warnaserror. Per patch: P3 standalone 1241/1241 net10;
+P2 alone: all but the (then absent) P1/P3 tests pass.
+
+== Not run ==
+Wall-clock A/B under load, AOT smoke (P1/P3 add no reflection: JsonTypeInfo walks and typeof checks only), full solution build/pack,
+IntegrationTests net11, Playwright on samples, template instantiation, the benchmarks/frameworks app (needs Postgres/Redis), Mongo in
+instructions, EF Core.

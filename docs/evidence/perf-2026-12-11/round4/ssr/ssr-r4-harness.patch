@@ -1,0 +1,245 @@
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/r4/e2e-app.sh b/tests/Inertia.Net.Benchmarks/ssr/r4/e2e-app.sh
+new file mode 100755
+index 0000000..c9a4cde
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/r4/e2e-app.sh
+@@ -0,0 +1,39 @@
++#!/usr/bin/env bash
++# e2e-app.sh <sample> <ssr-variant-dir> <path> <connections> [instances]
++# Starts the sample (Release, Production, managed Node SSR from ./ssr), loads <path> through Kestrel + root view with the
++# HostingProbe load client, perf-stats .NET and every Node process for an 8 s window inside a 12 s run, prints one line.
++# Extra env for Node (INERTIA_SSR_THREADS, INERTIA_SSR_PAGE_PASSTHROUGH) is inherited from the caller.
++set -uo pipefail
++W=/root/work/OpenSource/Inertia.Net/.claude/worktrees/agent-a8f8e189b4894a4eb
++LOAD=$W/tests/Inertia.Net.HostingProbe/bin/Release/net10.0/Inertia.Net.HostingProbe.dll
++sample=$1; variant=$2; path=$3; c=$4; inst=${5:-1}
++case $sample in MinimalApi.React) port=15101 ssr=14101;; Mvc.Vue) port=15201 ssr=14201;; FastEndpoints.Svelte) port=15301 ssr=14301;; esac
++cd $W/samples/$sample
++rm -rf ssr && cp -r $variant ssr
++log=$(mktemp)
++ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS=http://127.0.0.1:$port INERTIA_SSR=1 INERTIA_SSR_PORT=$ssr Logging__LogLevel__Default=Warning \
++  Inertia__Ssr__NodeProcess__Instances=$inst dotnet bin/Release/net10.0/$sample.dll > $log 2>&1 &
++app=$!
++for i in $(seq 1 120); do
++  curl -sf -o /dev/null http://127.0.0.1:$port$path && grep -q . <(curl -s http://127.0.0.1:$port$path | grep -o 'data-server-rendered') && break
++  sleep 0.5
++done
++nodes=$(pgrep -P $app -d, node)
++dotnet $LOAD load http://127.0.0.1:$port$path --connections $c --warmup 2 --seconds 12 --expect data-server-rendered > $log.load &
++lp=$!
++sleep 4
++perf stat -x, -e instructions:u,task-clock -p $nodes -o $log.node -- sleep 8 &
++perf stat -x, -e instructions:u,task-clock -p $app -o $log.net -- sleep 8
++wait $lp
++rss=0; for n in ${nodes//,/ }; do rss=$((rss + $(awk '/VmRSS/{print $2}' /proc/$n/status))); done
++netrss=$(awk '/VmRSS/{print $2}' /proc/$app/status)
++rps=$(grep -o '"rps":[0-9.]*' $log.load | cut -d: -f2)
++errs=$(grep -o '"errors":[0-9]*' $log.load | cut -d: -f2)
++p50=$(grep -o '"p50Ms":[0-9.]*' $log.load | cut -d: -f2)
++ni=$(awk -F, '$3 ~ /instructions/ {print $1}' $log.node); nt=$(awk -F, '$3 ~ /task-clock/ {print $1}' $log.node)
++di=$(awk -F, '$3 ~ /instructions/ {print $1}' $log.net); dt=$(awk -F, '$3 ~ /task-clock/ {print $1}' $log.net)
++awk -v s=$sample -v v=$variant -v p=$path -v c=$c -v r=$rps -v e=$errs -v p50=$p50 -v ni=$ni -v nt=$nt -v di=$di -v dt=$dt -v rss=$rss -v nrss=$netrss -v env="${INERTIA_SSR_THREADS:-1}t/i$inst/pt${INERTIA_SSR_PAGE_PASSTHROUGH:-1}" \
++  'BEGIN { n = r * 8; printf "%s %s %s c=%s %s rps=%.0f err=%s p50=%sms node_instr/req=%.0f node_ms/req=%.3f net_instr/req=%.0f net_ms/req=%.3f node_rss=%.0fMiB net_rss=%.0fMiB\n", s, v, p, c, env, r, e, p50, ni/n, nt/n, di/n, dt/n, rss/1024, nrss/1024 }'
++kill $app; wait $app 2>/dev/null
++for n in ${nodes//,/ }; do kill $n 2>/dev/null; done
++rm -f $log $log.load $log.node $log.net
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/r4/eng.sh b/tests/Inertia.Net.Benchmarks/ssr/r4/eng.sh
+new file mode 100755
+index 0000000..d973542
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/r4/eng.sh
+@@ -0,0 +1,16 @@
++#!/usr/bin/env bash
++# eng.sh <quickjs|v8> <fw> <workers> <n1> <n2>: process instructions:u per embedded render through the gateway,
++# (count at n2 - count at n1) / (n2 - n1), like engine-ab.sh (TieredCompilation=0). Env: SSR_RECYCLE, SSR_PAGE, SSR_ENGINE_PATH.
++# Also prints the probe's own renders/s line of the n2 run.
++set -uo pipefail
++W=/root/work/OpenSource/Inertia.Net/.claude/worktrees/agent-a8f8e189b4894a4eb
++export SSR_FIXTURES=$W/tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures LD_LIBRARY_PATH=$W/artifacts/native/linux-x64
++engine=$1; fw=$2; w=$3; n1=$4; n2=$5
++count() {
++  DOTNET_TieredCompilation=0 SSR_ENGINE_PATH=${SSR_ENGINE_PATH:-gateway} SSR_WARM=${WARM:-200} SSR_COUNT=$1 SSR_BUNDLE=$W/.perf/ssr/bundles/$fw-object.js \
++    perf stat -x, -e instructions:u -o /dev/stdout dotnet $W/.perf/ab/base/Inertia.Net.Benchmarks.dll --ssr-perf engine $engine $fw $w 1
++}
++a=$(count $n1 | awk -F, '$3 ~ /instructions/ {print $1}')
++out=$(count $n2)
++b=$(echo "$out" | awk -F, '$3 ~ /instructions/ {print $1}')
++echo "$engine $fw w=$w recycle=${SSR_RECYCLE:-1000} page=${SSR_PAGE:-todos-25}: $(( (b - a) / (n2 - n1) )) instr/render | $(echo "$out" | grep -E 'renders/s|start:' | tr '\n' ' ')"
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/r4/fetch-app.sh b/tests/Inertia.Net.Benchmarks/ssr/r4/fetch-app.sh
+new file mode 100755
+index 0000000..e86339c
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/r4/fetch-app.sh
+@@ -0,0 +1,12 @@
++#!/usr/bin/env bash
++# fetch-app.sh <sample> <variant> <outdir> <path...>: starts the sample like e2e-app.sh and saves each page's HTML.
++set -uo pipefail
++W=/root/work/OpenSource/Inertia.Net/.claude/worktrees/agent-a8f8e189b4894a4eb
++sample=$1; variant=$2; out=$3; shift 3
++case $sample in MinimalApi.React) port=15101 ssr=14101;; Mvc.Vue) port=15201 ssr=14201;; FastEndpoints.Svelte) port=15301 ssr=14301;; esac
++cd $W/samples/$sample; rm -rf ssr && cp -r $variant ssr; mkdir -p $out
++ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS=http://127.0.0.1:$port INERTIA_SSR=1 INERTIA_SSR_PORT=$ssr Logging__LogLevel__Default=Warning dotnet bin/Release/net10.0/$sample.dll > $out/app.log 2>&1 &
++app=$!
++for i in $(seq 1 120); do curl -s http://127.0.0.1:$port/ 2>/dev/null | grep -q data-server-rendered && break; sleep 0.5; done
++for p in "$@"; do curl -s "http://127.0.0.1:$port$p" > "$out/$(echo $p | tr '/?=&' '____').html"; done
++nodes=$(pgrep -P $app -d' ' node); kill $app; wait $app 2>/dev/null; for n in $nodes; do kill $n 2>/dev/null; done
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/r4/probe-e2e.sh b/tests/Inertia.Net.Benchmarks/ssr/r4/probe-e2e.sh
+new file mode 100755
+index 0000000..619aa93
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/r4/probe-e2e.sh
+@@ -0,0 +1,32 @@
++#!/usr/bin/env bash
++# probe-e2e.sh <runtime: node|quickjs|v8> <path> <connections> [workers]
++# HostingProbe PROBE_MODE=ssr (Kestrel + root view + Ssr.Mode Required), loaded with its own load client for 12 s; perf stat of the app and
++# any Node child for 8 s inside it. Extra env (PROBE_SSR_COMMON_BUNDLE, NODE_OPTIONS, DOTNET_*) is inherited. Prints one line.
++set -uo pipefail
++S=/tmp/claude-0/-root-work-OpenSource-Inertia-Net/89d7d27b-b944-488e-b995-d4998e6bedf1/scratchpad/r4-ssr
++rt=$1; path=$2; c=$3; w=${4:-1}; port=${PORT:-15401}; ssrport=${SSRPORT:-14401}
++log=$(mktemp); pp=
++cd ${PROBE_DIR:-$S/probe}
++PROBE_MODE=ssr PROBE_SSR=$rt PROBE_SSR_WORKERS=$w PROBE_SSR_PORT=$ssrport PROBE_SSR_QUEUE_TIMEOUT_MS=10000 ASPNETCORE_URLS=http://127.0.0.1:$port \
++  dotnet Inertia.Net.HostingProbe.dll > $log 2>&1 &
++app=$!
++for i in $(seq 1 120); do curl -s http://127.0.0.1:$port$path 2>/dev/null | grep -q "${EXPECT:-data-server-rendered}" && break; sleep 0.5; done
++nodes=$(pgrep -P $app -d, 'node|bun')
++dotnet $S/probe/Inertia.Net.HostingProbe.dll load "http://127.0.0.1:$port$path" --connections $c --warmup 2 --seconds ${SECS:-12} --expect "${EXPECT:-data-server-rendered}" > $log.load &
++lp=$!
++sleep ${WARMS:-4}
++if [ -n "$nodes" ]; then perf stat -x, -e instructions:u,task-clock -p $nodes -o $log.node -- sleep 8 & pp=$!; fi
++perf stat -x, -e instructions:u,task-clock -p $app -o $log.net -- sleep 8
++wait $lp $pp 2>/dev/null
++rss=0; for n in ${nodes//,/ }; do rss=$((rss + $(awk '/VmRSS/{print $2}' /proc/$n/status))); done
++netrss=$(awk '/VmRSS/{print $2}' /proc/$app/status)
++rps=$(grep -o '"rps":[0-9.]*' $log.load | cut -d: -f2); errs=$(grep -o '"errors":[0-9]*' $log.load | cut -d: -f2); p50=$(grep -o '"p50Ms":[0-9.]*' $log.load | cut -d: -f2)
++ni=0; nt=0
++if [ -f $log.node ]; then ni=$(awk -F, '$3 ~ /instructions/ {print $1}' $log.node); nt=$(awk -F, '$3 ~ /task-clock/ {print $1}' $log.node); fi
++di=$(awk -F, '$3 ~ /instructions/ {print $1}' $log.net); dt=$(awk -F, '$3 ~ /task-clock/ {print $1}' $log.net)
++awk -v t="${TAG:-$rt}" -v p=$path -v c=$c -v w=$w -v r=$rps -v e=$errs -v p50=$p50 -v ni=$ni -v nt=$nt -v di=$di -v dt=$dt -v rss=$rss -v nrss=$netrss \
++  'BEGIN { n = r * 8; printf "%s %s c=%s w=%s rps=%.0f err=%s p50=%sms node_Minstr/req=%.2f node_ms/req=%.3f net_Minstr/req=%.2f net_ms/req=%.3f total_ms/req=%.3f renders/core-s=%.0f node_rss=%.0fMiB net_rss=%.0fMiB\n", t, p, c, w, r, e, p50, ni/n/1e6, nt/n, di/n/1e6, dt/n, (nt+dt)/n, 1000*n/(nt+dt), rss/1024, nrss/1024 }'
++kill $app; wait $app 2>/dev/null
++for n in ${nodes//,/ }; do kill $n 2>/dev/null; done
++if [ -n "${KEEPLOG:-}" ]; then cp $log $S/last-app.log; fi
++rm -f $log $log.load $log.node $log.net
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/r4/prof-net.sh b/tests/Inertia.Net.Benchmarks/ssr/r4/prof-net.sh
+new file mode 100755
+index 0000000..1e6b86b
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/r4/prof-net.sh
+@@ -0,0 +1,19 @@
++#!/usr/bin/env bash
++# prof-net.sh <runtime> <path> <connections> <out>: perf record (instructions:u) of the HostingProbe .NET process for 8 s under load, perf map on.
++set -uo pipefail
++S=/tmp/claude-0/-root-work-OpenSource-Inertia-Net/89d7d27b-b944-488e-b995-d4998e6bedf1/scratchpad/r4-ssr
++rt=$1; path=$2; c=$3; out=$4; port=15411; ssrport=14411
++cd $S/probe
++DOTNET_PerfMapEnabled=1 PROBE_MODE=ssr PROBE_SSR=$rt PROBE_SSR_WORKERS=1 PROBE_SSR_PORT=$ssrport PROBE_SSR_QUEUE_TIMEOUT_MS=10000 ASPNETCORE_URLS=http://127.0.0.1:$port \
++  dotnet Inertia.Net.HostingProbe.dll > /dev/null 2>&1 &
++app=$!
++for i in $(seq 1 120); do curl -s http://127.0.0.1:$port$path 2>/dev/null | grep -q data-server-rendered && break; sleep 0.5; done
++nodes=$(pgrep -P $app -d' ' node)
++dotnet $S/probe/Inertia.Net.HostingProbe.dll load "http://127.0.0.1:$port$path" --connections $c --warmup 2 --seconds ${SECS:-12} > $out.load &
++lp=$!
++sleep ${WARMS:-4}
++perf record -e instructions:u -c 20000 -g -p $app -o $out.data -- sleep 6 2>/dev/null
++wait $lp
++kill $app; wait $app 2>/dev/null
++for n in $nodes; do kill $n 2>/dev/null; done
++cat $out.load
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/r4/round-b.sh b/tests/Inertia.Net.Benchmarks/ssr/r4/round-b.sh
+new file mode 100644
+index 0000000..1c6537d
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/r4/round-b.sh
+@@ -0,0 +1,12 @@
++#!/usr/bin/env bash
++# Instances scaling (stock Node server, c=8), thread-pool spin off vs on, Node semi-space on todos-100; interleaved, 2 rounds.
++S=/tmp/claude-0/-root-work-OpenSource-Inertia-Net/89d7d27b-b944-488e-b995-d4998e6bedf1/scratchpad/r4-ssr
++cd $S
++export SECS=28 WARMS=18
++for r in 1 2; do
++  for w in 1 2 4; do TAG=node-inst$w timeout 100 ./probe-e2e.sh node '/todos?perPage=25' 8 $w; done
++  TAG=node-spin-default timeout 100 ./probe-e2e.sh node '/todos?perPage=25' 2
++  DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0 TAG=node-spin-0 timeout 100 ./probe-e2e.sh node '/todos?perPage=25' 2
++  TAG=node-semi-default timeout 100 ./probe-e2e.sh node '/todos?perPage=100' 2
++  NODE_OPTIONS=--max-semi-space-size=32 TAG=node-semi-32 timeout 100 ./probe-e2e.sh node '/todos?perPage=100' 2
++done
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/r4/round-c.sh b/tests/Inertia.Net.Benchmarks/ssr/r4/round-c.sh
+new file mode 100644
+index 0000000..5567e5e
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/r4/round-c.sh
+@@ -0,0 +1,10 @@
++#!/usr/bin/env bash
++# Per-core cost at saturation (c=8, one worker / one Node process): stock Node vs QuickJS vs V8, interleaved, 2 rounds.
++S=/tmp/claude-0/-root-work-OpenSource-Inertia-Net/89d7d27b-b944-488e-b995-d4998e6bedf1/scratchpad/r4-ssr
++cd $S
++export SECS=28 WARMS=18
++for r in 1 2; do
++  for p in '/todos?perPage=25' '/' '/todos?perPage=100'; do
++    for rt in node quickjs v8; do TAG=$rt-c8 timeout 100 ./probe-e2e.sh $rt "$p" 8 1; done
++  done
++done
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/r4/round-d.sh b/tests/Inertia.Net.Benchmarks/ssr/r4/round-d.sh
+new file mode 100644
+index 0000000..4bbb493
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/r4/round-d.sh
+@@ -0,0 +1,13 @@
++#!/usr/bin/env bash
++# Embedded per-render overhead: QuickJS recycle every render vs every 1000 (React todos-25, gateway path), and worker-count scaling.
++S=/tmp/claude-0/-root-work-OpenSource-Inertia-Net/89d7d27b-b944-488e-b995-d4998e6bedf1/scratchpad/r4-ssr
++cd $S
++for r in 1 2; do
++  SSR_RECYCLE=1000 ./eng.sh quickjs react 1 300 1500
++  SSR_RECYCLE=1 ./eng.sh quickjs react 1 50 250
++  SSR_RECYCLE=1000000 ./eng.sh quickjs react 1 300 1500
++done
++for r in 1 2; do
++  for w in 1 2 4 8; do SSR_ENGINE_PATH=direct ./eng.sh quickjs react $w 400 $((1600 * w)); done
++  for w in 1 4; do SSR_ENGINE_PATH=direct ./eng.sh v8 react $w 1000 $((6000 * w)); done
++done
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/r4/round-e.sh b/tests/Inertia.Net.Benchmarks/ssr/r4/round-e.sh
+new file mode 100644
+index 0000000..4c3e952
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/r4/round-e.sh
+@@ -0,0 +1,8 @@
++#!/usr/bin/env bash
++# NodeProcess.Instances 1/2/4 with the default MaxActive (8 per server), stock Node server, c=8, React todos-25; 2 rounds interleaved.
++S=/tmp/claude-0/-root-work-OpenSource-Inertia-Net/89d7d27b-b944-488e-b995-d4998e6bedf1/scratchpad/r4-ssr
++cd $S
++export SECS=28 WARMS=18 PROBE_DIR=$S/probe2 PROBE_SSR_MAX_ACTIVE=8
++for r in 1 2; do
++  for w in 1 2 4; do TAG=node-inst$w-ma8 timeout 100 ./probe-e2e.sh node '/todos?perPage=25' 8 $w; done
++done
+diff --git a/tests/Inertia.Net.Benchmarks/ssr/r4/summ.sh b/tests/Inertia.Net.Benchmarks/ssr/r4/summ.sh
+new file mode 100755
+index 0000000..3f17a35
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/ssr/r4/summ.sh
+@@ -0,0 +1,11 @@
++#!/usr/bin/env bash
++# summ.sh <results.txt>: per tag+path, the values of each round (min-max) for rps, node/net Minstr per request, total ms per request, RSS.
++awk '{
++  k = $1 " " $2 " " $4
++  for (i = 3; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] + 0 }
++  n[k]++; order[k] = order[k] ? order[k] : ++seen
++  rps[k] = rps[k] " " v["rps"]; ni[k] = ni[k] " " v["node_Minstr/req"]; di[k] = di[k] " " v["net_Minstr/req"]
++  tm[k] = tm[k] " " v["total_ms/req"]; rc[k] = rc[k] " " v["renders/core-s"]; rs[k] = rs[k] " " v["node_rss"] "+" v["net_rss"]; er[k] += v["err"]
++} END {
++  for (k in order) printf "%3d %-40s rps:%s | node Minstr:%s | net Minstr:%s | total ms/req:%s | renders/core-s:%s | RSS MiB node+net:%s | err %d\n", order[k], k, rps[k], ni[k], di[k], tm[k], rc[k], rs[k], er[k]
++}' "$1" | sort -n | cut -c5-
+diff --git a/tests/Inertia.Net.HostingProbe/Program.cs b/tests/Inertia.Net.HostingProbe/Program.cs
+index 146660f..d019f44 100644
+--- a/tests/Inertia.Net.HostingProbe/Program.cs
++++ b/tests/Inertia.Net.HostingProbe/Program.cs
+@@ -53,7 +53,7 @@ if (inertia)
+                 : 1;
+             if (workers > 64) throw new InvalidOperationException("PROBE_SSR_WORKERS must be between 1 and 64.");
+             o.Ssr.Mode = runtime == "off" ? SsrMode.Disabled : SsrMode.Required;
+-            o.Ssr.Concurrency.MaxActive = workers;
++            o.Ssr.Concurrency.MaxActive = int.TryParse(Environment.GetEnvironmentVariable("PROBE_SSR_MAX_ACTIVE"), out var maxActive) ? maxActive : workers;
+             switch (runtime)
+             {
+                 case "off":

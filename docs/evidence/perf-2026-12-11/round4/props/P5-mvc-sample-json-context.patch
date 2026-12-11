@@ -1,0 +1,46 @@
+diff --git a/samples/Mvc.Vue/AppState.cs b/samples/Mvc.Vue/AppState.cs
+index 4887b14..770e62c 100644
+--- a/samples/Mvc.Vue/AppState.cs
++++ b/samples/Mvc.Vue/AppState.cs
+@@ -1,4 +1,6 @@
+ using System.ComponentModel.DataAnnotations;
++using System.Text.Json;
++using System.Text.Json.Serialization;
+ 
+ namespace Mvc.Vue;
+ 
+@@ -49,6 +51,22 @@ public sealed class NewsletterForm
+     public string? Email { get; set; }
+ }
+ 
++/// <summary>
++/// The props' JSON contracts. Inertia writes props with the HTTP JSON options (<c>ConfigureHttpJsonOptions</c>), also in an MVC app:
++/// with this context the values go through generated serialization code instead of reflection metadata.
++/// </summary>
++[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
++[JsonSerializable(typeof(Stats))]
++[JsonSerializable(typeof(Plans))]
++[JsonSerializable(typeof(Page<Post>))]
++[JsonSerializable(typeof(CursorPage<Post>))]
++[JsonSerializable(typeof(Page<User>))]
++[JsonSerializable(typeof(LoginPage))]
++[JsonSerializable(typeof(Flash))]
++[JsonSerializable(typeof(Counter))]
++[JsonSerializable(typeof(Inbox))]
++internal sealed partial class AppJsonContext : JsonSerializerContext;
++
+ /// <summary>In-memory demo state shared by all requests (a sample, not a database).</summary>
+ internal static class AppState
+ {
+diff --git a/samples/Mvc.Vue/Program.cs b/samples/Mvc.Vue/Program.cs
+index 3668589..ba0490f 100644
+--- a/samples/Mvc.Vue/Program.cs
++++ b/samples/Mvc.Vue/Program.cs
+@@ -10,6 +10,7 @@ var ssr = Environment.GetEnvironmentVariable("INERTIA_SSR") == "1";
+ 
+ var builder = WebApplication.CreateBuilder(args);
+ 
++builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default));
+ builder.Services.AddValidation(); // for the Minimal API login demo (LoginDemo.cs); MVC validates with ModelState
+ LoginDemo.AddServices(builder.Services);
+ // Keep a named in-memory database alive; request-scoped contexts use their own connections.

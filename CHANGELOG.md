@@ -27,7 +27,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - SSE streams close with a random 1–10 s `retry:` when the app stops, so clients do not all reconnect at once after a deploy.
 - Embedded V8: `Workers` defaults to half the processor count, between 1 and 8, as QuickJS does (was 1).
 - Redis cache store: a value the store cannot read (another format, or written by hand) is removed when it is read, so the next fill stores a fresh one. Fills now store "if absent" in one script, so `inertia.cache` fill metrics count a fill that lost a race as not stored.
-- PostgreSQL cache store: a fill stores "if absent" in one statement, and replaces a row that expired or that it cannot read. Writes that arrive while another is in flight are sent together in one batch: on a page with 16 misses, PostgreSQL CPU drops 63–75%.
+- PostgreSQL cache store: a fill stores "if absent" in one statement, and replaces a row that expired or that it cannot read. Writes that arrive while another is in flight are sent together in one batch: on a page with 16 misses, PostgreSQL CPU drops 63–75%. A batch locks rows in key order (no deadlocks between instances writing the same keys), and if PostgreSQL refuses it, each write is retried alone so one bad row fails only itself. A row locked elsewhere can hold up the instance's other cache writes until the command timeout.
 - The template's SSR entry reads `INERTIA_SSR_PORT` at run time, so `NodeProcess.Instances` above 1 works in template apps.
 
 ### Fixed

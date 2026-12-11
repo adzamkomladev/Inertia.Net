@@ -1,0 +1,33 @@
+diff --git a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+index e66b5df..03b56ea 100644
+--- a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
++++ b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+@@ -134,7 +134,8 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
+         }
+ 
+         _get = $"SELECT value FROM {table} WHERE key = $1 AND expires_at > now()";
+-        _getMany = $"SELECT key, value FROM {table} WHERE key = ANY($1) AND expires_at > now()";
++        // Rows come back by their key's position in the array: no key strings to read back and look up.
++        _getMany = $"SELECT array_position($1, key), value FROM {table} WHERE key = ANY($1) AND expires_at > now()";
+         _set = $"""
+             INSERT INTO {table} (key, value, expires_at, tags) VALUES ($1, $2, now() + $3 * interval '1 millisecond', $4)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, tags = excluded.tags
+@@ -211,13 +212,14 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
+     public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+     {
+         await EnsureTableAsync(cancellationToken);
+-        var names = keys.ToDictionary(static key => key.ToString(), StringComparer.Ordinal);
++        var names = new string[keys.Length];
++        for (var i = 0; i < keys.Length; i++) names[i] = keys[i].ToString();
+         await using var command = _source.CreateCommand(_getMany);
+-        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. names.Keys] });
++        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = names });
+         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+-        var values = new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>();
++        var values = new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>(keys.Length);
+         while (await reader.ReadAsync(cancellationToken))
+-            values.Add(names[reader.GetString(0)], reader.GetFieldValue<byte[]>(1));
++            values.Add(keys[reader.GetInt32(0) - 1], reader.GetFieldValue<byte[]>(1));
+         return values;
+     }
+ 

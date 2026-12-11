@@ -1,0 +1,95 @@
+Cache findings, round 4 (bigger levers). Base c041477 (perf/1.13.3). Throwaway Redis 8.2.11 and PostgreSQL 18 containers on loopback.
+Method: instructions:u from perf stat, tiered compilation off, as the difference between two run lengths; client alloc from GC.GetTotalAllocatedBytes;
+Redis commandstats; pg_stat_statements; container cgroup CPU. Wall clock is only reported paired, with load average 6.8 to 8.1 on 8 shared cores.
+Probe: cache-r4-probe.patch (--cache-r4 ...). It includes the round-3 probe and needs K1 applied (and K2 for "expiry ... early>0").
+
+K1 (L) Memory L1 in front of Redis or Postgres, invalidated through the live backplane. cache-k1-local-l1-backplane.patch
+  Files: new src/Inertia.Net/InertiaLocalCache.cs; InertiaCache.cs (InertiaCaching ctor, reads at GetPropAsync/GetPropsAsync/GetAsync, BeginMutationAsync, SetAsync finally,
+  InertiaCache mutations publish); LiveBackplane.cs ReceiveAsync (relay skips event "inertia:cache"); test InertiaLocalCacheTests.cs.
+  Design: reads fill the L1, and only while the entry is fresh. A stale entry always goes to the store, so any instance's refresh is seen.
+  Fills do not publish, and an instance's own store drops its own copy. Only IInertiaCache mutations publish: one LiveWire message
+  (private:inertia.cache, key or tag) after the store call. The generation counter stops a read that started before an invalidation from
+  repopulating the L1. A backplane gap ("missed") clears the L1. MaxAge is 1 min (prototype default). Byte budget 64 MB, evicted in dictionary
+  order (shortcut). Opt-in: internal AddInertiaLocalCache().
+  Hit page, 16 props, instr/page: Redis 315k -> 128k (-59%); PG 247-290k -> 128-131k (-50%..-56%); memory store for reference 151k.
+    Redis: MGET 1/page -> 0. Container CPU 254-261 -> 0.4-0.5 us/page. Alloc 13,169 -> 8,290 B/page. p50 1,478-1,512 -> 44-59 us (paired, loaded box).
+  Page bytes: identical SHA-256 for miss, hit and L1 hit on Redis and PG (958 B, half the props tagged).
+  Staleness after B's call returns (A polls, 300 rounds each, loaded box):
+    Redis set p50 1.6-2.5 ms, p99 21-33 ms, max 23-51 ms. Redis tag p50 1.5-2.0 ms, p99 13.5-17.9 ms, max 17-72 ms.
+    PG set p50 1.6-3.2 ms, p99 10.5-27.8 ms, max 30-32 ms. PG tag p50 3.7 ms, p99 14.9 ms, max 51 ms.
+    In 300 of 300 rounds A still served the old value right after B returned. Without the L1 the window is 0.
+  Backplane gap (subscriptions killed, B writes during the gap):
+    Redis (CLIENT KILL TYPE pubsub): the multiplexer reconnected and the L1 was current by +43 ms, with 0 stale reads.
+    PG (pg_terminate_backend of the LISTEN backends): A served the old value 652 of 653 reads, until +1,110 ms. That is the listener's 1 s
+    reconnect delay, after which missed() cleared the L1. A half-open connection that is never detected is bounded only by MaxAge.
+  Memory: 101 B of managed overhead per entry beyond the value array (100k entries; 82 B and 1,042 B values). The byte budget counts values only.
+  Cost per mutation (RemovePropAsync): Redis +1 PUBLISH (10.6 us server), alloc 1,406 -> 4,870 B. PG +pg_notify (11 us) + DISCARD ALL
+    (25 us; the backplane's own pool, see the live "No Reset On Close" item), alloc 2,574 -> 8,639 B, PG CPU 278 -> 832 us/op (includes NOTIFY delivery).
+  Risks: cross-instance reads stay stale for ms (p99 tens of ms) after a mutation, and up to the reconnect time (PG 1 s) during a gap.
+    An app gets read-your-writes only on the instance that mutated. Without a backplane, the bound is MaxAge only.
+    If the store write succeeds and the publish then fails, the caller sees the exception and other instances stay stale up to MaxAge.
+    Two instances can fill different values for one key and serve their own copy until it is no longer fresh (both are valid loads).
+    Older relays deliver the message on private channel "inertia.cache" to local transports: an app that authorizes that channel would see keys and tags.
+    Public API needed to ship (estimate): an options type (enable, MaxBytes, MaxAge). No protocol change.
+  Redis CLIENT TRACKING checked, no patch:
+    StackExchange.Redis 2.13.23 has no client-side-caching API (it only parses the tracking flags in CLIENT LIST).
+    RESP3: the "invalidate" pushes never reach subscribers, including with a self-redirect; 0 messages received.
+    RESP2 + CLIENT TRACKING ON REDIRECT <subscription client id>: works. Invalidations arrive on __redis__:invalidate for SET, Lua writes, DEL/UNLINK and FLUSHDB.
+    Finding the subscription id: IServer.ClientList needs allowAdmin, but raw Execute("CLIENT","LIST","TYPE","pubsub") does not, and it
+    still needs a unique client name. Tracking is lost on every reconnect, so the L1 must clear and re-issue it.
+    Server cost: GET 0.74 -> 0.87 usec/call (+18%); +80.6 B Redis memory per tracked key (100k keys).
+    1,000 writes by another client sent 1,000 messages per tracking instance: every fill and refresh fans out, where K1 publishes on mutations only.
+
+K2 (S) Early refresh for props without a stale time. cache-k2-early-refresh.patch
+  InertiaCache.cs, InertiaCaching.GetPropAsync and GetPropsAsync, plus the new Early(). Inside the last N% of the fresh time, the hit is marked
+  stale, so it is served and refreshed after the response. Prototype switch: INERTIA_EARLY_REFRESH_PCT (shortcut). The lookup metric still says "fresh".
+  Test: loader 200 ms, duration 2 s, 8 loops, 12 s, slow = latency >= 160 ms.
+    memory: slow requests 48 -> 8 (the 8 left are the cold first miss); p999 202-205 -> 3.2-4.5 ms; loader runs 6 -> 7.
+    redis: slow requests 48-56 -> 8 (2 of 3 runs; 1 run gave 16); p999 213-280 -> 48-66 ms; loader runs 6 -> 7.
+  Existing SWR (staleFor 500 ms) gives the same result: 8 slow requests, p999 202 -> 4.9 ms (memory), 30 ms (redis).
+  Probe gotcha: InertiaRefreshQueue is a hosted service, so a probe that doesn't start it never refreshes.
+  Verified: Inertia.Net.Tests *Cache* 129/129 with the switch off and at 20%.
+  Risk: one extra loader run per window and instance. A value is never served past Duration. Needs a public option (estimate).
+  Decision for maintainers: whether early refresh earns a public option when StaleFor already exists.
+
+K3 (S) An ETag on output-cached pages, so the output cache answers 304. cache-k3-output-cache-etag.patch
+  InertiaOutputCachePolicy.CacheRequestAsync sets a random weak ETag before the handler runs. The entry keeps it, and a hit replaces it with the
+  entry's own. OutputCacheMiddleware already compares If-None-Match (ContentIsNotModified).
+  Setting it in ServeResponseAsync fails ("headers read-only"). Setting it in OnStarting is too late: the entry has captured its headers by then,
+  so every hit gets a new tag.
+  Today, a repeat visit with If-None-Match gets 200 and the full body.
+  In-process TestServer, JSON visit, instr/request (client included):
+    100 rows, body 7,068 B: render 560k; hit 222k today, 218k with K3; 304 214k, body 0 B, alloc 30.8 -> 16.1 KB.
+    1,000 rows, body 72,471 B: render 4.01M; hit 389k; 304 204k (-48% vs a hit), alloc 165.7 KB for a hit.
+  Browsers revalidate Inertia's fetches through the HTTP cache, which honors the response's Vary. Not verified in a browser.
+  Risk: a response not stored after all still carries the tag; the next revalidation is a plain 200.
+  Not done: ETags from a body hash for pages that aren't output-cached. Cost is SHA-256 ~2.7 instr/B (see K4) on top of a full render;
+  it saves network bytes only.
+  Prefetch and cacheFor: client-only. The server already treats Purpose: prefetch (no state load or consume, Vary on Purpose, no redirect conversion).
+  Verified: IntegrationTests OutputCacheTests 6/6 (new 304 test) on net10 and net11.
+
+K5 (S) The output cache key ignores Purpose. cache-k5-output-cache-prefetch-key.patch
+  InertiaOutputCachePolicy.cs:30, the SetVaryByHeader list without Purpose. Response Vary headers are unchanged.
+  Measured: 100 prefetch+visit pairs, renders 200 -> 100. Prefetch and visit body and Vary are byte-identical in 100/100 independent HEAD renders.
+  Why it is safe: only stateless 200 responses are stored, and a visit with state loaded never looks up the cache.
+  Risk: an app that branches on Purpose in its handler would get the prefetch's page on the visit. Verified: new integration test.
+
+K4 SSR render cache key: looked at, no patch.
+  SsrKey costs ~2.7 instr/B of page JSON: 10.2k instr at 2 KB, 59k at 20 KB, 549k at 200 KB. Wall 8/23/263 us on a loaded box.
+  The key covers all of the page JSON, including shared props such as auth. So by construction a page with per-user props never hits across users.
+  Keying on cached props' versions would only drop the cached-prop bytes from the hash input. It needs a unique id per stored entry: freshUntil is
+  not unique across instances, so the entry format would change. The non-cached props, url, version and component still have to be hashed.
+  Saving per SSR request (estimate) = the cached-prop share x 2.7 instr/B. Left alone.
+
+Other:
+  Memory store hit page 151k instr vs Redis+L1 128k. The paths differ (bulk vs per-prop, and MemoryCache allocates a PropKey per lookup:
+  MemoryInertiaCacheStore.cs:166), so the gap is not attributed.
+  On a hit, the output cache allocates more than a fresh render of the 100-row page in process (30.8 vs 28.0 KB/request, client included).
+
+Verified (all patches + probe applied): dotnet build Inertia.Net.slnx -c Release -warnaserror, 0 warnings.
+  Inertia.Net.Tests *Cache* 129/129 net10 + net11; *Live*/*Backplane* 57/57 net10.
+  IntegrationTests full 966/966 net10; OutputCacheTests 6/6 net11.
+  Redis.Tests 36 pass, 3 skip (cluster), net10 + net11. Postgres.Tests 33/33 net10, 32/32 net11.
+  Each patch applies alone to c041477; K1, K2, K3 and K5 each build alone with -warnaserror.
+Not run: Redis Cluster; sharded pub/sub backplane with the L1; a browser check of the 304 path; K1 under concurrent load or memory pressure (eviction);
+  EF/Mongo stores; AOT; a quiet-box wall clock; the full test solution; net11 for Live and the full integration tests.

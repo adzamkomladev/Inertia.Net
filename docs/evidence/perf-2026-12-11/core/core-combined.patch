@@ -1,0 +1,427 @@
+diff --git a/src/Inertia.Net/InertiaAntiforgery.cs b/src/Inertia.Net/InertiaAntiforgery.cs
+index 6467143..0eb9383 100644
+--- a/src/Inertia.Net/InertiaAntiforgery.cs
++++ b/src/Inertia.Net/InertiaAntiforgery.cs
+@@ -1,6 +1,7 @@
+ using Microsoft.AspNetCore.Antiforgery;
+ using Microsoft.AspNetCore.Builder;
+ using Microsoft.AspNetCore.Http;
++using Microsoft.AspNetCore.Http.Features.Authentication;
+ using Microsoft.Extensions.DependencyInjection;
+ using Microsoft.Extensions.Options;
+ 
+@@ -104,7 +105,9 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
+         // Lazy refresh remembers token pairs that validated. Not when an additional-data provider takes part: its verdict can change per request.
+         var memo = options.CookieRefresh == XsrfCookieRefresh.Lazy && antiforgeryCookie is not null
+             && app.ApplicationServices.GetService<IAntiforgeryAdditionalDataProvider>()?.GetType().Name is null or "DefaultAntiforgeryAdditionalDataProvider"
+-            ? new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal) : null;
++            // A fixed lock count: with the default, the lock array grows with the table, and the Count read before each insert takes
++            // every lock (measured: about 112k instructions at 4096 entries, 1.1k with fixed locks).
++            ? new System.Collections.Concurrent.ConcurrentDictionary<(string, string, string), long>(Environment.ProcessorCount, 31) : null;
+         return app.Use(async (httpContext, next) =>
+         {
+             var method = httpContext.Request.Method;
+@@ -178,7 +181,7 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
+     // Lazy refresh: validates the token the client holds in the cookie as if it had sent it in the header, so a token issued for
+     // another user or another antiforgery cookie is replaced. Requests that are not page loads count as holding one (nothing is issued).
+     private static async ValueTask<bool> HoldsValidTokenAsync(IAntiforgery antiforgery, InertiaAntiforgeryOptions options, string headerName, HttpContext httpContext,
+-        string? antiforgeryCookie = null, System.Collections.Concurrent.ConcurrentDictionary<string, long>? memo = null)
++        string? antiforgeryCookie = null, System.Collections.Concurrent.ConcurrentDictionary<(string, string, string), long>? memo = null)
+     {
+         var request = httpContext.Request;
+         if (!IsPageLoad(request))
+@@ -186,20 +189,23 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
+             return true;
+         }
+ 
+-        if (!request.Cookies.TryGetValue(options.CookieName, out var token) || string.IsNullOrEmpty(token) || request.HasFormContentType)
++        // ContentType first: HasFormContentType creates the form feature, which a GET without a body does not need.
++        if (!request.Cookies.TryGetValue(options.CookieName, out var token) || string.IsNullOrEmpty(token) || (request.ContentType is not null && request.HasFormContentType))
+         {
+             return false;
+         }
+ 
+-        string? key = null;
++        (string, string, string)? key = null;
+         if (memo is not null && request.Cookies[antiforgeryCookie!] is { Length: > 0 } cookieToken)
+         {
+-            var user = httpContext.User.Identity is { IsAuthenticated: true } identity
+-                ? identity.AuthenticationType + "\n" + identity.Name + "\n" + httpContext.User.FindFirst("sub")?.Value + "\n"
+-                    + httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
++            // Read through the feature: HttpContext.User builds an empty principal for an anonymous request.
++            var principal = httpContext.Features.Get<IHttpAuthenticationFeature>()?.User;
++            var user = principal?.Identity is { IsAuthenticated: true } identity
++                ? identity.AuthenticationType + "\n" + identity.Name + "\n" + principal.FindFirst("sub")?.Value + "\n"
++                    + principal.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                 : "";
+-            key = string.Concat(cookieToken, "\n", token, "\n", user);
+-            if (memo.TryGetValue(key, out var until) && Environment.TickCount64 < until) return true;
++            key = (cookieToken, token, user); // a tuple, not one concatenated string per page load
++            if (memo.TryGetValue(key.Value, out var until) && Environment.TickCount64 < until) return true;
+         }
+ 
+         var headers = request.Headers;
+@@ -212,7 +218,7 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
+             {
+                 // Bounded in size and age: a pair stays remembered for a minute, so a revoked key or signed-out user is noticed soon.
+                 if (memo!.Count >= MemoLimit) memo.Clear();
+-                memo[key] = Environment.TickCount64 + MemoMilliseconds;
++                memo[key.Value] = Environment.TickCount64 + MemoMilliseconds;
+             }
+ 
+             return true;
+diff --git a/src/Inertia.Net/InertiaMiddleware.cs b/src/Inertia.Net/InertiaMiddleware.cs
+index ee24e07..e6b71ae 100644
+--- a/src/Inertia.Net/InertiaMiddleware.cs
++++ b/src/Inertia.Net/InertiaMiddleware.cs
+@@ -204,6 +204,12 @@ internal sealed class InertiaMiddleware
+     // An absolute (or protocol-relative) http(s) URL whose scheme, host or port differs from the request's. Relative URLs are same-origin.
+     internal static bool IsOtherOrigin(HttpRequest request, string location)
+     {
++        // A local path: Uri would only read it as a file: URL (Unix) or fail (Windows), both same-origin, after allocating.
++        if (location.Length > 0 && location[0] == '/' && (location.Length == 1 || location[1] != '/'))
++        {
++            return false;
++        }
++
+         if (location.StartsWith("//", StringComparison.Ordinal))
+         {
+             location = request.Scheme + ":" + location;
+diff --git a/src/Inertia.Net/InertiaResult.cs b/src/Inertia.Net/InertiaResult.cs
+index 17b07ed..65da149 100644
+--- a/src/Inertia.Net/InertiaResult.cs
++++ b/src/Inertia.Net/InertiaResult.cs
+@@ -37,18 +37,26 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
+         Props = props;
+         if (DevToolsRecorder.Recording)
+         {
+-            foreach (var frame in new StackTrace(true).GetFrames())
+-            {
+-                var method = DiagnosticMethodInfo.Create(frame);
+-                var assembly = method?.DeclaringAssemblyName?.Split(',')[0].Trim();
+-                if (assembly is "Inertia.Net" or "Inertia.Net.Mvc" or "Inertia.Net.FastEndpoints"
+-                    || frame.GetFileName() is not { } file || frame.GetFileLineNumber() <= 0) continue;
+-                _renderSource = (file, frame.GetFileLineNumber());
+-                break;
+-            }
++            _renderSource = FindRenderSource();
+         }
+     }
+ 
++    // Its own method: compiling the constructor then does not load System.Diagnostics.StackTrace when DevTools is off.
++    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
++    private static (string File, int Line)? FindRenderSource()
++    {
++        foreach (var frame in new StackTrace(true).GetFrames())
++        {
++            var method = DiagnosticMethodInfo.Create(frame);
++            var assembly = method?.DeclaringAssemblyName?.Split(',')[0].Trim();
++            if (assembly is "Inertia.Net" or "Inertia.Net.Mvc" or "Inertia.Net.FastEndpoints"
++                || frame.GetFileName() is not { } file || frame.GetFileLineNumber() <= 0) continue;
++            return (file, frame.GetFileLineNumber());
++        }
++
++        return null;
++    }
++
+     /// <summary>The client-side page component.</summary>
+     public string Component { get; }
+ 
+diff --git a/src/Inertia.Net/InertiaStateStore.cs b/src/Inertia.Net/InertiaStateStore.cs
+index 8fd70de..1ee1a9d 100644
+--- a/src/Inertia.Net/InertiaStateStore.cs
++++ b/src/Inertia.Net/InertiaStateStore.cs
+@@ -1,4 +1,5 @@
+ using System.Buffers;
++using System.Collections.Concurrent;
+ using System.Security.Cryptography;
+ using System.Text.Json;
+ using Microsoft.AspNetCore.Builder;
+@@ -44,6 +45,16 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+     private readonly CookieSecurePolicy _securePolicy;
+     private readonly ILogger _logger;
+ 
++    // Unprotecting costs about 84k instructions (Data Protection derives keys for every payload), and the request after a redirect
++    // usually reaches the process that wrote the cookie. So each cookie this store writes is remembered with its state, used once,
++    // for at most a minute; any other value, or a replayed one, is unprotected as before. Bounded: cleared when full.
++    internal const int MemoLimit = 1024;
++    internal const long MemoMilliseconds = 60_000;
++    // Fixed lock count, and a counter of its own: ConcurrentDictionary.Count takes every lock, and its lock array grows with the
++    // table (measured: about 110k instructions per write once 1024 entries had been held).
++    private readonly ConcurrentDictionary<string, (byte[] State, long Until)> _written = new(Environment.ProcessorCount, 31, StringComparer.Ordinal);
++    private int _writtenCount;
++
+     public CookieInertiaStateStore(IDataProtectionProvider dataProtection, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
+     {
+         var protector = dataProtection.CreateProtector("Inertia.Net.State.v3");
+@@ -61,6 +72,12 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+             return ValueTask.FromResult<byte[]?>(null);
+         }
+ 
++        if (_written.TryRemove(value, out var written))
++        {
++            Interlocked.Decrement(ref _writtenCount);
++            if (Environment.TickCount64 < written.Until) return ValueTask.FromResult<byte[]?>(written.State);
++        }
++
+         try
+         {
+             return ValueTask.FromResult<byte[]?>(_protector.Unprotect(WebEncoders.Base64UrlDecode(value)));
+@@ -79,6 +96,16 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+         {
+             LogTooLarge(_logger, _cookieName, value.Length);
+         }
++        else
++        {
++            if (Interlocked.Increment(ref _writtenCount) > MemoLimit)
++            {
++                _written.Clear(); // approximate under races: it only bounds the memory
++                Volatile.Write(ref _writtenCount, 1);
++            }
++
++            _written[value] = (state, Environment.TickCount64 + MemoMilliseconds);
++        }
+ 
+         httpContext.Response.Cookies.Append(_cookieName, value, CreateCookieOptions(httpContext));
+         return ValueTask.CompletedTask;
+@@ -229,57 +256,79 @@ internal static class InertiaStateSerializer
+             return false;
+         }
+ 
++        // A reader, not a JsonDocument: only flash values need a JsonElement (each its own small document).
+         try
+         {
+-            using var document = JsonDocument.Parse(state);
+-            var root = document.RootElement;
+-            if (root.ValueKind != JsonValueKind.Object)
++            var reader = new Utf8JsonReader(state);
++            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+             {
+                 return false;
+             }
+ 
+             // Validate everything before touching the feature, so malformed state restores nothing.
+-            var errors = new List<(string Bag, string Field, string[] Messages)>();
+-            if (root.TryGetProperty("errors", out var bags))
++            List<(string Bag, string Field, string[] Messages)>? errors = null;
++            List<(string Key, JsonElement Value)>? flash = null;
++            bool clearHistory = false, preserveFragment = false;
++            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+             {
+-                foreach (var bag in bags.EnumerateObject())
++                if (reader.ValueTextEquals("errors"u8))
+                 {
+-                    foreach (var field in bag.Value.EnumerateObject())
++                    Expect(ref reader, JsonTokenType.StartObject);
++                    while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+                     {
+-                        var messages = new string[field.Value.GetArrayLength()];
+-                        var i = 0;
+-                        foreach (var message in field.Value.EnumerateArray())
++                        var bag = reader.GetString()!;
++                        Expect(ref reader, JsonTokenType.StartObject);
++                        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+                         {
+-                            messages[i++] = message.GetString() ?? "";
++                            var field = reader.GetString()!;
++                            Expect(ref reader, JsonTokenType.StartArray);
++                            var messages = new List<string>(1);
++                            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
++                            {
++                                messages.Add(reader.GetString() ?? "");
++                            }
++
++                            (errors ??= []).Add((bag, field, [.. messages]));
+                         }
+-
+-                        errors.Add((bag.Name, field.Name, messages));
+                     }
+                 }
++                else if (reader.ValueTextEquals("flash"u8))
++                {
++                    Expect(ref reader, JsonTokenType.StartObject);
++                    while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
++                    {
++                        var key = reader.GetString()!;
++                        reader.Read();
++                        (flash ??= []).Add((key, JsonElement.ParseValue(ref reader)));
++                    }
++                }
++                else
++                {
++                    var clear = reader.ValueTextEquals("clearHistory"u8);
++                    var preserve = !clear && reader.ValueTextEquals("preserveFragment"u8);
++                    reader.Read();
++                    clearHistory |= clear && reader.TokenType == JsonTokenType.True;
++                    preserveFragment |= preserve && reader.TokenType == JsonTokenType.True;
++                    reader.Skip();
++                }
+             }
+ 
+-            var flash = new List<(string Key, JsonElement Value)>();
+-            if (root.TryGetProperty("flash", out var flashElement))
++            if (reader.TokenType != JsonTokenType.EndObject || reader.Read())
+             {
+-                foreach (var item in flashElement.EnumerateObject())
+-                {
+-                    flash.Add((item.Name, item.Value.Clone()));
+-                }
++                return false;
+             }
+ 
+-            foreach (var (bag, field, messages) in errors)
++            foreach (var (bag, field, messages) in errors ?? [])
+             {
+                 feature.RestoreError(bag, field, messages);
+             }
+ 
+-            foreach (var (key, value) in flash)
++            foreach (var (key, value) in flash ?? [])
+             {
+                 feature.RestoreFlash(key, value);
+             }
+ 
+-            feature.RestoreFlags(
+-                root.TryGetProperty("clearHistory", out var clear) && clear.ValueKind == JsonValueKind.True,
+-                root.TryGetProperty("preserveFragment", out var preserve) && preserve.ValueKind == JsonValueKind.True);
++            feature.RestoreFlags(clearHistory, preserveFragment);
+             return true;
+         }
+         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+@@ -287,4 +336,12 @@ internal static class InertiaStateSerializer
+             return false;
+         }
+     }
++
++    private static void Expect(ref Utf8JsonReader reader, JsonTokenType type)
++    {
++        if (!reader.Read() || reader.TokenType != type)
++        {
++            throw new JsonException();
++        }
++    }
+ }
+diff --git a/src/Inertia.Net/ViteDevServer.cs b/src/Inertia.Net/ViteDevServer.cs
+index 8d51ab7..96e817d 100644
+--- a/src/Inertia.Net/ViteDevServer.cs
++++ b/src/Inertia.Net/ViteDevServer.cs
+@@ -15,14 +15,17 @@ internal sealed partial class ViteDevServer(IOptions<InertiaOptions> options, Vi
+     private readonly ILogger _logger = loggers.CreateLogger("Inertia.Net.Vite");
+     private Process? _process;
+ 
+-    public async Task StartAsync(CancellationToken cancellationToken)
++    // The check stays out of the async method, so an app that never starts the dev server never loads System.Diagnostics.Process.
++    public Task StartAsync(CancellationToken cancellationToken)
+     {
+         var settings = options.Value.Vite;
+-        if (!settings.StartDevServer || settings.DevServerUrl is not null || !environment.IsDevelopment() || InertiaTypeScriptWriter.IsGenerateOnly)
+-        {
+-            return;
+-        }
++        return !settings.StartDevServer || settings.DevServerUrl is not null || !environment.IsDevelopment() || InertiaTypeScriptWriter.IsGenerateOnly
++            ? Task.CompletedTask
++            : RunAsync(cancellationToken);
++    }
+ 
++    private async Task RunAsync(CancellationToken cancellationToken)
++    {
+         var hotFile = vite.HotFile;
+         if (File.Exists(hotFile))
+         {
+diff --git a/tests/Inertia.Net.IntegrationTests/EndpointAndRedirectTests.cs b/tests/Inertia.Net.IntegrationTests/EndpointAndRedirectTests.cs
+index 5cb031c..b4964df 100644
+--- a/tests/Inertia.Net.IntegrationTests/EndpointAndRedirectTests.cs
++++ b/tests/Inertia.Net.IntegrationTests/EndpointAndRedirectTests.cs
+@@ -122,6 +122,8 @@ public sealed class EndpointAndRedirectTests
+ 
+     [Theory]
+     [InlineData("/dashboard")]
++    [InlineData("/")]
++    [InlineData("/\\dashboard")]
+     [InlineData("http://localhost/dashboard")]
+     public async Task Same_origin_redirects_are_followed_as_usual(string target)
+     {
+diff --git a/tests/Inertia.Net.Tests/StateStoreTests.cs b/tests/Inertia.Net.Tests/StateStoreTests.cs
+index a8ab487..a64bd9d 100644
+--- a/tests/Inertia.Net.Tests/StateStoreTests.cs
++++ b/tests/Inertia.Net.Tests/StateStoreTests.cs
+@@ -43,6 +43,68 @@ public class StateStoreTests
+         public IDataProtector CreateProtector(string purpose) => protector;
+     }
+ 
++    // The request after the redirect reads the cookie this process just wrote without unprotecting it, once; a replay is unprotected.
++    [Fact]
++    public async Task A_cookie_this_store_wrote_is_read_once_without_unprotecting()
++    {
++        var counting = new CountingProvider(new EphemeralDataProtectionProvider());
++        var store = new CookieInertiaStateStore(counting, Microsoft.Extensions.Options.Options.Create(new InertiaOptions()),
++            Microsoft.Extensions.Logging.Abstractions.NullLogger<CookieInertiaStateStore>.Instance);
++        var write = _harness.Context();
++        await store.SaveAsync(write, [1, 2, 3]);
++        var setCookie = write.Response.Headers.SetCookie.ToString();
++        var cookie = setCookie[..setCookie.IndexOf(';', StringComparison.Ordinal)];
++
++        var next = _harness.Context();
++        next.Request.Headers.Cookie = cookie;
++        Assert.Equal(new byte[] { 1, 2, 3 }, await store.LoadAsync(next));
++        Assert.Equal(0, counting.Unprotects);
++
++        var replay = _harness.Context();
++        replay.Request.Headers.Cookie = cookie;
++        Assert.Equal(new byte[] { 1, 2, 3 }, await store.LoadAsync(replay));
++        Assert.Equal(1, counting.Unprotects);
++
++        // Past the limit the memo starts over; the newest cookie is still remembered and the oldest is unprotected.
++        var cookies = new List<string>();
++        for (var i = 0; i <= CookieInertiaStateStore.MemoLimit; i++)
++        {
++            var more = _harness.Context();
++            await store.SaveAsync(more, BitConverter.GetBytes(i));
++            var header = more.Response.Headers.SetCookie.ToString();
++            cookies.Add(header[..header.IndexOf(';', StringComparison.Ordinal)]);
++        }
++
++        var newest = _harness.Context();
++        newest.Request.Headers.Cookie = cookies[^1];
++        Assert.Equal(BitConverter.GetBytes(CookieInertiaStateStore.MemoLimit), await store.LoadAsync(newest));
++        Assert.Equal(1, counting.Unprotects);
++        var oldest = _harness.Context();
++        oldest.Request.Headers.Cookie = cookies[0];
++        Assert.Equal(BitConverter.GetBytes(0), await store.LoadAsync(oldest));
++        Assert.Equal(2, counting.Unprotects);
++    }
++
++    private sealed class CountingProvider(IDataProtectionProvider inner) : IDataProtectionProvider
++    {
++        private readonly int[] _unprotects = [0];
++
++        public int Unprotects => _unprotects[0];
++
++        public IDataProtector CreateProtector(string purpose) => new Counting(inner.CreateProtector(purpose), _unprotects);
++
++        private sealed class Counting(IDataProtector inner, int[] unprotects) : IDataProtector
++        {
++            public IDataProtector CreateProtector(string purpose) => new Counting(inner.CreateProtector(purpose), unprotects);
++            public byte[] Protect(byte[] plaintext) => inner.Protect(plaintext);
++            public byte[] Unprotect(byte[] protectedData)
++            {
++                Interlocked.Increment(ref unprotects[0]);
++                return inner.Unprotect(protectedData);
++            }
++        }
++    }
++
+     [Fact]
+     public async Task State_round_trips_through_the_cookie_into_the_next_page()
+     {
+@@ -282,6 +344,10 @@ public class StateStoreTests
+     [InlineData("[]")]
+     [InlineData("{\"errors\":{\"default\":{\"f\":\"not an array\"}}}")]
+     [InlineData("{not json")]
++    [InlineData("{}x")]
++    [InlineData("{\"errors\":null}")]
++    [InlineData("{\"flash\":[]}")]
++    [InlineData("{\"flash\":{\"a\":1},\"errors\":{\"default\":{\"f\":[1]}}}")]
+     public void Malformed_state_restores_nothing(string json)
+     {
+         var feature = new InertiaFeature();

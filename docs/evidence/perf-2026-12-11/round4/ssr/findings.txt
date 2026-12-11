@@ -1,0 +1,127 @@
+SSR round 4 (2026-12-11). Base c041477 (worktree HEAD 0b6b645, identical tree). 8-core EPYC shared with 4 agents + 1 session:
+load average 9-16 during every run, so wall-clock numbers (r/s, ms, renders per core-second) are noisy; compare only within a
+pair or round, and prefer instruction counts. S1 was decided ".NET side only" mid-round: the owned-Node-server work stopped
+(section A is a cost note), time went to engines, the stock server and the root view.
+
+Harness (ssr-r4-harness.patch; scripts in tests/Inertia.Net.Benchmarks/ssr/r4/, they use absolute scratch paths):
+- probe-e2e.sh: HostingProbe PROBE_MODE=ssr (Kestrel + root view, Ssr.Mode Required), React pages "/" (Home),
+  /todos?perPage=25 and =100, published Release net10.0, loaded by its own `load` client for 28 s; perf stat -e instructions:u,task-clock
+  on the app and the Node child from 18 s to 26 s; per-request = count / (r/s x 8 s). Stock Node = the probe's ssr/ssr.mjs (stock
+  @inertiajs/core 3.11 createServer, JSON, chunked); node-common = ssr-embedded.mjs + the embedded bundle.
+- The HostingProbe change adds PROBE_SSR_MAX_ACTIVE (the probe sets MaxActive = workers; see N3).
+- QuickJS: libinertia_quickjs.so built here from eng/quickjs at c041477 with --pgo (fixture smoke passed).
+- V8: ABI 2 libinertia_v8.so copied read-only from another session's scratch (built 2026-12-11 12:42; iv8_abi_version() = 2).
+  eng/v8 and src/Inertia.Net.Ssr.V8 were not touched. Provenance is that session's build, not verified against eng/v8 sources.
+- Methodology finding: in the first 4-12 s after start the .NET process measured 2.1-3.3M instr/request on todos-25 (libclrjit 20% of
+  instruction samples); after 18 s it is 0.38-0.56M. Earlier e2e windows that start a few seconds after launch measure the JIT.
+
+=== N1. Templates: the SSR entry reads INERTIA_SSR_PORT at runtime (S, template patch) ===
+Files: src/Inertia.Net.Templates/content/ssr/{react/ClientApp/ssr.tsx, vue/ClientApp/ssr.ts, svelte/ClientApp/ssr.ts};
+       content/{react,vue,svelte}/vite.config.ts:41/38 (drop ssr.host/port).
+Problem: vite.config.ts passes port: Number(process.env.INERTIA_SSR_PORT ?? 13714) to @inertiajs/vite, which JSON-bakes it at BUILD
+time ("port": 13714 in ssr/ssr.js; checked in the 3 sample builds). So NodeProcess.Instances > 1 cannot work in a template app (every
+instance binds 13714), and the template comment "port 13714 unless INERTIA_SSR_PORT is set" is only true at build time.
+Change: ssr.ts uses the explicit form the plugin also supports (top-level createServer(render, options); the plugin turns it into
+`const renderPage = ...; if (PROD) createServer(renderPage, options); export default renderPage`, so dev SSR is unchanged):
+  createServer(async (page) => (await app)!(page as never, renderToString), { host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714) })
+  (`!` and `as never`: createInertiaApp's type is void | RenderFunction<PageProps & SharedProps>; without them tsc fails, TS2349/TS2345.)
+Verified: the 3 samples built with the template's entry (ssr-env): HTML through Kestrel + root view (Production, managed Node) byte-identical
+to the stock build on /, /users, /feed, /contacts/create x React/Vue/Svelte = 12/12; `tsc --noEmit` passes in all 3 samples; the
+bundle ends in createServer(renderPage, { host: "127.0.0.1", port: Number(process.env.INERTIA_SSR_PORT ?? 13714) }).
+HostingProbe's ssr.jsx already uses this form, which is how the Instances numbers in N2 run.
+Not run: `dotnet new inertia --ssr` + CI template job; the embeddedSsr branch of the template conditionals (only text moved).
+Risk: low; the casts are type-only (no runtime change). A Svelte gotcha: a local named `render` would shadow svelte/server's render.
+Patch: ssr-template-runtime-port.patch.
+
+=== N2. Instances for the stock server: measured, keep default 1, document (docs only) ===
+React todos-25, c=8, stock server, default MaxActive 8 per server (round e, 2 interleaved rounds):
+  Instances 1: 1452 / 1336 r/s, Node RSS 168 / 166 MiB, CPU 1.72 / 1.84 ms per request (Node + .NET)
+  Instances 2: 1709 / 1236 r/s, 260 / 261 MiB, 2.04 / 2.32 ms
+  Instances 4: 2093 / 1396 r/s, 446 / 449 MiB, 2.04 / 2.69 ms
+  RSS is about 95-110 MiB per extra instance. Throughput gains are real in round 1 (+18%, +44%) and nil in round 2: the box had no
+  free cores. On a quiet box round 2 measured 1 -> 4 instances 1465-1800 -> 2921-3739 r/s (S3). Gateway selection is least-in-flight
+  (SsrGateway.cs:500), so instances balance, unlike cluster mode. No default change: it costs ~100 MiB per instance and needs N1 first.
+
+=== N3. HostingProbe caps Node at MaxActive = workers, which understates Node by 2-4x (S, harness finding) ===
+tests/Inertia.Net.HostingProbe/Program.cs:56 sets o.Ssr.Concurrency.MaxActive = workers for every runtime. For Node that allows one
+request in flight per process, so Node idles for every HTTP round trip. React todos-25, c=8, one Node process:
+  MaxActive 1: 372 / 484 / 624 / 553 r/s; CPU 1.73-3.27 ms per request
+  MaxActive 8 (the library default): 1452 / 1336 r/s; CPU 1.72 / 1.84 ms per request
+The embedded engines are not affected (their workers cap the renders anyway). The matched Node-vs-embedded comparisons that use the
+probe's node runtime (benchmarks/native-v8, ssr-memory-results) should be re-read with this in mind; not re-run here.
+Change (harness only): PROBE_SSR_MAX_ACTIVE overrides it. Patch: ssr-r4-harness.patch.
+
+=== N4. Throughput per core: Node sidecar vs embedded QuickJS and V8 (finding, no patch) ===
+End to end, one Node process or one engine worker, c=8, MaxActive 1 (round c, 2 rounds). Instructions per render = both processes.
+                 Node (stock) instr      QuickJS instr     V8 instr        | renders per CPU-second: Node / QuickJS / V8
+  Home "/"       0.34-0.48M + .NET 0.15-0.19M   2.96-3.32M   0.25-0.29M     | 609-626 / 511-531 / 1493-1674
+  todos-25       3.78-4.17M + 0.50-0.56M        47.9-50.2M   3.03-3.64M     | 306-343 / 88-103  / 630-760
+  todos-100      12.1-12.9M + 1.11-1.24M        174-204M     11.0-11.7M     | 164-178 / 30-32   / 260-297
+  RSS            Node 101-113 + .NET 91-113 MiB  95-100 MiB  133-160 MiB (one process)
+  CSR baseline (.NET only, c=2): 0.06-0.08M / 0.12-0.23M / 0.60-0.62M instr per request, 1700-4200 requests per CPU-second.
+With Node at MaxActive 8 (N3), Node todos-25 is 543-581 renders/CPU-second, so V8 is ~1.1-1.4x Node per core on todos-25 (2x against
+the MaxActive-1 figure). V8 executes about Node's instruction count; its gain is no HTTP hop, no second process and no JSON round trip.
+QuickJS executes 11-16x Node's instructions on todos pages and ~6x on Home (an interpreter against a JIT); per core it is 0.85x Node on
+Home, 0.17-0.3x on todos. At c=2 (g2b) the order is the same: todos-25 Node 295-302, QuickJS 94-148, V8 523-621 renders/CPU-second.
+Node bundle variants: stock vite build vs the embedded iife bundle in ssr-embedded.mjs: 3.41-3.98M vs 3.96-4.09M (todos-25),
+10.7-14.1M vs 12.8-15.0M (todos-100): no difference beyond noise.
+Node instructions per render move with load (2.36-4.9M on todos-25 across runs): idle/wake work in the event loop. Compare in pairs only.
+
+=== N5. Embedded per-render overhead (finding, no patch) ===
+QuickJS, React todos-25, gateway path, instructions per render, (count at N2 - count at N1)/(N2 - N1), TieredCompilation=0, 2 rounds:
+  RecycleAfterRenders 1000 (default) 50.10 / 50.10M; never (1,000,000) 50.05 / 50.04M; every render (1) 74.66 / 74.64M.
+  => a fresh runtime + context from the precompiled bytecode costs ~24.6M instructions (~half a todos-25 render); amortized over 1000
+  renders that is ~0.05% (measured difference 0.06M, within noise). Context reuse matters (reset per render: +49% instructions,
+  122-130 -> 73-79 renders/s); the default recycle interval does not. Leave it.
+  Bytecode: the bundle is already compiled once (qb_compile) and each worker/recycle only instantiates it (qb_context_new from bytecode);
+  start 202-257 ms for 1 worker, 206-248 ms for 8. Precompiling at build time would only save the one compile at startup: left alone.
+Worker pool (direct path, renders/s on the loaded box; instructions per render constant at 50.0M):
+  QuickJS w=1 116-129, w=2 245-251, w=4 414-520, w=8 855-897; working set 64 -> 67 -> 74 -> 87 MiB (~3.3 MiB per worker).
+  V8 w=1 1083-1419, w=4 5387-6306; working set 77 -> 94 MiB.
+  QuickJS's default Workers = ProcessorCount/2 (1..8) is reasonable. V8's default is Workers = 1 (V8SsrOptions.cs:19): one core, while
+  4 workers gave 4.4-5.8x the throughput for +17 MiB. Recommendation (not changed, the V8 folders are off limits): give V8 the
+  QuickJS default.
+
+=== N6. Root view splice: no copy worth removing (code reading; estimate) ===
+RootTemplateView.cs:123-167 writes SsrRender.Head/Body straight into Kestrel's PipeWriter (one unavoidable copy; large bodies in
+32 KiB flushed slices). Before that: HTTP JSON -> PooledBufferWriter (SsrGateway.cs:640-657) -> unescape into one rented array
+(ParseRender, needed for JSON). For the framing (embedded engines; HTTP after S1) ParseEmbeddedRender (SsrGateway.cs:772) does one memcpy
+into a rented array: needed for the engines (the native buffer is released at once); for HTTP it could adopt the PooledBufferWriter's
+array. Estimate: ~20 KB memcpy, under 1k instructions against ~78k .NET instructions per framed render (<1%). Cache hits
+(SsrGateway.cs:215, 267, 1156) reference the stored arrays, no copy. Nothing to change.
+
+=== Stock server: other things measured (round b) ===
+- .NET thread-pool spin (DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0), todos-25 c=2, 2 pairs: .NET CPU 1.92 -> 0.86 and 1.71 -> 1.06 ms
+  per request (-38..-55%), r/s 466 -> 276 and 301 -> 383 (mixed). Same as round 2: CPU saved, throughput not reliably kept. Left alone.
+- Node --max-semi-space-size=32 on todos-100 (2 pairs): Node 11.54 -> 16.19M and 15.37 -> 14.79M instr per render. No gain (round 2:
+  no gain on todos-25 either). Left alone.
+- S2 (chunked read growth) stays relevant: the stock server keeps sending chunked JSON.
+
+=== A. Owning the Node SSR server: cost and benefit (stopped at the S1 decision) ===
+Prototype ssr-server.mjs: 107 lines with comments (~85 code). Drop-in for the default export of @inertiajs/core/server; vite.config.ts
+aliases '@inertiajs/<react|vue3|svelte>/server' to it for `vite build --ssr` only (owned-server-vite-alias.patch, 2 lines per template);
+ssr.ts unchanged. Keeps GET /health, /shutdown, POST /render, JSON 400/404/500 bodies (classifySSRError/formatConsoleError from
+@inertiajs/core/ssrErrors), the ready line, $bigint revival (parsePage from @inertiajs/core/json), console.warn suppression. Adds the
+framing with Content-Length, keepAliveTimeout 65 s (> .NET's 1-minute idle pool), runtime INERTIA_SSR_PORT, optional
+INERTIA_SSR_THREADS (worker_threads + SO_REUSEPORT) and optional page passthrough. Drops cluster mode and the stock server's source-map
+lookup for error locations (~25 more lines to keep).
+Verified: passthrough off, HTML byte-identical to the stock server on 12/12 pages (3 frameworks x 4 pages, Kestrel + root view,
+managed Node). Passthrough on is not byte-identical by design and the page got larger (.NET's HTML-safe JSON: /users 4494 vs 4353 B).
+Measured, 1 pair only: React sample /users, c=4: Node 748k -> 708k instr per request (-5%), .NET 970k -> 941k (-3%), Node RSS 123/124 MiB.
+Round 2 measured -12% (React todos-25) to -36% (Svelte todos-100) per render on bigger pages.
+Maintenance surface: (1) the alias depends on @inertiajs/vite generating `import createServer from '@inertiajs/<fw>/server'`; if that
+changes, the stock server runs silently (still works, .NET reads JSON); (2) the createServer(render, options) contract; (3) the public
+subpath exports @inertiajs/core/json and /ssrErrors; (4) passthrough only: buildSSRBody's exact script markup. Dev/HMR: unaffected.
+Vite dev renders through @inertiajs/vite's /__inertia_ssr middleware (JSON) and never calls createServer, which sits behind
+import.meta.env.PROD.
+Not measured (stopped): worker_threads vs instances RSS, passthrough CPU, a smaller framing, keep-alive effect.
+
+=== Looked at and left alone ===
+QuickJS RecycleAfterRenders (N5), build-time bytecode, thread-pool spin, Node semi-space, the framing memcpy (N6), the stock bundle
+vs the embedded bundle under Node (N4), owned-server passthrough (bigger output).
+
+=== Not run ===
+dotnet new template CI job and Playwright; .NET SSR test suites (no .NET library code changed this round; the S1 patch applied in the
+worktree is round 2's, unchanged); net11.0; Vue/Svelte through HostingProbe (React only; the sample checks cover Vue/Svelte output);
+a quiet-machine wall clock; .NET profile with symbols (coreclr is stripped; JIT frames went to memfd:doublemapper); V8 built from
+eng/v8 here; Bun; UDS; AOT.

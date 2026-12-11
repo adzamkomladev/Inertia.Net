@@ -1,0 +1,123 @@
+diff --git a/src/Inertia.Net.Templates/content/react/vite.config.ts b/src/Inertia.Net.Templates/content/react/vite.config.ts
+index d785eea..f316cb6 100644
+--- a/src/Inertia.Net.Templates/content/react/vite.config.ts
++++ b/src/Inertia.Net.Templates/content/react/vite.config.ts
+@@ -34,11 +34,11 @@ export default defineConfig(({ command, isSsrBuild }) => ({
+   // Dev: assets come from the Vite origin; build: from the app's /build/ path.
+   base: command === 'build' ? '/build/' : '/',
+   publicDir: false,
+-  // vite build --ssr writes ssr/ssr.js, a Node server for the app's SSR renders (port 13714 unless INERTIA_SSR_PORT is set).
++  // vite build --ssr writes ssr/ssr.js, a Node server for the app's SSR renders (ClientApp/ssr.tsx sets its host and port).
+   plugins: [
+     react(),
+     inertia({
+-      ssr: { entry: 'ClientApp/ssr.tsx', host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714), sourcemap: false },
++      ssr: { entry: 'ClientApp/ssr.tsx', sourcemap: false },
+     }),
+     hotFile(),
+   ],
+diff --git a/src/Inertia.Net.Templates/content/ssr/react/ClientApp/ssr.tsx b/src/Inertia.Net.Templates/content/ssr/react/ClientApp/ssr.tsx
+index 00a76cd..61ffea7 100644
+--- a/src/Inertia.Net.Templates/content/ssr/react/ClientApp/ssr.tsx
++++ b/src/Inertia.Net.Templates/content/ssr/react/ClientApp/ssr.tsx
+@@ -1,8 +1,16 @@
+ import { createInertiaApp } from '@inertiajs/react'
++//#if (!embeddedSsr)
++import createServer from '@inertiajs/react/server'
++import { renderToString } from 'react-dom/server'
++//#endif
+ 
+ //#if (embeddedSsr)
+ // Vite uses this entry for development SSR. The production bundle uses ClientApp/embedded.tsx.
++createInertiaApp({ serverHead: true }) // head tags set on the server with Render(...).WithHead(...)
+ //#else
+-// The SSR entry: @inertiajs/vite wraps this call with the SSR server bootstrap in `vite build --ssr`.
++const app = createInertiaApp({ serverHead: true }) // head tags set on the server with Render(...).WithHead(...)
++
++// The SSR entry: `vite build --ssr` writes ssr/ssr.js, which starts this server (the Vite dev server renders without it).
++// The port is read when the server starts, so each NodeProcess instance listens on its own INERTIA_SSR_PORT.
++createServer(async (page) => (await app)!(page as never, renderToString), { host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714) })
+ //#endif
+-createInertiaApp({ serverHead: true }) // head tags set on the server with Render(...).WithHead(...)
+diff --git a/src/Inertia.Net.Templates/content/ssr/svelte/ClientApp/ssr.ts b/src/Inertia.Net.Templates/content/ssr/svelte/ClientApp/ssr.ts
+index 96a5c61..a4f9463 100644
+--- a/src/Inertia.Net.Templates/content/ssr/svelte/ClientApp/ssr.ts
++++ b/src/Inertia.Net.Templates/content/ssr/svelte/ClientApp/ssr.ts
+@@ -1,8 +1,16 @@
+ import { createInertiaApp } from '@inertiajs/svelte'
++//#if (!embeddedSsr)
++import createServer from '@inertiajs/svelte/server'
++import { render } from 'svelte/server'
++//#endif
+ 
+ //#if (embeddedSsr)
+ // Vite uses this entry for development SSR. The production bundle uses ClientApp/embedded.ts.
++createInertiaApp({ serverHead: true }) // head tags set on the server with Render(...).WithHead(...)
+ //#else
+-// The SSR entry: @inertiajs/vite wraps this call with the SSR server bootstrap in `vite build --ssr`.
++const app = createInertiaApp({ serverHead: true }) // head tags set on the server with Render(...).WithHead(...)
++
++// The SSR entry: `vite build --ssr` writes ssr/ssr.js, which starts this server (the Vite dev server renders without it).
++// The port is read when the server starts, so each NodeProcess instance listens on its own INERTIA_SSR_PORT.
++createServer(async (page) => (await app)!(page as never, render), { host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714) })
+ //#endif
+-createInertiaApp({ serverHead: true }) // head tags set on the server with Render(...).WithHead(...)
+diff --git a/src/Inertia.Net.Templates/content/ssr/vue/ClientApp/ssr.ts b/src/Inertia.Net.Templates/content/ssr/vue/ClientApp/ssr.ts
+index e8be1c1..c5cd08e 100644
+--- a/src/Inertia.Net.Templates/content/ssr/vue/ClientApp/ssr.ts
++++ b/src/Inertia.Net.Templates/content/ssr/vue/ClientApp/ssr.ts
+@@ -1,8 +1,16 @@
+ import { createInertiaApp } from '@inertiajs/vue3'
++//#if (!embeddedSsr)
++import createServer from '@inertiajs/vue3/server'
++import { renderToString } from 'vue/server-renderer'
++//#endif
+ 
+ //#if (embeddedSsr)
+ // Vite uses this entry for development SSR. The production bundle uses ClientApp/embedded.ts.
++createInertiaApp({ serverHead: true }) // head tags set on the server with Render(...).WithHead(...)
+ //#else
+-// The SSR entry: @inertiajs/vite wraps this call with the SSR server bootstrap in `vite build --ssr`.
++const app = createInertiaApp({ serverHead: true }) // head tags set on the server with Render(...).WithHead(...)
++
++// The SSR entry: `vite build --ssr` writes ssr/ssr.js, which starts this server (the Vite dev server renders without it).
++// The port is read when the server starts, so each NodeProcess instance listens on its own INERTIA_SSR_PORT.
++createServer(async (page) => (await app)!(page as never, renderToString), { host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714) })
+ //#endif
+-createInertiaApp({ serverHead: true }) // head tags set on the server with Render(...).WithHead(...)
+diff --git a/src/Inertia.Net.Templates/content/svelte/vite.config.ts b/src/Inertia.Net.Templates/content/svelte/vite.config.ts
+index 3462086..3b44c56 100644
+--- a/src/Inertia.Net.Templates/content/svelte/vite.config.ts
++++ b/src/Inertia.Net.Templates/content/svelte/vite.config.ts
+@@ -31,11 +31,11 @@ export default defineConfig(({ command, isSsrBuild }) => ({
+   // Dev: assets come from the Vite origin; build: from the app's /build/ path.
+   base: command === 'build' ? '/build/' : '/',
+   publicDir: false,
+-  // vite build --ssr writes ssr/ssr.js, a Node server for the app's SSR renders (port 13714 unless INERTIA_SSR_PORT is set).
++  // vite build --ssr writes ssr/ssr.js, a Node server for the app's SSR renders (ClientApp/ssr.ts sets its host and port).
+   plugins: [
+     svelte(),
+     inertia({
+-      ssr: { entry: 'ClientApp/ssr.ts', host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714), sourcemap: false },
++      ssr: { entry: 'ClientApp/ssr.ts', sourcemap: false },
+     }),
+     hotFile(),
+   ],
+diff --git a/src/Inertia.Net.Templates/content/vue/vite.config.ts b/src/Inertia.Net.Templates/content/vue/vite.config.ts
+index 53ddc4d..803ae35 100644
+--- a/src/Inertia.Net.Templates/content/vue/vite.config.ts
++++ b/src/Inertia.Net.Templates/content/vue/vite.config.ts
+@@ -31,11 +31,11 @@ export default defineConfig(({ command, isSsrBuild }) => ({
+   // Dev: assets come from the Vite origin; build: from the app's /build/ path.
+   base: command === 'build' ? '/build/' : '/',
+   publicDir: false,
+-  // vite build --ssr writes ssr/ssr.js, a Node server for the app's SSR renders (port 13714 unless INERTIA_SSR_PORT is set).
++  // vite build --ssr writes ssr/ssr.js, a Node server for the app's SSR renders (ClientApp/ssr.ts sets its host and port).
+   plugins: [
+     vue(),
+     inertia({
+-      ssr: { entry: 'ClientApp/ssr.ts', host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714), sourcemap: false },
++      ssr: { entry: 'ClientApp/ssr.ts', sourcemap: false },
+     }),
+     hotFile(),
+   ],

@@ -1,0 +1,86 @@
+using System.Runtime.InteropServices;
+using Inertia.Net;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+// Instructions (this thread) and bytes per call of the EF Core paging helpers against in-memory SQLite (whose async calls complete
+// on this thread), beside the hand-written EF queries they replace.
+var connection = new SqliteConnection("Data Source=:memory:");
+connection.Open();
+var options = new DbContextOptionsBuilder<Db>().UseSqlite(connection).Options;
+using (var setup = new Db(options))
+{
+    setup.Database.EnsureCreated();
+    setup.Rows.AddRange(Enumerable.Range(1, 1000).Select(i => new Row { Id = i, Name = $"row{i:D4}", CreatedAt = new DateTime(2026, 1, 1).AddMinutes(i / 3) }));
+    setup.SaveChanges();
+}
+
+var db = new Db(options);
+db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+var pager = InertiaCompiledPager.Create((Db d) => d.Rows.OrderBy(r => r.Id));
+var request = new PageRequest(2, 25);
+var first = await db.Rows.ToCursorPageAsync(r => r.Id, new CursorRequest(null, 25));
+var cursorRequest = new CursorRequest(first.NextCursor, 25);
+var firstComposite = await db.Rows.ToCursorPageAsync(r => r.CreatedAt, r => r.Id, new CursorRequest(null, 25));
+var compositeRequest = new CursorRequest(firstComposite.NextCursor, 25);
+var id = 25;
+var createdAt = firstComposite.Data[^1].CreatedAt;
+var lastId = firstComposite.Data[^1].Id;
+
+var rows = new (string Name, Func<Task<int>> Run)[]
+{
+    ("offset hand-written (rows+count)", async () => (await db.Rows.OrderBy(r => r.Id).Skip(25).Take(26).ToListAsync()).Count + (int)await db.Rows.LongCountAsync()),
+    ("offset ToPageAsync", async () => (await db.Rows.OrderBy(r => r.Id).ToPageAsync(request)).Data.Count),
+    ("offset CompiledPager", async () => (await pager.ToPageAsync(db, request)).Data.Count),
+    ("keyset hand-written", async () => (await db.Rows.Where(r => r.Id > id).OrderBy(r => r.Id).Take(26).ToListAsync()).Count),
+    ("keyset ToCursorPageAsync", async () => (await db.Rows.ToCursorPageAsync(r => r.Id, cursorRequest)).Data.Count),
+    ("keyset2 hand-written", async () => (await db.Rows.Where(r => r.CreatedAt > createdAt || (r.CreatedAt == createdAt && r.Id > lastId)).OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).Take(26).ToListAsync()).Count),
+    ("keyset2 ToCursorPageAsync", async () => (await db.Rows.ToCursorPageAsync(r => r.CreatedAt, r => r.Id, compositeRequest)).Data.Count),
+};
+
+var filter = args.FirstOrDefault();
+foreach (var (name, run) in rows)
+{
+    if (filter is not null && !name.Contains(filter)) continue;
+    var warm = System.Diagnostics.Stopwatch.StartNew();
+    while (warm.ElapsedMilliseconds < 4000) await run();
+    using var counter = new InstructionCounter();
+    var samples = new List<double>();
+    long bytes = 0;
+    const int n = 2000;
+    for (var round = 0; round < 7; round++)
+    {
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var before = counter.Read();
+        var t = Environment.CurrentManagedThreadId;
+        for (var i = 0; i < n; i++) await run();
+        if (t != Environment.CurrentManagedThreadId) Console.Write("(thread hop) ");
+        samples.Add((counter.Read() - before) / (double)n);
+        if (round == 0) bytes = (GC.GetAllocatedBytesForCurrentThread() - allocated) / n;
+    }
+    samples.Sort();
+    Console.WriteLine($"{name}: {bytes} B/op; instr/op min {samples[0]:F0} median {samples[3]:F0}");
+}
+
+public sealed class Row { public int Id { get; set; } public string Name { get; set; } = ""; public DateTime CreatedAt { get; set; } }
+public sealed class Db(DbContextOptions<Db> options) : DbContext(options) { public DbSet<Row> Rows => Set<Row>(); }
+
+internal sealed unsafe class InstructionCounter : IDisposable
+{
+    [DllImport("libc", SetLastError = true)] private static extern long syscall(long number, byte* attr, int pid, int cpu, int group, ulong flags);
+    [DllImport("libc", SetLastError = true)] private static extern long read(int fd, long* buffer, nint count);
+    [DllImport("libc")] private static extern int close(int fd);
+    private readonly int _fd;
+    public InstructionCounter()
+    {
+        var attr = stackalloc byte[128];
+        new Span<byte>(attr, 128).Clear();
+        *(uint*)(attr + 4) = 128;
+        *(ulong*)(attr + 8) = 1;
+        *(ulong*)(attr + 40) = (1UL << 5) | (1UL << 6);
+        _fd = (int)syscall(298, attr, 0, -1, -1, 0);
+        if (_fd < 0) throw new InvalidOperationException("perf_event_open failed");
+    }
+    public long Read() { long v; read(_fd, &v, 8); return v; }
+    public void Dispose() => close(_fd);
+}

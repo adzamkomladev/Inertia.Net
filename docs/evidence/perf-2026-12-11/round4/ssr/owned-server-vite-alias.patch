@@ -1,0 +1,39 @@
+diff --git a/samples/FastEndpoints.Svelte/vite.config.ts b/samples/FastEndpoints.Svelte/vite.config.ts
+index 0b23248..04a4067 100644
+--- a/samples/FastEndpoints.Svelte/vite.config.ts
++++ b/samples/FastEndpoints.Svelte/vite.config.ts
+@@ -32,6 +32,8 @@ export default defineConfig(({ command, isSsrBuild }) => ({
+   publicDir: false,
+   plugins: [svelte(), inertia({ ssr: { entry: 'ClientApp/ssr.ts', host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714), sourcemap: false } }), hotFile()],
+   server: { port: 5175, strictPort: true },
++  // vite build --ssr bundles Inertia.Net's SSR server (ClientApp/ssr-server.mjs) in place of the stock one.
++  resolve: isSsrBuild ? { alias: { '@inertiajs/svelte/server': path.resolve(import.meta.dirname, 'ClientApp/ssr-server.mjs') } } : undefined,
+   build: isSsrBuild
+     ? { outDir: 'ssr', emptyOutDir: true }
+     : {
+diff --git a/samples/MinimalApi.React/vite.config.ts b/samples/MinimalApi.React/vite.config.ts
+index 1780edb..3e6bbb3 100644
+--- a/samples/MinimalApi.React/vite.config.ts
++++ b/samples/MinimalApi.React/vite.config.ts
+@@ -32,6 +32,8 @@ export default defineConfig(({ command, isSsrBuild }) => ({
+   publicDir: false,
+   plugins: [react(), inertia({ ssr: { entry: 'ClientApp/ssr.tsx', host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714), sourcemap: false } }), hotFile()],
+   server: { port: 5173, strictPort: true },
++  // vite build --ssr bundles Inertia.Net's SSR server (ClientApp/ssr-server.mjs) in place of the stock one.
++  resolve: isSsrBuild ? { alias: { '@inertiajs/react/server': path.resolve(import.meta.dirname, 'ClientApp/ssr-server.mjs') } } : undefined,
+   build: isSsrBuild
+     ? { outDir: 'ssr', emptyOutDir: true }
+     : {
+diff --git a/samples/Mvc.Vue/vite.config.ts b/samples/Mvc.Vue/vite.config.ts
+index 80f3050..966bb0a 100644
+--- a/samples/Mvc.Vue/vite.config.ts
++++ b/samples/Mvc.Vue/vite.config.ts
+@@ -32,6 +32,8 @@ export default defineConfig(({ command, isSsrBuild }) => ({
+   publicDir: false,
+   plugins: [vue(), inertia({ ssr: { entry: 'ClientApp/ssr.ts', host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714), sourcemap: false } }), hotFile()],
+   server: { port: 5174, strictPort: true },
++  // vite build --ssr bundles Inertia.Net's SSR server (ClientApp/ssr-server.mjs) in place of the stock one.
++  resolve: isSsrBuild ? { alias: { '@inertiajs/vue3/server': path.resolve(import.meta.dirname, 'ClientApp/ssr-server.mjs') } } : undefined,
+   build: isSsrBuild
+     ? { outDir: 'ssr', emptyOutDir: true }
+     : {

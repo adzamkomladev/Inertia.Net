@@ -1,0 +1,117 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index d49bec9..c03e6c2 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -2,6 +2,7 @@ using System.Buffers;
+ using System.Collections;
+ using System.Collections.Concurrent;
+ using System.Diagnostics.CodeAnalysis;
++using System.Numerics;
+ using System.Runtime.CompilerServices;
+ using System.Text.Encodings.Web;
+ using System.Text.Json;
+@@ -115,7 +116,7 @@ internal sealed class InertiaPageWriter
+ 
+         serializerOptions.MakeReadOnly();
+         SerializerOptions = serializerOptions;
+-        _generated = PreserveBigIntegers ? null : GeneratedContext(source);
++        _generated = GeneratedContext(source);
+         var maxDepth = serializerOptions.MaxDepth == 0 ? 64 : serializerOptions.MaxDepth;
+         _jsonWriterOptions = new JsonWriterOptions { Encoder = source.Encoder, Indented = serializerOptions.WriteIndented, MaxDepth = maxDepth };
+         _htmlWriterOptions = new JsonWriterOptions { Encoder = HtmlSafeEncoder, MaxDepth = maxDepth };
+@@ -407,7 +408,8 @@ internal sealed class InertiaPageWriter
+             var containsProps = self.ContainsProps(t);
+             // A value that cannot hold props is serialized whole: through the app's generated context when the output is the same, so
+             // System.Text.Json can use the generated serialization code instead of its metadata converters.
+-            if (!containsProps && self._generated?.GetTypeInfo(t) is { } generated && self.HasPlainNames(info, []))
++            if (!containsProps && self._generated?.GetTypeInfo(t) is { } generated && self.HasPlainNames(info, [])
++                && !(self.PreserveBigIntegers && self.MayHoldBigIntegers(info, [])))
+             {
+                 info = generated;
+             }
+@@ -477,6 +479,29 @@ internal sealed class InertiaPageWriter
+         return info.ElementType is not { } element || HasPlainNames(SerializerOptions.GetTypeInfo(element), visiting);
+     }
+ 
++    // With PreserveBigIntegers, Inertia's options add converters the generated code does not use: for the 64-bit and larger integers, and
++    // for the values that can hold one. A type whose members can hold none of them writes the same through the generated context. A
++    // custom converter may write members through the options, so any type with one is treated as holding them.
++    private bool MayHoldBigIntegers(JsonTypeInfo info, HashSet<Type> visiting)
++    {
++        var type = Nullable.GetUnderlyingType(info.Type) ?? info.Type;
++        if (type == typeof(long) || type == typeof(ulong) || type == typeof(Int128) || type == typeof(UInt128) || type == typeof(BigInteger)
++            || type == typeof(object) || type == typeof(JsonElement) || typeof(JsonNode).IsAssignableFrom(type))
++        {
++            return true;
++        }
++
++        if (!visiting.Add(type)) return false;
++        if (info.PolymorphismOptions is not null || info.Converter.GetType().Assembly != typeof(JsonSerializer).Assembly) return true;
++        foreach (var property in info.Properties)
++        {
++            if (property.CustomConverter is not null || MayHoldBigIntegers(SerializerOptions.GetTypeInfo(property.PropertyType), visiting)) return true;
++        }
++
++        return (info.ElementType is { } element && MayHoldBigIntegers(SerializerOptions.GetTypeInfo(element), visiting))
++            || (info.KeyType is { } key && MayHoldBigIntegers(SerializerOptions.GetTypeInfo(key), visiting));
++    }
++
+     /// <summary>Reads a POCO property the way System.Text.Json would write it.</summary>
+     public bool TryGetPropertyValue(JsonPropertyInfo property, object target, out object? value)
+     {
+diff --git a/tests/Inertia.Net.Tests/GeneratedSerializerTests.cs b/tests/Inertia.Net.Tests/GeneratedSerializerTests.cs
+index 702edaf..e7461b7 100644
+--- a/tests/Inertia.Net.Tests/GeneratedSerializerTests.cs
++++ b/tests/Inertia.Net.Tests/GeneratedSerializerTests.cs
+@@ -82,11 +82,34 @@ public sealed class GeneratedSerializerTests
+     }
+ 
+     [Fact]
+-    public void Preserving_big_integers_turns_it_off()
++    public async Task Preserving_big_integers_turns_it_off_for_types_that_can_hold_them()
+     {
+-        var harness = new Harness(o => o.PreserveBigIntegers = true, configureServices: services =>
+-            services.PostConfigure<JsonOptions>(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, WebTestContext.Default)));
+-        Assert.NotSame(WebTestContext.Default.Options, Entry(harness, typeof(WebRow)).Options);
++        static Harness Preserving(Action<JsonOptions>? configure = null) => new(o => o.PreserveBigIntegers = true, configureServices: services =>
++            services.PostConfigure<JsonOptions>(o =>
++            {
++                o.SerializerOptions.TypeInfoResolverChain.Insert(0, WebTestContext.Default);
++                configure?.Invoke(o);
++            }));
++        var harness = Preserving();
++        Assert.NotSame(WebTestContext.Default.Options, Entry(harness, typeof(BigRow[])).Options);
++        Assert.Same(WebTestContext.Default.Options, Entry(harness, typeof(WebRow[])).Options);
++
++        var slow = Preserving(o => o.SerializerOptions.Converters.Add(new UnusedConverter()));
++        Assert.NotSame(WebTestContext.Default.Options, Entry(slow, typeof(WebRow[])).Options);
++        var props = new InertiaProps { ["rows"] = Rows, ["big"] = new[] { new BigRow(9007199254740993L, [1L << 60]) } };
++        foreach (var inertia in new[] { false, true })
++        {
++            async Task<string> Render(Harness h)
++            {
++                var context = h.Context("/rows");
++                if (inertia) context.AsInertia();
++                return await Harness.ExecuteAsync(context, Inertia.Render("Rows", props));
++            }
++
++            var fast = await Render(harness);
++            Assert.Contains("9007199254740993", fast, StringComparison.Ordinal);
++            Assert.Equal(await Render(slow), fast);
++        }
+     }
+ 
+     private sealed class UnusedConverter : JsonConverter<Guid>
+@@ -101,9 +124,12 @@ public enum WebStatus { Open, Closed }
+ 
+ public sealed record WebRow(int Id, string? Title, string Text, WebStatus Status, DateTime At);
+ 
++public sealed record BigRow(long Id, List<long> Values);
++
+ public sealed record OddName([property: JsonPropertyName("a/b")] int Value);
+ 
+ [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+ [JsonSerializable(typeof(WebRow[]))]
+ [JsonSerializable(typeof(OddName[]))]
++[JsonSerializable(typeof(BigRow[]))]
+ internal sealed partial class WebTestContext : JsonSerializerContext;

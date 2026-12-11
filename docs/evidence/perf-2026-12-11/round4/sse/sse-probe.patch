@@ -1,0 +1,465 @@
+diff --git a/tests/Inertia.Net.SseProbe/Inertia.Net.SseProbe.csproj b/tests/Inertia.Net.SseProbe/Inertia.Net.SseProbe.csproj
+new file mode 100644
+index 0000000..c99aa3e
+--- /dev/null
++++ b/tests/Inertia.Net.SseProbe/Inertia.Net.SseProbe.csproj
+@@ -0,0 +1,16 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <!-- SSE live-props probe (perf round 4, 2026-12-11): raw-socket clients against a Kestrel instance. Not a test project. -->
++  <PropertyGroup>
++    <OutputType>Exe</OutputType>
++    <IsPackable>false</IsPackable>
++    <IsTestProject>false</IsTestProject>
++    <ServerGarbageCollection>false</ServerGarbageCollection>
++    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
++    <GenerateDocumentationFile>false</GenerateDocumentationFile>
++    <NoWarn>$(NoWarn);CA1303;CA1305;CA1307;CA1310;CA1849;CA2007;CA1031;CA1812;CA5394;CA1515;CA2000;CA1848;CA1062;CA1822;IDE0005;CS1591;CA1001;CA2234;CA1835;CA2016;CA1050;CA1852</NoWarn>
++  </PropertyGroup>
++  <ItemGroup>
++    <FrameworkReference Include="Microsoft.AspNetCore.App" />
++    <ProjectReference Include="..\..\src\Inertia.Net.Live.Sse\Inertia.Net.Live.Sse.csproj" />
++  </ItemGroup>
++</Project>
+diff --git a/tests/Inertia.Net.SseProbe/Program.cs b/tests/Inertia.Net.SseProbe/Program.cs
+new file mode 100644
+index 0000000..d3f52ed
+--- /dev/null
++++ b/tests/Inertia.Net.SseProbe/Program.cs
+@@ -0,0 +1,377 @@
++// SSE live-props probe (perf round 4). Raw-socket HTTP/1.1 clients against an in-process Kestrel instance, no backplane.
++//   slow   <events> <kb> <healthy> [everyUs] 1 stalled client (stops reading) + <healthy> readers; <events> publishes of <kb> KB values
++//   resume <streams> <events> <bytes>     <streams> clients see 5 events, drop their sockets, miss <events>, reconnect with Last-Event-ID
++//   stop   <streams>                      <streams> clients; the host stops: who got a retry: field, how long the stop took
++//   fanout <streams> <events> <bytes>     publish cost per event (CPU, allocations) with <streams> subscribers
++using System.Diagnostics;
++using System.Net;
++using System.Net.Sockets;
++using System.Text;
++using System.Text.Json;
++using Inertia.Net;
++using Microsoft.AspNetCore.Builder;
++using Microsoft.AspNetCore.Hosting;
++using Microsoft.AspNetCore.Hosting.Server;
++using Microsoft.AspNetCore.Hosting.Server.Features;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Hosting;
++using Microsoft.Extensions.Logging;
++
++var mode = args[0];
++var builder = WebApplication.CreateSlimBuilder();
++builder.Logging.SetMinimumLevel(LogLevel.Warning);
++builder.WebHost.UseKestrel(o => o.Listen(IPAddress.Loopback, 0));
++builder.Services.AddInertia();
++builder.Services.AddInertiaLive().AddSse(o => o.HeartbeatInterval = TimeSpan.FromMinutes(5));
++var app = builder.Build();
++app.MapInertiaLiveSse();
++await app.StartAsync();
++var port = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First()).Port;
++var broadcaster = app.Services.GetRequiredService<IInertiaLiveBroadcaster>();
++var feed = LiveChannel.Public("feed");
++
++LiveMessage Message(int bytes, int n)
++{
++    var value = new string('x', Math.Max(0, bytes - 60));
++    var json = "{\"__inertia\":{\"event\":\"E\",\"props\":{\"n\":" + n + ",\"v\":\"" + value + "\"}}}";
++    return new LiveMessage(new LiveEvent("E", feed), JsonDocument.Parse(json).RootElement.Clone());
++}
++
++static long Rss() => Environment.WorkingSet;
++
++switch (mode)
++{
++    case "slow": await Slow(int.Parse(args[1]), int.Parse(args[2]), int.Parse(args[3]), args.Length > 4 ? int.Parse(args[4]) : 0); break;
++    case "resume": await Resume(int.Parse(args[1]), int.Parse(args[2]), int.Parse(args[3])); break;
++    case "stop": await Stop(int.Parse(args[1])); return;
++    case "fanout": await Fanout(int.Parse(args[1]), int.Parse(args[2]), int.Parse(args[3])); break;
++    case "micro": await Micro(int.Parse(args[1]), int.Parse(args[2]), int.Parse(args[3])); break;
++    case "compress": Compress(int.Parse(args[1])); break;
++}
++
++await app.StopAsync();
++return;
++
++async Task Slow(int events, int kb, int healthyCount, int everyUs)
++{
++    var stall = Environment.GetEnvironmentVariable("NOSTALL") is null;
++    var stalled = stall ? await Client.ConnectAsync(port, "?channel=public:feed", receiveBuffer: 4096, read: false) : null;
++    var healthy = new List<Client>();
++    for (var i = 0; i < healthyCount; i++) healthy.Add(await Client.ConnectAsync(port, "?channel=public:feed"));
++    await Task.Delay(200);
++    var sw = Stopwatch.StartNew();
++    var rssPeak = Rss();
++    for (var i = 0; i < events; i++)
++    {
++        await broadcaster.PublishAsync(Message(kb * 1024, i));
++        if (everyUs > 0) { while (sw.Elapsed.TotalMicroseconds < (i + 1) * (double)everyUs) await Task.Yield(); }
++        if (i % 50 == 0) rssPeak = Math.Max(rssPeak, Rss());
++    }
++
++    var published = sw.Elapsed;
++    var done = Task.WhenAll(healthy.Select(c => c.WaitForEventsAsync(events, TimeSpan.FromSeconds(60))));
++    while (!done.IsCompleted) { rssPeak = Math.Max(rssPeak, Rss()); await Task.Delay(20); }
++    var all = sw.Elapsed;
++    var maxGap = healthy.Max(c => c.MaxGap.TotalMilliseconds);
++    // The stalled client: does the server end its stream (overflow close + abort) without waiting for it?
++    var stalledEnd = stalled is null ? new Client.Result(0, true, 0) : await stalled.DrainAsync(TimeSpan.FromSeconds(15)).ContinueWith(t => new Client.Result(t.Result.Events, t.Result.Ended, t.Result.Bytes));
++    Console.WriteLine($"slow events={events} kb={kb} healthy={healthyCount} published={published.TotalMilliseconds:F0}ms all-healthy-done={all.TotalMilliseconds:F0}ms " +
++        $"healthy-min-events={healthy.Min(c => c.Events)} healthy-closed={healthy.Count(c => c.Ended)} max-gap={maxGap:F0}ms stalled-events={stalledEnd.Events} stalled-ended={stalledEnd.Ended} " +
++        $"stalled-bytes={stalledEnd.Bytes} rss-peak={rssPeak / 1048576}MB");
++}
++
++async Task Resume(int streams, int missed, int bytes)
++{
++    var clients = new List<Client>();
++    for (var i = 0; i < streams; i++) clients.Add(await Client.ConnectAsync(port, "?channel=public:feed"));
++    await Task.Delay(300);
++    for (var i = 0; i < 5; i++) await broadcaster.PublishAsync(Message(bytes, i));
++    await Task.WhenAll(clients.Select(c => c.WaitForEventsAsync(5, TimeSpan.FromSeconds(30))));
++    var withId = clients.Count(c => c.LastId is not null);
++    foreach (var c in clients) c.Abort();
++    await Task.Delay(500);
++    GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
++    var heap0 = GC.GetTotalMemory(true);
++    for (var i = 0; i < missed; i++) await broadcaster.PublishAsync(Message(bytes, 100 + i));
++    GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
++    var heap1 = GC.GetTotalMemory(true);
++    var again = new List<Client>();
++    foreach (var c in clients) again.Add(await Client.ConnectAsync(port, "?channel=public:feed", lastEventId: c.LastId));
++    await Task.WhenAll(again.Select(c => c.WaitForConnectedAsync(TimeSpan.FromSeconds(30))));
++    await Task.WhenAll(again.Select(c => c.WaitForEventsAsync(missed, TimeSpan.FromSeconds(2))));
++    var resumed = again.Count(c => c.Resumed);
++    var complete = again.Count(c => c.Events == missed);
++    Console.WriteLine($"resume streams={streams} missed={missed} bytes={bytes} ids-seen={withId} resumed={resumed} complete-replays={complete} " +
++        $"reloads(=not resumed)={streams - resumed} replay-heap-delta={(heap1 - heap0) / 1024}KB replayed-bytes/client={again.Average(c => c.Bytes):F0}");
++    foreach (var c in again) c.Abort();
++}
++
++async Task Stop(int streams)
++{
++    var clients = new List<Client>();
++    for (var i = 0; i < streams; i++) clients.Add(await Client.ConnectAsync(port, "?channel=public:feed"));
++    await Task.Delay(300);
++    var sw = Stopwatch.StartNew();
++    await app.StopAsync();
++    var stopped = sw.Elapsed;
++    var ends = await Task.WhenAll(clients.Select(c => c.DrainAsync(TimeSpan.FromSeconds(10))));
++    var retries = clients.Select(c => c.Retry).Where(r => r is not null).Select(r => r!.Value).ToList();
++    Console.WriteLine($"stop streams={streams} stop-took={stopped.TotalMilliseconds:F0}ms ended={ends.Count(e => e.Ended)} with-retry={retries.Count} " +
++        (retries.Count > 0 ? $"retry-min={retries.Min()} retry-max={retries.Max()} retry-mean={retries.Average():F0}" : ""));
++}
++
++// SSE frames through gzip and Brotli, flushed after every event as a streaming response must be: bytes and CPU per event, and the
++// native memory one compressor per connection holds.
++void Compress(int events)
++{
++    var rnd = new Random(42);
++    string Item() => "{\"sku\":\"SKU-" + rnd.Next(100000) + "\",\"name\":\"Product " + rnd.Next(1000) + "\",\"quantity\":" + rnd.Next(1, 9) + ",\"price\":" + rnd.Next(100, 99999) / 100.0 + "}";
++    string Frame(int kind, int i) => kind switch
++    {
++        0 => "{\"channel\":\"private:orders." + rnd.Next(1, 500) + "\",\"payload\":{\"__inertia\":{\"event\":\"OrderUpdated\"}}}",
++        1 => "{\"channel\":\"public:stats\",\"payload\":{\"__inertia\":{\"event\":\"StatsChanged\",\"props\":{\"stats.online\":" + rnd.Next(1000) + ",\"stats.orders\":" + rnd.Next(100000) + "}}}}",
++        _ => "{\"channel\":\"private:orders." + i % 50 + "\",\"payload\":{\"__inertia\":{\"event\":\"OrderUpdated\",\"props\":{\"order\":{\"id\":" + i + ",\"status\":\"" + (i % 3 == 0 ? "shipped" : "processing") + "\",\"customer\":{\"id\":" + rnd.Next(10000) + ",\"name\":\"Customer " + rnd.Next(10000) + "\",\"email\":\"c" + rnd.Next(10000) + "@example.com\"},\"items\":[" + string.Join(",", Enumerable.Range(0, 12).Select(_ => Item())) + "],\"total\":" + rnd.Next(1000, 999999) / 100.0 + "}}}}}",
++    };
++
++    foreach (var kind in new[] { 0, 1, 2 })
++    {
++        var frames = Enumerable.Range(0, events).Select(i => Encoding.UTF8.GetBytes($"event: inertia\ndata: {Frame(kind, i)}\nid: 1a2b3c4d.{i}\n\n")).ToArray();
++        long raw = frames.Sum(f => (long)f.Length);
++        foreach (var (name, make) in new (string, Func<Stream, Stream>)[]
++        {
++            ("gzip-fastest", s => new System.IO.Compression.GZipStream(s, System.IO.Compression.CompressionLevel.Fastest, true)),
++            ("gzip-optimal", s => new System.IO.Compression.GZipStream(s, System.IO.Compression.CompressionLevel.Optimal, true)),
++            ("br-fastest", s => new System.IO.Compression.BrotliStream(s, System.IO.Compression.CompressionLevel.Fastest, true)),
++            ("br-optimal", s => new System.IO.Compression.BrotliStream(s, System.IO.Compression.CompressionLevel.Optimal, true)),
++        })
++        {
++            var sink = new MemoryStream();
++            var z = make(sink);
++            var sw = Stopwatch.StartNew();
++            foreach (var f in frames) { z.Write(f); z.Flush(); }
++            var t = sw.Elapsed;
++            z.Dispose();
++            Console.WriteLine($"compress kind={kind} avg-frame={raw / events}B {name}: {sink.Length * 100.0 / raw:F1}% of raw ({sink.Length / events}B/event) cpu={t.TotalMicroseconds / events:F1}us/event");
++        }
++    }
++
++    // Native memory: 1,000 compressors (one per open stream), each after one event.
++    foreach (var (name, make) in new (string, Func<Stream, Stream>)[]
++    {
++        ("gzip-fastest", s => new System.IO.Compression.GZipStream(s, System.IO.Compression.CompressionLevel.Fastest, true)),
++        ("br-fastest", s => new System.IO.Compression.BrotliStream(s, System.IO.Compression.CompressionLevel.Fastest, true)),
++        ("br-optimal", s => new System.IO.Compression.BrotliStream(s, System.IO.Compression.CompressionLevel.Optimal, true)),
++    })
++    {
++        GC.Collect();
++        var rss0 = Rss();
++        var keep = new List<Stream>();
++        var frame = Encoding.UTF8.GetBytes($"event: inertia\ndata: {Frame(1, 0)}\n\n");
++        for (var i = 0; i < 1000; i++) { var z = make(Stream.Null); z.Write(frame); z.Flush(); keep.Add(z); }
++        Console.WriteLine($"compress memory {name}: {(Rss() - rss0) / 1000 / 1024}KB RSS per open stream");
++        foreach (var z in keep) z.Dispose();
++    }
++}
++
++// DeliverAsync alone: <conns> in-memory connections (internal types, built by reflection) with queues big enough for every event.
++async Task Micro(int conns, int events, int bytes)
++{
++    var asm = typeof(Inertia.Net.Live.Sse.InertiaLiveSseOptions).Assembly;
++    var registry = app.Services.GetServices<IInertiaLiveLocalTransport>().Single();
++    var connType = asm.GetType("Inertia.Net.Live.Sse.SseConnection")!;
++    var add = registry.GetType().GetMethods().First(m => m.Name == "Add");
++    for (var i = 0; i < conns; i++)
++    {
++        var c = Activator.CreateInstance(connType, $"c{i}", new HashSet<string> { "public:feed" }, events + 10, null)!;
++        add.Invoke(registry, add.GetParameters().Length == 1 ? [c] : [c, null]);
++    }
++
++    var messages = Enumerable.Range(0, events).Select(i => Message(bytes, i)).ToArray();
++    GC.Collect();
++    var a0 = GC.GetAllocatedBytesForCurrentThread();
++    var sw = Stopwatch.StartNew();
++    foreach (var m in messages) await registry.DeliverAsync(m);
++    var t = sw.Elapsed;
++    var alloc = GC.GetAllocatedBytesForCurrentThread() - a0;
++    Console.WriteLine($"micro conns={conns} events={events} bytes={bytes} deliver={t.TotalMicroseconds / Math.Max(1, events):F2}us/event alloc={alloc / Math.Max(1, events)}B/event");
++}
++
++async Task Fanout(int streams, int events, int bytes)
++{
++    var clients = new List<Client>();
++    for (var i = 0; i < streams; i++) clients.Add(await Client.ConnectAsync(port, "?channel=public:feed"));
++    await Task.Delay(300);
++    var messages = Enumerable.Range(0, events).Select(i => Message(bytes, i)).ToArray();
++    Console.Error.WriteLine("connected"); for (var i = 0; i < 50; i++) await broadcaster.PublishAsync(messages[i]); // warm-up
++    await Task.WhenAll(clients.Select(c => c.WaitForEventsAsync(50, TimeSpan.FromSeconds(30))));
++    Console.Error.WriteLine($"warm min={clients.Min(c => c.Events)} ended={clients.Count(c => c.Ended)}");
++    // Batches of 100 the clients drain before the next, so no queue overflows; only the publish calls are timed (they complete
++    // synchronously on this thread without a backplane, so the thread's allocations are theirs).
++    var publish = TimeSpan.Zero;
++    long alloc = 0;
++    var cpu0 = Process.GetCurrentProcess().UserProcessorTime;
++    for (var i = 50; i < events; i += 100)
++    {
++        var a0 = GC.GetAllocatedBytesForCurrentThread();
++        var sw = Stopwatch.StartNew();
++        for (var j = i; j < Math.Min(events, i + 100); j++) await broadcaster.PublishAsync(messages[j]);
++        publish += sw.Elapsed;
++        alloc += GC.GetAllocatedBytesForCurrentThread() - a0;
++        var upTo = Math.Min(events, i + 100);
++        await Task.WhenAll(clients.Select(c => c.WaitForEventsAsync(upTo, TimeSpan.FromSeconds(60))));
++    }
++
++    var cpu1 = Process.GetCurrentProcess().UserProcessorTime;
++    var n = events - 50;
++    Console.WriteLine($"fanout streams={streams} events={n} bytes={bytes} publish={publish.TotalMicroseconds / n:F1}us/event " +
++        $"publish-alloc={alloc / n}B/event user-cpu-total={(cpu1 - cpu0).TotalMilliseconds:F0}ms min-events={clients.Min(c => c.Events)}");
++}
++
++sealed class Client
++{
++    public sealed record Result(int Events, bool Ended, long Bytes);
++
++    private readonly Socket _socket;
++    private readonly TaskCompletionSource _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
++    private DateTime _last = DateTime.UtcNow;
++    private TaskCompletionSource _progress = new(TaskCreationOptions.RunContinuationsAsynchronously);
++    private Task? _reader;
++
++    private Client(Socket socket) => _socket = socket;
++
++    public int Events;
++    public long Bytes;
++    public string? LastId;
++    public bool Resumed;
++    public bool Ended;
++    public int? Retry;
++    public TimeSpan MaxGap;
++
++    public static async Task<Client> ConnectAsync(int port, string query, int receiveBuffer = 0, bool read = true, string? lastEventId = null)
++    {
++        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
++        if (receiveBuffer > 0) socket.ReceiveBufferSize = receiveBuffer;
++        await socket.ConnectAsync(IPAddress.Loopback, port);
++        var request = $"GET /inertia-live{query} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n" +
++            (lastEventId is null ? "" : $"Last-Event-ID: {lastEventId}\r\n") + "\r\n";
++        await socket.SendAsync(Encoding.ASCII.GetBytes(request));
++        var client = new Client(socket);
++        if (read) client._reader = client.ReadAsync();
++        return client;
++    }
++
++    public void Abort()
++    {
++        _socket.LingerState = new LingerOption(true, 0);
++        _socket.Close();
++    }
++
++    public Task WaitForConnectedAsync(TimeSpan timeout) => _connected.Task.WaitAsync(timeout);
++
++    public async Task WaitForEventsAsync(int count, TimeSpan timeout)
++    {
++        var deadline = DateTime.UtcNow + timeout;
++        while (Volatile.Read(ref Events) < count && !Ended)
++        {
++            var wait = Volatile.Read(ref _progress).Task;
++            if (Volatile.Read(ref Events) >= count) return; // an event that swapped _progress before the read above
++            var left = deadline - DateTime.UtcNow;
++            if (left <= TimeSpan.Zero) return;
++            try { await wait.WaitAsync(left); } catch (TimeoutException) { return; }
++        }
++    }
++
++    public async Task<Client> DrainAsync(TimeSpan timeout)
++    {
++        _reader ??= ReadAsync();
++        await Task.WhenAny(_reader, Task.Delay(timeout));
++        return this;
++    }
++
++    private async Task ReadAsync()
++    {
++        var buffer = new byte[64 * 1024];
++        var raw = new StringBuilder(); // the HTTP bytes not yet de-chunked (ASCII payloads only)
++        var pending = new StringBuilder(); // the SSE text not yet dispatched
++        var headers = true;
++        var chunkLeft = 0;
++        try
++        {
++            while (true)
++            {
++                var n = await _socket.ReceiveAsync(buffer);
++                if (n == 0) break;
++                Bytes += n;
++                raw.Append(Encoding.ASCII.GetString(buffer, 0, n));
++                var input = raw.ToString();
++                var at = 0;
++                if (headers)
++                {
++                    var end = input.IndexOf("\r\n\r\n", StringComparison.Ordinal);
++                    if (end < 0) continue;
++                    at = end + 4;
++                    headers = false;
++                }
++
++                // Transfer-Encoding: chunked, "<hex>\r\n<data>\r\n": a chunk boundary can fall anywhere in an event.
++                while (at < input.Length)
++                {
++                    if (chunkLeft > 0)
++                    {
++                        var take = Math.Min(chunkLeft, input.Length - at);
++                        pending.Append(input, at, take);
++                        at += take;
++                        chunkLeft -= take;
++                        continue;
++                    }
++
++                    var eol = input.IndexOf("\r\n", at, StringComparison.Ordinal);
++                    if (eol < 0) break;
++                    var line = input[at..eol];
++                    at = eol + 2;
++                    if (line.Length == 0) continue; // the CRLF after a chunk's data
++                    chunkLeft = Convert.ToInt32(line, 16);
++                    if (chunkLeft == 0) break;
++                }
++
++                raw.Clear().Append(input, at, input.Length - at);
++                var text = pending.ToString();
++                int frame;
++                var consumed = 0;
++                while ((frame = text.IndexOf("\n\n", consumed, StringComparison.Ordinal)) >= 0)
++                {
++                    Dispatch(text[consumed..frame]);
++                    consumed = frame + 2;
++                }
++
++                pending.Clear().Append(text, consumed, text.Length - consumed);
++            }
++        }
++        catch (SocketException) { }
++        catch (ObjectDisposedException) { }
++
++        Ended = true;
++        _progress.TrySetResult();
++    }
++
++    private void Dispatch(string block)
++    {
++        string? type = null;
++        foreach (var raw in block.Split('\n'))
++        {
++            var line = raw.TrimEnd('\r');
++            if (line.StartsWith("event: ", StringComparison.Ordinal)) type = line[7..];
++            else if (line.StartsWith("id: ", StringComparison.Ordinal)) LastId = line[4..];
++            else if (line.StartsWith("retry: ", StringComparison.Ordinal)) Retry = int.Parse(line[7..]);
++            else if (line.StartsWith("data: ", StringComparison.Ordinal) && type == "connected" && line.Contains("\"resumed\":true")) Resumed = true;
++        }
++
++        if (type == "connected") _connected.TrySetResult();
++        if (type != "inertia") return;
++        var now = DateTime.UtcNow;
++        if (Events > 0 && now - _last > MaxGap) MaxGap = now - _last;
++        _last = now;
++        Interlocked.Increment(ref Events);
++        Interlocked.Exchange(ref _progress, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
++    }
++}
+diff --git a/tests/e2e/tabs-probe.mjs b/tests/e2e/tabs-probe.mjs
+new file mode 100644
+index 0000000..1573b45
+--- /dev/null
++++ b/tests/e2e/tabs-probe.mjs
+@@ -0,0 +1,54 @@
++// Probe (perf round 4): how many tabs of one browser can open the SSE /live page over HTTP/1.1 (6 connections per origin).
++// node tabs-probe.mjs http://localhost:5101 8 [hide]
++// With "hide", each tab is marked hidden (document.hidden + visibilitychange; headless tabs are never hidden) before the next opens,
++// then tab 1 is shown again after a publish it missed.
++import { chromium } from '@playwright/test'
++
++const [base = 'http://localhost:5101', count = '8', mode = ''] = process.argv.slice(2)
++const setHidden = (page, hidden) => page.evaluate((h) => {
++  Object.defineProperty(document, 'hidden', { configurable: true, get: () => h })
++  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') })
++  document.dispatchEvent(new Event('visibilitychange'))
++}, hidden)
++
++await fetch(`${base}/__e2e/reset`, { method: 'POST' })
++const browser = await chromium.launch()
++const context = await browser.newContext()
++await context.addInitScript(() => ((window).__e2e = true))
++const pages = []
++const reloads = []
++for (let i = 1; i <= Number(count); i++) {
++  const page = await context.newPage()
++  page.on('request', (r) => {
++    const only = r.headers()['x-inertia-partial-data']
++    if (only) reloads.push({ tab: i, only, url: r.url() })
++  })
++  pages.push(page)
++  const started = Date.now()
++  try {
++    await page.goto(`${base}/live`, { timeout: 8_000 })
++    await page.getByTestId('counter').waitFor({ timeout: 8_000 })
++    console.log(`tab ${i}: /live loaded in ${Date.now() - started} ms`)
++  } catch {
++    console.log(`tab ${i}: /live did not load within 8 s`)
++  }
++  if (mode === 'hide') {
++    await setHidden(page, true)
++    await page.waitForTimeout(5_500)
++  }
++}
++
++if (mode === 'hide') {
++  const streams = []
++  pages[0].on('request', (r) => { if (r.url().includes('/inertia-live')) streams.push(r.url()) })
++  reloads.length = 0
++  await fetch(`${base}/__e2e/live/increment-with-value`, { method: 'POST' })
++  const shown = Date.now()
++  await setHidden(pages[0], false)
++  await pages[0].getByTestId('counter').filter({ hasText: '1' }).waitFor({ timeout: 10_000 })
++  await pages[0].waitForTimeout(1_000)
++  console.log(`tab 1 shown: counter 1 after ${Date.now() - shown} ms; reopened ${streams.map((u) => new URL(u).searchParams.get('lastEventId') ?? 'without id')}; ` +
++    `partial reloads on tab 1: ${JSON.stringify(reloads.filter((r) => r.tab === 1).map((r) => r.only))}`)
++}
++
++await browser.close()

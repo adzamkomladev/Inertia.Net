@@ -1,0 +1,543 @@
+diff --git a/tests/Inertia.Net.LiveProbe/Inertia.Net.LiveProbe.csproj b/tests/Inertia.Net.LiveProbe/Inertia.Net.LiveProbe.csproj
+new file mode 100644
+index 0000000..8d06c15
+--- /dev/null
++++ b/tests/Inertia.Net.LiveProbe/Inertia.Net.LiveProbe.csproj
+@@ -0,0 +1,21 @@
++<Project Sdk="Microsoft.NET.Sdk">
++  <!-- Live-props performance probe (perf round 2026-12-11): real Redis/Postgres backplanes, SSE/SignalR fan-out. Not a test project. -->
++  <PropertyGroup>
++    <OutputType>Exe</OutputType>
++    <RootNamespace>Inertia.Net.LiveProbe</RootNamespace>
++    <IsPackable>false</IsPackable>
++    <IsTestProject>false</IsTestProject>
++    <ServerGarbageCollection>false</ServerGarbageCollection>
++    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
++    <GenerateDocumentationFile>false</GenerateDocumentationFile>
++    <NoWarn>$(NoWarn);CA1303;CA1305;CA1307;CA1310;CA1849;CA2007;CA1031;CA1812;CA5394;CA1515;CA2000;CA1848;CA1062;CA1822;IDE0005;CS1591</NoWarn>
++  </PropertyGroup>
++  <ItemGroup>
++    <FrameworkReference Include="Microsoft.AspNetCore.App" />
++    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
++    <ProjectReference Include="..\..\src\Inertia.Net.Live.Sse\Inertia.Net.Live.Sse.csproj" />
++    <ProjectReference Include="..\..\src\Inertia.Net.Live.SignalR\Inertia.Net.Live.SignalR.csproj" />
++    <ProjectReference Include="..\..\src\Inertia.Net.Redis\Inertia.Net.Redis.csproj" />
++    <ProjectReference Include="..\..\src\Inertia.Net.Postgres\Inertia.Net.Postgres.csproj" />
++  </ItemGroup>
++</Project>
+diff --git a/tests/Inertia.Net.LiveProbe/Program.cs b/tests/Inertia.Net.LiveProbe/Program.cs
+new file mode 100644
+index 0000000..5d4a70b
+--- /dev/null
++++ b/tests/Inertia.Net.LiveProbe/Program.cs
+@@ -0,0 +1,510 @@
++// Live-props probe. Modes:
++//   bp     <redis|pg|pgreload|mem> <valueBytes> <n>                 ping-pong publish on A -> delivery on B (2 instances, one process)
++//   burst  <redis|pg> <count> <deliverDelayUs>                       fire <count> publishes at once, slow transport on B: gaps/resyncs
++//   server <port> <none|redis|pg> [sse|signalr]                      a web instance: /inertia-live (SSE), /hub (SignalR), /publish, /stats
++//   client <baseUrl> <sse|signalr> <n> <channel> [stall]             n connections; prints delivery latency per publish seq
++//   publish <baseUrl> <channel> <valueBytes> <count> <intervalMs>    POST /publish count times
++using System.Diagnostics;
++using System.Net.Http.Headers;
++using System.Text;
++using System.Text.Json;
++using System.Text.Json.Serialization;
++using System.Threading.Channels;
++using Inertia.Net;
++using Inertia.Net.Live.Sse;
++using Inertia.Net.Postgres;
++using Microsoft.AspNetCore.Builder;
++using Microsoft.AspNetCore.Hosting;
++using Microsoft.AspNetCore.Http;
++using Microsoft.AspNetCore.SignalR.Client;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Hosting;
++using Microsoft.Extensions.Logging;
++
++const string RedisConf = "127.0.0.1:56379";
++const string PgBase = "Host=127.0.0.1;Port=56432;Username=postgres;Password=postgres;Maximum Pool Size=50";
++
++return args[0] switch
++{
++    "alloc" => Alloc(),
++    "bp" => await Bp(args[1], int.Parse(args[2]), int.Parse(args[3])),
++    "burst" => await Burst(args[1], int.Parse(args[2]), int.Parse(args[3])),
++    "server" => await Server(int.Parse(args[1]), args[2]),
++    "client" => await Client(args[1], args[2], int.Parse(args[3]), args[4], args.Length > 5 ? int.Parse(args[5]) : 0),
++    "churn" => await Churn(args[1], args[2], int.Parse(args[3]), int.Parse(args[4])),
++    "publish" => await Publish(args[1], args[2], int.Parse(args[3]), int.Parse(args[4]), int.Parse(args[5])),
++    _ => 1,
++};
++
++static void Backplane(IInertiaLiveBuilder live, string kind, string id)
++{
++    switch (kind)
++    {
++        case "redis": live.AddRedisBackplane(o => { o.Configuration = RedisConf; o.Prefix = "probe:" + id + ":"; }); break;
++        case "pg": live.AddPostgresBackplane(o => { o.ConnectionString = PgBase + Environment.GetEnvironmentVariable("PG_EXTRA"); o.Channel = "probe_" + id; o.TableName = "probe_live_" + id; }); break;
++        case "pgreload": live.AddPostgresBackplane(o => { o.ConnectionString = PgBase + Environment.GetEnvironmentVariable("PG_EXTRA"); o.Channel = "probe_" + id; o.LargeMessages = LargeMessageMode.Reload; }); break;
++        case "mem": break;
++        case "custom": live.Services.AddSingleton<IInertiaLiveBackplane>(MemBackplane.Shared); break;
++        case "none": break;
++        default: throw new ArgumentException(kind);
++    }
++}
++
++static async Task<ServiceProvider> Instance(string kind, string id, Recorder recorder)
++{
++    var services = new ServiceCollection();
++    services.AddLogging(b => b.AddFilter(_ => false));
++    var live = services.AddInertiaLive();
++    services.AddSingleton<IInertiaLiveLocalTransport>(recorder);
++    Backplane(live, kind, id);
++    var sp = services.BuildServiceProvider();
++    foreach (var hosted in sp.GetServices<IHostedService>()) await hosted.StartAsync(default);
++    return sp;
++}
++
++static async Task<int> Bp(string kind, int bytes, int n)
++{
++    var id = Guid.NewGuid().ToString("N")[..8];
++    var a = new Recorder();
++    var b = new Recorder();
++    await using var spA = await Instance(kind, id, a);
++    await using var spB = kind == "mem" ? spA : await Instance(kind, id, b);
++    var bRec = kind == "mem" ? a : b;
++    var live = spA.GetRequiredService<IInertiaLive>();
++    var ev = new LiveEvent("StatsChanged", LiveChannel.Public("stats"));
++    var value = new string('x', bytes);
++    var lat = new List<double>(n);
++    async Task One(long seq)
++    {
++        var wait = bRec.Expect(seq);
++        await live.PublishAsync(ev, new Probe { Value = value, Seq = seq, Ts = Stopwatch.GetTimestamp() }, ProbeJson.Default.Probe);
++        lat.Add(await wait.WaitAsync(TimeSpan.FromSeconds(10)));
++    }
++
++    for (var i = 0; i < Math.Min(200, n); i++) await One(-1 - i); // warm-up
++    lat.Clear();
++    var alloc0 = GC.GetTotalAllocatedBytes(true);
++    var cpu0 = Process.GetCurrentProcess().TotalProcessorTime;
++    var sw = Stopwatch.StartNew();
++    for (var i = 0; i < n; i++) await One(i);
++    sw.Stop();
++    var cpu = Process.GetCurrentProcess().TotalProcessorTime - cpu0;
++    var alloc = GC.GetTotalAllocatedBytes(true) - alloc0;
++    lat.Sort();
++    Console.WriteLine($"bp {kind} bytes={bytes} n={n} p50={P(lat, .5):F3}ms p90={P(lat, .9):F3}ms p99={P(lat, .99):F3}ms alloc/msg={alloc / n}B cpu/msg={cpu.TotalMicroseconds / n:F1}us wall/msg={sw.Elapsed.TotalMicroseconds / n:F1}us delivered.withValues={bRec.WithValues} without={bRec.WithoutValues}");
++    return 0;
++}
++
++static async Task<int> Burst(string kind, int count, int delayUs)
++{
++    var id = Guid.NewGuid().ToString("N")[..8];
++    var a = new Recorder();
++    var b = new Recorder { DelayUs = delayUs };
++    await using var spA = await Instance(kind, id, a);
++    await using var spB = await Instance(kind, id, b);
++    var live = spA.GetRequiredService<IInertiaLive>();
++    var ev = new LiveEvent("StatsChanged", LiveChannel.Public("stats"));
++    var sw = Stopwatch.StartNew();
++    var tasks = new List<Task>(count);
++    for (var i = 0; i < count; i++) tasks.Add(live.PublishAsync(ev, new Probe { Value = "v", Seq = i, Ts = Stopwatch.GetTimestamp() }, ProbeJson.Default.Probe).AsTask());
++    await Task.WhenAll(tasks);
++    var published = sw.Elapsed;
++    // Drain: wait until B is quiet for 2 s.
++    var last = -1L;
++    while (true)
++    {
++        await Task.Delay(2000);
++        if (b.Count == last) break;
++        last = b.Count;
++    }
++
++    Console.WriteLine($"burst {kind} count={count} delayUs={delayUs} published={published.TotalMilliseconds:F0}ms deliveredB={b.Count} resyncsB={b.Resyncs} outOfOrderB={b.OutOfOrder}");
++    return 0;
++}
++
++static int Alloc()
++{
++    var ev = new LiveEvent("StatsChanged", LiveChannel.Public("stats"));
++    foreach (var size in new[] { 100, 2000, 64000 })
++    {
++        var live = (IInertiaLive)null!;
++        var message = new LiveMessage(ev, JsonSerializer.SerializeToElement(new { __inertia = new { @event = "StatsChanged", props = new Probe { Value = new string('x', size), Seq = 1, Ts = 2 } } }), null);
++        var wire = LiveWire.Write(message, "0123456789abcdef0123456789abcdef");
++        for (var i = 0; i < 100; i++) { LiveWire.Write(message, "0123456789abcdef0123456789abcdef"); LiveWire.TryRead(wire, out _, out _, out _); }
++        const int N = 1000;
++        var a0 = GC.GetAllocatedBytesForCurrentThread();
++        for (var i = 0; i < N; i++) LiveWire.Write(message, "0123456789abcdef0123456789abcdef");
++        var a1 = GC.GetAllocatedBytesForCurrentThread();
++        for (var i = 0; i < N; i++) LiveWire.TryRead(wire, out _, out _, out _);
++        var a2 = GC.GetAllocatedBytesForCurrentThread();
++        Console.WriteLine($"size={size} wire={wire.Length}B write={(a1 - a0) / N}B read={(a2 - a1) / N}B");
++    }
++
++    // SSE keeps one member dictionary per channel: what one single-subscriber (private) channel costs.
++    var keep = new List<object>();
++    var c0 = GC.GetAllocatedBytesForCurrentThread();
++    for (var i = 0; i < 1000; i++)
++    {
++        var members = new System.Collections.Concurrent.ConcurrentDictionary<string, object>(StringComparer.Ordinal);
++        members["0123456789abcdef0123456789abcdef"] = keep;
++        keep.Add(members);
++    }
++
++    Console.WriteLine($"channel member dictionary with 1 member={(GC.GetAllocatedBytesForCurrentThread() - c0) / 1000}B (ProcessorCount={Environment.ProcessorCount})");
++    c0 = GC.GetAllocatedBytesForCurrentThread();
++    for (var i = 0; i < 1000; i++)
++    {
++        var members = new System.Collections.Concurrent.ConcurrentDictionary<string, object>(1, 1, StringComparer.Ordinal);
++        members["0123456789abcdef0123456789abcdef"] = keep;
++        keep.Add(members);
++    }
++
++    Console.WriteLine($"channel member dictionary (1, 1) with 1 member={(GC.GetAllocatedBytesForCurrentThread() - c0) / 1000}B");
++
++    return 0;
++}
++
++static double P(List<double> sorted, double q) => sorted.Count == 0 ? double.NaN : sorted[Math.Min(sorted.Count - 1, (int)(q * sorted.Count))];
++
++static async Task<int> Server(int port, string kind)
++{
++    var builder = WebApplication.CreateSlimBuilder();
++    builder.Logging.ClearProviders();
++    builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
++    builder.WebHost.ConfigureKestrel(k => k.Limits.MaxConcurrentConnections = null);
++    builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, ProbeJson.Default));
++    var live = builder.Services.AddInertiaLive().AddSse(o => o.AllowedOrigins.Add("*")).AddSignalR();
++    builder.Services.AddSingleton<Inertia.Net.Live.SignalR.ILiveChannelAuthorizer>(new AllowAll());
++    Backplane(live, kind, Environment.GetEnvironmentVariable("PROBE_ID") ?? "shared");
++    var app = builder.Build();
++    app.MapInertiaLiveSse("/inertia-live");
++    app.MapInertiaLiveHub("/hub");
++    var probeLive = app.Services.GetRequiredService<IInertiaLive>();
++    var counters = new System.Collections.Concurrent.ConcurrentDictionary<string, long>();
++    var meters = new System.Diagnostics.Metrics.MeterListener();
++    meters.InstrumentPublished = (i, l) => { if (i.Name.StartsWith("inertia.live", StringComparison.Ordinal)) l.EnableMeasurementEvents(i); };
++    meters.SetMeasurementEventCallback<long>((i, v, tags, _) => counters.AddOrUpdate(i.Name, v, (_, o) => o + v));
++    meters.Start();
++    app.MapPost("/burst", async (HttpContext http) =>
++    {
++        var q = http.Request.Query;
++        var count = int.Parse(q["count"].ToString());
++        var tasks = new List<Task>(count);
++        for (var i = 0; i < count; i++)
++        {
++            var ev = new LiveEvent("OrderUpdated", LiveChannel.Public("orders." + i));
++            tasks.Add(probeLive.PublishAsync(ev, new Probe { Value = "v", Seq = i, Ts = Stopwatch.GetTimestamp() }, ProbeJson.Default.Probe).AsTask());
++        }
++
++        await Task.WhenAll(tasks);
++        return Results.Ok();
++    });
++
++    app.MapPost("/publish", async (HttpContext http) =>
++    {
++        var q = http.Request.Query;
++        var ev = new LiveEvent("StatsChanged", LiveChannel.Public(q["ch"].ToString()));
++        var bytes = int.Parse(q["bytes"].ToString());
++        await probeLive.PublishAsync(ev, new Probe { Value = new string('x', bytes), Seq = long.Parse(q["seq"].ToString()), Ts = Stopwatch.GetTimestamp() }, ProbeJson.Default.Probe);
++        return Results.Ok();
++    });
++    app.MapGet("/stats", (HttpContext http) =>
++    {
++        if (http.Request.Query.ContainsKey("gc")) { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }
++        var p = Process.GetCurrentProcess();
++        return Results.Text($"rss={p.WorkingSet64} heap={GC.GetTotalMemory(false)} alloc={GC.GetTotalAllocatedBytes(true)} cpuMs={p.TotalProcessorTime.TotalMilliseconds:F0} {string.Join(' ', counters.Select(c => c.Key[13..] + "=" + c.Value))}\n");
++    });
++    await app.RunAsync();
++    return 0;
++}
++
++static async Task<int> Churn(string baseUrl, string transport, int iterations, int k)
++{
++    // One navigation = the page's channel set changes: SSE opens a new stream for the new set; SignalR subscribes/unsubscribes.
++    using var http = new HttpClient { BaseAddress = new Uri(baseUrl), Timeout = Timeout.InfiniteTimeSpan };
++    HubConnection? hub = null;
++    if (transport == "signalr")
++    {
++        hub = new HubConnectionBuilder().WithUrl(baseUrl + "/hub", o => o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.WebSockets).Build();
++        await hub.StartAsync();
++    }
++
++    async Task Navigate(int i)
++    {
++        var names = Enumerable.Range(0, k).Select(c => $"users.{i % 50}.c{c}").ToArray();
++        if (hub is null)
++        {
++            var query = string.Join("&", names.Select(c => "channel=" + Uri.EscapeDataString("private:" + c)));
++            using var request = new HttpRequestMessage(HttpMethod.Get, "/inertia-live?" + query);
++            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
++            await using var stream = await response.Content.ReadAsStreamAsync();
++            using var reader = new StreamReader(stream);
++            while (await reader.ReadLineAsync() is { } line) if (line.StartsWith("data: ")) break; // connected
++        }
++        else
++        {
++            foreach (var c in names) await hub.InvokeAsync<bool>("Subscribe", "private", c);
++            foreach (var c in names) await hub.InvokeAsync("Unsubscribe", "private", c);
++        }
++    }
++
++    for (var i = 0; i < 200; i++) await Navigate(i);
++    var before = await http.GetStringAsync("/stats");
++    var sw = Stopwatch.StartNew();
++    for (var i = 0; i < iterations; i++) await Navigate(i);
++    sw.Stop();
++    await Task.Delay(500);
++    var after = await http.GetStringAsync("/stats");
++    long Get(string s, string key) => long.Parse(s.Split(' ', '\n').First(x => x.StartsWith(key + "=", StringComparison.Ordinal))[(key.Length + 1)..]);
++    Console.WriteLine($"churn {transport} k={k} n={iterations}: server alloc/nav={(Get(after, "alloc") - Get(before, "alloc")) / iterations}B cpu/nav={(Get(after, "cpuMs") - Get(before, "cpuMs")) * 1000.0 / iterations:F0}us wall/nav={sw.Elapsed.TotalMicroseconds / iterations:F0}us");
++    return 0;
++}
++
++static async Task<int> Publish(string baseUrl, string channel, int bytes, int count, int intervalMs)
++{
++    using var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
++    var start = Environment.TickCount64;
++    var failed = 0;
++    for (var i = 0; i < count; i++)
++    {
++        if (!(await http.PostAsync($"/publish?ch={channel}&bytes={bytes}&seq={i}", null)).IsSuccessStatusCode) failed++;
++        if (intervalMs > 0) await Task.Delay(intervalMs);
++    }
++
++    Console.WriteLine($"published {count} in {Environment.TickCount64 - start} ms, failed={failed}");
++    return 0;
++}
++
++static async Task<int> Client(string baseUrl, string transport, int n, string channel, int stall)
++{
++    var received = Channel.CreateUnbounded<(long Seq, double Ms)>();
++    var handler = new SocketsHttpHandler { MaxConnectionsPerServer = int.MaxValue, PooledConnectionLifetime = Timeout.InfiniteTimeSpan };
++    using var http = new HttpClient(handler) { BaseAddress = new Uri(baseUrl), Timeout = Timeout.InfiniteTimeSpan };
++    var connected = 0;
++    var tasks = new List<Task>();
++    for (var i = 0; i < n; i++)
++    {
++        var stalled = i < stall;
++        tasks.Add(transport == "sse" ? SseOne(http, channel, received.Writer, () => Interlocked.Increment(ref connected), stalled) : HubOne(baseUrl, channel, received.Writer, () => Interlocked.Increment(ref connected), stalled));
++        if (i % 200 == 199) await Task.Delay(50);
++    }
++
++    while (Volatile.Read(ref connected) < n) await Task.Delay(100);
++    Console.WriteLine($"connected {n}");
++    // Per seq: count and latencies; print a summary line each time a 2 s quiet period ends.
++    var bySeq = new Dictionary<long, List<double>>();
++    var reader = received.Reader;
++    while (true)
++    {
++        using var quiet = new CancellationTokenSource(TimeSpan.FromSeconds(2));
++        try
++        {
++            var (seq, ms) = await reader.ReadAsync(quiet.Token);
++            if (!bySeq.TryGetValue(seq, out var list)) bySeq[seq] = list = [];
++            list.Add(ms);
++        }
++        catch (OperationCanceledException)
++        {
++            if (bySeq.Count == 0)
++            {
++                if (Stats.Ended > 0) Console.WriteLine($"ended={Stats.Ended} reconnected={Stats.Reconnected}");
++                continue;
++            }
++            var all = bySeq.Values.SelectMany(l => l).OrderBy(x => x).ToList();
++            var last = bySeq.Values.Select(l => l.Max()).OrderBy(x => x).ToList();
++            var first = bySeq.Values.Select(l => l.Min()).OrderBy(x => x).ToList();
++            Console.WriteLine($"events={bySeq.Count} deliveries={all.Count} perEvent={all.Count / (double)bySeq.Count:F0} ended={Stats.Ended} reconnected={Stats.Reconnected} all.p50={P(all, .5):F2}ms all.p99={P(all, .99):F2}ms lastSub.p50={P(last, .5):F2}ms lastSub.p99={P(last, .99):F2}ms firstSub.p50={P(first, .5):F2}ms");
++            bySeq.Clear();
++        }
++    }
++}
++
++static async Task SseOne(HttpClient http, string channel, ChannelWriter<(long, double)> output, Action connected, bool stall)
++{
++    var retry = 3000; // the browser default
++    var first = true;
++    while (true)
++    {
++        try
++        {
++            retry = await SseStream(http, channel, output, first ? connected : () => Interlocked.Increment(ref Stats.Reconnected), stall, retry);
++        }
++        catch (Exception) { }
++        first = false;
++        Interlocked.Increment(ref Stats.Ended);
++        await Task.Delay(retry);
++    }
++}
++
++static async Task<int> SseStream(HttpClient http, string channel, ChannelWriter<(long, double)> output, Action connected, bool stall, int retry)
++{
++    var unique = Interlocked.Increment(ref Stats.Ended) + Interlocked.Decrement(ref Stats.Ended) + Environment.TickCount64 + Random.Shared.Next();
++    var query = channel.Contains(':') ? string.Join("&", channel.Split(',').Select(c => "channel=" + c.Replace("{i}", unique.ToString()))) : "channel=public:" + channel;
++    using var request = new HttpRequestMessage(HttpMethod.Get, "/inertia-live?" + query);
++    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
++    using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
++    await using var stream = await response.Content.ReadAsStreamAsync();
++    using var lines = new StreamReader(stream, Encoding.UTF8);
++    string? ev = null;
++    while (await lines.ReadLineAsync() is { } line)
++    {
++        if (line.StartsWith("event: ")) ev = line[7..];
++        else if (line.StartsWith("retry: ")) retry = int.Parse(line[7..]);
++        else if (line.StartsWith("data: "))
++        {
++            if (ev == "connected") { connected(); if (stall) { await Task.Delay(Timeout.Infinite); } }
++            else if (ev == "inertia") RecordLine(line[6..], output);
++        }
++    }
++
++    return retry;
++}
++
++static async Task HubOne(string baseUrl, string channel, ChannelWriter<(long, double)> output, Action connected, bool stall)
++{
++    if (stall)
++    {
++        // A raw SignalR JSON client that subscribes and then never reads again (a client whose network went away).
++        using var http = new HttpClient();
++        var negotiate = await (await http.PostAsync(baseUrl + "/hub/negotiate?negotiateVersion=1", null)).Content.ReadAsStringAsync();
++        var token = JsonDocument.Parse(negotiate).RootElement.GetProperty("connectionToken").GetString();
++        var ws = new System.Net.WebSockets.ClientWebSocket();
++        ws.Options.SetBuffer(4096, 4096);
++        await ws.ConnectAsync(new Uri(baseUrl.Replace("http", "ws") + "/hub?id=" + token), default);
++        await ws.SendAsync(Encoding.UTF8.GetBytes("{\"protocol\":\"json\",\"version\":1}\u001e"), System.Net.WebSockets.WebSocketMessageType.Text, true, default);
++        var buffer = new byte[4096];
++        await ws.ReceiveAsync(buffer, default);
++        await ws.SendAsync(Encoding.UTF8.GetBytes("{\"type\":1,\"invocationId\":\"1\",\"target\":\"Subscribe\",\"arguments\":[\"public\",\"" + channel + "\"]}\u001e"), System.Net.WebSockets.WebSocketMessageType.Text, true, default);
++        await ws.ReceiveAsync(buffer, default);
++        connected();
++        await Task.Delay(Timeout.Infinite);
++    }
++
++    var connection = new HubConnectionBuilder().WithUrl(baseUrl + "/hub", o => o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.WebSockets).Build();
++    var gate = new SemaphoreSlim(0);
++    connection.On<string, JsonElement>("inertia", (key, payload) =>
++    {
++        if (stall) gate.Wait(); // a client that stops reading: the handler blocks the receive loop
++        RecordPayload(payload, output);
++    });
++    await connection.StartAsync();
++    await connection.InvokeAsync<bool>("Subscribe", "public", channel);
++    connected();
++}
++
++static void RecordLine(string json, ChannelWriter<(long, double)> output)
++{
++    using var doc = JsonDocument.Parse(json);
++    RecordPayload(doc.RootElement.GetProperty("payload"), output);
++}
++
++static void RecordPayload(JsonElement payload, ChannelWriter<(long, double)> output)
++{
++    var props = payload.GetProperty("__inertia").GetProperty("props");
++    var ts = props.GetProperty("ts").GetInt64();
++    output.TryWrite((props.GetProperty("seq").GetInt64(), Stopwatch.GetElapsedTime(ts).TotalMilliseconds));
++}
++
++// A minimal custom backplane, as an app would write one: an in-process fan-out of the bytes.
++internal sealed class MemBackplane : IInertiaLiveBackplane
++{
++    public static readonly MemBackplane Shared = new();
++    private readonly List<Func<ReadOnlyMemory<byte>, ValueTask>> _subscribers = [];
++    public int? MaxMessageBytes => null;
++    public async ValueTask PublishAsync(LiveChannel channel, ReadOnlyMemory<byte> message, CancellationToken cancellationToken = default)
++    {
++        foreach (var deliver in _subscribers.ToArray()) await deliver(message);
++    }
++
++    public ValueTask<IAsyncDisposable> SubscribeAsync(Func<ReadOnlyMemory<byte>, ValueTask> deliver, Action missed, CancellationToken cancellationToken = default)
++    {
++        lock (_subscribers) _subscribers.Add(deliver);
++        return ValueTask.FromResult<IAsyncDisposable>(new NoOp());
++    }
++
++    private sealed class NoOp : IAsyncDisposable { public ValueTask DisposeAsync() => default; }
++}
++
++internal sealed class AllowAll : Inertia.Net.Live.SignalR.ILiveChannelAuthorizer
++{
++    public ValueTask<bool> AuthorizeAsync(Microsoft.AspNetCore.SignalR.HubCallerContext caller, LiveChannel channel, CancellationToken cancellationToken) => ValueTask.FromResult(true);
++}
++
++internal static class Stats
++{
++    public static long Ended;
++    public static long Reconnected;
++}
++
++internal sealed class Probe
++{
++    public string Value { get; set; } = "";
++    public long Seq { get; set; }
++    public long Ts { get; set; }
++}
++
++[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
++[JsonSerializable(typeof(Probe))]
++internal sealed partial class ProbeJson : JsonSerializerContext;
++
++internal sealed class Recorder : IInertiaLiveLocalTransport
++{
++    private readonly Lock _gate = new();
++    private readonly Dictionary<long, TaskCompletionSource<double>> _waits = [];
++    private long _lastSeq = -1;
++    public int DelayUs { get; init; }
++    public long Count;
++    public int Resyncs;
++    public int OutOfOrder;
++    public int WithValues;
++    public int WithoutValues;
++
++    public Task<double> Expect(long seq)
++    {
++        var tcs = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
++        lock (_gate) _waits[seq] = tcs;
++        return tcs.Task;
++    }
++
++    public async ValueTask DeliverAsync(LiveMessage message, CancellationToken cancellationToken = default)
++    {
++        Interlocked.Increment(ref Count);
++        var inertia = message.Payload.GetProperty("__inertia");
++        if (!inertia.TryGetProperty("props", out var props))
++        {
++            WithoutValues++;
++            // A reload event: the seq is unknown, so complete the oldest wait.
++            lock (_gate)
++            {
++                if (_waits.Count > 0)
++                {
++                    var first = _waits.Keys.Min();
++                    _waits.Remove(first, out var t);
++                    t!.TrySetResult(double.NaN);
++                }
++            }
++
++            return;
++        }
++
++        WithValues++;
++        var seq = props.GetProperty("seq").GetInt64();
++        var ms = Stopwatch.GetElapsedTime(props.GetProperty("ts").GetInt64()).TotalMilliseconds;
++        if (seq >= 0 && seq < _lastSeq) OutOfOrder++;
++        _lastSeq = seq;
++        TaskCompletionSource<double>? tcs;
++        lock (_gate) _waits.Remove(seq, out tcs);
++        tcs?.TrySetResult(ms);
++        if (DelayUs > 0)
++        {
++            var until = Stopwatch.GetTimestamp() + DelayUs * Stopwatch.Frequency / 1_000_000;
++            while (Stopwatch.GetTimestamp() < until) await Task.Yield();
++        }
++    }
++
++    public ValueTask ResyncAsync(CancellationToken cancellationToken = default)
++    {
++        Interlocked.Increment(ref Resyncs);
++        return default;
++    }
++}

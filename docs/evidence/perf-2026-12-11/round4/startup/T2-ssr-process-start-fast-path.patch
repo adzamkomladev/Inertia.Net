@@ -1,0 +1,27 @@
+diff --git a/src/Inertia.Net/SsrNodeProcess.cs b/src/Inertia.Net/SsrNodeProcess.cs
+index 017fe34..e74f9a8 100644
+--- a/src/Inertia.Net/SsrNodeProcess.cs
++++ b/src/Inertia.Net/SsrNodeProcess.cs
+@@ -93,7 +93,8 @@ internal sealed partial class SsrNodeProcess(
+ 
+     private bool IsReadyLocked(Instance instance) => !_disposed && !_stopRequested && instance.Ready && instance.Process is { HasExited: false };
+ 
+-    public async Task StartAsync(CancellationToken cancellationToken)
++    // The checks stay out of the async method: an app with nothing to start never compiles its state machine at startup.
++    public Task StartAsync(CancellationToken cancellationToken)
+     {
+         var ssr = options.Value.Ssr;
+         if (ssr.Mode != SsrMode.Disabled && ssr.NodeProcess is null && ssr.EngineFactory is null)
+@@ -101,6 +102,12 @@ internal sealed partial class SsrNodeProcess(
+             WarnAboutPlainHttpRemotes(ssr);
+         }
+ 
++        return ssr.Mode == SsrMode.Disabled || (ssr.NodeProcess is null && ssr.EngineFactory is null) ? Task.CompletedTask : StartCoreAsync(cancellationToken);
++    }
++
++    private async Task StartCoreAsync(CancellationToken cancellationToken)
++    {
++        var ssr = options.Value.Ssr;
+         // --inertia-types only writes files and exits: no renderer is needed.
+         if (!InertiaTypeScriptWriter.IsGenerateOnly && ssr is { Mode: not SsrMode.Disabled, EngineFactory: { } factory })
+         {

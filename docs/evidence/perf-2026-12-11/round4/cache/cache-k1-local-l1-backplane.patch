@@ -1,0 +1,538 @@
+diff --git a/src/Inertia.Net/InertiaCache.cs b/src/Inertia.Net/InertiaCache.cs
+--- a/src/Inertia.Net/InertiaCache.cs
++++ b/src/Inertia.Net/InertiaCache.cs
+@@ -211,14 +211,34 @@
+     private long _nextFailureLog;
+     private int _suppressedFailures;
+ 
+-    public InertiaCaching(IInertiaCacheStore store, TimeProvider timeProvider, ILogger<InertiaCaching> logger)
++    public InertiaCaching(IInertiaCacheStore store, TimeProvider timeProvider, ILogger<InertiaCaching> logger, InertiaLocalCache? local = null)
+     {
+         Store = store;
++        Local = local;
+         _timeProvider = timeProvider;
+         _logger = logger;
+     }
+ 
+     public IInertiaCacheStore Store { get; }
++
++    /// <summary>The per-instance copy in front of a shared store, or null.</summary>
++    public InertiaLocalCache? Local { get; }
++
++    // A read through the local copy, when there is one.
++    private ValueTask<byte[]?> ReadAsync(InertiaCacheKey key, string[] tags, CancellationToken cancellationToken)
++    {
++        if (Local is not { } local) return Store.GetAsync(key, cancellationToken);
++        var now = Now();
++        if (local.TryGet(key, now) is { } hit) return new(hit);
++        return ReadThroughAsync(local, key, tags, local.Generation, cancellationToken);
++    }
++
++    private async ValueTask<byte[]?> ReadThroughAsync(InertiaLocalCache local, InertiaCacheKey key, string[] tags, long generation, CancellationToken cancellationToken)
++    {
++        var value = await Store.GetAsync(key, cancellationToken);
++        local.Offer(key, tags, value, generation, Now());
++        return value;
++    }
+ 
+     /// <summary>A cached prop's read did not complete at once: the store is not local, so renders plan their reads (see <c>PropsWriter</c>).</summary>
+     public volatile bool SawPendingRead;
+@@ -301,7 +321,7 @@
+         var started = metrics?.PropLookupDurationEnabled == true ? Stopwatch.GetTimestamp() : 0;
+         try
+         {
+-            var value = await Store.GetAsync(key, cancellationToken);
++            var value = await ReadAsync(key, caching.Tags, cancellationToken);
+             CachedProp? hit = value is not null && CacheEntry.TryReadProp(value, Now(), out var prop) ? prop with { Stamp = stamp } : null;
+             metrics?.RecordPropLookup(hit is { } cached ? cached.IsStale ? "stale" : "fresh" : "miss", started, mount);
+             return hit;
+@@ -329,15 +349,42 @@
+         var hits = new CachedProp?[props.Count];
+         var started = metrics.PropLookupDurationEnabled ? Stopwatch.GetTimestamp() : 0;
+         IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>> values;
++        Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>? local = null;
++        var generation = Local?.Generation ?? 0;
++        if (Local is { } layer)
++        {
++            var now = Now();
++            for (var i = 0; i < props.Count; i++)
++            {
++                var key = props[i].Caching!.StoreKey;
++                if (keys.Contains(key) && layer.TryGet(key, now) is { } copy) (local ??= []).TryAdd(key, copy);
++            }
++        }
++
+         try
+         {
+-            if (keys.Count == 1)
++            if (local is not null && local.Count == keys.Count) values = local;
++            else if (local is not null)
++            {
++                var rest = keys.Where(k => !local.ContainsKey(k)).ToArray();
++                var read = rest.Length == 1
++                    ? await Store.GetAsync(rest[0], cancellationToken) is { } one ? new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>> { [rest[0]] = one } : []
++                    : await store.GetManyAsync(rest, cancellationToken);
++                foreach (var pair in read) local[pair.Key] = pair.Value;
++                Offer(read);
++                values = local;
++            }
++            else if (keys.Count == 1)
+             {
+                 var key = props[0].Caching!.StoreKey;
+                 var value = await Store.GetAsync(key, cancellationToken);
+                 values = value is null ? new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>() : new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>> { [key] = value };
+             }
+-            else values = await store.GetManyAsync([.. keys], cancellationToken);
++            else
++            {
++                values = await store.GetManyAsync([.. keys], cancellationToken);
++                Offer(values);
++            }
+         }
+         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
+         {
+@@ -346,16 +393,29 @@
+             return hits;
+         }
+ 
+-        var now = Now();
++        var at = Now();
+         for (var i = 0; i < props.Count; i++)
+         {
+             var key = props[i].Caching!.StoreKey;
+-            if (values.TryGetValue(key, out var value) && CacheEntry.TryReadProp(value, now, out var prop))
++            if (values.TryGetValue(key, out var value) && CacheEntry.TryReadProp(value, at, out var prop))
+                 hits[i] = prop with { Stamp = stamps[i] };
+             if (keys.Remove(key))
+                 metrics.RecordPropLookup(hits[i] is { } cached ? cached.IsStale ? "stale" : "fresh" : "miss", started, mount);
+         }
+         return hits;
++
++        // A bulk read hands out slices; the local copy keeps whole arrays only (a raw Redis value is a slice of the reply).
++        void Offer(IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>> read)
++        {
++            if (Local is not { } layer) return;
++            var now = Now();
++            for (var i = 0; i < props.Count; i++)
++            {
++                var caching = props[i].Caching!;
++                if (read.TryGetValue(caching.StoreKey, out var value))
++                    layer.Offer(caching.StoreKey, caching.Tags, System.Runtime.InteropServices.MemoryMarshal.TryGetArray(value, out var segment) && segment.Offset == 0 && segment.Count == segment.Array!.Length ? segment.Array : value.ToArray(), generation, now);
++            }
++        }
+     }
+ 
+     public async ValueTask<CachedRender?> GetRenderAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+@@ -450,6 +510,7 @@
+     public ValueTask BeginMutationAsync(InertiaCacheKey key)
+     {
+         Interlocked.Increment(ref _invalidations[Slot(key)]);
++        Local?.InvalidateKey(key);
+         _filling.TryRemove(key, out _);
+         return StoresUnderWayAsync(key, null);
+     }
+@@ -458,6 +519,7 @@
+     public ValueTask BeginMutationAsync(string tag)
+     {
+         Interlocked.Increment(ref _invalidations[Slot(tag, 0)]);
++        if (tag is InertiaCacheTags.Props or InertiaCacheTags.Ssr) Local?.Clear(); else Local?.InvalidateTag(tag);
+         foreach (var fill in _filling)
+         {
+             if (Array.IndexOf(fill.Value.Tags, tag) >= 0) _filling.TryRemove(fill);
+@@ -498,6 +560,7 @@
+         }
+         finally
+         {
++            Local?.Drop(key); // this instance wrote it: the next read takes the stored value
+             MarkWritten(key); // before a fill's claim ends: whoever claims the key next reads it
+             _storing.TryRemove(storing, out _);
+             storing.SetResult();
+@@ -541,7 +604,7 @@
+     {
+         try
+         {
+-            return await Store.GetAsync(key, cancellationToken);
++            return await ReadAsync(key, SsrTags, cancellationToken);
+         }
+         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
+         {
+@@ -868,25 +931,33 @@
+         var storeKey = new InertiaCacheKey(InertiaCacheEntryKind.Prop, key);
+         await caching.BeginMutationAsync(storeKey);
+         await caching.Store.RemoveAsync(storeKey, cancellationToken);
+-    }
++        await Publish(storeKey, null, cancellationToken);
++    }
++
++    // After the store changed, and after this instance's copy was dropped (BeginMutationAsync): other instances drop theirs.
++    private ValueTask Publish(InertiaCacheKey? key, string? tag, CancellationToken cancellationToken) =>
++        caching.Local is { } local ? local.PublishAsync(key, tag, cancellationToken) : ValueTask.CompletedTask;
+ 
+     public async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken = default)
+     {
+         ArgumentException.ThrowIfNullOrEmpty(tag);
+         await caching.BeginMutationAsync(tag);
+         await caching.Store.RemoveByTagAsync(tag, cancellationToken);
++        await Publish(null, tag, cancellationToken);
+     }
+ 
+     public async ValueTask ClearPropsAsync(CancellationToken cancellationToken = default)
+     {
+         await caching.BeginMutationAsync(InertiaCacheTags.Props);
+         await caching.Store.RemoveByTagAsync(InertiaCacheTags.Props, cancellationToken);
++        await Publish(null, InertiaCacheTags.Props, cancellationToken);
+     }
+ 
+     public async ValueTask ClearSsrAsync(CancellationToken cancellationToken = default)
+     {
+         await caching.BeginMutationAsync(InertiaCacheTags.Ssr);
+         await caching.Store.RemoveByTagAsync(InertiaCacheTags.Ssr, cancellationToken);
++        await Publish(null, InertiaCacheTags.Ssr, cancellationToken);
+     }
+ 
+     public async ValueTask SetPropAsync<T>(string key, T value, TimeSpan duration, TimeSpan? staleFor = null, IEnumerable<string>? tags = null, CancellationToken cancellationToken = default)
+@@ -903,5 +974,7 @@
+         {
+             caching.MarkWritten(settings.StoreKey); // a render that missed it meanwhile reads again before loading
+         }
+-    }
+-}
++
++        await Publish(settings.StoreKey, null, cancellationToken);
++    }
++}
+diff --git a/src/Inertia.Net/LiveBackplane.cs b/src/Inertia.Net/LiveBackplane.cs
+--- a/src/Inertia.Net/LiveBackplane.cs
++++ b/src/Inertia.Net/LiveBackplane.cs
+@@ -384,6 +384,7 @@
+             return;
+         }
+ 
++        if (message.Event == InertiaLocalCache.Event) return; // a cache invalidation: InertiaLocalCache reads it
+         _metrics.RecordBackplane(InertiaMetrics.BackplaneReceived, _tag);
+         if (reference is not null)
+         {
+diff --git a/src/Inertia.Net/InertiaLocalCache.cs b/src/Inertia.Net/InertiaLocalCache.cs
+new file mode 100644
+--- /dev/null
++++ b/src/Inertia.Net/InertiaLocalCache.cs
+@@ -0,0 +1,173 @@
++using System.Buffers.Binary;
++using System.Collections.Concurrent;
++using System.Text.Json;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Hosting;
++
++namespace Inertia.Net;
++
++/// <summary>
++/// Prototype (round 4): a per-instance copy of fresh entries read from a shared <see cref="IInertiaCacheStore"/>, kept in front of it.
++/// Only reads fill it, and only while the entry is fresh, so a stale entry always goes to the store (its refresh, by any instance, is
++/// seen). Removals and replacements made through <see cref="IInertiaCache"/> drop it here at once and, through the live backplane, on
++/// every other instance; a backplane gap clears it. Without a backplane an entry lives at most <see cref="MaxAge"/>.
++/// </summary>
++internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable
++{
++    internal const string Event = "inertia:cache";
++    private static readonly LiveChannel Channel = LiveChannel.Private("inertia.cache");
++
++    private readonly ConcurrentDictionary<InertiaCacheKey, Entry> _entries = new();
++    private readonly IInertiaLiveBackplane? _backplane;
++    private readonly TimeProvider _time;
++    private long _generation; // bumped by every invalidation: a read that started before one is not kept
++    private long _bytes;
++    private IAsyncDisposable? _subscription;
++
++    public InertiaLocalCache(IServiceProvider services, TimeProvider time, long maxBytes, TimeSpan maxAge)
++    {
++        _backplane = services.GetService<IInertiaLiveBackplane>();
++        _time = time;
++        MaxBytes = maxBytes;
++        MaxAge = maxAge;
++    }
++
++    public long MaxBytes { get; }
++
++    public TimeSpan MaxAge { get; }
++
++    public int Count => _entries.Count;
++
++    public long Bytes => Volatile.Read(ref _bytes);
++
++    private sealed record Entry(byte[] Value, long FreshUntil, long Until, string[] Tags);
++
++    /// <summary>Read before a store read; pass to <see cref="Offer"/>.</summary>
++    public long Generation => Volatile.Read(ref _generation);
++
++    public byte[]? TryGet(InertiaCacheKey key, long now) =>
++        _entries.TryGetValue(key, out var entry) && now < entry.FreshUntil && now < entry.Until ? entry.Value : null;
++
++    /// <summary>Keeps a value just read from the store, when it is fresh and no invalidation came since <paramref name="generation"/>.</summary>
++    public void Offer(InertiaCacheKey key, string[] tags, byte[]? value, long generation, long now)
++    {
++        if (value is not { Length: >= 18 } || value.Length > MaxBytes / 16) return;
++        var freshUntil = BinaryPrimitives.ReadInt64LittleEndian(value.AsSpan(2));
++        if (now >= freshUntil) return;
++        var entry = new Entry(value, freshUntil, now + (long)MaxAge.TotalMilliseconds, tags);
++        var replaced = _entries.TryGetValue(key, out var old);
++        if (replaced ? !_entries.TryUpdate(key, entry, old!) : !_entries.TryAdd(key, entry)) return;
++        // An invalidation that ran between the generation read and the add may have missed this entry: undo it.
++        if (Volatile.Read(ref _generation) != generation)
++        {
++            _entries.TryRemove(new KeyValuePair<InertiaCacheKey, Entry>(key, entry));
++            return;
++        }
++
++        if (Interlocked.Add(ref _bytes, value.Length - (replaced ? old!.Value.Length : 0)) > MaxBytes) Trim();
++    }
++
++    // shortcut: evicts in dictionary order, not LRU; upgrade to a clock or LRU list if hit rates under memory pressure matter.
++    private void Trim()
++    {
++        foreach (var pair in _entries)
++        {
++            if (Volatile.Read(ref _bytes) <= MaxBytes * 9 / 10) return;
++            if (_entries.TryRemove(pair)) Interlocked.Add(ref _bytes, -pair.Value.Value.Length);
++        }
++    }
++
++    public void InvalidateKey(InertiaCacheKey key)
++    {
++        Interlocked.Increment(ref _generation);
++        Drop(key);
++    }
++
++    /// <summary>Drops this instance's copy without failing reads in flight (a fill or refresh of this instance stored the key).</summary>
++    public void Drop(InertiaCacheKey key)
++    {
++        if (_entries.TryRemove(key, out var old)) Interlocked.Add(ref _bytes, -old.Value.Length);
++    }
++
++    public void InvalidateTag(string tag)
++    {
++        Interlocked.Increment(ref _generation);
++        foreach (var pair in _entries)
++        {
++            if (Array.IndexOf(pair.Value.Tags, tag) >= 0 && _entries.TryRemove(pair)) Interlocked.Add(ref _bytes, -pair.Value.Value.Length);
++        }
++    }
++
++    public void Clear()
++    {
++        Interlocked.Increment(ref _generation);
++        foreach (var pair in _entries)
++        {
++            if (_entries.TryRemove(pair)) Interlocked.Add(ref _bytes, -pair.Value.Value.Length);
++        }
++    }
++
++    /// <summary>Tells the other instances (after the store changed): <paramref name="key"/> or <paramref name="tag"/>.</summary>
++    public async ValueTask PublishAsync(InertiaCacheKey? key, string? tag, CancellationToken cancellationToken)
++    {
++        if (_backplane is null) return;
++        var buffer = new System.Buffers.ArrayBufferWriter<byte>(128);
++        using (var writer = new Utf8JsonWriter(buffer))
++        {
++            writer.WriteStartObject();
++            writer.WriteStartObject("__inertia");
++            writer.WriteString("event", Event);
++            writer.WriteEndObject();
++            if (key is { } k)
++            {
++                writer.WriteNumber("kind", (int)k.Kind);
++                writer.WriteString("key", k.Value);
++            }
++            else writer.WriteString("tag", tag);
++            writer.WriteEndObject();
++        }
++
++        using var payload = JsonDocument.Parse(buffer.WrittenMemory);
++        var message = new LiveMessage(new LiveEvent(Event, Channel), payload.RootElement, null);
++        await _backplane.PublishAsync(Channel, LiveWire.Write(message), cancellationToken);
++    }
++
++    private ValueTask ReceiveAsync(ReadOnlyMemory<byte> data)
++    {
++        if (LiveWire.TryRead(data.Span, out var message, out _, out _) && message.Event == Event)
++        {
++            var payload = message.Payload;
++            if (payload.TryGetProperty("key", out var key) && payload.TryGetProperty("kind", out var kind))
++                InvalidateKey(new InertiaCacheKey((InertiaCacheEntryKind)kind.GetInt32(), key.GetString()!));
++            else if (payload.TryGetProperty("tag", out var tag)) InvalidateTag(tag.GetString()!);
++        }
++
++        return ValueTask.CompletedTask;
++    }
++
++    public async Task StartAsync(CancellationToken cancellationToken)
++    {
++        if (_backplane is not null && _subscription is null)
++            _subscription = await _backplane.SubscribeAsync(ReceiveAsync, Clear, cancellationToken);
++    }
++
++    public Task StopAsync(CancellationToken cancellationToken) => DisposeAsync().AsTask();
++
++    public async ValueTask DisposeAsync()
++    {
++        if (Interlocked.Exchange(ref _subscription, null) is { } subscription) await subscription.DisposeAsync();
++    }
++
++    internal long Now() => _time.GetUtcNow().ToUnixTimeMilliseconds();
++}
++
++internal static class InertiaLocalCacheExtensions
++{
++    /// <summary>Prototype: puts <see cref="InertiaLocalCache"/> in front of the registered store.</summary>
++    public static IServiceCollection AddInertiaLocalCache(this IServiceCollection services, long maxBytes = 64 << 20, TimeSpan? maxAge = null)
++    {
++        services.AddSingleton(sp => new InertiaLocalCache(sp, sp.GetService<TimeProvider>() ?? TimeProvider.System, maxBytes, maxAge ?? TimeSpan.FromMinutes(1)));
++        services.AddHostedService(sp => sp.GetRequiredService<InertiaLocalCache>());
++        return services;
++    }
++}
+diff --git a/tests/Inertia.Net.Tests/InertiaLocalCacheTests.cs b/tests/Inertia.Net.Tests/InertiaLocalCacheTests.cs
+new file mode 100644
+--- /dev/null
++++ b/tests/Inertia.Net.Tests/InertiaLocalCacheTests.cs
+@@ -0,0 +1,141 @@
++using System.Buffers.Binary;
++using System.Collections.Concurrent;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Time.Testing;
++
++namespace Inertia.Net.Tests;
++
++/// <summary>Prototype (round 4): the per-instance copy in front of a shared store, kept current through the live backplane.</summary>
++public sealed class InertiaLocalCacheTests
++{
++    private static readonly InertiaCacheKey Key = new(InertiaCacheEntryKind.Prop, "k");
++
++    private static byte[] Entry(long freshUntil, byte value = (byte)'1')
++    {
++        var entry = new byte[19];
++        entry[0] = 1;
++        BinaryPrimitives.WriteInt64LittleEndian(entry.AsSpan(2), freshUntil);
++        BinaryPrimitives.WriteInt64LittleEndian(entry.AsSpan(10), freshUntil);
++        entry[18] = value;
++        return entry;
++    }
++
++    [Fact]
++    public void Keeps_fresh_reads_only_and_never_one_read_before_an_invalidation()
++    {
++        var local = new InertiaLocalCache(new ServiceCollection().BuildServiceProvider(), new FakeTimeProvider(), 1 << 20, TimeSpan.FromMinutes(1));
++        var now = local.Now();
++        local.Offer(Key, ["t", InertiaCacheTags.Props], Entry(now + 1000), local.Generation, now);
++        Assert.NotNull(local.TryGet(Key, now));
++        Assert.Null(local.TryGet(Key, now + 1000)); // stale: the store decides
++        local.InvalidateTag("t");
++        Assert.Null(local.TryGet(Key, now));
++
++        var generation = local.Generation;
++        local.InvalidateKey(new InertiaCacheKey(InertiaCacheEntryKind.Prop, "other"));
++        local.Offer(Key, ["t"], Entry(now + 1000), generation, now);
++        Assert.Null(local.TryGet(Key, now));
++    }
++
++    [Fact]
++    public async Task A_change_on_one_instance_reaches_the_others_and_a_gap_clears_them()
++    {
++        var store = new DictionaryStore();
++        var backplane = new LoopbackBackplane();
++        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
++        IServiceProvider Instance() => new Harness(timeProvider: time, configureServices: s =>
++        {
++            s.AddSingleton<IInertiaCacheStore>(store);
++            s.AddSingleton<IInertiaLiveBackplane>(backplane);
++            s.AddInertiaLocalCache();
++        }).Services;
++        var a = Instance();
++        var b = Instance();
++        await a.GetRequiredService<InertiaLocalCache>().StartAsync(TestContext.Current.CancellationToken);
++        await b.GetRequiredService<InertiaLocalCache>().StartAsync(TestContext.Current.CancellationToken);
++        var caching = PropCaching.Create("k", TimeSpan.FromMinutes(5), null, ["t"]);
++        var readA = a.GetRequiredService<InertiaCaching>();
++        var apiB = b.GetRequiredService<IInertiaCache>();
++
++        await apiB.SetPropAsync("k", 1, TimeSpan.FromMinutes(5), tags: ["t"], cancellationToken: TestContext.Current.CancellationToken);
++        Assert.Equal("1", System.Text.Encoding.UTF8.GetString((await readA.GetPropAsync(caching, TestContext.Current.CancellationToken))!.Value.Json.Span));
++        store.Reads = 0;
++        await readA.GetPropAsync(caching, TestContext.Current.CancellationToken);
++        Assert.Equal(0, store.Reads); // served by A's copy
++
++        await apiB.SetPropAsync("k", 2, TimeSpan.FromMinutes(5), tags: ["t"], cancellationToken: TestContext.Current.CancellationToken);
++        Assert.Equal("2", System.Text.Encoding.UTF8.GetString((await readA.GetPropAsync(caching, TestContext.Current.CancellationToken))!.Value.Json.Span));
++
++        await apiB.RemoveByTagAsync("t", TestContext.Current.CancellationToken);
++        Assert.Null(await readA.GetPropAsync(caching, TestContext.Current.CancellationToken));
++
++        await apiB.SetPropAsync("k", 3, TimeSpan.FromMinutes(5), tags: ["t"], cancellationToken: TestContext.Current.CancellationToken);
++        await readA.GetPropAsync(caching, TestContext.Current.CancellationToken);
++        Assert.Equal(1, a.GetRequiredService<InertiaLocalCache>().Count);
++        backplane.Gap();
++        Assert.Equal(0, a.GetRequiredService<InertiaLocalCache>().Count);
++    }
++
++    private sealed class DictionaryStore : IInertiaCacheStore
++    {
++        private readonly ConcurrentDictionary<InertiaCacheKey, (byte[] Value, IReadOnlyList<string> Tags)> _entries = new();
++
++        public int Reads;
++
++        public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
++        {
++            Interlocked.Increment(ref Reads);
++            return new(_entries.TryGetValue(key, out var entry) ? entry.Value : null);
++        }
++
++        public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
++        {
++            _entries[key] = (value, options.Tags);
++            return default;
++        }
++
++        public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
++        {
++            _entries.TryRemove(key, out _);
++            return default;
++        }
++
++        public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
++        {
++            foreach (var pair in _entries)
++            {
++                if (pair.Value.Tags.Contains(tag)) _entries.TryRemove(pair);
++            }
++
++            return default;
++        }
++    }
++
++    private sealed class LoopbackBackplane : IInertiaLiveBackplane
++    {
++        private readonly List<(Func<ReadOnlyMemory<byte>, ValueTask> Deliver, Action Missed)> _subscribers = [];
++
++        public int? MaxMessageBytes => null;
++
++        public async ValueTask PublishAsync(LiveChannel channel, ReadOnlyMemory<byte> message, CancellationToken cancellationToken = default)
++        {
++            foreach (var (deliver, _) in _subscribers) await deliver(message);
++        }
++
++        public ValueTask<IAsyncDisposable> SubscribeAsync(Func<ReadOnlyMemory<byte>, ValueTask> deliver, Action missed, CancellationToken cancellationToken = default)
++        {
++            _subscribers.Add((deliver, missed));
++            return new(new Nothing());
++        }
++
++        public void Gap()
++        {
++            foreach (var (_, missed) in _subscribers) missed();
++        }
++
++        private sealed class Nothing : IAsyncDisposable
++        {
++            public ValueTask DisposeAsync() => default;
++        }
++    }
++}

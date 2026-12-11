@@ -1,0 +1,24 @@
+healthz         instr/req    39590  status=200 bytes=171 alloc=24 B/req wall=741.8 us/req
+api             instr/req   177977  status=200 bytes=2367 alloc=712 B/req wall=1026.9 us/req
+html-small      instr/req    83067  status=200 bytes=1097 alloc=672 B/req wall=872.0 us/req
+html-users      instr/req   198416  status=200 bytes=3084 alloc=1129 B/req wall=924.2 us/req
+json-small      instr/req    79444  status=200 bytes=557 alloc=792 B/req wall=1119.9 us/req
+json-users      instr/req   194354  status=200 bytes=2540 alloc=1249 B/req wall=796.3 us/req
+version-409     instr/req    39793  status=409 bytes=380 alloc=184 B/req wall=654.3 us/req
+put-303         instr/req    51996  status=303 bytes=134 alloc=568 B/req wall=834.9 us/req
+flash-post      instr/req   173253  status=302 bytes=446 alloc=5921 B/req wall=1014.1 us/req
+consume-state   instr/req   192825  status=200 bytes=715 alloc=5546 B/req wall=1025.6 us/req
+consume-flash   instr/req   181474  status=200 bytes=685 alloc=4162 B/req wall=1740.6 us/req
+consume-errors  instr/req   186101  status=200 bytes=693 alloc=4907 B/req wall=1493.2 us/req
+consume-html    instr/req   199435  status=200 bytes=1255 alloc=5427 B/req wall=1354.4 us/req
+invalid-post    instr/req   208470  status=302 bytes=461 alloc=7636 B/req wall=2032.5 us/req
+valid-post      instr/req    76573  status=302 bytes=150 alloc=2097 B/req wall=1075.4 us/req
+precog-422      instr/req    85218  status=422 bytes=310 alloc=3650 B/req wall=1128.6 us/req
+precog-204      instr/req    75746  status=204 bytes=166 alloc=2065 B/req wall=1065.4 us/req
+rt-flash        instr/req   365951  status=pair alloc=12083 B/pair wall=2758.7 us/pair
+rt-errors       instr/req   394882  status=pair alloc=13239 B/pair wall=3342.6 us/pair
+healthz         instr/req    34518  status=200 bytes=154 alloc=1 B/req wall=1520.8 us/req
+api             instr/req   174829  status=200 bytes=2350 alloc=689 B/req wall=1214.6 us/req
+mvc-small       instr/req    92343  status=200 bytes=561 alloc=2339 B/req wall=1847.2 us/req
+html-small      instr/req   303480  status=200 bytes=1621 alloc=5841 B/req wall=1256.3 us/req
+af-html         instr/req   101819  status=200 bytes=1097 alloc=2872 B/req wall=1169.5 us/req

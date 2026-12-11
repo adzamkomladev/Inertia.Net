@@ -1,0 +1,386 @@
+diff --git a/tests/Inertia.Net.Benchmarks/PropsProbe.cs b/tests/Inertia.Net.Benchmarks/PropsProbe.cs
+index 0358250..51834ae 100644
+--- a/tests/Inertia.Net.Benchmarks/PropsProbe.cs
++++ b/tests/Inertia.Net.Benchmarks/PropsProbe.cs
+@@ -2,6 +2,7 @@ using System.Globalization;
+ using System.Security.Cryptography;
+ using System.Text;
+ using Microsoft.AspNetCore.Http;
++using Microsoft.Extensions.DependencyInjection;
+ 
+ namespace Inertia.Net.Benchmarks;
+ 
+@@ -16,11 +17,14 @@ internal static class PropsProbe
+     private static readonly int WarmupMs = int.TryParse(Environment.GetEnvironmentVariable("PROPS_WARMUP_MS"), out var ms) ? ms : 3000;
+ 
+     // Async rows resume on other pool threads: they are measured process-wide (allocation, wall time), not with this thread's counters.
+-    private sealed record Row(string Name, DefaultHttpContext Context, Func<InertiaProps> Props, int Iterations, bool Async = false);
++    private sealed record Row(string Name, DefaultHttpContext Context, Func<InertiaProps> Props, int Iterations, bool Async = false,
++        Action<HttpContext>? Prepare = null, Func<Task>? Run = null);
+ 
+     public static async Task RunAsync(string[] args)
+     {
+-        var check = args is ["check", ..];
++        if (args is ["compress", ..]) { await CompressAsync(args.Skip(1).FirstOrDefault()); return; }
++        var dump = args is ["dump", ..];
++        var check = dump || args is ["check", ..];
+         var filter = args.Skip(check ? 1 : 0).FirstOrDefault();
+         foreach (var row in Rows())
+         {
+@@ -30,7 +34,8 @@ internal static class PropsProbe
+                 var body = new MemoryStream();
+                 row.Context.Response.Body = body;
+                 await Execute(row);
+-                Console.WriteLine($"{row.Name}: {Convert.ToHexString(SHA256.HashData(body.ToArray()))[..16]}");
++                if (dump) Console.WriteLine($"== {row.Name} ({body.Length} B)\n{Encoding.UTF8.GetString(body.ToArray())}");
++                else Console.WriteLine($"{row.Name}: {Convert.ToHexString(SHA256.HashData(body.ToArray()))[..16]}");
+                 continue;
+             }
+ 
+@@ -74,12 +79,103 @@ internal static class PropsProbe
+         }
+     }
+ 
++    // Response compression of each row's body, as ResponseCompression does it (Fastest is its default level): bytes, and user-mode
++    // instructions per compression on this thread (min of 7 rounds).
++    private static async Task CompressAsync(string? filter)
++    {
++        using var counter = new HotProbe.InstructionCounter();
++        foreach (var row in Rows())
++        {
++            if (filter is not null && !row.Name.Contains(filter, StringComparison.Ordinal)) continue;
++            var body = new MemoryStream();
++            row.Context.Response.Body = body;
++            await Execute(row);
++            row.Context.Response.Body = Stream.Null;
++            var bytes = body.ToArray();
++            var line = new StringBuilder(string.Create(CultureInfo.InvariantCulture, $"{row.Name}: raw {bytes.Length} B"));
++            foreach (var (name, level) in new[] { ("gzip", System.IO.Compression.CompressionLevel.Fastest), ("br", System.IO.Compression.CompressionLevel.Fastest),
++                ("gzip-opt", System.IO.Compression.CompressionLevel.Optimal), ("br-opt", System.IO.Compression.CompressionLevel.Optimal) })
++            {
++                var output = new MemoryStream(bytes.Length);
++                long Compress()
++                {
++                    output.SetLength(0);
++                    using (Stream stream = name.StartsWith('g')
++                        ? new System.IO.Compression.GZipStream(output, level, leaveOpen: true)
++                        : new System.IO.Compression.BrotliStream(output, level, leaveOpen: true))
++                        stream.Write(bytes);
++                    return output.Length;
++                }
++
++                for (var i = 0; i < 200; i++) Compress();
++                var best = double.MaxValue;
++                long size = 0;
++                for (var round = 0; round < 7; round++)
++                {
++                    var before = counter.Read();
++                    for (var i = 0; i < 50; i++) size = Compress();
++                    best = Math.Min(best, (counter.Read() - before) / 50.0);
++                }
++
++                line.Append(string.Create(CultureInfo.InvariantCulture, $"; {name} {size} B {best:F0} instr"));
++            }
++
++            Console.WriteLine(line);
++        }
++    }
++
+     private static Task Execute(Row row)
+     {
++        if (row.Run is not null) return row.Run();
+         row.Context.Response.Headers.Clear();
++        row.Prepare?.Invoke(row.Context);
+         return Render(BenchApp.Component, row.Props()).ExecuteAsync(row.Context);
+     }
+ 
++    // The JSON floor of a value: System.Text.Json with the page writer's metadata, into a reused buffer.
++    private static Func<Task> Floor(IServiceProvider services, object value)
++    {
++        var owner = services.GetRequiredService<InertiaPageWriter>();
++        var info = owner.TypeEntry(value.GetType()).Info;
++        var buffer = new System.Buffers.ArrayBufferWriter<byte>(1 << 16);
++        var writer = new System.Text.Json.Utf8JsonWriter(buffer, owner.JsonWriterOptions);
++        return () =>
++        {
++            buffer.ResetWrittenCount();
++            writer.Reset(buffer);
++            System.Text.Json.JsonSerializer.Serialize(writer, value, info);
++            writer.Flush();
++            return Task.CompletedTask;
++        };
++    }
++
++    private static readonly int[] Ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
++    private static readonly string[] Tags = ["admin", "editor", "viewer", "billing", "support"];
++
++    private static User[] Users(int n) => [.. Enumerable.Range(1, n).Select(i => new User(i, $"User {i}", $"user{i}@example.com", i % 3 == 0))];
++
++    // An index page of a CRUD app: a scroll page of 25 rows, filters, permissions, two deferred groups, a once prop, a merge prop
++    // with match-on, an optional and a lazy prop.
++    private static InertiaProps Typical(Page<User> page, User[] users) => new()
++    {
++        ["users"] = Scroll(page),
++        ["filters"] = new InertiaProps { ["search"] = "ad", ["sort"] = "name", ["status"] = "active" },
++        ["can"] = new InertiaProps { ["create"] = true, ["export"] = false, ["delete"] = true },
++        ["stats"] = Defer(() => Ids),
++        ["chart"] = Defer(() => Ids, "charts"),
++        ["countries"] = Once(() => Tags),
++        ["comments"] = Merge(users).MatchOn("id"),
++        ["report"] = Optional(() => "report"),
++        ["unread"] = Prop(() => 3),
++    };
++
++    private static InertiaProps Deep(int depth)
++    {
++        var level = new InertiaProps { ["a"] = 1, ["b"] = "two", ["c"] = true };
++        for (var i = 0; i < depth; i++) level = new InertiaProps { ["a"] = i, ["b"] = "two", ["c"] = true, ["next"] = level };
++        return level;
++    }
++
+     private static object? Value(int i) => (i % 5) switch
+     {
+         0 => i,
+@@ -155,6 +251,212 @@ internal static class PropsProbe
+             yield return new Row($"string {label} {kb} KB", json, () => props, Math.Max(50, 20_000 / kb));
+         }
+ 
++        // Typed DTO lists: generated metadata (BenchJsonContext has default options, so Inertia's Web options use its metadata), the
++        // generated fast path (a context with Web options), and reflection. "floor" rows serialize the value alone.
++        var web = BenchApp.CreateServices(configureServices: s => s.PostConfigure<Microsoft.AspNetCore.Http.Json.JsonOptions>(
++            o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, HotWebJsonContext.Default)));
++        var webJson = BenchApp.CreateContext(web, "/users", x, (InertiaHeaders.Version, BenchApp.Version(web)));
++        foreach (var n in new[] { 25, 1000, 10000 })
++        {
++            var users = Users(n);
++            var props = new InertiaProps { ["users"] = users };
++            yield return new Row($"dto meta {n}", json, () => props, Math.Max(50, 50_000 / n));
++            yield return new Row($"dto floor meta {n}", json, () => props, Math.Max(50, 50_000 / n), Run: Floor(plain, users));
++        }
++
++        foreach (var n in new[] { 25, 1000 })
++        {
++            var users = Users(n);
++            var props = new InertiaProps { ["users"] = users };
++            yield return new Row($"dto web {n}", webJson, () => props, Math.Max(50, 50_000 / n));
++            yield return new Row($"dto floor web {n}", webJson, () => props, Math.Max(50, 50_000 / n), Run: Floor(web, users));
++            var reflected = users.Select(u => new ReflectedUser(u.Id, u.Name, u.Email, u.Admin)).ToArray();
++            var reflectedProps = new InertiaProps { ["users"] = reflected };
++            yield return new Row($"dto reflection {n}", json, () => reflectedProps, Math.Max(50, 50_000 / n));
++            yield return new Row($"dto floor reflection {n}", json, () => reflectedProps, Math.Max(50, 50_000 / n), Run: Floor(plain, reflected));
++            var list = new InertiaProps { ["users"] = users.ToList() };
++            yield return new Row($"dto list {n}", json, () => list, Math.Max(50, 50_000 / n));
++        }
++
++        // Round 4: the app's Web context behind ASP.NET Core's problem details context (AddProblemDetails, AddValidation,
++        // AddInertiaErrorPages put it first), and a context declared with a camelCase policy alone (strict number handling).
++        var webPd = BenchApp.CreateServices(configureServices: s =>
++        {
++            // An app's ConfigureHttpJsonOptions runs before AddValidation()'s setup, which inserts the problem details context first.
++            s.AddProblemDetails();
++            s.PostConfigure<Microsoft.AspNetCore.Http.Json.JsonOptions>(o =>
++            {
++                var chain = o.SerializerOptions.TypeInfoResolverChain;
++                var problems = chain.First(r => r.GetType().Name == "ProblemDetailsJsonContext");
++                chain.Remove(problems);
++                chain.Insert(0, WebProbeJsonContext.Default);
++                chain.Insert(0, problems);
++            });
++        });
++        var webPdJson = BenchApp.CreateContext(webPd, "/users", x, (InertiaHeaders.Version, BenchApp.Version(webPd)));
++        var webOnly = BenchApp.CreateServices(configureServices: s => s.PostConfigure<Microsoft.AspNetCore.Http.Json.JsonOptions>(
++            o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, WebProbeJsonContext.Default)));
++        var webOnlyJson = BenchApp.CreateContext(webOnly, "/users", x, (InertiaHeaders.Version, BenchApp.Version(webOnly)));
++        var camel = BenchApp.CreateServices(configureServices: s => s.PostConfigure<Microsoft.AspNetCore.Http.Json.JsonOptions>(
++            o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, CamelProbeJsonContext.Default)));
++        var camelJson = BenchApp.CreateContext(camel, "/users", x, (InertiaHeaders.Version, BenchApp.Version(camel)));
++        foreach (var n in new[] { 25, 1000 })
++        {
++            var users = Users(n);
++            var props = new InertiaProps { ["users"] = users };
++            yield return new Row($"fp web {n}", webOnlyJson, () => props, Math.Max(50, 50_000 / n));
++            yield return new Row($"fp web+pd {n}", webPdJson, () => props, Math.Max(50, 50_000 / n));
++            yield return new Row($"fp camel {n}", camelJson, () => props, Math.Max(50, 50_000 / n));
++        }
++
++        {
++            var fpPage = Pagination.Paginate(Users(500), new PageRequest(2, 25));
++            var fpComments = Users(10);
++            yield return new Row("fp typical web", webOnlyJson, () => Typical(fpPage, fpComments), 20_000);
++            yield return new Row("fp typical web+pd", webPdJson, () => Typical(fpPage, fpComments), 20_000);
++            yield return new Row("fp typical web+pd html", BenchApp.CreateContext(webPd, "/users"), () => Typical(fpPage, fpComments), 20_000);
++        }
++
++        // PreserveBigIntegers (BigIntegerConverters): a Web context app with the option on, rows without and with long members.
++        {
++            var big = BenchApp.CreateServices(o => o.PreserveBigIntegers = true, s => s.PostConfigure<Microsoft.AspNetCore.Http.Json.JsonOptions>(
++                o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, WebProbeJsonContext.Default)));
++            var bigJson = BenchApp.CreateContext(big, "/users", x, (InertiaHeaders.Version, BenchApp.Version(big)));
++            var users = new InertiaProps { ["users"] = Users(1000) };
++            var longs = new InertiaProps { ["rows"] = Enumerable.Range(1, 1000).Select(i => new LongRow(i * 1000L, "Row " + i.ToString(CultureInfo.InvariantCulture))).ToArray() };
++            var bigPage = Pagination.Paginate(Users(500), new PageRequest(2, 25));
++            var bigComments = Users(10);
++            yield return new Row("bigint off dto 1000", webOnlyJson, () => users, 50);
++            yield return new Row("bigint on dto 1000", bigJson, () => users, 50);
++            yield return new Row("bigint off long 1000", webOnlyJson, () => longs, 50);
++            yield return new Row("bigint on long 1000", bigJson, () => longs, 50);
++            yield return new Row("bigint off typical", webOnlyJson, () => Typical(bigPage, bigComments), 20_000);
++            yield return new Row("bigint on typical", bigJson, () => Typical(bigPage, bigComments), 20_000);
++            // DOM values (and cached props, which are re-read as DOM values) under the option: 100 rows as BigIntegerDomProbe has them.
++            var dom = System.Text.Json.JsonDocument.Parse("[" + string.Join(',', Enumerable.Range(0, 100).Select(i =>
++                $$"""{"id":{{i}},"name":"Row {{i}}","price":{{i}}.99,"ratio":1e-{{i % 9 + 1}},"big":{{9007199254740993L + i}},"tags":["a","b"],"ok":true}""")) + "]").RootElement;
++            yield return new Row("bigint on element rows 100", bigJson, () => new InertiaProps { ["rows"] = dom }, 2000);
++            yield return new Row("bigint off element rows 100", webOnlyJson, () => new InertiaProps { ["rows"] = dom }, 2000);
++        }
++
++        // Text an app sends as is: an HTML article body (tags, quotes, apostrophes, ampersands, URLs) and 25 rows of links.
++        {
++            var article = string.Concat(Enumerable.Repeat("<p class=\"lead\">It's a \"test\" &amp; more: <a href=\"https://example.com/a/b?x=1&y=2\">link</a></p>\n", 20));
++            var links = Enumerable.Range(1, 25).Select(i => new InertiaProps
++            {
++                ["url"] = "/users/" + i.ToString(CultureInfo.InvariantCulture) + "/edit",
++                ["avatar"] = "https://cdn.example.com/avatars/" + i.ToString(CultureInfo.InvariantCulture) + ".png",
++                ["name"] = "O'Brien & Sons " + i.ToString(CultureInfo.InvariantCulture),
++            }).ToArray();
++            InertiaProps Rich() => new() { ["article"] = article, ["links"] = links };
++            yield return new Row("rich html", BenchApp.CreateContext(plain, "/users"), Rich, 5000);
++            yield return new Row("rich json", json, Rich, 5000);
++        }
++
++        // Values that are the same on every request (app config, feature flags): 20 entries as an InertiaProps dictionary, a typed
++        // record (generated fast path with a Web context), and a JsonElement parsed once.
++        {
++            var dictionary = new InertiaProps();
++            for (var i = 0; i < 20; i++) dictionary["flag" + i.ToString(CultureInfo.InvariantCulture)] = i % 2 == 0 ? true : "variant-" + i.ToString(CultureInfo.InvariantCulture);
++            var record = AppConfig.Create();
++            var element = System.Text.Json.JsonSerializer.SerializeToElement(record, WebProbeJsonContext.Default.AppConfig);
++            yield return new Row("config dict 20", webOnlyJson, () => new InertiaProps { ["config"] = dictionary }, 20_000);
++            yield return new Row("config record 20", webOnlyJson, () => new InertiaProps { ["config"] = record }, 20_000);
++            yield return new Row("config element 20", webOnlyJson, () => new InertiaProps { ["config"] = element }, 20_000);
++            yield return new Row("config cached 20", webOnlyJson, () => new InertiaProps { ["config"] = Prop(() => record).Cache("config", TimeSpan.FromHours(1)) }, 20_000);
++            yield return new Row("config none", webOnlyJson, () => new InertiaProps(), 20_000);
++        }
++
++        var objectRowValues = BenchApp.ObjectRows();
++        var objectRows = new InertiaProps { ["rows"] = objectRowValues };
++        yield return new Row("dto object member 1000", json, () => objectRows, 50);
++        yield return new Row("dto floor object member 1000", json, () => objectRows, 50, Run: Floor(plain, objectRowValues));
++
++        // Rows as string-keyed dictionaries (Dapper's rows, hand-built JSON): every cell is walked as a literal object's entry.
++        var dictionaryRows = Users(1000).Select(u => (IDictionary<string, object?>)new Dictionary<string, object?>
++        {
++            ["id"] = u.Id, ["name"] = u.Name, ["email"] = u.Email, ["admin"] = u.Admin,
++        }).ToList();
++        var dictionaryProps = new InertiaProps { ["rows"] = dictionaryRows };
++        yield return new Row("dto dictionary rows 1000", json, () => dictionaryProps, 50);
++        yield return new Row("dto floor dictionary rows 1000", json, () => dictionaryProps, 50, Run: Floor(plain, dictionaryRows));
++
++        // Typical index page: first visit (JSON and HTML), an infinite-scroll reload of the next page, and the deferred-group reload.
++        var page = Pagination.Paginate(Users(500), new PageRequest(2, 25));
++        var comments = Users(10);
++        var html = BenchApp.CreateContext(plain, "/users");
++        yield return new Row("typical json", json, () => Typical(page, comments), 20_000);
++        yield return new Row("typical html", html, () => Typical(page, comments), 20_000);
++        var scroll = BenchApp.CreateContext(plain, "/users", x, v, c, (InertiaHeaders.PartialData, "users"),
++            (InertiaHeaders.InfiniteScrollMergeIntent, "append"));
++        yield return new Row("typical scroll reload", scroll, () => Typical(page, comments), 20_000);
++        var deferred = BenchApp.CreateContext(plain, "/users", x, v, c, (InertiaHeaders.PartialData, "stats,chart"));
++        yield return new Row("typical deferred reload", deferred, () => Typical(page, comments), 20_000);
++        // The v3 client reloads each deferred group in its own request (router.loadDeferredProps: one doReload per group).
++        foreach (var only in new[] { "stats", "chart" })
++        {
++            var group = BenchApp.CreateContext(plain, "/users", x, v, c, (InertiaHeaders.PartialData, only));
++            yield return new Row($"typical deferred group {only}", group, () => Typical(page, comments), 20_000);
++        }
++        var errors = new Dictionary<string, string[]>();
++        for (var i = 0; i < 10; i++) errors["field" + i.ToString(CultureInfo.InvariantCulture)] = ["The field is required."];
++        yield return new Row("typical json errors 10", json, () => Typical(page, comments), 20_000,
++            Prepare: ctx => { ctx.Features.Set<InertiaFeature>(null); ctx.Inertia().WithErrors(errors); });
++
++        // Many props of one kind, created per render as an app does.
++        foreach (var n in new[] { 20, 100 })
++        {
++            yield return new Row($"kind lazy {n}", json, () =>
++            {
++                var props = new InertiaProps(n);
++                for (var i = 0; i < n; i++) props["p" + i.ToString(CultureInfo.InvariantCulture)] = Prop(() => 1);
++                return props;
++            }, Iterations(n));
++            yield return new Row($"kind defer {n} in 4 groups", json, () =>
++            {
++                var props = new InertiaProps(n);
++                for (var i = 0; i < n; i++) props["p" + i.ToString(CultureInfo.InvariantCulture)] = Defer(() => 1, "g" + (i % 4).ToString(CultureInfo.InvariantCulture));
++                return props;
++            }, Iterations(n));
++            yield return new Row($"kind once {n}", json, () =>
++            {
++                var props = new InertiaProps(n);
++                for (var i = 0; i < n; i++) props["p" + i.ToString(CultureInfo.InvariantCulture)] = Once(() => 1);
++                return props;
++            }, Iterations(n));
++            yield return new Row($"kind merge matchOn {n}", json, () =>
++            {
++                var props = new InertiaProps(n);
++                for (var i = 0; i < n; i++) props["p" + i.ToString(CultureInfo.InvariantCulture)] = Merge(() => Ids).MatchOn("id");
++                return props;
++            }, Iterations(n));
++            yield return new Row($"kind always {n}", json, () =>
++            {
++                var props = new InertiaProps(n);
++                for (var i = 0; i < n; i++) props["p" + i.ToString(CultureInfo.InvariantCulture)] = Always(() => 1);
++                return props;
++            }, Iterations(n));
++        }
++
++        // The planner: 5 async loaders that complete at once, with and without Parallel(), beside 20 plain props.
++        foreach (var parallel in new[] { false, true })
++        {
++            yield return new Row($"planner {(parallel ? "parallel" : "async")} 5 + 20", json, () =>
++            {
++                var props = Flat(20);
++                for (var i = 0; i < 5; i++)
++                {
++                    var prop = Prop(ct => ValueTask.FromResult(Ids));
++                    props["a" + i.ToString(CultureInfo.InvariantCulture)] = parallel ? prop.Parallel() : prop;
++                }
++
++                return props;
++            }, 20_000);
++        }
++
++        var deep = new InertiaProps { ["tree"] = Deep(30) };
++        yield return new Row("deep 30", json, () => deep, 20_000);
++
+         foreach (var n in new[] { 4, 20 })
+         {
+             yield return new Row($"async yield {n}", json, () =>
+@@ -171,3 +473,29 @@ internal static class PropsProbe
+         }
+     }
+ }
++
++/// <summary>A row type in no source-generated context: reflection metadata.</summary>
++public sealed record ReflectedUser(int Id, string Name, string Email, bool Admin);
++
++[System.Text.Json.Serialization.JsonSourceGenerationOptions(PropertyNamingPolicy = System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase)]
++[System.Text.Json.Serialization.JsonSerializable(typeof(User[]))]
++[System.Text.Json.Serialization.JsonSerializable(typeof(Page<User>))]
++internal sealed partial class CamelProbeJsonContext : System.Text.Json.Serialization.JsonSerializerContext;
++
++[System.Text.Json.Serialization.JsonSourceGenerationOptions(System.Text.Json.JsonSerializerDefaults.Web)]
++[System.Text.Json.Serialization.JsonSerializable(typeof(User[]))]
++[System.Text.Json.Serialization.JsonSerializable(typeof(Page<User>))]
++[System.Text.Json.Serialization.JsonSerializable(typeof(AppConfig))]
++[System.Text.Json.Serialization.JsonSerializable(typeof(LongRow[]))]
++internal sealed partial class WebProbeJsonContext : System.Text.Json.Serialization.JsonSerializerContext;
++
++/// <summary>Twenty app settings, the same on every request.</summary>
++public sealed record AppConfig(bool Flag0, string Flag1, bool Flag2, string Flag3, bool Flag4, string Flag5, bool Flag6, string Flag7, bool Flag8,
++    string Flag9, bool Flag10, string Flag11, bool Flag12, string Flag13, bool Flag14, string Flag15, bool Flag16, string Flag17, bool Flag18, string Flag19)
++{
++    public static AppConfig Create() => new(true, "variant-1", true, "variant-3", true, "variant-5", true, "variant-7", true, "variant-9", true,
++        "variant-11", true, "variant-13", true, "variant-15", true, "variant-17", true, "variant-19");
++}
++
++/// <summary>A row with a 64-bit id, which PreserveBigIntegers checks.</summary>
++public sealed record LongRow(long Id, string Name);

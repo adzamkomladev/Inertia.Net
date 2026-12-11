@@ -1,0 +1,26 @@
+diff --git a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+index e66b5df..46c056d 100644
+--- a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
++++ b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+@@ -238,7 +238,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
+             command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = key.ToString() });
+             command.Parameters.Add(new NpgsqlParameter<byte[]> { TypedValue = value });
+             command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = ttl });
+-            command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. options.Tags.Where(t => t != implied).Distinct(StringComparer.Ordinal)] });
++            command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = options.Tags is [var only] && only == implied ? [] : [.. options.Tags.Where(t => t != implied).Distinct(StringComparer.Ordinal)] });
+             await command.ExecuteNonQueryAsync(cancellationToken);
+         }
+ 
+diff --git a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+index 819ac11..9e2b927 100644
+--- a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
++++ b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+@@ -346,7 +346,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+         {
+             // Only the tag the key's kind implies is left out; a prop explicitly tagged inertia:ssr is indexed like any other tag.
+             var implied = key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
+-            tags = tags.Where(t => t != implied).Distinct(StringComparer.Ordinal).ToArray();
++            tags = tags is [var only] && only == implied ? [] : tags.Where(t => t != implied).Distinct(StringComparer.Ordinal).ToArray();
+         }
+ 
+         // The SSR index joins the entry's own script, so an entry and its place under the cap change together.
