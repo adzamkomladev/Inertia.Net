@@ -395,6 +395,7 @@ internal sealed partial class LiveBackplaneRelay : IInertiaLiveBroadcaster, IAsy
             return;
         }
 
+        if (message.Event == InertiaLocalCache.Event) return; // a cache invalidation: InertiaLocalCache reads it
         _metrics.RecordBackplane(InertiaMetrics.BackplaneReceived, _tag);
         if (reference is not null)
         {
