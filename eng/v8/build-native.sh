@@ -141,6 +141,7 @@ EOF
   # Chromium's V8 objects also dllexport its crash-report hook for unwinding through generated code.
   diff -u <(printf '%s\n' CrashForExceptionInNonABICompliantCodeRange "${exports[@]}") \
     <("$llvm/llvm-readobj.exe" --coff-exports inertia_v8.dll | sed -n 's/^ *Name: //p' | LC_ALL=C sort)
+  unset MSYS_NO_PATHCONV MSYS2_ARG_CONV_EXCL
 }
 
 if [[ $rid == linux-x64 ]]; then
