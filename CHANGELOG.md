@@ -7,6 +7,14 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.13.6] - 2026-12-11
+
+### Changed
+
+- NuGet packages link to the [project website](https://inertia-dotnet.temtem.dev/). The core README now shows how to start a new app or add Inertia to an existing ASP.NET Core project.
+- Updated installation and client guides, package READMEs and the starter walkthrough, including V8 support on Windows x64 and arm64.
+- React, Vue and Svelte starters reference Inertia.Net 1.13.6 and refresh Vite, framework tooling and the SignalR client. Existing applications keep their installed dependencies.
+
 ## [1.13.5] - 2026-12-11
 
 ### Fixed

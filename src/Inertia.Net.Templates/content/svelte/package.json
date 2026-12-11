@@ -21,20 +21,20 @@
   "dependencies": {
     "@inertiajs/svelte": "^3.11.0",
     "@inertiajs/vite": "^3.11.0",
-    "@microsoft/signalr": "^10.0.0",
-    "svelte": "^5.57.2"
+    "@microsoft/signalr": "^11.0.0",
+    "svelte": "^5.60.2"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "^7.3.1",
-    "@types/node": "^26.6.5",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/node": "^26.6.12",
     "@typescript/native": "npm:typescript@^7.0.2",
     //#if (embeddedSsr)
     "core-js": "^3.51.0",
     //#endif
-    "oxfmt": "^0.80.0",
-    "oxlint": "^1.95.0",
-    "svelte-check": "^4.7.6",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "svelte-check": "^4.8.0",
     "typescript": "^6.0.3",
-    "vite": "^8.3.4"
+    "vite": "^8.4.2"
   }
 }

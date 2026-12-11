@@ -1,13 +1,13 @@
 ---
 title: Installation
-description: Install Inertia.Net, the optional MVC, FastEndpoints, SSE, SignalR, Redis, PostgreSQL or MongoDB package, and the testing helpers.
+description: Choose the packages for your ASP.NET Core app, client, data store and rendering engine on .NET 10 or .NET 11.
 section: Get started
 order: 4
 ---
 
-Inertia.Net is split into small packages. Install the core package and one optional backend integration.
+Starting a new project? [Create a working React, Vue or Svelte app](/docs/first-10-minutes) with the templates. For an existing app, install `Inertia.Net` in the web project and follow the [quick start](/docs/quick-start). Minimal APIs are included.
 
-Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the names below link to their NuGet pages.
+## Choose packages by feature
 
 | Package | Install when |
 |---|---|
@@ -21,28 +21,32 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.EntityFrameworkCore`](https://www.nuget.org/packages/Inertia.Net.EntityFrameworkCore) | you page EF Core queries with numbered or cursor pagination |
 | [`Inertia.Net.MongoDB`](https://www.nuget.org/packages/Inertia.Net.MongoDB) | you page MongoDB finds with numbered or cursor [pagination](/docs/pagination#with-mongodb) |
 | [`Inertia.Net.Ssr.QuickJs`](https://www.nuget.org/packages/Inertia.Net.Ssr.QuickJs) | you use [embedded SSR](/docs/embedded-ssr): server-rendering in the app's process with QuickJS (`o.Ssr.UseQuickJs()`), with no Node.js where the app runs |
-| [`Inertia.Net.Ssr.V8`](https://www.nuget.org/packages/Inertia.Net.Ssr.V8) | you use [embedded SSR](/docs/embedded-ssr) with V8 on Linux x64 with glibc 2.39 or newer |
+| [`Inertia.Net.Ssr.V8`](https://www.nuget.org/packages/Inertia.Net.Ssr.V8) | you use [embedded SSR](/docs/embedded-ssr) with V8 on Linux x64 with glibc 2.39 or newer, Windows x64 or Windows arm64 |
 | [`Inertia.Net.Testing`](https://www.nuget.org/packages/Inertia.Net.Testing) | in your test project: fluent assertions over Inertia responses, and `FakeBackplane` for multi-instance live tests |
 | [`Inertia.Net.Templates`](https://www.nuget.org/packages/Inertia.Net.Templates) | you want to start from a complete app. Install it with `dotnet new install Inertia.Net.Templates`. It also adds pages with `dotnet new inertia-page` and list, create and edit pages with `dotnet new inertia-crud` |
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a .NET Aspire AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it ([Vite integration](/docs/vite-integration#net-aspire)) |
 
+## Install from the command line
+
+Run only the commands you need. Install the testing helpers in the test project and Aspire hosting in the AppHost. Install the other libraries in the web project.
+
 ```sh
-dotnet add package Inertia.Net --version 1.13.5
-dotnet add package Inertia.Net.Mvc --version 1.13.5            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.13.5  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.5 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.13.5        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.13.5   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.13.5        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.13.5          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.13.5       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.13.5        # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.5    # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.13.5        # V8 SSR on Linux x64
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.5 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.13.6
+dotnet add package Inertia.Net.Mvc --version 1.13.6            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.13.6  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.6 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.13.6        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.13.6   # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.13.6        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.13.6          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.13.6       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.13.6        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.6    # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.13.6        # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.6 # in a .NET Aspire AppHost
 ```
 
-Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.13.5 implements Inertia.js v3.
+Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.13.6 implements Inertia.js v3.
 
 ## Requirements
 
@@ -52,7 +56,7 @@ Use the same version for every Inertia.Net package. The package version and the 
 
 ## .NET 10 and .NET 11
 
-Every package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that matches your app. On .NET 11, keep these points in mind:
+Each library package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that matches your app. On .NET 11, keep these points in mind:
 
 - **Use 1.8.0 or later on .NET 11.** Inertia.Net 1.7.1 and earlier were built against .NET 10 only. .NET 11 changed the experimental resolver API of `Microsoft.Extensions.Validation`. Because of that change, `WithInertiaValidation()` and `WithInertiaPrecognition()` from 1.7.1 fail on .NET 11 with `TypeLoadException: Could not load type 'Microsoft.Extensions.Validation.IValidatableInfo'`.
 - **Retarget, don't roll forward.** A `net10.0` app that calls `AddValidation()` fails when it runs on the .NET 11 runtime (`DOTNET_ROLL_FORWARD=LatestMajor`). It fails whatever adapter it uses, because the validation source generator wrote .NET 10 types that .NET 11 removed. To fix it, set `<TargetFramework>net11.0</TargetFramework>` and rebuild.
@@ -65,7 +69,7 @@ Every package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.5
+dotnet new install Inertia.Net.Templates@1.13.6
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```

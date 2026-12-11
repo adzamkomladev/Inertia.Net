@@ -1,14 +1,6 @@
 # Inertia.Net.Testing
 
-```csharp
-var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(32 * 1024)
-    .PropJsonAtMost("navigation", 8 * 1024));
-using var next = await page.VisitWithOncePropsAsync(client, "/other-page");
-```
-
-The budget measures the original UTF-8 JSON, excluding the HTML shell, SSR markup and compression. The once-prop helper sends the page version and keys whose values the page actually received and still holds; pass a `TimeProvider` to test expiry. Use the same cookie-enabled client.
-
-Test helpers for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net): Laravel-style fluent assertions over Inertia responses, for any test framework. It parses JSON responses and the first-visit HTML `<script data-page>`, and throws `InertiaAssertionException` when an assertion fails.
+Test helpers for [Inertia.Net](https://inertia-dotnet.temtem.dev/): Laravel-style fluent assertions over Inertia responses, for any test framework. It parses JSON responses and the first-visit HTML `<script data-page>`, and throws `InertiaAssertionException` when an assertion fails.
 
 ```sh
 dotnet add package Inertia.Net.Testing
@@ -105,7 +97,17 @@ cookie and the sign-in cookie between requests.
 
 Nested scopes fail on properties you did not assert unless you call `Etc()`. Call `Interacted()` to enforce the same at the root.
 
-Documentation: <https://github.com/adzamkomladev/Inertia.Net#testing>
+[Testing guide](https://inertia-dotnet.temtem.dev/docs/testing)
+
+### Check payload sizes and reuse once props
+
+```csharp
+var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(32 * 1024)
+    .PropJsonAtMost("navigation", 8 * 1024));
+using var next = await page.VisitWithOncePropsAsync(client, "/other-page");
+```
+
+The budget measures the original UTF-8 JSON, excluding the HTML shell, SSR markup and compression. The once-prop helper sends the page version and keys whose values the page actually received and still holds; pass a `TimeProvider` to test expiry. Use the same cookie-enabled client.
 
 ### Test live form validation
 

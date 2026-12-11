@@ -1,6 +1,6 @@
 # Inertia.Net.Redis
 
-A Redis store for [Inertia.Net](https://github.com/adzamkomladev/Inertia.Net)'s cache: cached props (`.Cache(...)`) and SSR renders are
+A Redis store for [Inertia.Net](https://inertia-dotnet.temtem.dev/)'s cache: cached props (`.Cache(...)`) and SSR renders are
 shared by every app instance, and `IInertiaCache.RemoveByTagAsync` removes them everywhere while the tag indexes are intact.
 Use a properly sized Redis instance with the `noeviction` policy when tag invalidation must be reliable. Redis eviction can discard a tag index while its cached value survives until expiration.
 
@@ -39,7 +39,7 @@ builder.Services.AddInertiaRedisCache(o =>
 
 ## Live backplane
 
-The same package carries [live props](https://github.com/adzamkomladev/Inertia.Net#live-props) across instances and workers over
+The same package carries [live props](https://inertia-dotnet.temtem.dev/docs/live-props) across instances and workers over
 Redis pub/sub. It is independent of the cache store:
 
 ```csharp

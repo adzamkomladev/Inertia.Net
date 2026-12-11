@@ -4,11 +4,11 @@
     <IsPackable>true</IsPackable>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <Version>1.13.5</Version>
+    <Version>1.13.6</Version>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <Authors>Inertia.Net contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/adzamkomladev/Inertia.Net</PackageProjectUrl>
+    <PackageProjectUrl>https://inertia-dotnet.temtem.dev/</PackageProjectUrl>
     <RepositoryUrl>https://github.com/adzamkomladev/Inertia.Net</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>inertia inertiajs aspnetcore react vue svelte spa minimal-api fastendpoints</PackageTags>
