@@ -206,10 +206,11 @@ internal sealed partial class InertiaCaching
 
     private readonly TimeProvider _timeProvider;
     private readonly ILogger _logger;
-    private readonly ConcurrentDictionary<InertiaCacheKey, long> _refreshing = new(); // the claim id of each key's refresh
-    private readonly ConcurrentDictionary<TaskCompletionSource, (InertiaCacheKey Key, string[] Tags)> _storing = new(); // stores that passed the stamp check
+    // Created on first use: an app that caches nothing never compiles these instantiations over the InertiaCacheKey struct at startup.
+    private ConcurrentDictionary<InertiaCacheKey, long>? _refreshing; // the claim id of each key's refresh
+    private ConcurrentDictionary<TaskCompletionSource, (InertiaCacheKey Key, string[] Tags)>? _storing; // stores that passed the stamp check
     private long _refreshClaims;
-    private readonly ConcurrentDictionary<InertiaCacheKey, (TaskCompletionSource<byte[]?> Completion, string[] Tags)> _filling = new();
+    private ConcurrentDictionary<InertiaCacheKey, (TaskCompletionSource<byte[]?> Completion, string[] Tags)>? _filling;
     private int _refreshCount;
     // Removals and replacements, counted per key and per tag in a fixed table: two names that share a slot only cost a spare reload.
     private readonly long[] _invalidations = new long[1024];
@@ -217,6 +218,12 @@ internal sealed partial class InertiaCaching
     private long _writeSequence;
     private long _nextFailureLog;
     private int _suppressedFailures;
+
+    private ConcurrentDictionary<InertiaCacheKey, long> Refreshing => LazyInitializer.EnsureInitialized(ref _refreshing, static () => new());
+
+    private ConcurrentDictionary<TaskCompletionSource, (InertiaCacheKey Key, string[] Tags)> Storing => LazyInitializer.EnsureInitialized(ref _storing, static () => new());
+
+    private ConcurrentDictionary<InertiaCacheKey, (TaskCompletionSource<byte[]?> Completion, string[] Tags)> Filling => LazyInitializer.EnsureInitialized(ref _filling, static () => new());
 
     public InertiaCaching(IInertiaCacheStore store, TimeProvider timeProvider, ILogger<InertiaCaching> logger)
     {
@@ -375,23 +382,23 @@ internal sealed partial class InertiaCaching
     /// <summary>Claims a missing entry, or returns the current fill whose successful bytes are shared even if storage fails.</summary>
     public bool TryBeginFill(InertiaCacheKey key, string[] tags, out TaskCompletionSource<byte[]?> completion)
     {
-        if (_filling.TryGetValue(key, out var fill))
+        if (Filling.TryGetValue(key, out var fill))
         {
             completion = fill.Completion;
             return false;
         }
 
         var candidate = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        completion = _filling.GetOrAdd(key, (candidate, tags)).Completion;
+        completion = Filling.GetOrAdd(key, (candidate, tags)).Completion;
         return ReferenceEquals(completion, candidate);
     }
 
     /// <summary>Releases this fill's claim (not a newer fill's of the same key) and ends its waiters with nothing, unless it published.</summary>
     public void EndFill(InertiaCacheKey key, TaskCompletionSource<byte[]?> completion)
     {
-        if (_filling.TryGetValue(key, out var fill) && ReferenceEquals(fill.Completion, completion))
+        if (Filling.TryGetValue(key, out var fill) && ReferenceEquals(fill.Completion, completion))
         {
-            _filling.TryRemove(new KeyValuePair<InertiaCacheKey, (TaskCompletionSource<byte[]?>, string[])>(key, fill));
+            Filling.TryRemove(new KeyValuePair<InertiaCacheKey, (TaskCompletionSource<byte[]?>, string[])>(key, fill));
         }
 
         completion.TrySetResult(null);
@@ -457,7 +464,7 @@ internal sealed partial class InertiaCaching
     public ValueTask BeginMutationAsync(InertiaCacheKey key)
     {
         Interlocked.Increment(ref _invalidations[Slot(key)]);
-        _filling.TryRemove(key, out _);
+        Filling.TryRemove(key, out _);
         return StoresUnderWayAsync(key, null);
     }
 
@@ -465,9 +472,9 @@ internal sealed partial class InertiaCaching
     public ValueTask BeginMutationAsync(string tag)
     {
         Interlocked.Increment(ref _invalidations[Slot(tag, 0)]);
-        foreach (var fill in _filling)
+        foreach (var fill in Filling)
         {
-            if (Array.IndexOf(fill.Value.Tags, tag) >= 0) _filling.TryRemove(fill);
+            if (Array.IndexOf(fill.Value.Tags, tag) >= 0) Filling.TryRemove(fill);
         }
 
         return StoresUnderWayAsync(default, tag);
@@ -475,9 +482,9 @@ internal sealed partial class InertiaCaching
 
     private async ValueTask StoresUnderWayAsync(InertiaCacheKey key, string? tag)
     {
-        if (!_storing.IsEmpty)
+        if (!Storing.IsEmpty)
         {
-            await Task.WhenAll(_storing
+            await Task.WhenAll(Storing
                 .Where(store => tag is null ? store.Value.Key == key : Array.IndexOf(store.Value.Tags, tag) >= 0)
                 .Select(store => store.Key.Task));
         }
@@ -493,7 +500,7 @@ internal sealed partial class InertiaCaching
     {
         // Registered before the stamp check: a mutation that increments the stamp afterwards waits for this store (see BeginMutationAsync).
         var storing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _storing.TryAdd(storing, (key, tags));
+        Storing.TryAdd(storing, (key, tags));
         try
         {
             if ((stamp is { } before && before != InvalidationStamp(key, tags)) || cancellationToken.IsCancellationRequested) return Current();
@@ -510,7 +517,7 @@ internal sealed partial class InertiaCaching
         finally
         {
             MarkWritten(key); // before a fill's claim ends: whoever claims the key next reads it
-            _storing.TryRemove(storing, out _);
+            Storing.TryRemove(storing, out _);
             storing.SetResult();
         }
 
@@ -520,13 +527,13 @@ internal sealed partial class InertiaCaching
     }
 
     /// <summary>Whether a refresh of the entry is in flight.</summary>
-    public bool IsRefreshing(InertiaCacheKey key) => Volatile.Read(ref _refreshCount) != 0 && _refreshing.ContainsKey(key);
+    public bool IsRefreshing(InertiaCacheKey key) => Volatile.Read(ref _refreshCount) != 0 && Refreshing.ContainsKey(key);
 
     /// <summary>Claims the refresh of a stale entry; false while another request's refresh of it is in flight.</summary>
     public bool TryBeginRefresh(InertiaCacheKey key, out long claim)
     {
         claim = Interlocked.Increment(ref _refreshClaims);
-        if (!_refreshing.TryAdd(key, claim))
+        if (!Refreshing.TryAdd(key, claim))
         {
             return false;
         }
@@ -538,7 +545,7 @@ internal sealed partial class InertiaCaching
     /// <summary>Releases a refresh claim; a refresh that timed out and was replaced by a newer one leaves the newer claim alone.</summary>
     public void EndRefresh(InertiaCacheKey key, long claim)
     {
-        if (_refreshing.TryRemove(new KeyValuePair<InertiaCacheKey, long>(key, claim)))
+        if (Refreshing.TryRemove(new KeyValuePair<InertiaCacheKey, long>(key, claim)))
         {
             Interlocked.Decrement(ref _refreshCount);
         }

@@ -20,9 +20,13 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
         Check(!string.IsNullOrWhiteSpace(options.State.PreviousUrlCookieName), "State.PreviousUrlCookieName must not be empty.");
         Check(!string.Equals(options.State.PreviousUrlCookieName, options.State.CookieName, StringComparison.Ordinal),
             "State.PreviousUrlCookieName must differ from State.CookieName.");
-        foreach (var duplicate in options.TypeScript.Pages.GroupBy(p => p.Component, StringComparer.Ordinal).Where(g => g.Count() > 1))
+        // Guarded: GroupBy over the (string, Type) tuples is compiled at startup even for an empty list.
+        if (options.TypeScript.Pages.Count > 1)
         {
-            Check(false, $"TypeScript page '{duplicate.Key}' is registered with more than one type: {string.Join(", ", duplicate.Select(p => p.Props.FullName))}.");
+            foreach (var duplicate in options.TypeScript.Pages.GroupBy(p => p.Component, StringComparer.Ordinal).Where(g => g.Count() > 1))
+            {
+                Check(false, $"TypeScript page '{duplicate.Key}' is registered with more than one type: {string.Join(", ", duplicate.Select(p => p.Props.FullName))}.");
+            }
         }
 
         var ssr = options.Ssr;

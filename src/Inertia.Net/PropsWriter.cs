@@ -84,7 +84,7 @@ internal sealed partial class PropsWriter
     public Utf8JsonWriter Begin(IBufferWriter<byte> buffer, bool htmlSafe, InertiaRequest request, string component, bool plan, IServiceProvider services, CancellationToken cancellationToken, bool broadcast = false, DevToolsCapture? capture = null)
     {
         var writer = htmlSafe
-            ? _htmlWriter ??= new Utf8JsonWriter(buffer, _owner.HtmlWriterOptions)
+            ? _htmlWriter ??= new Utf8JsonWriter(buffer, _owner.HtmlPageWriterOptions)
             : _jsonWriter ??= new Utf8JsonWriter(buffer, _owner.JsonWriterOptions);
         writer.Reset(buffer);
         _writer = writer;

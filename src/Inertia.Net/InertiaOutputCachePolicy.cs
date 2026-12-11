@@ -27,11 +27,15 @@ public static class InertiaOutputCacheExtensions
         ArgumentNullException.ThrowIfNull(tags);
         return builder.CacheOutput(policy =>
         {
-            policy.AddPolicy(typeof(InertiaOutputCachePolicy)).SetVaryByHeader(InertiaHeaders.PageVaryHeaders);
+            policy.AddPolicy(typeof(InertiaOutputCachePolicy)).SetVaryByHeader(OutputVaryHeaders);
             if (duration is { } expire) policy.Expire(expire);
             if (tags.Length > 0) policy.Tag(tags);
         });
     }
+
+    // Not Purpose: only stateless 200 pages are stored, and a prefetch of one renders the same bytes as the visit (it only skips loading
+    // state, and a visit with state never reads the cache), so the visit after a prefetch reuses its entry. Responses still vary on it.
+    private static readonly string[] OutputVaryHeaders = [.. InertiaHeaders.PageVaryHeaders.Where(h => h != InertiaHeaders.Purpose)];
 }
 
 /// <summary>Keeps responses that carry per-visitor Inertia state out of the output cache.</summary>
@@ -56,6 +60,21 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
         // The default key ignores path case and the order of repeated query values, but page.url echoes both: key on them exactly.
         var request = context.HttpContext.Request;
         context.CacheVaryByRules.VaryByValues["inertia-url"] = request.PathBase.Value + request.Path.Value + request.QueryString.Value;
+
+        // A stored entry's bytes never change while it lives, so a random tag per rendered response is enough: a browser revalidating its
+        // copy (Inertia's fetches go through its HTTP cache) gets a 304 from the output cache instead of the body. Set before the handler
+        // runs, as the entry keeps the headers of the body's first write; a hit replaces it with the entry's own.
+        if (context.AllowCacheStorage && !context.HttpContext.Response.Headers.ContainsKey(HeaderNames.ETag))
+        {
+            context.HttpContext.Response.Headers.ETag = string.Create(20, 0, static (chars, _) =>
+            {
+                Span<byte> bytes = stackalloc byte[8];
+                System.Security.Cryptography.RandomNumberGenerator.Fill(bytes);
+                "W/\"".CopyTo(chars);
+                Convert.TryToHexStringLower(bytes, chars[3..], out _);
+                chars[^1] = '"';
+            });
+        }
 
         return ValueTask.CompletedTask;
     }

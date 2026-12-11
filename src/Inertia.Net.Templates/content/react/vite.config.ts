@@ -34,11 +34,11 @@ export default defineConfig(({ command, isSsrBuild }) => ({
   // Dev: assets come from the Vite origin; build: from the app's /build/ path.
   base: command === 'build' ? '/build/' : '/',
   publicDir: false,
-  // vite build --ssr writes ssr/ssr.js, a Node server for the app's SSR renders (port 13714 unless INERTIA_SSR_PORT is set).
+  // vite build --ssr writes ssr/ssr.js, a Node server for the app's SSR renders (ClientApp/ssr.tsx sets its host and port).
   plugins: [
     react(),
     inertia({
-      ssr: { entry: 'ClientApp/ssr.tsx', host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714), sourcemap: false },
+      ssr: { entry: 'ClientApp/ssr.tsx', sourcemap: false },
     }),
     hotFile(),
   ],

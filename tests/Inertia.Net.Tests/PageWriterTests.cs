@@ -374,13 +374,10 @@ public class PageWriterTests
         var html = await Harness.ExecuteAsync(context, Inertia.Render("</script>", new InertiaProps { ["corpus"] = corpus, ["</script>"] = 1 }));
 
         var json = Harness.ExtractPageJson(html);
+        // Without '<' the script data can hold neither "</script" nor "<!--"; the other characters are written as JSON allows.
         Assert.DoesNotContain('<', json);
-        Assert.DoesNotContain('>', json);
-        Assert.DoesNotContain('&', json);
-        Assert.DoesNotContain('\'', json);
-        Assert.DoesNotContain((char)0x2028, json);
-        Assert.DoesNotContain((char)0x2029, json);
         Assert.Equal(1, CountOf(html, "</script>"));
+        Assert.Contains("a/b", json, StringComparison.Ordinal);
 
         var page = JsonNode.Parse(json)!;
         Assert.Equal(corpus, page["props"]!["corpus"]!.AsArray().Select(n => (string)n!));

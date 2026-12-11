@@ -122,6 +122,14 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             ? Path.IsPathRooted(bundle) ? bundle : Path.Join(environment.ContentRootPath, bundle)
             : null;
         _caching = caching;
+        // Disabled is a kill switch (RenderAsync returns before any endpoint): no URIs, limiters or circuit gauge, which load
+        // System.Private.Uri parsing, System.Threading.RateLimiting and System.Collections.Immutable at startup.
+        if (_ssr.Mode == SsrMode.Disabled)
+        {
+            _endpoints = [];
+            return;
+        }
+
         _endpoints = [.. EndpointUrls(_ssr).Select((url, i) => new SsrEndpoint(
             i.ToString(System.Globalization.CultureInfo.InvariantCulture), url, "/render", _managed ? i : null, _ssr, timeProvider, metrics))];
         nodeProcess.InstanceReady += instance =>

@@ -10,6 +10,7 @@ var ssr = Environment.GetEnvironmentVariable("INERTIA_SSR") == "1";
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default));
 builder.Services.AddValidation(); // for the Minimal API login demo (LoginDemo.cs); MVC validates with ModelState
 LoginDemo.AddServices(builder.Services);
 // Keep a named in-memory database alive; request-scoped contexts use their own connections.

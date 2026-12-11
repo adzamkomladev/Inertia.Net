@@ -73,6 +73,76 @@ public sealed class OutputCacheTests
         await app.StopAsync(TestContext.Current.CancellationToken);
     }
 
+    // A prefetch of a stateless page renders the visit's bytes: the visit that follows reuses its entry.
+    [Fact]
+    public async Task A_visit_reuses_the_entry_its_prefetch_stored()
+    {
+        var calls = 0;
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = Path.GetTempPath() });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddInertia(o => o.Version = "1");
+        builder.Services.AddOutputCache();
+        await using var app = builder.Build();
+        app.UseInertia();
+        app.UseOutputCache();
+        app.MapGet("/about", () => { calls++; return Inertia.Render("About", new InertiaProps { ["n"] = calls }); }).CacheInertiaOutput(TimeSpan.FromMinutes(1));
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        var client = app.GetTestClient();
+        async Task<byte[]> Visit(bool prefetch)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/about");
+            request.Headers.Add(InertiaHeaders.Inertia, "true");
+            request.Headers.Add(InertiaHeaders.Version, "1");
+            if (prefetch) request.Headers.Add(InertiaHeaders.Purpose, "prefetch");
+            using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+            Assert.Contains(InertiaHeaders.Purpose, response.Headers.Vary);
+            return await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken);
+        }
+
+        var prefetched = await Visit(prefetch: true);
+        Assert.Equal(prefetched, await Visit(prefetch: false));
+        Assert.Equal(1, calls);
+        await app.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    // A stored page carries an ETag: a revalidating browser gets a 304 from the output cache, without the body.
+    [Fact]
+    public async Task Stored_pages_answer_a_matching_If_None_Match_with_304()
+    {
+        var calls = 0;
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = Path.GetTempPath() });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddInertia(o => o.Version = "1");
+        builder.Services.AddOutputCache();
+        await using var app = builder.Build();
+        app.UseInertia();
+        app.UseOutputCache();
+        app.MapGet("/about", () => { calls++; return Inertia.Render("About", new InertiaProps { ["n"] = calls }); }).CacheInertiaOutput(TimeSpan.FromMinutes(1));
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        var client = app.GetTestClient();
+        HttpRequestMessage Visit(string? etag = null)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, "/about");
+            request.Headers.Add(InertiaHeaders.Inertia, "true");
+            request.Headers.Add(InertiaHeaders.Version, "1");
+            if (etag is not null) request.Headers.TryAddWithoutValidation("If-None-Match", etag);
+            return request;
+        }
+
+        using var first = await client.SendAsync(Visit(), TestContext.Current.CancellationToken);
+        var etag = first.Headers.ETag?.ToString();
+        Assert.NotNull(etag);
+        using var hit = await client.SendAsync(Visit(), TestContext.Current.CancellationToken);
+        Assert.Equal(etag, hit.Headers.ETag?.ToString());
+        using var revalidated = await client.SendAsync(Visit(etag), TestContext.Current.CancellationToken);
+        Assert.Equal(System.Net.HttpStatusCode.NotModified, revalidated.StatusCode);
+        Assert.Empty(await revalidated.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        using var other = await client.SendAsync(Visit("W/\"0000000000000000\""), TestContext.Current.CancellationToken);
+        Assert.Equal(System.Net.HttpStatusCode.OK, other.StatusCode);
+        Assert.Equal(1, calls);
+        await app.StopAsync(TestContext.Current.CancellationToken);
+    }
+
     // Encrypted history pages hold the visitor's data, whether the flag is set per request or globally.
     [Fact]
     public async Task Pages_are_not_stored_when_history_encryption_is_on_globally()

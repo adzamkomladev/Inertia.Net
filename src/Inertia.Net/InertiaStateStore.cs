@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -40,7 +41,9 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
     // Flash and errors live for one redirect; a captured cookie must not stay valid for ever.
     internal static readonly TimeSpan Lifetime = TimeSpan.FromDays(1);
 
-    private readonly ITimeLimitedDataProtector _protector;
+    private readonly Func<IDataProtectionProvider> _dataProtection;
+    private readonly string? _mount;
+    private ITimeLimitedDataProtector? _protector;
     private readonly string _cookieName;
     private readonly CookieSecurePolicy _securePolicy;
     private readonly ILogger _logger;
@@ -56,12 +59,33 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
     private int _writtenCount;
 
     public CookieInertiaStateStore(IDataProtectionProvider dataProtection, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
+        : this(() => dataProtection, options, logger)
     {
-        var protector = dataProtection.CreateProtector("Inertia.Net.State.v3");
-        _protector = (options.Value.Mount is { } mount ? protector.CreateProtector(mount) : protector).ToTimeLimitedDataProtector();
+    }
+
+    // Data Protection is resolved on the first state cookie, not at startup: a GET without the cookie never builds its services.
+    [ActivatorUtilitiesConstructor]
+    public CookieInertiaStateStore(IServiceProvider services, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
+        : this(services.GetRequiredService<IDataProtectionProvider>, options, logger)
+    {
+    }
+
+    private CookieInertiaStateStore(Func<IDataProtectionProvider> dataProtection, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
+    {
+        _dataProtection = dataProtection;
+        _mount = options.Value.Mount;
         _cookieName = options.Value.State.CookieName;
         _securePolicy = options.Value.State.CookieSecurePolicy;
         _logger = logger;
+    }
+
+    // A race creates two equal protectors; either is fine.
+    private ITimeLimitedDataProtector Protector => _protector ??= CreateProtector();
+
+    private ITimeLimitedDataProtector CreateProtector()
+    {
+        var protector = _dataProtection().CreateProtector("Inertia.Net.State.v3");
+        return (_mount is { } mount ? protector.CreateProtector(mount) : protector).ToTimeLimitedDataProtector();
     }
 
     public ValueTask<byte[]?> LoadAsync(HttpContext httpContext)
@@ -80,7 +104,7 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
 
         try
         {
-            return ValueTask.FromResult<byte[]?>(_protector.Unprotect(WebEncoders.Base64UrlDecode(value)));
+            return ValueTask.FromResult<byte[]?>(Protector.Unprotect(WebEncoders.Base64UrlDecode(value)));
         }
         catch (Exception ex) when (ex is CryptographicException or FormatException)
         {
@@ -91,7 +115,7 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
 
     public ValueTask SaveAsync(HttpContext httpContext, byte[] state)
     {
-        var value = WebEncoders.Base64UrlEncode(_protector.Protect(state, Lifetime));
+        var value = WebEncoders.Base64UrlEncode(Protector.Protect(state, Lifetime));
         if (value.Length > SizeWarningThreshold)
         {
             LogTooLarge(_logger, _cookieName, value.Length);
