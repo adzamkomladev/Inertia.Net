@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 
@@ -74,6 +75,95 @@ public sealed class InertiaLocalCacheTests
         Assert.Equal(1, a.GetRequiredService<InertiaLocalCache>().Count);
         backplane.Gap();
         Assert.Equal(0, a.GetRequiredService<InertiaLocalCache>().Count);
+    }
+
+    [Fact]
+    public void A_late_read_cannot_displace_a_new_entry_or_charge_its_bytes()
+    {
+        var local = new InertiaLocalCache(new ServiceCollection().BuildServiceProvider(), new FakeTimeProvider(), 1024, TimeSpan.FromSeconds(1));
+        var first = Entry(5000);
+        var replacement = first.Concat(new byte[7]).ToArray();
+        var oldGeneration = local.Generation;
+        local.Offer(Key, ["t"], first, oldGeneration, 0);
+        local.InvalidateTag("other");
+        local.Offer(Key, ["t"], replacement, local.Generation, 0);
+        for (var i = 0; i < 100; i++) local.Offer(Key, ["t"], first, oldGeneration, 0);
+        Assert.Same(replacement, local.TryGet(Key, 999));
+        Assert.Null(local.TryGet(Key, 1000));
+        Assert.Equal(replacement.Length, local.Bytes);
+        local.InvalidateKey(Key);
+        Assert.Equal(0, local.Bytes);
+        local.Offer(Key, ["t"], replacement, oldGeneration, 0);
+        Assert.Null(local.TryGet(Key, 0));
+    }
+
+    [Fact]
+    public void Admission_copies_eligible_slices_and_respects_size_and_freshness_boundaries()
+    {
+        var local = new InertiaLocalCache(new ServiceCollection().BuildServiceProvider(), new FakeTimeProvider(), 16 * 19, TimeSpan.FromMinutes(1));
+        var reply = new byte[21];
+        Entry(100).CopyTo(reply, 1);
+        local.Offer(Key, [], reply.AsMemory(1, 17), 0, 0);
+        local.Offer(Key, [], reply.AsMemory(1, 20), 0, 0);
+        local.Offer(Key, [], reply.AsMemory(1, 19), 0, 100);
+        Assert.Equal(0, local.Bytes);
+        local.Offer(Key, [], reply.AsMemory(1, 19), 0, 99);
+        Array.Clear(reply);
+        Assert.Equal(Entry(100), local.TryGet(Key, 99));
+        Assert.Equal(19, local.Bytes);
+        Assert.Null(local.TryGet(Key, 100));
+    }
+
+    [Fact]
+    public async Task Concurrent_writes_evictions_and_invalidations_account_for_exactly_the_survivors()
+    {
+        var local = new InertiaLocalCache(new ServiceCollection().BuildServiceProvider(), new FakeTimeProvider(), 1024, TimeSpan.FromMinutes(1));
+        var keys = Enumerable.Range(0, 80).Select(i => new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"k{i}")).ToArray();
+        var small = Entry(5000);
+        var large = small.Concat(new byte[42]).ToArray();
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(worker => Task.Run(() =>
+        {
+            for (var i = 0; i < 1000; i++)
+            {
+                var key = keys[(i + worker) % keys.Length];
+                if (i % 73 == 0) local.Clear();
+                else if (i % 31 == 0) local.InvalidateTag("t");
+                else if (i % 11 == 0) local.Drop(key);
+                else if (i % 7 == 0) local.InvalidateKey(key);
+                else local.Offer(key, ["t"], worker % 2 == 0 ? small : large, local.Generation, 0);
+            }
+        }, TestContext.Current.CancellationToken)));
+        Assert.Equal(keys.Sum(key => local.TryGet(key, 0)?.LongLength ?? 0), local.Bytes);
+        Assert.InRange(local.Bytes, 0, local.MaxBytes);
+        local.Clear();
+        Assert.Equal(0, local.Bytes);
+        Assert.Equal(0, local.Count);
+    }
+
+    [Fact]
+    public async Task The_cache_ignores_ordinary_events_without_changing_relay_delivery()
+    {
+        var backplane = new LoopbackBackplane();
+        var local = new InertiaLocalCache(new ServiceCollection().AddSingleton<IInertiaLiveBackplane>(backplane).BuildServiceProvider(),
+            new FakeTimeProvider(), 1024, TimeSpan.FromMinutes(1));
+        await local.StartAsync(TestContext.Current.CancellationToken);
+        var channel = LiveChannel.Public("feed");
+        var payload = JsonElement.Parse("""{"__inertia":{"event":"changed"},"tag":"t"}""");
+        var data = LiveWire.Write(new LiveMessage(new LiveEvent("changed", channel), payload), reference: 1);
+        local.Offer(Key, ["t"], Entry(100), 0, 0);
+        await backplane.PublishAsync(channel, data, TestContext.Current.CancellationToken);
+        Assert.Equal(0, local.Generation);
+        Assert.True(LiveWire.TryRead(data, out var message, out _, out var reference));
+        Assert.Equal(1, reference);
+        Assert.Equal("changed", message.Event);
+        Assert.False(LiveWire.TryRead(data, out _, out _, out _, out var error, InertiaLocalCache.Event));
+        Assert.Null(error);
+        Assert.False(LiveWire.TryRead("{"u8, out _, out _, out _, out error, InertiaLocalCache.Event));
+        Assert.NotNull(error);
+        await local.PublishAsync(null, "t", TestContext.Current.CancellationToken);
+        Assert.Equal(1, local.Generation);
+        Assert.Null(local.TryGet(Key, 0));
+        await local.DisposeAsync();
     }
 
     private sealed class DictionaryStore : IInertiaCacheStore

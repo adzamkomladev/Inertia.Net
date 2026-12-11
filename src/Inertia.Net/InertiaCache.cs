@@ -250,7 +250,7 @@ internal sealed partial class InertiaCaching
     private async ValueTask<byte[]?> ReadThroughAsync(InertiaLocalCache local, InertiaCacheKey key, string[] tags, long generation, CancellationToken cancellationToken)
     {
         var value = await Store.GetAsync(key, cancellationToken);
-        local.Offer(key, tags, value, generation, Now());
+        if (value is not null) local.Offer(key, tags, value, generation, Now());
         return value;
     }
 
@@ -368,10 +368,9 @@ internal sealed partial class InertiaCaching
         if (Local is { } layer)
         {
             var now = Now();
-            for (var i = 0; i < props.Count; i++)
+            foreach (var key in keys)
             {
-                var key = props[i].Caching!.StoreKey;
-                if (keys.Contains(key) && layer.TryGet(key, now) is { } copy) (local ??= []).TryAdd(key, copy);
+                if (layer.TryGet(key, now) is { } copy) (local ??= new(keys.Count)).Add(key, copy);
             }
         }
 
@@ -393,6 +392,7 @@ internal sealed partial class InertiaCaching
                 var key = props[0].Caching!.StoreKey;
                 var value = await Store.GetAsync(key, cancellationToken);
                 values = value is null ? new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>() : new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>> { [key] = value };
+                Offer(values);
             }
             else
             {
@@ -418,17 +418,29 @@ internal sealed partial class InertiaCaching
         }
         return hits;
 
-        // A bulk read hands out slices; the local copy keeps whole arrays only (a raw Redis value is a slice of the reply).
         void Offer(IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>> read)
         {
-            if (Local is not { } layer) return;
+            if (Local is not { } layer || read.Count == 0) return;
             var now = Now();
             for (var i = 0; i < props.Count; i++)
             {
                 var caching = props[i].Caching!;
-                if (read.TryGetValue(caching.StoreKey, out var value))
-                    layer.Offer(caching.StoreKey, caching.Tags, System.Runtime.InteropServices.MemoryMarshal.TryGetArray(value, out var segment) && segment.Offset == 0 && segment.Count == segment.Array!.Length ? segment.Array : value.ToArray(), generation, now);
+                if (!read.TryGetValue(caching.StoreKey, out var value)) continue;
+                if (keys.Count != props.Count && !CanOffer(i, caching)) continue;
+                layer.Offer(caching.StoreKey, caching.Tags, value, generation, now);
             }
+        }
+
+        // Only duplicate-key batches need this check. Admit once, and only with unambiguous invalidation tags.
+        bool CanOffer(int index, PropCaching caching)
+        {
+            for (var j = 0; j < props.Count; j++)
+            {
+                var other = props[j].Caching!;
+                if (j == index || other.Key != caching.Key) continue;
+                if (j < index || !other.Tags.AsSpan().SequenceEqual(caching.Tags)) return false;
+            }
+            return true;
         }
     }
 
