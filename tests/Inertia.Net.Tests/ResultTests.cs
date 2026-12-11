@@ -31,10 +31,10 @@ public class ResultTests
     public async Task Json_pages_keep_non_ascii_text_with_the_default_http_json_options()
     {
         var context = _harness.Context().AsInertia();
-        var body = await Harness.ExecuteAsync(context, Inertia.Render("Home", new InertiaProps { ["t"] = "日本語 Привет é <a>&'+`" }));
+        var body = await Harness.ExecuteAsync(context, Inertia.Render("Home", new InertiaProps { ["t"] = "æ—¥æœ¬èªž ÐŸÑ€Ð¸Ð²ÐµÑ‚ Ã© <a>&'+`" }));
 
-        Assert.Contains("\"t\":\"日本語 Привет é ", body, StringComparison.Ordinal);
-        Assert.Equal("日本語 Привет é <a>&'+`", (string?)Harness.ParsePage(body)["props"]!["t"]);
+        Assert.Contains("\"t\":\"æ—¥æœ¬èªž ÐŸÑ€Ð¸Ð²ÐµÑ‚ Ã© ", body, StringComparison.Ordinal);
+        Assert.Equal("æ—¥æœ¬èªž ÐŸÑ€Ð¸Ð²ÐµÑ‚ Ã© <a>&'+`", (string?)Harness.ParsePage(body)["props"]!["t"]);
     }
 
     [Fact]
@@ -124,6 +124,23 @@ public class ResultTests
         Assert.DoesNotContain("", tokens);
         Assert.Contains("Accept-Encoding", tokens);
         Assert.Equal(1, tokens.Count(value => value == "X-Inertia"));
+    }
+
+    [Fact]
+    public void Page_vary_shortcut_still_observes_replaced_and_custom_headers()
+    {
+        IHeaderDictionary headers = new HeaderDictionary();
+        InertiaHeaders.AppendPageVary(headers);
+        InertiaHeaders.AppendVary(headers);
+        Assert.Same(InertiaHeaders.PageVary, headers.Vary[0]);
+        InertiaHeaders.AppendVary(headers, "Origin");
+        Assert.Equal([InertiaHeaders.PageVary, "Origin"], headers.Vary.ToArray());
+        headers.Vary = "Origin";
+        InertiaHeaders.AppendVary(headers);
+        Assert.Equal(["Origin", "X-Inertia"], headers.Vary.ToArray());
+        headers.Vary = "*";
+        InertiaHeaders.AppendVary(headers, InertiaHeaders.Purpose);
+        Assert.Equal("*", headers.Vary);
     }
 
     [Fact]

@@ -61,7 +61,10 @@ public static class InertiaHeaders
     /// <summary>Adds <c>X-Inertia</c> to <c>Vary</c> unless it (or <c>*</c>) is already listed.</summary>
     internal static void AppendVary(IHeaderDictionary headers, string token = Inertia)
     {
-        var vary = CleanVary(headers);
+        var vary = headers.Vary;
+        // The page writer already set this exact list. Middleware may have replaced or extended it since.
+        if (token == Inertia && vary.Count == 1 && ReferenceEquals(vary[0], PageVary)) return;
+        vary = CleanVary(headers, vary);
         if (!Lists(vary, token) && !Lists(vary, "*"))
         {
             headers.Vary = StringValues.Concat(vary, token);
@@ -74,7 +77,7 @@ public static class InertiaHeaders
     /// </summary>
     internal static void AppendPageVary(IHeaderDictionary headers)
     {
-        var vary = CleanVary(headers);
+        var vary = CleanVary(headers, headers.Vary);
         if (vary.Count == 0)
         {
             headers.Vary = PageVary;
@@ -129,9 +132,8 @@ public static class InertiaHeaders
         headers.Vary = StringValues.Concat(vary, new string(missing[..length]));
     }
 
-    private static StringValues CleanVary(IHeaderDictionary headers)
+    private static StringValues CleanVary(IHeaderDictionary headers, StringValues vary)
     {
-        var vary = headers.Vary;
         // Leave well-formed existing header formatting alone; drop empty field values/tokens when present.
         foreach (var value in vary)
         {
