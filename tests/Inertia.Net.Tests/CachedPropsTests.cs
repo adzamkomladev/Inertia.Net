@@ -1332,6 +1332,41 @@ public sealed class CachedPropsTests
         Assert.Equal(3, _loads);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Repeated_keys_are_admitted_once_only_when_tags_agree(bool matching)
+    {
+        var store = new BulkRecordingStore();
+        var harness = new Harness(configureServices: s =>
+        {
+            s.AddSingleton<IInertiaCacheStore>(store);
+            s.AddInertiaLocalCache();
+        });
+        var local = harness.Services.GetRequiredService<InertiaLocalCache>();
+        var duration = TimeSpan.FromMinutes(5);
+        await harness.Services.GetRequiredService<IInertiaCache>().SetPropAsync("k", 17, duration, tags: ["x"],
+            cancellationToken: TestContext.Current.CancellationToken);
+        InertiaProp Cached(string tag) => Prop(() => 99).Cache("k", duration, tags: [tag]);
+        InertiaProps Props() => new() { ["a"] = Cached("x"), ["b"] = Cached(matching ? "x" : "y") };
+
+        var before = store.IndividualReads;
+        for (var i = 0; i < 2; i++)
+        {
+            var page = await harness.PageAsync(Props());
+            Assert.Equal(17, (int)page["props"]!["a"]!);
+            Assert.Equal(17, (int)page["props"]!["b"]!);
+        }
+        Assert.Equal(matching ? 1 : 0, local.Count);
+        Assert.Equal(before + (matching ? 1 : 2), store.IndividualReads);
+        local.InvalidateTag("x");
+        Assert.Equal(0, local.Count);
+        var reads = store.IndividualReads;
+        await harness.PageAsync(Props(), c => c.AsPartial(only: "a,b"));
+        Assert.Equal(reads + 1, store.IndividualReads);
+        Assert.Empty(store.Batches);
+    }
+
     private sealed class BulkRecordingStore : IInertiaCacheStore, IInertiaBulkPropStore
     {
         private readonly RecordingStore _inner = new();

@@ -26,6 +26,7 @@
     <InternalsVisibleTo Include="Inertia.Net.MongoDB.Tests" />
     <InternalsVisibleTo Include="Inertia.Net.Redis" />
     <InternalsVisibleTo Include="Inertia.Net.Postgres" />
+    <InternalsVisibleTo Include="Inertia.Net.Live.Sse" />
     <InternalsVisibleTo Include="Inertia.Net.Mvc" />
     <InternalsVisibleTo Include="Inertia.Net.FastEndpoints" />
     <InternalsVisibleTo Include="Inertia.Net.Ssr.QuickJs" />

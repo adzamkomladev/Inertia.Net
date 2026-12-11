@@ -55,6 +55,26 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
         if (next < 0) return;
 
         var length = checked(_written + 5 * source[next..].Count((byte)'<'));
+        // Expand backwards in the original array when it would save an unpooled allocation.
+        // Bound the slack held through a slow response to the page writer's usual 1/8 headroom.
+        if (length > MaxPooledLength && length <= _buffer.Length && _buffer.Length - length <= length / 8)
+        {
+            var end = length;
+            while (source.Length > next)
+            {
+                var index = source.LastIndexOf((byte)'<');
+                var suffix = source[(index + 1)..];
+                end -= suffix.Length;
+                suffix.CopyTo(_buffer.AsSpan(end));
+                end -= 6;
+                "\\u003C"u8.CopyTo(_buffer.AsSpan(end));
+                source = source[..index];
+            }
+
+            _written = length;
+            return;
+        }
+
         var escaped = Rent(length);
         var target = escaped.AsSpan();
         do

@@ -180,6 +180,56 @@ public sealed class LiveSseTests
     }
 
     [Fact]
+    public async Task Lazy_frames_are_trimmed_after_replay_without_losing_the_selected_frames()
+    {
+        var connections = new SseLiveConnections(replayBytes: 1200);
+        SseConnection Stream() => new(Guid.NewGuid().ToString("N"), ["public:stats"], 4);
+        var first = Stream();
+        connections.Add(first);
+        connections.Remove(first);
+        var start = first.Position!;
+        var epoch = start.Split('.')[0];
+        for (var i = 1; i <= 2; i++)
+        {
+            var payload = JsonElement.Parse($"{{\"n\":{i},\"v\":\"{new string('x', 150)}\"}}");
+            await connections.DeliverAsync(new LiveMessage(StatsChanged, payload), Ct);
+        }
+
+        // Both unencoded entries fit. Encoding both pushes the oldest one outside the budget.
+        var resumed = Stream();
+        Assert.True(connections.Add(resumed, start));
+        Assert.Equal(2, resumed.Replay.Length);
+        Assert.Contains($"id: {epoch}.1\n", System.Text.Encoding.UTF8.GetString(resumed.Replay[0]));
+        Assert.Contains($"id: {epoch}.2\n", System.Text.Encoding.UTF8.GetString(resumed.Replay[1]));
+        Assert.False(connections.Add(Stream(), start));
+        var boundary = Stream();
+        Assert.True(connections.Add(boundary, $"{epoch}.1"));
+        Assert.Same(resumed.Replay[1], Assert.Single(boundary.Replay));
+        var current = Stream();
+        Assert.True(connections.Add(current, $"{epoch}.2"));
+        Assert.Empty(current.Replay);
+        Assert.Equal($"{epoch}.2", current.Position);
+
+        await connections.DeliverAsync(new LiveMessage(StatsChanged, JsonElement.Parse("""{"n":3}""")), Ct);
+        Assert.True(resumed.Queue.Reader.TryRead(out var next));
+        Assert.Contains($"id: {epoch}.3\n", System.Text.Encoding.UTF8.GetString(next));
+        Assert.False(resumed.Queue.Reader.TryRead(out _));
+    }
+
+    [Fact]
+    public async Task Current_id_resumes_even_after_an_oversized_event_empties_history()
+    {
+        var connections = new SseLiveConnections(replayBytes: 1);
+        var first = new SseConnection("a", ["public:stats"], 1);
+        connections.Add(first);
+        await connections.DeliverAsync(new LiveMessage(StatsChanged, JsonElement.Parse("{}")), Ct);
+        var currentId = first.Position!.Split('.')[0] + ".1";
+        Assert.False(connections.Add(new SseConnection("b", ["public:stats"], 1), first.Position));
+        Assert.True(connections.Add(new SseConnection("c", ["public:stats"], 1), currentId));
+        Assert.False(new SseLiveConnections(0).Add(new SseConnection("d", ["public:stats"], 1), currentId));
+    }
+
+    [Fact]
     public async Task A_stream_is_not_resumed_past_a_resync_an_evicted_event_or_an_unknown_id()
     {
         var connections = new SseLiveConnections(replayBytes: 1000);

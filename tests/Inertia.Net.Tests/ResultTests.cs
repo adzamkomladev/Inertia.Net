@@ -127,6 +127,37 @@ public class ResultTests
     }
 
     [Fact]
+    public void Page_vary_shortcut_still_observes_replaced_and_custom_headers()
+    {
+        IHeaderDictionary headers = new HeaderDictionary();
+        InertiaHeaders.AppendPageVary(headers);
+        InertiaHeaders.AppendVary(headers);
+        Assert.Same(InertiaHeaders.PageVary, headers.Vary[0]);
+        InertiaHeaders.AppendVary(headers, "Origin");
+        Assert.Equal([InertiaHeaders.PageVary, "Origin"], headers.Vary.ToArray());
+        headers.Vary = "Origin";
+        InertiaHeaders.AppendVary(headers);
+        Assert.Equal(["Origin", "X-Inertia"], headers.Vary.ToArray());
+        headers.Vary = "*";
+        InertiaHeaders.AppendVary(headers, InertiaHeaders.Purpose);
+        Assert.Equal("*", headers.Vary);
+    }
+
+    [Fact]
+    public void Custom_view_string_matches_streamed_markup_after_reuse()
+    {
+        var json = System.Text.Encoding.UTF8.GetBytes("""{"title":"héllo"}""");
+        var view = new InertiaRootViewContext(_harness.Context(), "Page", "App", InertiaRootViewContext.EmptyViewData,
+            json, "app&more", cspNonce: new string('a', 500));
+        var output = new System.Buffers.ArrayBufferWriter<byte>();
+        view.WriteBody(output);
+        var html = view.GetBodyHtml();
+        Array.Fill(json, (byte)'x');
+        Assert.NotEqual(html, view.GetBodyHtml());
+        Assert.Equal(System.Text.Encoding.UTF8.GetString(output.WrittenSpan), html);
+    }
+
+    [Fact]
     public async Task Root_view_receives_the_view_name_view_data_and_page()
     {
         var view = new CapturingRootView();

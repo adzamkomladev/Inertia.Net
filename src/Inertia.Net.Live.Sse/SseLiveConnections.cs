@@ -77,8 +77,15 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     {
         if (!TryParseId(lastEventId, out var last)) return false;
         // Resumable when nothing after `last` was evicted: the oldest kept event is at most the next one.
-        if (last != _seq && (_recent.Count == 0 || _recent.Peek().Seq > last + 1)) return false;
+        if (last == _seq)
+        {
+            connection.Replay = [];
+            return true;
+        }
+        if (_recent.Count == 0 || _recent.Peek().Seq > last + 1) return false;
         connection.Replay = [.. _recent.Where(e => e.Seq > last && connection.Channels.Contains(e.Message.Channel.Key)).Select(Frame)];
+        // Encoding a previously unseen frame grows the history. Finish enumerating before we evict.
+        TrimReplay();
         return true;
     }
 
@@ -160,11 +167,15 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
                 }
             }
 
-            // After Frame, which counts the frame it encodes.
-            while (_recentBytes > replayBytes && _recent.Count > 0) _recentBytes -= _recent.Dequeue().Size;
+            TrimReplay();
         }
 
         return default;
+    }
+
+    private void TrimReplay()
+    {
+        while (_recentBytes > replayBytes && _recent.Count > 0) _recentBytes -= _recent.Dequeue().Size;
     }
 
     public ValueTask ResyncAsync(CancellationToken cancellationToken = default)
@@ -209,7 +220,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     internal static byte[] Event(string channel, JsonElement payload, string? id)
     {
         // Sized for the whole event: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out.
-        var buffer = new ArrayBufferWriter<byte>(System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload).Length + channel.Length * 6 + 80);
+        using var buffer = new PooledBufferWriter(System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload).Length + channel.Length * 6 + 80);
         buffer.Write("event: inertia\ndata: "u8);
         using (var writer = new Utf8JsonWriter(buffer))
         {
@@ -230,7 +241,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
         }
 
         buffer.Write("\n"u8);
-        return buffer.WrittenSpan.ToArray();
+        return buffer.WrittenMemory.Span.ToArray();
     }
 }
 

@@ -115,7 +115,7 @@ public static class LiveWire
         TryRead(utf8, out message, out origin, out reference, out _);
 
     internal static bool TryRead(ReadOnlySpan<byte> utf8, [NotNullWhen(true)] out LiveMessage? message, out string? origin, out long? reference,
-        out string? error)
+        out string? error, string? requiredEvent = null)
     {
         message = null;
         origin = null;
@@ -152,6 +152,8 @@ public static class LiveWire
                 error = Validate(root, out var @event, out var channel, out origin, out var except, out reference);
                 if (error is null)
                 {
+                    // The cache subscription receives ordinary live events too. Ignore them before cloning the payload.
+                    if (requiredEvent is not null && requiredEvent != @event) return false;
                     message = new LiveMessage(new LiveEvent(@event!, channel), root.GetProperty("payload").Clone(), except);
                     return true;
                 }

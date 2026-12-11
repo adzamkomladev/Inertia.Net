@@ -322,7 +322,7 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.
 Run these commands in the folder where you want to create `MyApp`.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.4
+dotnet new install Inertia.Net.Templates@1.13.5
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -472,22 +472,22 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a .NET Aspire AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it ([Vite integration](/docs/vite-integration#net-aspire)) |
 
 ```sh
-dotnet add package Inertia.Net --version 1.13.4
-dotnet add package Inertia.Net.Mvc --version 1.13.4            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.13.4  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.4 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.13.4        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.13.4   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.13.4        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.13.4          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.13.4       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.13.4        # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.4    # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.13.4        # V8 SSR on Linux x64
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.4 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.13.5
+dotnet add package Inertia.Net.Mvc --version 1.13.5            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.13.5  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.5 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.13.5        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.13.5   # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.13.5        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.13.5          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.13.5       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.13.5        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.5    # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.13.5        # V8 SSR on Linux x64
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.5 # in a .NET Aspire AppHost
 ```
 
-Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.13.4 implements Inertia.js v3.
+Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.13.5 implements Inertia.js v3.
 
 ## Requirements
 
@@ -510,7 +510,7 @@ Every package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.4
+dotnet new install Inertia.Net.Templates@1.13.5
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```
@@ -1072,11 +1072,11 @@ Use this guide to add Inertia to an existing ASP.NET Core app. To create a new a
 Run these commands from the folder of your existing server project. Every app needs the core package:
 
 ```sh
-dotnet add package Inertia.Net --version 1.13.4
+dotnet add package Inertia.Net --version 1.13.5
 ```
 
 For MVC, also install `Inertia.Net.Mvc`. For FastEndpoints, install `Inertia.Net.FastEndpoints`.
-Use version `1.13.4` for each. You also need Node.js and Vite to build the client. See
+Use version `1.13.5` for each. You also need Node.js and Vite to build the client. See
 [installation](/docs/installation) for all packages, or [client setup](/docs/client-setup) for the frontend files.
 
 The **root template** is your HTML shell. A **page component** is the React, Vue or Svelte file that renders a screen.
@@ -2844,7 +2844,7 @@ Call `UseRateLimiter()` after `UseInertia()`, so the flash message of a rejected
 `dotnet new inertia --auth` creates an app with both:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.4
+dotnet new install Inertia.Net.Templates@1.13.5
 dotnet new inertia -n MyApp --auth                # add --framework vue or svelte for another client
 ```
 
@@ -3554,7 +3554,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.4
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.5
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -3622,7 +3622,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.13.4
+dotnet add package Inertia.Net.MongoDB --version 1.13.5
 ```
 
 ```csharp
@@ -5515,7 +5515,7 @@ The embedded build bundles dependencies into one classic script, commonly called
 The template generates the client, render entry, Vite config and .NET registration for React, Vue or Svelte. Choose one embedded engine. Replace the framework or add `--aot` for a Native AOT build.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.4
+dotnet new install Inertia.Net.Templates@1.13.5
 dotnet new inertia -n MyApp --framework vue --ssr-engine v8
 cd MyApp
 npm install
@@ -5530,7 +5530,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 1. **Generate a reference app for your framework.** Run the template in a separate folder. Select `react`, `vue` or `svelte` to match your existing app.
 
    ```sh
-   dotnet new install Inertia.Net.Templates@1.13.4
+   dotnet new install Inertia.Net.Templates@1.13.5
    dotnet new inertia -n EmbeddedReference --framework react --ssr-engine quickjs
    ```
 
@@ -5538,7 +5538,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 
 3. **Add an embedded Vite build.** Copy the `embedded-ssr` build branch from the reference `vite.config.ts` into yours. It writes one IIFE to `ssr/embedded.js` and bundles the framework and its server renderer. Keep your existing browser build, then add `vite build --mode embedded-ssr` to the end of your build script. Build-time Node.js can run Vite. The deployed embedded renderer only needs the published files and its native library.
 
-4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.13.4 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.4` and configure the engine inside your existing `AddInertia` call.
+4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.13.5 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.5` and configure the engine inside your existing `AddInertia` call.
 
    ```csharp
    builder.Services.AddInertia(o =>
@@ -8448,7 +8448,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/redis
 `Inertia.Net.Redis` keeps [cached props](/docs/props#cached-props) (`.Cache(...)`) and SSR renders in Redis. Every app instance shares them, and a call to `IInertiaCache.RemoveByTagAsync` on one instance clears them for all instances. Inertia.Net reads a page's cached props from Redis together, not one round trip after another. The loaders of those props still run in turn unless you mark them `Parallel()`.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.13.4
+dotnet add package Inertia.Net.Redis --version 1.13.5
 ```
 
 ```csharp
@@ -10045,7 +10045,7 @@ Each feature in this table shows one idea from Inertia.Net. The right column nam
 Install the templates once, then create the app. The `--auth` option adds cookie sign-in, so you do not write that yourself. For the other clients, use `--framework vue` or `--framework svelte`. Then pick the matching tab in the examples below.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.4
+dotnet new install Inertia.Net.Templates@1.13.5
 dotnet new inertia -n ForgetMeNot --framework react --auth
 cd ForgetMeNot
 bun install
@@ -10371,7 +10371,7 @@ Lists and items must survive a restart, so the app needs a database. This tutori
 
 ```sh
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite --version "10.*"
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.4
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.5
 ```
 
 <Callout type="tip" title="On .NET 11?">
@@ -12262,7 +12262,7 @@ Now look at the line that connects the worker to the page. In `ListsPage`, you w
 Install the SignalR transport. It carries the "something changed" message to the browser:
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.13.4
+dotnet add package Inertia.Net.Live.SignalR --version 1.13.5
 bun add @microsoft/signalr
 ```
 
@@ -12328,7 +12328,7 @@ dotnet new xunit -n ForgetMeNot.Tests
 cd ForgetMeNot.Tests
 dotnet add reference ../ForgetMeNot/ForgetMeNot.csproj
 dotnet add package Microsoft.AspNetCore.Mvc.Testing --version "10.*"
-dotnet add package Inertia.Net.Testing --version 1.13.4
+dotnet add package Inertia.Net.Testing --version 1.13.5
 ```
 
 The test project starts your real app in memory. For that to work, add one line at the very end of the app's `Program.cs`:

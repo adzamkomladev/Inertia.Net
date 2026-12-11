@@ -7,6 +7,21 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.13.5] - 2026-12-11
+
+### Fixed
+
+- The local cache now keeps its byte count consistent when a store read finishes after an invalidation. A late read can no longer displace a newer local entry. Reads during a shared store removal or replacement no longer leave a stale local copy after the operation completes.
+- SSE replay now enforces its byte budget as soon as a reconnect encodes previously unseen events. The reconnect still receives its entire replay. A later client whose cursor has fallen outside the retained history reloads its live props.
+
+### Performance
+
+- Bulk prop reads check freshness and size before copying a store reply into the local cache. Props sharing one key and matching tags can now reuse the same local entry across requests.
+- The local cache skips copying unrelated live event payloads. SSE reuses temporary storage when encoding frames and skips the history scan when a reconnect is already current.
+- Redirects reuse cleared buffers for flash data and validation errors. Restoring a field with one message avoids a temporary list.
+- Large HTML pages can escape script data in place when the existing buffer has enough room. Custom views using `GetBodyHtml()` reuse temporary buffers.
+- The middleware skips parsing the standard page `Vary` header again when it is unchanged.
+
 ## [1.13.4] - 2026-12-11
 
 ### Added
