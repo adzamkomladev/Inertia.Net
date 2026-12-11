@@ -617,6 +617,56 @@ public sealed class CachedPropsTests
     }
 
     [Fact]
+    public async Task A_store_that_adds_in_one_call_is_not_read_before_a_fill_and_keeps_an_entry_stored_meanwhile()
+    {
+        var store = new AddingStore();
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        InertiaProps Page() => new() { ["value"] = Prop(() => { Volatile.Write(ref store.Loaded, true); return Interlocked.Increment(ref _loads); }).Cache("stats", TimeSpan.FromMinutes(1)) };
+        Assert.Equal(1, (int?)(await harness.PageAsync(Page()))["props"]!["value"]);
+        Assert.Equal((0, 1), (store.ReadsAfterLoad, store.Adds)); // no read between the load and the fill's add
+
+        // Another instance stores the key between this instance's lookup and its fill's store: the page shows what it loaded, and the
+        // stored entry wins.
+        byte[] other;
+        lock (store.Inner.Values) { other = store.Inner.Values[PropKey("stats")]; store.Inner.Values.Clear(); }
+        store.Meanwhile = other;
+        Assert.Equal(2, (int?)(await harness.PageAsync(Page()))["props"]!["value"]);
+        Assert.Equal(1, (int?)(await harness.PageAsync(Page()))["props"]!["value"]);
+        Assert.Equal(2, _loads);
+    }
+
+    private sealed class AddingStore : IInertiaCacheStore, IInertiaAddStore
+    {
+        public RecordingStore Inner { get; } = new();
+        public int ReadsAfterLoad, Adds;
+        public byte[]? Meanwhile;
+        public bool Loaded;
+
+        public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+        {
+            if (Volatile.Read(ref Loaded)) Interlocked.Increment(ref ReadsAfterLoad);
+            return Inner.GetAsync(key, cancellationToken);
+        }
+
+        public ValueTask<bool> AddAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Adds);
+            lock (Inner.Values)
+            {
+                if (Interlocked.Exchange(ref Meanwhile, null) is { } other) Inner.Values[key] = other;
+                if (!Inner.Values.TryAdd(key, value)) return new(false);
+                Inner.Sets.Add((key, options));
+            }
+
+            return new(true);
+        }
+
+        public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) => Inner.SetAsync(key, value, options, cancellationToken);
+        public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken) => Inner.RemoveAsync(key, cancellationToken);
+        public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken) => Inner.RemoveByTagAsync(tag, cancellationToken);
+    }
+
+    [Fact]
     public async Task A_tag_removal_waits_for_a_store_still_under_way()
     {
         var store = new GatedStore();

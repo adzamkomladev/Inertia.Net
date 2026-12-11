@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -49,7 +50,7 @@ internal sealed class InertiaPageWriter
     private readonly ConcurrentDictionary<Type, bool> _containsProps = new();
     private readonly ConcurrentDictionary<Type, (JsonTypeInfo Info, bool ContainsProps)> _types = new();
     private readonly ConcurrentDictionary<Type, JsonPropertyInfo[]> _propSlots = new();
-    private readonly JsonSerializerContext? _generated;
+    private readonly (JsonSerializerContext Context, bool Matches)[] _generated;
     private readonly ConcurrentDictionary<(JsonPropertyInfo Property, JsonNumberHandling? Handling), JsonTypeInfo> _propertySerializers = new();
     private readonly ConcurrentDictionary<(JsonConverter? Converter, JsonNumberHandling? Handling), JsonSerializerOptions> _memberOptions = new();
     private readonly ConcurrentDictionary<Type, object> _defaultValues = new();
@@ -60,6 +61,7 @@ internal sealed class InertiaPageWriter
     private readonly ObjectPool<PropsWriter> _propsWriters;
     private readonly JsonWriterOptions _jsonWriterOptions;
     private readonly JsonWriterOptions _htmlWriterOptions;
+    private readonly JsonWriterOptions _htmlPageWriterOptions;
 
     private readonly VersionProvider _versionProvider;
     private readonly Lazy<InertiaPageWriter> _alternateIntegers;
@@ -115,10 +117,14 @@ internal sealed class InertiaPageWriter
 
         serializerOptions.MakeReadOnly();
         SerializerOptions = serializerOptions;
-        _generated = PreserveBigIntegers ? null : GeneratedContext(source);
+        _generated = GeneratedContexts(source);
         var maxDepth = serializerOptions.MaxDepth == 0 ? 64 : serializerOptions.MaxDepth;
         _jsonWriterOptions = new JsonWriterOptions { Encoder = source.Encoder, Indented = serializerOptions.WriteIndented, MaxDepth = maxDepth };
         _htmlWriterOptions = new JsonWriterOptions { Encoder = HtmlSafeEncoder, MaxDepth = maxDepth };
+        // Opt-in: the pass that escapes every '<' after the page is written keeps the script element closed on its own.
+        _htmlPageWriterOptions = options.Value.CompactHtmlPageJson
+            ? new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, MaxDepth = maxDepth }
+            : _htmlWriterOptions;
         _propsWriters = new DefaultObjectPool<PropsWriter>(new PropsWriterPolicy(this));
     }
 
@@ -142,6 +148,13 @@ internal sealed class InertiaPageWriter
 
     /// <summary>Writer options whose output is valid JSON and safe inside a <c>&lt;script&gt;</c> element.</summary>
     public JsonWriterOptions HtmlWriterOptions => _htmlWriterOptions;
+
+    /// <summary>
+    /// Writer options for the page <c>&lt;script&gt;</c> of an HTML response. Only <c>&lt;</c> needs escaping there, and
+    /// <see cref="PooledBufferWriter.EscapeHtmlScriptData"/> escapes every one after the page is written, so values keep the short JSON
+    /// escapes (<c>\"</c>, and <c>/</c>, <c>&amp;</c>, <c>'</c> as they are) instead of six-byte <c>\uXXXX</c> ones.
+    /// </summary>
+    public JsonWriterOptions HtmlPageWriterOptions => _htmlPageWriterOptions;
 
     /// <summary>Writer options for JSON responses (the app's encoder and indentation).</summary>
     public JsonWriterOptions JsonWriterOptions => _jsonWriterOptions;
@@ -407,7 +420,8 @@ internal sealed class InertiaPageWriter
             var containsProps = self.ContainsProps(t);
             // A value that cannot hold props is serialized whole: through the app's generated context when the output is the same, so
             // System.Text.Json can use the generated serialization code instead of its metadata converters.
-            if (!containsProps && self._generated?.GetTypeInfo(t) is { } generated && self.HasPlainNames(info, []))
+            if (!containsProps && self.GeneratedInfo(t) is { } generated && self.HasPlainNames(info, [])
+                && !(self.PreserveBigIntegers && self.MayHoldBigIntegers(info, [])))
             {
                 info = generated;
             }
@@ -419,32 +433,60 @@ internal sealed class InertiaPageWriter
     /// Whether an object whose type can hold props holds none right now: every member that could hold one is null or a plain value
     /// (not a prop, a props dictionary, a <see cref="JsonElement"/> or a <see cref="JsonNode"/>). Such an object is serialized whole.
     /// </summary>
-    internal bool HoldsNoProps(object value, JsonTypeInfo info)
+    internal bool HoldsNoProps(object value, JsonTypeInfo info) => info.PolymorphismOptions is null && HoldsNoProps(value, PropSlots(info));
+
+    /// <summary>The members of a non-polymorphic object type that could hold a prop, for <see cref="HoldsNoProps(object, JsonPropertyInfo[])"/>.</summary>
+    internal JsonPropertyInfo[] PropSlots(JsonTypeInfo info) => _propSlots.GetOrAdd(info.Type, static (_, state) =>
+        [.. state.info.Properties.Where(p => p.Get is not null && state.self.ContainsProps(p.PropertyType))], (self: this, info));
+
+    internal bool HoldsNoProps(object value, JsonPropertyInfo[] slots)
     {
-        if (info.PolymorphismOptions is not null) return false;
-        var slots = _propSlots.GetOrAdd(info.Type, static (_, state) =>
-            [.. state.info.Properties.Where(p => p.Get is not null && state.self.ContainsProps(p.PropertyType))], (self: this, info));
         foreach (var property in slots)
         {
             var slot = property.Get!(value);
-            if (slot is JsonElement or JsonNode || (slot is not null && ContainsProps(slot.GetType()))) return false;
+            if (slot is JsonElement or JsonNode || (slot is not null and not string && ContainsProps(slot.GetType()))) return false;
         }
 
         return true;
     }
 
-    // The app's source-generated context, when Inertia's options would write exactly what the context's own options write: it is the
-    // first resolver (so it supplies every type it knows), and the settings that change the output are the same. The encoders differ,
-    // but values go through the writer's encoder either way; names are checked per type by HasPlainNames.
-    private static JsonSerializerContext? GeneratedContext(JsonSerializerOptions source)
+    // The source-generated contexts that lead the app's resolver chain, each with whether Inertia's options would write exactly what the
+    // context's own options write: the settings that change the output are the same. The encoders differ, but values go through the
+    // writer's encoder either way; names are checked per type by HasPlainNames. A later resolver that is not a context ends the list,
+    // since it may supply any type. ASP.NET Core's AddProblemDetails() (also called by AddValidation() and AddInertiaErrorPages())
+    // inserts its own context first, so a type is matched against the first context that knows it, not against the first context.
+    private static (JsonSerializerContext, bool)[] GeneratedContexts(JsonSerializerOptions source)
     {
-        if (source.TypeInfoResolverChain is not [JsonSerializerContext context, ..]) return null;
-        var generated = context.Options;
+        var contexts = new List<(JsonSerializerContext, bool)>();
+        foreach (var resolver in source.TypeInfoResolverChain)
+        {
+            if (resolver is not JsonSerializerContext context) break;
+            contexts.Add((context, WritesTheSame(source, context.Options)));
+        }
+
+        return [.. contexts];
+    }
+
+    // The type's generated metadata when the first leading context that knows the type writes what Inertia's options would.
+    private JsonTypeInfo? GeneratedInfo(Type type)
+    {
+        foreach (var (context, matches) in _generated)
+        {
+            if (context.GetTypeInfo(type) is { } info) return matches ? info : null;
+        }
+
+        return null;
+    }
+
+    private static bool WritesTheSame(JsonSerializerOptions source, JsonSerializerOptions generated)
+    {
+        // AllowReadingFromString only changes reading: Web options have it and a context declared with a camelCase policy alone does not.
+        const JsonNumberHandling written = JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowNamedFloatingPointLiterals;
 #pragma warning disable SYSLIB0020 // IgnoreNullValues is obsolete but still changes the output.
         return source.Converters.Count == 0 && generated.Converters.Count == 0
             && source.IgnoreNullValues == generated.IgnoreNullValues
 #pragma warning restore SYSLIB0020
-            && source.NumberHandling == generated.NumberHandling
+            && (source.NumberHandling & written) == (generated.NumberHandling & written)
             && source.ReferenceHandler is null && generated.ReferenceHandler is null
             && source.DefaultIgnoreCondition == generated.DefaultIgnoreCondition
             && source.RespectNullableAnnotations == generated.RespectNullableAnnotations
@@ -453,9 +495,7 @@ internal sealed class InertiaPageWriter
             && source.IncludeFields == generated.IncludeFields
             && source.PropertyNamingPolicy == generated.PropertyNamingPolicy
             && source.DictionaryKeyPolicy == generated.DictionaryKeyPolicy
-            && source.MaxDepth == generated.MaxDepth
-            ? context
-            : null;
+            && source.MaxDepth == generated.MaxDepth;
     }
 
     // Generated code writes property names pre-encoded with the default encoder; Inertia's encoder writes them differently only for
@@ -475,6 +515,29 @@ internal sealed class InertiaPageWriter
         }
 
         return info.ElementType is not { } element || HasPlainNames(SerializerOptions.GetTypeInfo(element), visiting);
+    }
+
+    // With PreserveBigIntegers, Inertia's options add converters the generated code does not use: for the 64-bit and larger integers, and
+    // for the values that can hold one. A type whose members can hold none of them writes the same through the generated context. A
+    // custom converter may write members through the options, so any type with one is treated as holding them.
+    private bool MayHoldBigIntegers(JsonTypeInfo info, HashSet<Type> visiting)
+    {
+        var type = Nullable.GetUnderlyingType(info.Type) ?? info.Type;
+        if (type == typeof(long) || type == typeof(ulong) || type == typeof(Int128) || type == typeof(UInt128) || type == typeof(BigInteger)
+            || type == typeof(object) || type == typeof(JsonElement) || typeof(JsonNode).IsAssignableFrom(type))
+        {
+            return true;
+        }
+
+        if (!visiting.Add(type)) return false;
+        if (info.PolymorphismOptions is not null || info.Converter.GetType().Assembly != typeof(JsonSerializer).Assembly) return true;
+        foreach (var property in info.Properties)
+        {
+            if (property.CustomConverter is not null || MayHoldBigIntegers(SerializerOptions.GetTypeInfo(property.PropertyType), visiting)) return true;
+        }
+
+        return (info.ElementType is { } element && MayHoldBigIntegers(SerializerOptions.GetTypeInfo(element), visiting))
+            || (info.KeyType is { } key && MayHoldBigIntegers(SerializerOptions.GetTypeInfo(key), visiting));
     }
 
     /// <summary>Reads a POCO property the way System.Text.Json would write it.</summary>
@@ -1085,6 +1148,8 @@ internal sealed class InertiaPageWriter
     // A value found is kept (the fill's waiters read it from the store); this request still returns the value it loaded.
     private async ValueTask<bool> StoreIfAbsentAsync(PropCaching caching, byte[] entry, long stamp, CancellationToken cancellationToken)
     {
+        if (Caching.Store is IInertiaAddStore)
+            return await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp, ifAbsent: true);
         if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is not null) return false;
         return await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
     }

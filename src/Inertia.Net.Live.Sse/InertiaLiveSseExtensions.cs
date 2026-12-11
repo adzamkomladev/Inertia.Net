@@ -2,6 +2,7 @@ using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Buffers;
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 using System.Threading.Channels;
 using Inertia.Net.Live.Sse;
@@ -41,11 +42,12 @@ public static class InertiaLiveSseExtensions
             .Validate(o => o.MaxChannelNameLength > 0, "InertiaLiveSseOptions.MaxChannelNameLength must be positive.")
             .Validate(o => o.MaxQueuedEvents > 0, "InertiaLiveSseOptions.MaxQueuedEvents must be positive.")
             .Validate(o => o.HeartbeatInterval > TimeSpan.Zero, "InertiaLiveSseOptions.HeartbeatInterval must be positive.")
+            .Validate(o => o.ReplayBufferBytes >= 0, "InertiaLiveSseOptions.ReplayBufferBytes must not be negative.")
             .ValidateOnStart();
         // Only an app-registered policy may serve as the shared fallback.
         services.Remove(InertiaLiveSignalRExtensions.DefaultAuthorizer);
         services.TryAddScoped<ILiveChannelAuthorizer>(static _ => DenyingLiveChannelAuthorizer.Instance);
-        services.TryAddSingleton<SseLiveConnections>();
+        services.TryAddSingleton(static sp => new SseLiveConnections(sp.GetRequiredService<IOptions<InertiaLiveSseOptions>>().Value.ReplayBufferBytes, sp.GetService<IMeterFactory>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IInertiaLiveLocalTransport, SseLiveConnections>(static sp => sp.GetRequiredService<SseLiveConnections>()));
         services.TryAddSingleton<LiveOrigin>();
         return builder;
@@ -70,6 +72,8 @@ public static class InertiaLiveSseExtensions
         var connections = services.GetRequiredService<SseLiveConnections>();
         var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
         var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+        // On shutdown (a deploy), every stream ends with a spread-out retry: delay instead of all clients reconnecting at once.
+        stopping.Register(static state => ((SseLiveConnections)state!).CloseAll("shutdown"), connections);
         return endpoints.MapGet(pattern, http => ConnectAsync(http, options.CurrentValue, origin, connections, clock, stopping));
     }
 
@@ -120,9 +124,14 @@ public static class InertiaLiveSseExtensions
         var connection = new SseConnection(id, channels, options.MaxQueuedEvents, clock) { Abort = http.Abort };
         // Set by UseAuthentication(); without it (or without a sign-in) the stream has no expiry.
         var expires = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.ExpiresUtc;
-        using var aborted = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted, stopping);
+        // Not the app's stopping token: a stopping app closes the stream (CloseAll), so it can still send its retry: delay.
+        using var aborted = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
         var expiry = expires is { } deadline ? AbortAtExpiryAsync(http, deadline, clock, aborted.Token) : Task.CompletedTask;
-        connections.Add(connection);
+        // EventSource sends the last id it saw when it reconnects by itself; a stream the client reopens (a tab shown again) puts it
+        // in the URL.
+        var lastEventId = http.Request.Headers["Last-Event-ID"] is { Count: > 0 } header ? header.ToString() : http.Request.Query["lastEventId"].ToString();
+        var resumed = connections.Add(connection, lastEventId);
+        if (stopping.IsCancellationRequested) SseLiveConnections.CloseWithRetry(connection); // added after CloseAll ran
         try
         {
             // The headers TypedResults.ServerSentEvents sets; its string items would re-encode every event per subscriber.
@@ -134,7 +143,7 @@ public static class InertiaLiveSseExtensions
             http.Features.GetRequiredFeature<IHttpResponseBodyFeature>().DisableBuffering();
             // Written straight to the response pipe: one copy per subscriber, and one flush per run of queued events.
             var body = response.BodyWriter;
-            await foreach (var item in StreamAsync(connection, Connected(id, refused), options.HeartbeatInterval, expires, clock, aborted.Token))
+            await foreach (var item in StreamAsync(connection, Connected(id, refused, resumed), options.HeartbeatInterval, expires, clock, aborted.Token))
             {
                 WriteEvent(body, item);
                 if (!connection.Queue.Reader.TryPeek(out var next) || ReferenceEquals(next, Ping)) await body.FlushAsync(aborted.Token);
@@ -144,7 +153,7 @@ public static class InertiaLiveSseExtensions
         }
         catch (OperationCanceledException) when (aborted.IsCancellationRequested)
         {
-            // The client went away, or the app is stopping.
+            // The client went away.
         }
         finally
         {
@@ -183,7 +192,9 @@ public static class InertiaLiveSseExtensions
     internal static async IAsyncEnumerable<SseItem<ReadOnlyMemory<byte>>> StreamAsync(SseConnection connection, byte[] connected, TimeSpan heartbeat,
         DateTimeOffset? expires, TimeProvider clock, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        yield return new(connected, "connected");
+        yield return new(connected, "connected") { EventId = connection.Position };
+        foreach (var frame in connection.Replay) yield return new(frame, "inertia");
+        connection.Replay = [];
         var reader = connection.Queue.Reader;
         var minimumPeriod = TimeSpan.FromMilliseconds(1);
         if (heartbeat < minimumPeriod) heartbeat = minimumPeriod;
@@ -257,17 +268,26 @@ public static class InertiaLiveSseExtensions
         }
     }
 
-    // The bytes SseFormatter writes for an item: "event: X\ndata: <data>\n[retry: N\n]\n". The data is one line of JSON.
+    // The bytes SseFormatter writes for an item: "event: X\ndata: <data>\n[retry: N\n]\n". The data is one line of JSON. An inertia
+    // item is already a whole frame (SseLiveConnections.Event).
     internal static void WriteEvent(System.IO.Pipelines.PipeWriter writer, SseItem<ReadOnlyMemory<byte>> item)
     {
-        writer.Write(item.EventType switch
+        if (item.EventType == "inertia")
         {
-            "inertia" => "event: inertia\ndata: "u8,
-            "ping" => "event: ping\ndata: "u8,
-            _ => "event: connected\ndata: "u8,
-        });
+            writer.Write(item.Data.Span);
+            return;
+        }
+
+        writer.Write(item.EventType == "ping" ? "event: ping\ndata: "u8 : "event: connected\ndata: "u8);
         writer.Write(item.Data.Span);
         writer.Write("\n"u8);
+        if (item.EventId is { } id)
+        {
+            writer.Write("id: "u8);
+            writer.Write(System.Text.Encoding.ASCII.GetBytes(id));
+            writer.Write("\n"u8);
+        }
+
         if (item.ReconnectionInterval is { } retry)
         {
             writer.Write("retry: "u8);
@@ -278,7 +298,7 @@ public static class InertiaLiveSseExtensions
         writer.Write("\n"u8);
     }
 
-    private static byte[] Connected(string id, List<string> refused)
+    private static byte[] Connected(string id, List<string> refused, bool resumed)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -288,6 +308,8 @@ public static class InertiaLiveSseExtensions
             writer.WriteStartArray("refused");
             foreach (var key in refused) writer.WriteStringValue(key);
             writer.WriteEndArray();
+            // The events missed since Last-Event-ID follow, so the client need not reload its live props.
+            if (resumed) writer.WriteBoolean("resumed", true);
             writer.WriteEndObject();
         }
 

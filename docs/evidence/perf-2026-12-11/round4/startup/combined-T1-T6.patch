@@ -1,0 +1,484 @@
+diff --git a/src/Inertia.Net/InertiaCache.cs b/src/Inertia.Net/InertiaCache.cs
+index 004eb89..09e6f72 100644
+--- a/src/Inertia.Net/InertiaCache.cs
++++ b/src/Inertia.Net/InertiaCache.cs
+@@ -199,10 +199,11 @@ internal sealed partial class InertiaCaching
+ 
+     private readonly TimeProvider _timeProvider;
+     private readonly ILogger _logger;
+-    private readonly ConcurrentDictionary<InertiaCacheKey, long> _refreshing = new(); // the claim id of each key's refresh
+-    private readonly ConcurrentDictionary<TaskCompletionSource, (InertiaCacheKey Key, string[] Tags)> _storing = new(); // stores that passed the stamp check
++    // Created on first use: an app that caches nothing never compiles these instantiations over the InertiaCacheKey struct at startup.
++    private ConcurrentDictionary<InertiaCacheKey, long>? _refreshing; // the claim id of each key's refresh
++    private ConcurrentDictionary<TaskCompletionSource, (InertiaCacheKey Key, string[] Tags)>? _storing; // stores that passed the stamp check
+     private long _refreshClaims;
+-    private readonly ConcurrentDictionary<InertiaCacheKey, (TaskCompletionSource<byte[]?> Completion, string[] Tags)> _filling = new();
++    private ConcurrentDictionary<InertiaCacheKey, (TaskCompletionSource<byte[]?> Completion, string[] Tags)>? _filling;
+     private int _refreshCount;
+     // Removals and replacements, counted per key and per tag in a fixed table: two names that share a slot only cost a spare reload.
+     private readonly long[] _invalidations = new long[1024];
+@@ -211,6 +212,12 @@ internal sealed partial class InertiaCaching
+     private long _nextFailureLog;
+     private int _suppressedFailures;
+ 
++    private ConcurrentDictionary<InertiaCacheKey, long> Refreshing => LazyInitializer.EnsureInitialized(ref _refreshing, static () => new());
++
++    private ConcurrentDictionary<TaskCompletionSource, (InertiaCacheKey Key, string[] Tags)> Storing => LazyInitializer.EnsureInitialized(ref _storing, static () => new());
++
++    private ConcurrentDictionary<InertiaCacheKey, (TaskCompletionSource<byte[]?> Completion, string[] Tags)> Filling => LazyInitializer.EnsureInitialized(ref _filling, static () => new());
++
+     public InertiaCaching(IInertiaCacheStore store, TimeProvider timeProvider, ILogger<InertiaCaching> logger)
+     {
+         Store = store;
+@@ -368,23 +375,23 @@ internal sealed partial class InertiaCaching
+     /// <summary>Claims a missing entry, or returns the current fill whose successful bytes are shared even if storage fails.</summary>
+     public bool TryBeginFill(InertiaCacheKey key, string[] tags, out TaskCompletionSource<byte[]?> completion)
+     {
+-        if (_filling.TryGetValue(key, out var fill))
++        if (Filling.TryGetValue(key, out var fill))
+         {
+             completion = fill.Completion;
+             return false;
+         }
+ 
+         var candidate = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+-        completion = _filling.GetOrAdd(key, (candidate, tags)).Completion;
++        completion = Filling.GetOrAdd(key, (candidate, tags)).Completion;
+         return ReferenceEquals(completion, candidate);
+     }
+ 
+     /// <summary>Releases this fill's claim (not a newer fill's of the same key) and ends its waiters with nothing, unless it published.</summary>
+     public void EndFill(InertiaCacheKey key, TaskCompletionSource<byte[]?> completion)
+     {
+-        if (_filling.TryGetValue(key, out var fill) && ReferenceEquals(fill.Completion, completion))
++        if (Filling.TryGetValue(key, out var fill) && ReferenceEquals(fill.Completion, completion))
+         {
+-            _filling.TryRemove(new KeyValuePair<InertiaCacheKey, (TaskCompletionSource<byte[]?>, string[])>(key, fill));
++            Filling.TryRemove(new KeyValuePair<InertiaCacheKey, (TaskCompletionSource<byte[]?>, string[])>(key, fill));
+         }
+ 
+         completion.TrySetResult(null);
+@@ -450,7 +457,7 @@ internal sealed partial class InertiaCaching
+     public ValueTask BeginMutationAsync(InertiaCacheKey key)
+     {
+         Interlocked.Increment(ref _invalidations[Slot(key)]);
+-        _filling.TryRemove(key, out _);
++        Filling.TryRemove(key, out _);
+         return StoresUnderWayAsync(key, null);
+     }
+ 
+@@ -458,9 +465,9 @@ internal sealed partial class InertiaCaching
+     public ValueTask BeginMutationAsync(string tag)
+     {
+         Interlocked.Increment(ref _invalidations[Slot(tag, 0)]);
+-        foreach (var fill in _filling)
++        foreach (var fill in Filling)
+         {
+-            if (Array.IndexOf(fill.Value.Tags, tag) >= 0) _filling.TryRemove(fill);
++            if (Array.IndexOf(fill.Value.Tags, tag) >= 0) Filling.TryRemove(fill);
+         }
+ 
+         return StoresUnderWayAsync(default, tag);
+@@ -468,9 +475,9 @@ internal sealed partial class InertiaCaching
+ 
+     private async ValueTask StoresUnderWayAsync(InertiaCacheKey key, string? tag)
+     {
+-        if (!_storing.IsEmpty)
++        if (!Storing.IsEmpty)
+         {
+-            await Task.WhenAll(_storing
++            await Task.WhenAll(Storing
+                 .Where(store => tag is null ? store.Value.Key == key : Array.IndexOf(store.Value.Tags, tag) >= 0)
+                 .Select(store => store.Key.Task));
+         }
+@@ -486,7 +493,7 @@ internal sealed partial class InertiaCaching
+     {
+         // Registered before the stamp check: a mutation that increments the stamp afterwards waits for this store (see BeginMutationAsync).
+         var storing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+-        _storing.TryAdd(storing, (key, tags));
++        Storing.TryAdd(storing, (key, tags));
+         try
+         {
+             if ((stamp is { } before && before != InvalidationStamp(key, tags)) || cancellationToken.IsCancellationRequested) return Current();
+@@ -499,7 +506,7 @@ internal sealed partial class InertiaCaching
+         finally
+         {
+             MarkWritten(key); // before a fill's claim ends: whoever claims the key next reads it
+-            _storing.TryRemove(storing, out _);
++            Storing.TryRemove(storing, out _);
+             storing.SetResult();
+         }
+ 
+@@ -509,13 +516,13 @@ internal sealed partial class InertiaCaching
+     }
+ 
+     /// <summary>Whether a refresh of the entry is in flight.</summary>
+-    public bool IsRefreshing(InertiaCacheKey key) => Volatile.Read(ref _refreshCount) != 0 && _refreshing.ContainsKey(key);
++    public bool IsRefreshing(InertiaCacheKey key) => Volatile.Read(ref _refreshCount) != 0 && Refreshing.ContainsKey(key);
+ 
+     /// <summary>Claims the refresh of a stale entry; false while another request's refresh of it is in flight.</summary>
+     public bool TryBeginRefresh(InertiaCacheKey key, out long claim)
+     {
+         claim = Interlocked.Increment(ref _refreshClaims);
+-        if (!_refreshing.TryAdd(key, claim))
++        if (!Refreshing.TryAdd(key, claim))
+         {
+             return false;
+         }
+@@ -527,7 +534,7 @@ internal sealed partial class InertiaCaching
+     /// <summary>Releases a refresh claim; a refresh that timed out and was replaced by a newer one leaves the newer claim alone.</summary>
+     public void EndRefresh(InertiaCacheKey key, long claim)
+     {
+-        if (_refreshing.TryRemove(new KeyValuePair<InertiaCacheKey, long>(key, claim)))
++        if (Refreshing.TryRemove(new KeyValuePair<InertiaCacheKey, long>(key, claim)))
+         {
+             Interlocked.Decrement(ref _refreshCount);
+         }
+diff --git a/src/Inertia.Net/InertiaJsonContext.cs b/src/Inertia.Net/InertiaJsonContext.cs
+index 0d2fc2a..9688721 100644
+--- a/src/Inertia.Net/InertiaJsonContext.cs
++++ b/src/Inertia.Net/InertiaJsonContext.cs
+@@ -35,7 +35,6 @@ namespace Inertia.Net;
+ [JsonSerializable(typeof(InertiaProps[]))]
+ [JsonSerializable(typeof(List<InertiaProps>))]
+ [JsonSerializable(typeof(Dictionary<string, object>))]
+-[JsonSerializable(typeof(Dictionary<string, ViteManifestChunk>))]
+ [JsonSerializable(typeof(SsrError))]
+ [JsonSerializable(typeof(SsrRenderFailed))]
+ internal sealed partial class InertiaJsonContext : JsonSerializerContext;
+diff --git a/src/Inertia.Net/InertiaOptionsValidator.cs b/src/Inertia.Net/InertiaOptionsValidator.cs
+index 501a9e1..27dbbfc 100644
+--- a/src/Inertia.Net/InertiaOptionsValidator.cs
++++ b/src/Inertia.Net/InertiaOptionsValidator.cs
+@@ -20,9 +20,13 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
+         Check(!string.IsNullOrWhiteSpace(options.State.PreviousUrlCookieName), "State.PreviousUrlCookieName must not be empty.");
+         Check(!string.Equals(options.State.PreviousUrlCookieName, options.State.CookieName, StringComparison.Ordinal),
+             "State.PreviousUrlCookieName must differ from State.CookieName.");
+-        foreach (var duplicate in options.TypeScript.Pages.GroupBy(p => p.Component, StringComparer.Ordinal).Where(g => g.Count() > 1))
++        // Guarded: GroupBy over the (string, Type) tuples is compiled at startup even for an empty list.
++        if (options.TypeScript.Pages.Count > 1)
+         {
+-            Check(false, $"TypeScript page '{duplicate.Key}' is registered with more than one type: {string.Join(", ", duplicate.Select(p => p.Props.FullName))}.");
++            foreach (var duplicate in options.TypeScript.Pages.GroupBy(p => p.Component, StringComparer.Ordinal).Where(g => g.Count() > 1))
++            {
++                Check(false, $"TypeScript page '{duplicate.Key}' is registered with more than one type: {string.Join(", ", duplicate.Select(p => p.Props.FullName))}.");
++            }
+         }
+ 
+         var ssr = options.Ssr;
+diff --git a/src/Inertia.Net/InertiaStateStore.cs b/src/Inertia.Net/InertiaStateStore.cs
+index 8fd70de..cd02ad8 100644
+--- a/src/Inertia.Net/InertiaStateStore.cs
++++ b/src/Inertia.Net/InertiaStateStore.cs
+@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.DataProtection;
+ using Microsoft.AspNetCore.Http;
+ using Microsoft.AspNetCore.Http.Features;
+ using Microsoft.AspNetCore.WebUtilities;
++using Microsoft.Extensions.DependencyInjection;
+ using Microsoft.Extensions.Logging;
+ using Microsoft.Extensions.Options;
+ 
+@@ -39,20 +40,43 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+     // Flash and errors live for one redirect; a captured cookie must not stay valid for ever.
+     internal static readonly TimeSpan Lifetime = TimeSpan.FromDays(1);
+ 
+-    private readonly ITimeLimitedDataProtector _protector;
++    private readonly Func<IDataProtectionProvider> _dataProtection;
++    private readonly string? _mount;
++    private ITimeLimitedDataProtector? _protector;
+     private readonly string _cookieName;
+     private readonly CookieSecurePolicy _securePolicy;
+     private readonly ILogger _logger;
+ 
+     public CookieInertiaStateStore(IDataProtectionProvider dataProtection, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
++        : this(() => dataProtection, options, logger)
+     {
+-        var protector = dataProtection.CreateProtector("Inertia.Net.State.v3");
+-        _protector = (options.Value.Mount is { } mount ? protector.CreateProtector(mount) : protector).ToTimeLimitedDataProtector();
++    }
++
++    // Data Protection is resolved on the first state cookie, not at startup: a GET without the cookie never builds its services.
++    [ActivatorUtilitiesConstructor]
++    public CookieInertiaStateStore(IServiceProvider services, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
++        : this(services.GetRequiredService<IDataProtectionProvider>, options, logger)
++    {
++    }
++
++    private CookieInertiaStateStore(Func<IDataProtectionProvider> dataProtection, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
++    {
++        _dataProtection = dataProtection;
++        _mount = options.Value.Mount;
+         _cookieName = options.Value.State.CookieName;
+         _securePolicy = options.Value.State.CookieSecurePolicy;
+         _logger = logger;
+     }
+ 
++    // A race creates two equal protectors; either is fine.
++    private ITimeLimitedDataProtector Protector => _protector ??= CreateProtector();
++
++    private ITimeLimitedDataProtector CreateProtector()
++    {
++        var protector = _dataProtection().CreateProtector("Inertia.Net.State.v3");
++        return (_mount is { } mount ? protector.CreateProtector(mount) : protector).ToTimeLimitedDataProtector();
++    }
++
+     public ValueTask<byte[]?> LoadAsync(HttpContext httpContext)
+     {
+         if (!InertiaCookies.MayHave(httpContext.Request, _cookieName)
+@@ -63,7 +87,7 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+ 
+         try
+         {
+-            return ValueTask.FromResult<byte[]?>(_protector.Unprotect(WebEncoders.Base64UrlDecode(value)));
++            return ValueTask.FromResult<byte[]?>(Protector.Unprotect(WebEncoders.Base64UrlDecode(value)));
+         }
+         catch (Exception ex) when (ex is CryptographicException or FormatException)
+         {
+@@ -74,7 +98,7 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+ 
+     public ValueTask SaveAsync(HttpContext httpContext, byte[] state)
+     {
+-        var value = WebEncoders.Base64UrlEncode(_protector.Protect(state, Lifetime));
++        var value = WebEncoders.Base64UrlEncode(Protector.Protect(state, Lifetime));
+         if (value.Length > SizeWarningThreshold)
+         {
+             LogTooLarge(_logger, _cookieName, value.Length);
+diff --git a/src/Inertia.Net/SsrGateway.cs b/src/Inertia.Net/SsrGateway.cs
+index 310a3a4..1591480 100644
+--- a/src/Inertia.Net/SsrGateway.cs
++++ b/src/Inertia.Net/SsrGateway.cs
+@@ -122,6 +122,14 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
+             ? Path.IsPathRooted(bundle) ? bundle : Path.Join(environment.ContentRootPath, bundle)
+             : null;
+         _caching = caching;
++        // Disabled is a kill switch (RenderAsync returns before any endpoint): no URIs, limiters or circuit gauge, which load
++        // System.Private.Uri parsing, System.Threading.RateLimiting and System.Collections.Immutable at startup.
++        if (_ssr.Mode == SsrMode.Disabled)
++        {
++            _endpoints = [];
++            return;
++        }
++
+         _endpoints = [.. EndpointUrls(_ssr).Select((url, i) => new SsrEndpoint(
+             i.ToString(System.Globalization.CultureInfo.InvariantCulture), url, "/render", _managed ? i : null, _ssr, timeProvider, metrics))];
+         nodeProcess.InstanceReady += instance =>
+diff --git a/src/Inertia.Net/SsrNodeProcess.cs b/src/Inertia.Net/SsrNodeProcess.cs
+index 017fe34..e74f9a8 100644
+--- a/src/Inertia.Net/SsrNodeProcess.cs
++++ b/src/Inertia.Net/SsrNodeProcess.cs
+@@ -93,7 +93,8 @@ internal sealed partial class SsrNodeProcess(
+ 
+     private bool IsReadyLocked(Instance instance) => !_disposed && !_stopRequested && instance.Ready && instance.Process is { HasExited: false };
+ 
+-    public async Task StartAsync(CancellationToken cancellationToken)
++    // The checks stay out of the async method: an app with nothing to start never compiles its state machine at startup.
++    public Task StartAsync(CancellationToken cancellationToken)
+     {
+         var ssr = options.Value.Ssr;
+         if (ssr.Mode != SsrMode.Disabled && ssr.NodeProcess is null && ssr.EngineFactory is null)
+@@ -101,6 +102,12 @@ internal sealed partial class SsrNodeProcess(
+             WarnAboutPlainHttpRemotes(ssr);
+         }
+ 
++        return ssr.Mode == SsrMode.Disabled || (ssr.NodeProcess is null && ssr.EngineFactory is null) ? Task.CompletedTask : StartCoreAsync(cancellationToken);
++    }
++
++    private async Task StartCoreAsync(CancellationToken cancellationToken)
++    {
++        var ssr = options.Value.Ssr;
+         // --inertia-types only writes files and exits: no renderer is needed.
+         if (!InertiaTypeScriptWriter.IsGenerateOnly && ssr is { Mode: not SsrMode.Disabled, EngineFactory: { } factory })
+         {
+diff --git a/src/Inertia.Net/ViteAssets.cs b/src/Inertia.Net/ViteAssets.cs
+index 4283ded..0dc71b6 100644
+--- a/src/Inertia.Net/ViteAssets.cs
++++ b/src/Inertia.Net/ViteAssets.cs
+@@ -4,7 +4,6 @@ using System.Security.Cryptography;
+ using System.Text;
+ using System.Text.Encodings.Web;
+ using System.Text.Json;
+-using System.Text.Json.Serialization;
+ using Microsoft.AspNetCore.Http;
+ using Microsoft.Extensions.Hosting;
+ using Microsoft.Extensions.Options;
+@@ -430,8 +429,7 @@ public sealed class ViteAssets
+ 
+         public static ManifestState Load(string path)
+         {
+-            using var stream = File.OpenRead(path);
+-            var chunks = JsonSerializer.Deserialize(stream, InertiaJsonContext.Default.DictionaryStringViteManifestChunk)
++            var chunks = ViteManifestChunk.ParseManifest(File.ReadAllBytes(path))
+                 ?? throw new InvalidOperationException($"Vite manifest '{path}' is empty.");
+             return new ManifestState { Path = path, Chunks = chunks };
+         }
+@@ -484,33 +482,111 @@ internal sealed class TagSet
+ /// <summary>One entry of the Vite manifest.</summary>
+ internal sealed class ViteManifestChunk
+ {
+-    [JsonPropertyName("file")]
+     public string File { get; set; } = "";
+ 
+-    [JsonPropertyName("src")]
+     public string? Src { get; set; }
+ 
+-    [JsonPropertyName("css")]
+     public string[]? Css { get; set; }
+ 
+-    [JsonPropertyName("assets")]
+     public string[]? Assets { get; set; }
+ 
+-    [JsonPropertyName("isEntry")]
+     public bool IsEntry { get; set; }
+ 
+-    [JsonPropertyName("name")]
+     public string? Name { get; set; }
+ 
+-    [JsonPropertyName("isDynamicEntry")]
+     public bool IsDynamicEntry { get; set; }
+ 
+-    [JsonPropertyName("imports")]
+     public string[]? Imports { get; set; }
+ 
+-    [JsonPropertyName("dynamicImports")]
+     public string[]? DynamicImports { get; set; }
+ 
+-    [JsonPropertyName("integrity")]
+     public string? Integrity { get; set; }
++
++    /// <summary>
++    /// The manifest as the serializer read it (case-sensitive names, unknown members skipped, last duplicate wins, null for a JSON null),
++    /// with a reader instead of serializer metadata: building that metadata cost the first page tens of millions of instructions.
++    /// </summary>
++    /// <exception cref="JsonException">The JSON is malformed or a member has the wrong type.</exception>
++    internal static Dictionary<string, ViteManifestChunk>? ParseManifest(ReadOnlySpan<byte> json)
++    {
++        if (json.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF])) json = json[3..]; // the serializer skips a UTF-8 BOM
++        var reader = new Utf8JsonReader(json);
++        reader.Read();
++        if (reader.TokenType == JsonTokenType.Null) return null;
++        Expect(ref reader, JsonTokenType.StartObject);
++        var chunks = new Dictionary<string, ViteManifestChunk>();
++        while (NextMember(ref reader, out var key))
++        {
++            reader.Read();
++            chunks[key] = reader.TokenType == JsonTokenType.Null ? null! : ReadChunk(ref reader);
++        }
++
++        if (reader.Read()) throw Unexpected(ref reader); // content after the root object
++        return chunks;
++    }
++
++    private static ViteManifestChunk ReadChunk(ref Utf8JsonReader reader)
++    {
++        Expect(ref reader, JsonTokenType.StartObject);
++        var chunk = new ViteManifestChunk();
++        while (NextMember(ref reader, out var name))
++        {
++            reader.Read();
++            switch (name)
++            {
++                case "file": chunk.File = ReadString(ref reader)!; break;
++                case "src": chunk.Src = ReadString(ref reader); break;
++                case "css": chunk.Css = ReadStrings(ref reader); break;
++                case "assets": chunk.Assets = ReadStrings(ref reader); break;
++                case "isEntry": chunk.IsEntry = ReadBool(ref reader); break;
++                case "name": chunk.Name = ReadString(ref reader); break;
++                case "isDynamicEntry": chunk.IsDynamicEntry = ReadBool(ref reader); break;
++                case "imports": chunk.Imports = ReadStrings(ref reader); break;
++                case "dynamicImports": chunk.DynamicImports = ReadStrings(ref reader); break;
++                case "integrity": chunk.Integrity = ReadString(ref reader); break;
++                default: reader.Skip(); break;
++            }
++        }
++
++        return chunk;
++    }
++
++    // Moves to the next member name of the current object; false at its end.
++    private static bool NextMember(ref Utf8JsonReader reader, out string name)
++    {
++        reader.Read();
++        name = reader.TokenType == JsonTokenType.PropertyName ? reader.GetString()! : "";
++        return reader.TokenType == JsonTokenType.PropertyName;
++    }
++
++    private static string? ReadString(ref Utf8JsonReader reader) => reader.TokenType switch
++    {
++        JsonTokenType.String => reader.GetString(),
++        JsonTokenType.Null => null,
++        _ => throw Unexpected(ref reader),
++    };
++
++    private static bool ReadBool(ref Utf8JsonReader reader) => reader.TokenType switch
++    {
++        JsonTokenType.True => true,
++        JsonTokenType.False => false,
++        _ => throw Unexpected(ref reader),
++    };
++
++    private static string[]? ReadStrings(ref Utf8JsonReader reader)
++    {
++        if (reader.TokenType == JsonTokenType.Null) return null;
++        Expect(ref reader, JsonTokenType.StartArray);
++        var items = new List<string>();
++        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray) items.Add(ReadString(ref reader)!);
++        return [.. items];
++    }
++
++    private static void Expect(ref Utf8JsonReader reader, JsonTokenType type)
++    {
++        if (reader.TokenType != type) throw Unexpected(ref reader);
++    }
++
++    private static JsonException Unexpected(ref Utf8JsonReader reader) =>
++        new($"Unexpected {reader.TokenType} in the Vite manifest at byte {reader.TokenStartIndex}.");
+ }
+diff --git a/tests/Inertia.Net.Tests/ViteAssetsTests.cs b/tests/Inertia.Net.Tests/ViteAssetsTests.cs
+index b6db154..cedd653 100644
+--- a/tests/Inertia.Net.Tests/ViteAssetsTests.cs
++++ b/tests/Inertia.Net.Tests/ViteAssetsTests.cs
+@@ -43,6 +43,44 @@ public sealed class ViteAssetsTests : IDisposable
+ 
+     private static string[] Lines(string tags) => tags.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+ 
++    [Fact]
++    public void Manifest_reader_follows_the_serializer_rules()
++    {
++        // BOM, unknown members of any shape, a duplicate (last wins), escaped names, nulls.
++        var json = "﻿{\"a.js\":{\"file\":\"a-1.js\",\"src\":\"a.js\",\"isEntry\":true,\"css\":[\"a.css\"],\"imports\":[\"_v.js\"],"
++            + "\"extra\":{\"x\":[1,{\"file\":\"no\"}]},\"fi\\u006ce\":\"a-2.js\",\"integrity\":null},\"n\":null,"
++            + "\"_v.js\":{\"file\":\"v.js\",\"isDynamicEntry\":true,\"dynamicImports\":[],\"assets\":null,\"name\":\"v\",\"File\":\"case\"}}";
++        var chunks = ViteManifestChunk.ParseManifest(System.Text.Encoding.UTF8.GetBytes(json))!;
++
++        Assert.Equal(["a.js", "n", "_v.js"], chunks.Keys);
++        var a = chunks["a.js"];
++        Assert.Equal(("a-2.js", "a.js", true, false), (a.File, a.Src, a.IsEntry, a.IsDynamicEntry));
++        Assert.Equal(["a.css"], a.Css!);
++        Assert.Equal(["_v.js"], a.Imports!);
++        Assert.Null(a.Integrity);
++        Assert.Null(chunks["n"]);
++        var v = chunks["_v.js"];
++        Assert.Equal(("v.js", "v", true), (v.File, v.Name, v.IsDynamicEntry));
++        Assert.Empty(v.DynamicImports!);
++        Assert.Null(v.Assets);
++        Assert.Null(ViteManifestChunk.ParseManifest("null"u8.ToArray()));
++        Assert.Empty(ViteManifestChunk.ParseManifest("{}"u8.ToArray())!);
++    }
++
++    [Theory]
++    [InlineData("")]
++    [InlineData("[]")]
++    [InlineData("{\"a\":{\"isEntry\":\"yes\"}}")]
++    [InlineData("{\"a\":{\"css\":\"a.css\"}}")]
++    [InlineData("{\"a\":{\"file\":1}}")]
++    [InlineData("{\"a\":[]}")]
++    [InlineData("{\"a\":{}} x")]
++    [InlineData("{\"a\":{\"file\":\"a.js\"}")]
++    [InlineData("{\"a\":{}, }")]
++    [InlineData("{/* c */\"a\":{}}")]
++    public void Manifest_reader_rejects_what_the_serializer_rejects(string json) =>
++        Assert.ThrowsAny<System.Text.Json.JsonException>(() => ViteManifestChunk.ParseManifest(System.Text.Encoding.UTF8.GetBytes(json)));
++
+     private const string Sample = """
+         {
+           "src/app.tsx": { "file": "assets/app-1.js", "src": "src/app.tsx", "isEntry": true, "css": ["assets/app-1.css"], "imports": ["_vendor.js", "_ui.js"] },

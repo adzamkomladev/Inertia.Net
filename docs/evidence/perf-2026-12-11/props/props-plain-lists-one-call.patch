@@ -1,0 +1,106 @@
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index d49bec9..ed16f81 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -419,15 +419,18 @@ internal sealed class InertiaPageWriter
+     /// Whether an object whose type can hold props holds none right now: every member that could hold one is null or a plain value
+     /// (not a prop, a props dictionary, a <see cref="JsonElement"/> or a <see cref="JsonNode"/>). Such an object is serialized whole.
+     /// </summary>
+-    internal bool HoldsNoProps(object value, JsonTypeInfo info)
++    internal bool HoldsNoProps(object value, JsonTypeInfo info) => info.PolymorphismOptions is null && HoldsNoProps(value, PropSlots(info));
++
++    /// <summary>The members of a non-polymorphic object type that could hold a prop, for <see cref="HoldsNoProps(object, JsonPropertyInfo[])"/>.</summary>
++    internal JsonPropertyInfo[] PropSlots(JsonTypeInfo info) => _propSlots.GetOrAdd(info.Type, static (_, state) =>
++        [.. state.info.Properties.Where(p => p.Get is not null && state.self.ContainsProps(p.PropertyType))], (self: this, info));
++
++    internal bool HoldsNoProps(object value, JsonPropertyInfo[] slots)
+     {
+-        if (info.PolymorphismOptions is not null) return false;
+-        var slots = _propSlots.GetOrAdd(info.Type, static (_, state) =>
+-            [.. state.info.Properties.Where(p => p.Get is not null && state.self.ContainsProps(p.PropertyType))], (self: this, info));
+         foreach (var property in slots)
+         {
+             var slot = property.Get!(value);
+-            if (slot is JsonElement or JsonNode || (slot is not null && ContainsProps(slot.GetType()))) return false;
++            if (slot is JsonElement or JsonNode || (slot is not null and not string && ContainsProps(slot.GetType()))) return false;
+         }
+ 
+         return true;
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index d7f291b..398f777 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -908,6 +908,13 @@ internal sealed partial class PropsWriter
+ 
+             if (info.Kind == JsonTypeInfoKind.Enumerable && value is IEnumerable items)
+             {
++                // A list whose items hold no props right now is written in one call: the bytes each item's own call would write.
++                if (_capture is null && value is IList list && ItemsHoldNoProps(list, info))
++                {
++                    WritePlain(value, info);
++                    return;
++                }
++
+                 await WriteArrayAsync(items, info.ElementType ?? typeof(object), parentWasResolved);
+                 return;
+             }
+@@ -916,6 +923,23 @@ internal sealed partial class PropsWriter
+         WritePlain(value, info);
+     }
+ 
++    // Whether WriteArrayAsync would serialize every item whole (WriteEntryAsync's HoldsNoProps test) with the converter the list's own
++    // contract uses for it: items of one declared object type, no collection-level number handling and no reference preservation.
++    private bool ItemsHoldNoProps(IList items, JsonTypeInfo info)
++    {
++        if (info.ElementType is not { } elementType || elementType == typeof(object) || info.NumberHandling is not null
++            || info.Options.ReferenceHandler is not null) return false;
++        var element = _owner.TypeEntry(elementType).Info;
++        if (element.Kind != JsonTypeInfoKind.Object || element.PolymorphismOptions is not null) return false;
++        var slots = _owner.PropSlots(element);
++        foreach (var item in items)
++        {
++            if (item is not null && !_owner.HoldsNoProps(item, slots)) return false;
++        }
++
++        return true;
++    }
++
+     // Strings, integers and booleans that the built-in converters write (no custom converter, numbers not written as strings) go to the
+     // writer directly: the same bytes, without Serialize's object dispatch and the flush it ends with.
+     private void WritePlain(object value, JsonTypeInfo info)
+diff --git a/tests/Inertia.Net.Tests/PropsWriterTests.cs b/tests/Inertia.Net.Tests/PropsWriterTests.cs
+index 52b23bc..55a8b4f 100644
+--- a/tests/Inertia.Net.Tests/PropsWriterTests.cs
++++ b/tests/Inertia.Net.Tests/PropsWriterTests.cs
+@@ -659,6 +659,31 @@ public class PropsWriterTests
+ 
+         Assert.Equal("""{"errors":{},"shapes":[{"kind":"square","side":2,"meta":"m"}]}""", page["props"]!.ToJsonString());
+     }
++
++    [Fact]
++    public async Task A_list_whose_object_members_hold_plain_values_writes_what_each_item_would()
++    {
++        List<MetaRow?> rows = [new(1, "a", null), new(2, "b", "text"), new(3, "c", new PlainMeta("p", 2)), null];
++
++        var page = await Page(new InertiaProps { ["rows"] = rows });
++
++        Assert.Equal(
++            """{"errors":{},"rows":[{"id":1,"name":"a","meta":null},{"id":2,"name":"b","meta":"text"},{"id":3,"name":"c","meta":{"label":"p","size":2}},null]}""",
++            page["props"]!.ToJsonString());
++    }
++
++    [Fact]
++    public async Task A_list_with_object_members_keeps_per_item_reference_handling()
++    {
++        var harness = new Harness(configureServices: services => services.ConfigureHttpJsonOptions(o => o.SerializerOptions.ReferenceHandler = ReferenceHandler.Preserve));
++        var meta = new PlainMeta("p", 2);
++
++        var page = await harness.PageAsync(new InertiaProps { ["rows"] = new List<MetaRow> { new(1, "a", meta), new(2, "b", meta) } });
++
++        Assert.Equal(
++            """[{"$id":"1","id":1,"name":"a","meta":{"$id":"2","label":"p","size":2}},{"$id":"1","id":2,"name":"b","meta":{"$id":"2","label":"p","size":2}}]""",
++            page["props"]!["rows"]!.ToJsonString());
++    }
+ }
+ 
+ public sealed record MetaRow(int Id, string Name, object? Meta);

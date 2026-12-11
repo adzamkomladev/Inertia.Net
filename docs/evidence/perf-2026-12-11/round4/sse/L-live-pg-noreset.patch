@@ -1,0 +1,15 @@
+diff --git a/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs b/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs
+index f02944c..dc1faae 100644
+--- a/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs
++++ b/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs
+@@ -36,7 +36,9 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
+         ValidChannel(options.Channel);
+         if (options.ConnectionString is { } connectionString)
+         {
+-            _source = new NpgsqlSlimDataSourceBuilder(connectionString).EnableTransportSecurity().Build();
++            // Its own pool, whose commands leave no session state: skip the DISCARD ALL that would otherwise run before every publish.
++            var publish = new NpgsqlConnectionStringBuilder(connectionString) { NoResetOnClose = true };
++            _source = new NpgsqlSlimDataSourceBuilder(publish.ConnectionString).EnableTransportSecurity().Build();
+             _ownsSource = true;
+         }
+         else

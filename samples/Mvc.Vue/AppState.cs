@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Mvc.Vue;
 
@@ -48,6 +50,22 @@ public sealed class NewsletterForm
     [Required, EmailAddress]
     public string? Email { get; set; }
 }
+
+/// <summary>
+/// The props' JSON contracts. Inertia writes props with the HTTP JSON options (<c>ConfigureHttpJsonOptions</c>), also in an MVC app:
+/// with this context the values go through generated serialization code instead of reflection metadata.
+/// </summary>
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSerializable(typeof(Stats))]
+[JsonSerializable(typeof(Plans))]
+[JsonSerializable(typeof(Page<Post>))]
+[JsonSerializable(typeof(CursorPage<Post>))]
+[JsonSerializable(typeof(Page<User>))]
+[JsonSerializable(typeof(LoginPage))]
+[JsonSerializable(typeof(Flash))]
+[JsonSerializable(typeof(Counter))]
+[JsonSerializable(typeof(Inbox))]
+internal sealed partial class AppJsonContext : JsonSerializerContext;
 
 /// <summary>In-memory demo state shared by all requests (a sample, not a database).</summary>
 internal static class AppState

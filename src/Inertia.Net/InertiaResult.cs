@@ -37,16 +37,24 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
         Props = props;
         if (DevToolsRecorder.Recording)
         {
-            foreach (var frame in new StackTrace(true).GetFrames())
-            {
-                var method = DiagnosticMethodInfo.Create(frame);
-                var assembly = method?.DeclaringAssemblyName?.Split(',')[0].Trim();
-                if (assembly is "Inertia.Net" or "Inertia.Net.Mvc" or "Inertia.Net.FastEndpoints"
-                    || frame.GetFileName() is not { } file || frame.GetFileLineNumber() <= 0) continue;
-                _renderSource = (file, frame.GetFileLineNumber());
-                break;
-            }
+            _renderSource = FindRenderSource();
         }
+    }
+
+    // Its own method: compiling the constructor then does not load System.Diagnostics.StackTrace when DevTools is off.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static (string File, int Line)? FindRenderSource()
+    {
+        foreach (var frame in new StackTrace(true).GetFrames())
+        {
+            var method = DiagnosticMethodInfo.Create(frame);
+            var assembly = method?.DeclaringAssemblyName?.Split(',')[0].Trim();
+            if (assembly is "Inertia.Net" or "Inertia.Net.Mvc" or "Inertia.Net.FastEndpoints"
+                || frame.GetFileName() is not { } file || frame.GetFileLineNumber() <= 0) continue;
+            return (file, frame.GetFileLineNumber());
+        }
+
+        return null;
     }
 
     /// <summary>The client-side page component.</summary>

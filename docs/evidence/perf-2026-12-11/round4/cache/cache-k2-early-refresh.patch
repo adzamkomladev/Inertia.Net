@@ -1,0 +1,38 @@
+diff --git a/src/Inertia.Net/InertiaCache.cs b/src/Inertia.Net/InertiaCache.cs
+--- a/src/Inertia.Net/InertiaCache.cs
++++ b/src/Inertia.Net/InertiaCache.cs
+@@ -302,9 +302,10 @@
+         try
+         {
+             var value = await Store.GetAsync(key, cancellationToken);
+-            CachedProp? hit = value is not null && CacheEntry.TryReadProp(value, Now(), out var prop) ? prop with { Stamp = stamp } : null;
++            var now = Now();
++            CachedProp? hit = value is not null && CacheEntry.TryReadProp(value, now, out var prop) ? prop with { Stamp = stamp } : null;
+             metrics?.RecordPropLookup(hit is { } cached ? cached.IsStale ? "stale" : "fresh" : "miss", started, mount);
+-            return hit;
++            return hit is { } found ? Early(found, caching, value!, now) : null;
+         }
+         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
+         {
+@@ -354,8 +355,21 @@
+                 hits[i] = prop with { Stamp = stamps[i] };
+             if (keys.Remove(key))
+                 metrics.RecordPropLookup(hits[i] is { } cached ? cached.IsStale ? "stale" : "fresh" : "miss", started, mount);
++            if (hits[i] is { } found) hits[i] = Early(found, props[i].Caching!, value, now);
+         }
+         return hits;
++    }
++
++    // Prototype (round 4, K2): INERTIA_EARLY_REFRESH_PCT=N makes the last N% of a prop's fresh time, for a prop without a stale time,
++    // read as stale: the value is still served (it is fresh), and refreshed after the response, so no request waits for the loader at
++    // expiry. The lookup metric still says "fresh". shortcut: an environment variable, upgrade to an InertiaOptions setting.
++    internal static readonly int EarlyRefreshPercent = int.TryParse(Environment.GetEnvironmentVariable("INERTIA_EARLY_REFRESH_PCT"), out var percent) ? percent : 0;
++
++    private static CachedProp Early(CachedProp prop, PropCaching caching, ReadOnlyMemory<byte> entry, long now)
++    {
++        if (EarlyRefreshPercent <= 0 || prop.IsStale || caching.StaleFor != TimeSpan.Zero) return prop;
++        var freshUntil = BinaryPrimitives.ReadInt64LittleEndian(entry.Span[2..]);
++        return now < freshUntil - (long)(caching.Duration.TotalMilliseconds * EarlyRefreshPercent / 100) ? prop : prop with { IsStale = true };
+     }
+ 
+     public async ValueTask<CachedRender?> GetRenderAsync(InertiaCacheKey key, CancellationToken cancellationToken)

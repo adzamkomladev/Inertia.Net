@@ -7,6 +7,53 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.13.4] - 2026-12-11
+
+### Added
+
+- Embedded V8 SSR on Windows: `Inertia.Net.Ssr.V8` now ships `inertia_v8.dll` for win-x64 and win-arm64 next to the Linux x64 library, built from the same pinned Rusty V8 158.1.0 release (V8 15.8.62.23) with the same native ABI (2). JIT and Native AOT hosts are smoke-tested on Windows in CI. The DLL needs the Microsoft Visual C++ 2015–2022 runtime (`vcruntime140.dll`); install the Visual C++ Redistributable on minimal images and Windows containers. `eng/v8/build-native.sh` takes the RID to build (`linux-x64` by default).
+- `AddInertiaLocalCache()` (opt-in) keeps a per-process copy of fresh cached props and SSR renders in front of Redis, PostgreSQL or a custom store, so a hit needs no round trip. A 16-prop hit page on Redis takes about 59% fewer instructions and no MGET. Changes made through `IInertiaCache` reach other instances over the live backplane, usually within milliseconds; `MaxAge` (1 minute) bounds an old value if a message is lost or there is no backplane.
+- `InertiaStateOptions.RememberWrittenCookies` (off by default) lets the cookie store skip Data Protection when the request after a redirect brings back the state cookie this process just wrote: about 22% less CPU per flash or validation-error round trip.
+- `InertiaOptions.CompactHtmlPageJson` (off by default) escapes only `<` in the first visit's page JSON, so rich pages are up to a third smaller and cheaper to write. The script element still cannot be closed.
+- `CacheInertiaOutputPerPurpose()` keeps a prefetch and a visit in separate output-cache entries (see Changed).
+- SSE: a reconnect sends `Last-Event-ID` and gets the events it missed from a per-instance replay buffer (`InertiaLiveSseOptions.ReplayBufferBytes`, default 4 MiB), instead of reloading every live prop. A reconnect to another instance, after a deploy or after a backplane gap still reloads. The wire change is additive.
+- SSE metrics: `inertia.live.sse.streams`, `inertia.live.sse.closed{reason}` and `inertia.live.sse.reconnects{outcome}`.
+
+### Changed
+
+- `CacheInertiaOutput()`: a prefetch and the visit after it now share one output-cache entry, so the page renders once. Responses still vary on `Purpose`. Use `CacheInertiaOutputPerPurpose()` if the handler renders a prefetch differently.
+- Output-cached pages carry a weak ETag, so a revalidating client gets a 304 without the body.
+- The SSE client helper in the templates and samples closes a tab's stream after it has been hidden for 5 seconds (`closeWhenHidden`, `false` turns it off) and resumes when the tab is shown. On HTTP/1.1 this lets more than six tabs of the app load.
+- SSE streams close with a random 1–10 s `retry:` when the app stops, so clients do not all reconnect at once after a deploy.
+- Embedded V8: `Workers` defaults to half the processor count, between 1 and 8, as QuickJS does (was 1).
+- Redis cache store: a value the store cannot read (another format, or written by hand) is removed when it is read, so the next fill stores a fresh one. Fills now store "if absent" in one script, so `inertia.cache` fill metrics count a fill that lost a race as not stored.
+- PostgreSQL cache store: a fill stores "if absent" in one statement, and replaces a row that expired or that it cannot read. Writes that arrive while another is in flight are sent together in one batch: on a page with 16 misses, PostgreSQL CPU drops 63–75%. A batch locks rows in key order (no deadlocks between instances writing the same keys), and if PostgreSQL refuses it, each write is retried alone so one bad row fails only itself. A row locked elsewhere can hold up the instance's other cache writes until the command timeout.
+- The template's SSR entry reads `INERTIA_SSR_PORT` at run time, so `NodeProcess.Instances` above 1 works in template apps.
+
+### Fixed
+
+- Redis cache store: a value the store could not read, when read with other props of a page, counted as an empty cached value instead of a miss.
+- Redis live backplane: a burst of publishes no longer overflows the subscription's inbox, which dropped messages and reloaded every stream.
+- SignalR: one client that stops reading no longer stalls delivery to every other client on its instance until SignalR's timeout.
+- Antiforgery with `XsrfCookieRefresh.Lazy`: inserting into a full token memo no longer takes every lock of the memo (a regression in 1.13.3).
+- SSR over HTTP: a chunked response that fills the read buffer grows it instead of reading in small steps.
+
+### Performance
+
+- Props: an app's source-generated JSON context is used per type, also when `AddProblemDetails()`, `AddValidation()` or `AddInertiaErrorPages()` put another context first. Before, apps that called them never got the fast path. A typical page renders about 26% faster and a 1,000-row list about 44%. It also stays on with `PreserveBigIntegers` for types that cannot hold a big integer.
+- Props: the fixed page metadata names are pre-encoded, lists of plain objects are written in one serializer call, the big-integer walk reads raw UTF-8, and the EF Core keyset builder caches its generic methods.
+- Startup: no SSR endpoints or gauges when SSR is off, the SSR process start returns at once without Node or an engine, cheaper options validation, Data Protection resolved on the first state cookie, the Vite manifest read with `Utf8JsonReader`, and caching dictionaries created on first use. Inertia's share of the time to the first response is about 12% lower.
+- SSR over HTTP also accepts the embedded engines' framed HTML response, for a render server that skips `JSON.stringify`.
+- PostgreSQL cache store: bulk reads return each key's position, and a write whose only tag is the built-in kind tag skips the tag work.
+- Live props: one copy fewer per publish, smaller SSE channel dictionaries, and no connection reset per PostgreSQL publish.
+
+### Documentation
+
+- Performance: ReadyToRun halves Inertia's startup cost; how to make your JSON context reach the fast path.
+- SSR: one Node process renders on one core; how many instances to run.
+- Caching: the local cache, `StaleFor` for refreshing early, output-cache ETags and prefetch sharing.
+- Live props: SSE resume, hidden tabs and metrics.
+
 ## [1.13.3] - 2026-12-10
 
 ### Performance

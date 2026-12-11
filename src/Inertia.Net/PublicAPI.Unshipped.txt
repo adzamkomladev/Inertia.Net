@@ -119,3 +119,16 @@ Inertia.Net.IInertiaSsrPrewarmer.WarmAsync(System.Collections.Generic.IEnumerabl
 Inertia.Net.SsrCacheOptions.PrewarmPaths.get -> System.Collections.Generic.IList<string!>!
 Inertia.Net.SsrNodeProcessOptions.ReadyOutput.get -> string?
 Inertia.Net.SsrNodeProcessOptions.ReadyOutput.set -> void
+Inertia.Net.InertiaStateOptions.RememberWrittenCookies.get -> bool
+Inertia.Net.InertiaStateOptions.RememberWrittenCookies.set -> void
+Inertia.Net.InertiaOptions.CompactHtmlPageJson.get -> bool
+Inertia.Net.InertiaOptions.CompactHtmlPageJson.set -> void
+Inertia.Net.InertiaLocalCacheOptions
+Inertia.Net.InertiaLocalCacheOptions.InertiaLocalCacheOptions() -> void
+Inertia.Net.InertiaLocalCacheOptions.MaxAge.get -> System.TimeSpan
+Inertia.Net.InertiaLocalCacheOptions.MaxAge.set -> void
+Inertia.Net.InertiaLocalCacheOptions.MaxBytes.get -> long
+Inertia.Net.InertiaLocalCacheOptions.MaxBytes.set -> void
+Inertia.Net.InertiaLocalCacheServiceCollectionExtensions
+static Inertia.Net.InertiaLocalCacheServiceCollectionExtensions.AddInertiaLocalCache(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Inertia.Net.InertiaLocalCacheOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Inertia.Net.InertiaOutputCacheExtensions.CacheInertiaOutputPerPurpose<TBuilder>(this TBuilder builder, System.TimeSpan? duration = null, params string![]! tags) -> TBuilder

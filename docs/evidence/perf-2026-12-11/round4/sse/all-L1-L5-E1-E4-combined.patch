@@ -1,0 +1,1494 @@
+diff --git a/docs/Inertia.Net.Docs/content/docs/live-props-at-scale.mdx b/docs/Inertia.Net.Docs/content/docs/live-props-at-scale.mdx
+index feb1423..fb732b0 100644
+--- a/docs/Inertia.Net.Docs/content/docs/live-props-at-scale.mdx
++++ b/docs/Inertia.Net.Docs/content/docs/live-props-at-scale.mdx
+@@ -312,6 +312,14 @@ The instruments are on the `Inertia.Net` meter (`.WithMetrics(m => m.AddMeter(In
+ | `inertia.live.backplane.oversize` | messages sent without values | `outcome` = `reload` (over the limit) or `missing` (stored copy gone) |
+ | `inertia.live.backplane.errors` | failures | `error.type` = `publish`, `malformed`, `deliver` or `resync` |
+ 
++The SSE transport adds, per instance and without the backplane tag:
++
++| Instrument | Counts | Tag |
++|---|---|---|
++| `inertia.live.sse.streams` | open streams (up-down counter) | |
++| `inertia.live.sse.closed` | streams the server ended | `reason` = `overflow` (the client fell behind), `resync` or `shutdown` |
++| `inertia.live.sse.reconnects` | streams that came back with `Last-Event-ID` | `outcome` = `resumed` (replayed) or `reload` |
++
+ Logs go under the `Inertia.Net.Live` category:
+ 
+ | Event id | Level | Meaning |
+diff --git a/samples/FastEndpoints.Svelte/ClientApp/lib/inertia-sse.ts b/samples/FastEndpoints.Svelte/ClientApp/lib/inertia-sse.ts
+index 7113734..46c7a1e 100644
+--- a/samples/FastEndpoints.Svelte/ClientApp/lib/inertia-sse.ts
++++ b/samples/FastEndpoints.Svelte/ClientApp/lib/inertia-sse.ts
+@@ -11,6 +11,8 @@ export type SseOptions = Omit<LiveOptions, 'transport'> & {
+   url?: string
+   /** Called once the transport opens its first stream. */
+   onConnection?: (connection: SseConnection) => void
++  /** Milliseconds a hidden tab keeps its stream before closing it until shown again (false: never). Default 5000. */
++  closeWhenHidden?: number | false
+ }
+ 
+ // Inertia and liveReload() may both listen on a channel: it is joined once, and every handler gets its events.
+@@ -18,18 +20,24 @@ type Subscription = { channel: LiveChannel; handlers: Set<(payload: unknown) =>
+ 
+ const channelKey = (channel: LiveChannel) => `${channel.type}:${channel.name}`
+ 
+-export function sse({ url = '/inertia-live', onConnection, ...options }: SseOptions = {}): LiveOptions {
++export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_000, ...options }: SseOptions = {}): LiveOptions {
+   const subscriptions = new Map<string, Subscription>()
+   let source: EventSource | null = null
+   let draining: EventSource | null = null
+   let streamChannels = new Set<string>()
+   let socketId: string | null = null
+   let connected = false
++  // A connected stream dropped and EventSource is reconnecting with Last-Event-ID: Inertia hears of the gap only if the server
++  // cannot replay what was missed.
++  let interrupted = false
+   let status: ((connected: boolean) => void) | null = null
+   let pending = false
+   let restartAttempt = 0
+   let restartTimer: ReturnType<typeof setTimeout> | undefined
+   let reported = false
++  let lastEventId = ''
++  let paused = false
++  let hideTimer: ReturnType<typeof setTimeout> | undefined
+ 
+   const setConnected = (value: boolean) => {
+     if (connected === value) return
+@@ -39,7 +47,7 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+ 
+   const connection: SseConnection = {
+     get state() {
+-      return connected ? 'Connected' : source ? 'Connecting' : 'Disconnected'
++      return connected && socketId ? 'Connected' : source ? 'Connecting' : 'Disconnected'
+     },
+     stop() {
+       close()
+@@ -65,6 +73,7 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+ 
+   const open = () => {
+     clearTimeout(restartTimer)
++    if (paused) return // reopened with the current channels when the tab is shown
+     const channels = new Set(subscriptions.keys())
+     if (source && channels.size === streamChannels.size && [...channels].every((key) => streamChannels.has(key))) return
+     streamChannels = channels
+@@ -88,21 +97,32 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+     }
+ 
+     const query = new URLSearchParams([...subscriptions.keys()].map((key) => ['channel', key]))
++    // A new EventSource cannot send Last-Event-ID itself: after a pause, the server reads the id from the URL.
++    if (interrupted && lastEventId) query.set('lastEventId', lastEventId)
+     const stream = new EventSource(`${url}?${query}`)
+     source = stream
+     stream.addEventListener('connected', (event) => {
+       if (source !== stream) return
+       draining?.close()
+       draining = null
+-      const { socketId: id, refused } = JSON.parse((event as MessageEvent<string>).data) as { socketId: string; refused: string[] }
++      const { socketId: id, refused, resumed } = JSON.parse((event as MessageEvent<string>).data) as {
++        socketId: string
++        refused: string[]
++        resumed?: boolean
++      }
+       socketId = id
++      lastEventId = (event as MessageEvent<string>).lastEventId || lastEventId // the stream's starting point
+       restartAttempt = 0
+       for (const key of refused) console.warn(`Inertia could not subscribe to the live channel "${key}".`)
++      // A resumed stream replays the events it missed; any other reconnect reports the gap, and Inertia reloads every live prop.
++      if (interrupted && !resumed) setConnected(false)
++      interrupted = false
+       // Reported after the first connect too: Inertia refreshes live props on a reconnect only after it has seen one connect.
+       setConnected(true)
+     })
+     stream.addEventListener('inertia', (event) => {
+       if (source !== stream && draining !== stream) return
++      lastEventId = (event as MessageEvent<string>).lastEventId || lastEventId
+       const { channel, payload } = JSON.parse((event as MessageEvent<string>).data) as { channel: string; payload: unknown }
+       subscriptions.get(channel)?.handlers.forEach((handler) => handler(payload))
+     })
+@@ -117,11 +137,14 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+       draining?.close()
+       draining = null
+       socketId = null
+-      setConnected(false)
+-      // EventSource retries a dropped stream itself; a refused one (403, 400) is closed for good, so try again with a backoff.
++      // EventSource retries a dropped stream itself, sending the last event id; a refused one (403, 400) is closed for good, so try
++      // again with a backoff.
+       if (stream.readyState === EventSource.CLOSED) {
++        setConnected(false)
+         source = null
+         scheduleRestart()
++      } else if (connected) {
++        interrupted = true
+       }
+     }
+     if (!reported) {
+@@ -130,6 +153,31 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+     }
+   }
+ 
++  // Over HTTP/1.1 a browser allows 6 connections per origin, and each tab's stream holds one, so a 7th tab cannot even load a page.
++  // A tab hidden for a while gives its stream back, and resumes from its last event id when it is shown again.
++  const pause = () => {
++    if (!source) return
++    paused = true
++    if (connected) interrupted = true
++    draining?.close()
++    draining = null
++    source.close()
++    source = null
++    socketId = null
++  }
++  if (closeWhenHidden !== false && typeof document !== 'undefined') {
++    const onVisibility = () => {
++      clearTimeout(hideTimer)
++      if (document.hidden) hideTimer = setTimeout(pause, closeWhenHidden)
++      else if (paused) {
++        paused = false
++        open()
++      }
++    }
++    document.addEventListener('visibilitychange', onVisibility)
++    onVisibility()
++  }
++
+   // Joins and leaves in one task (Inertia subscribes before it unsubscribes on a visit) reopen the stream once.
+   const reopen = () => {
+     if (pending) return
+diff --git a/samples/MinimalApi.React/ClientApp/lib/inertia-sse.ts b/samples/MinimalApi.React/ClientApp/lib/inertia-sse.ts
+index 7113734..46c7a1e 100644
+--- a/samples/MinimalApi.React/ClientApp/lib/inertia-sse.ts
++++ b/samples/MinimalApi.React/ClientApp/lib/inertia-sse.ts
+@@ -11,6 +11,8 @@ export type SseOptions = Omit<LiveOptions, 'transport'> & {
+   url?: string
+   /** Called once the transport opens its first stream. */
+   onConnection?: (connection: SseConnection) => void
++  /** Milliseconds a hidden tab keeps its stream before closing it until shown again (false: never). Default 5000. */
++  closeWhenHidden?: number | false
+ }
+ 
+ // Inertia and liveReload() may both listen on a channel: it is joined once, and every handler gets its events.
+@@ -18,18 +20,24 @@ type Subscription = { channel: LiveChannel; handlers: Set<(payload: unknown) =>
+ 
+ const channelKey = (channel: LiveChannel) => `${channel.type}:${channel.name}`
+ 
+-export function sse({ url = '/inertia-live', onConnection, ...options }: SseOptions = {}): LiveOptions {
++export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_000, ...options }: SseOptions = {}): LiveOptions {
+   const subscriptions = new Map<string, Subscription>()
+   let source: EventSource | null = null
+   let draining: EventSource | null = null
+   let streamChannels = new Set<string>()
+   let socketId: string | null = null
+   let connected = false
++  // A connected stream dropped and EventSource is reconnecting with Last-Event-ID: Inertia hears of the gap only if the server
++  // cannot replay what was missed.
++  let interrupted = false
+   let status: ((connected: boolean) => void) | null = null
+   let pending = false
+   let restartAttempt = 0
+   let restartTimer: ReturnType<typeof setTimeout> | undefined
+   let reported = false
++  let lastEventId = ''
++  let paused = false
++  let hideTimer: ReturnType<typeof setTimeout> | undefined
+ 
+   const setConnected = (value: boolean) => {
+     if (connected === value) return
+@@ -39,7 +47,7 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+ 
+   const connection: SseConnection = {
+     get state() {
+-      return connected ? 'Connected' : source ? 'Connecting' : 'Disconnected'
++      return connected && socketId ? 'Connected' : source ? 'Connecting' : 'Disconnected'
+     },
+     stop() {
+       close()
+@@ -65,6 +73,7 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+ 
+   const open = () => {
+     clearTimeout(restartTimer)
++    if (paused) return // reopened with the current channels when the tab is shown
+     const channels = new Set(subscriptions.keys())
+     if (source && channels.size === streamChannels.size && [...channels].every((key) => streamChannels.has(key))) return
+     streamChannels = channels
+@@ -88,21 +97,32 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+     }
+ 
+     const query = new URLSearchParams([...subscriptions.keys()].map((key) => ['channel', key]))
++    // A new EventSource cannot send Last-Event-ID itself: after a pause, the server reads the id from the URL.
++    if (interrupted && lastEventId) query.set('lastEventId', lastEventId)
+     const stream = new EventSource(`${url}?${query}`)
+     source = stream
+     stream.addEventListener('connected', (event) => {
+       if (source !== stream) return
+       draining?.close()
+       draining = null
+-      const { socketId: id, refused } = JSON.parse((event as MessageEvent<string>).data) as { socketId: string; refused: string[] }
++      const { socketId: id, refused, resumed } = JSON.parse((event as MessageEvent<string>).data) as {
++        socketId: string
++        refused: string[]
++        resumed?: boolean
++      }
+       socketId = id
++      lastEventId = (event as MessageEvent<string>).lastEventId || lastEventId // the stream's starting point
+       restartAttempt = 0
+       for (const key of refused) console.warn(`Inertia could not subscribe to the live channel "${key}".`)
++      // A resumed stream replays the events it missed; any other reconnect reports the gap, and Inertia reloads every live prop.
++      if (interrupted && !resumed) setConnected(false)
++      interrupted = false
+       // Reported after the first connect too: Inertia refreshes live props on a reconnect only after it has seen one connect.
+       setConnected(true)
+     })
+     stream.addEventListener('inertia', (event) => {
+       if (source !== stream && draining !== stream) return
++      lastEventId = (event as MessageEvent<string>).lastEventId || lastEventId
+       const { channel, payload } = JSON.parse((event as MessageEvent<string>).data) as { channel: string; payload: unknown }
+       subscriptions.get(channel)?.handlers.forEach((handler) => handler(payload))
+     })
+@@ -117,11 +137,14 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+       draining?.close()
+       draining = null
+       socketId = null
+-      setConnected(false)
+-      // EventSource retries a dropped stream itself; a refused one (403, 400) is closed for good, so try again with a backoff.
++      // EventSource retries a dropped stream itself, sending the last event id; a refused one (403, 400) is closed for good, so try
++      // again with a backoff.
+       if (stream.readyState === EventSource.CLOSED) {
++        setConnected(false)
+         source = null
+         scheduleRestart()
++      } else if (connected) {
++        interrupted = true
+       }
+     }
+     if (!reported) {
+@@ -130,6 +153,31 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+     }
+   }
+ 
++  // Over HTTP/1.1 a browser allows 6 connections per origin, and each tab's stream holds one, so a 7th tab cannot even load a page.
++  // A tab hidden for a while gives its stream back, and resumes from its last event id when it is shown again.
++  const pause = () => {
++    if (!source) return
++    paused = true
++    if (connected) interrupted = true
++    draining?.close()
++    draining = null
++    source.close()
++    source = null
++    socketId = null
++  }
++  if (closeWhenHidden !== false && typeof document !== 'undefined') {
++    const onVisibility = () => {
++      clearTimeout(hideTimer)
++      if (document.hidden) hideTimer = setTimeout(pause, closeWhenHidden)
++      else if (paused) {
++        paused = false
++        open()
++      }
++    }
++    document.addEventListener('visibilitychange', onVisibility)
++    onVisibility()
++  }
++
+   // Joins and leaves in one task (Inertia subscribes before it unsubscribes on a visit) reopen the stream once.
+   const reopen = () => {
+     if (pending) return
+diff --git a/samples/Mvc.Vue/ClientApp/lib/inertia-sse.ts b/samples/Mvc.Vue/ClientApp/lib/inertia-sse.ts
+index 7113734..46c7a1e 100644
+--- a/samples/Mvc.Vue/ClientApp/lib/inertia-sse.ts
++++ b/samples/Mvc.Vue/ClientApp/lib/inertia-sse.ts
+@@ -11,6 +11,8 @@ export type SseOptions = Omit<LiveOptions, 'transport'> & {
+   url?: string
+   /** Called once the transport opens its first stream. */
+   onConnection?: (connection: SseConnection) => void
++  /** Milliseconds a hidden tab keeps its stream before closing it until shown again (false: never). Default 5000. */
++  closeWhenHidden?: number | false
+ }
+ 
+ // Inertia and liveReload() may both listen on a channel: it is joined once, and every handler gets its events.
+@@ -18,18 +20,24 @@ type Subscription = { channel: LiveChannel; handlers: Set<(payload: unknown) =>
+ 
+ const channelKey = (channel: LiveChannel) => `${channel.type}:${channel.name}`
+ 
+-export function sse({ url = '/inertia-live', onConnection, ...options }: SseOptions = {}): LiveOptions {
++export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_000, ...options }: SseOptions = {}): LiveOptions {
+   const subscriptions = new Map<string, Subscription>()
+   let source: EventSource | null = null
+   let draining: EventSource | null = null
+   let streamChannels = new Set<string>()
+   let socketId: string | null = null
+   let connected = false
++  // A connected stream dropped and EventSource is reconnecting with Last-Event-ID: Inertia hears of the gap only if the server
++  // cannot replay what was missed.
++  let interrupted = false
+   let status: ((connected: boolean) => void) | null = null
+   let pending = false
+   let restartAttempt = 0
+   let restartTimer: ReturnType<typeof setTimeout> | undefined
+   let reported = false
++  let lastEventId = ''
++  let paused = false
++  let hideTimer: ReturnType<typeof setTimeout> | undefined
+ 
+   const setConnected = (value: boolean) => {
+     if (connected === value) return
+@@ -39,7 +47,7 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+ 
+   const connection: SseConnection = {
+     get state() {
+-      return connected ? 'Connected' : source ? 'Connecting' : 'Disconnected'
++      return connected && socketId ? 'Connected' : source ? 'Connecting' : 'Disconnected'
+     },
+     stop() {
+       close()
+@@ -65,6 +73,7 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+ 
+   const open = () => {
+     clearTimeout(restartTimer)
++    if (paused) return // reopened with the current channels when the tab is shown
+     const channels = new Set(subscriptions.keys())
+     if (source && channels.size === streamChannels.size && [...channels].every((key) => streamChannels.has(key))) return
+     streamChannels = channels
+@@ -88,21 +97,32 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+     }
+ 
+     const query = new URLSearchParams([...subscriptions.keys()].map((key) => ['channel', key]))
++    // A new EventSource cannot send Last-Event-ID itself: after a pause, the server reads the id from the URL.
++    if (interrupted && lastEventId) query.set('lastEventId', lastEventId)
+     const stream = new EventSource(`${url}?${query}`)
+     source = stream
+     stream.addEventListener('connected', (event) => {
+       if (source !== stream) return
+       draining?.close()
+       draining = null
+-      const { socketId: id, refused } = JSON.parse((event as MessageEvent<string>).data) as { socketId: string; refused: string[] }
++      const { socketId: id, refused, resumed } = JSON.parse((event as MessageEvent<string>).data) as {
++        socketId: string
++        refused: string[]
++        resumed?: boolean
++      }
+       socketId = id
++      lastEventId = (event as MessageEvent<string>).lastEventId || lastEventId // the stream's starting point
+       restartAttempt = 0
+       for (const key of refused) console.warn(`Inertia could not subscribe to the live channel "${key}".`)
++      // A resumed stream replays the events it missed; any other reconnect reports the gap, and Inertia reloads every live prop.
++      if (interrupted && !resumed) setConnected(false)
++      interrupted = false
+       // Reported after the first connect too: Inertia refreshes live props on a reconnect only after it has seen one connect.
+       setConnected(true)
+     })
+     stream.addEventListener('inertia', (event) => {
+       if (source !== stream && draining !== stream) return
++      lastEventId = (event as MessageEvent<string>).lastEventId || lastEventId
+       const { channel, payload } = JSON.parse((event as MessageEvent<string>).data) as { channel: string; payload: unknown }
+       subscriptions.get(channel)?.handlers.forEach((handler) => handler(payload))
+     })
+@@ -117,11 +137,14 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+       draining?.close()
+       draining = null
+       socketId = null
+-      setConnected(false)
+-      // EventSource retries a dropped stream itself; a refused one (403, 400) is closed for good, so try again with a backoff.
++      // EventSource retries a dropped stream itself, sending the last event id; a refused one (403, 400) is closed for good, so try
++      // again with a backoff.
+       if (stream.readyState === EventSource.CLOSED) {
++        setConnected(false)
+         source = null
+         scheduleRestart()
++      } else if (connected) {
++        interrupted = true
+       }
+     }
+     if (!reported) {
+@@ -130,6 +153,31 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+     }
+   }
+ 
++  // Over HTTP/1.1 a browser allows 6 connections per origin, and each tab's stream holds one, so a 7th tab cannot even load a page.
++  // A tab hidden for a while gives its stream back, and resumes from its last event id when it is shown again.
++  const pause = () => {
++    if (!source) return
++    paused = true
++    if (connected) interrupted = true
++    draining?.close()
++    draining = null
++    source.close()
++    source = null
++    socketId = null
++  }
++  if (closeWhenHidden !== false && typeof document !== 'undefined') {
++    const onVisibility = () => {
++      clearTimeout(hideTimer)
++      if (document.hidden) hideTimer = setTimeout(pause, closeWhenHidden)
++      else if (paused) {
++        paused = false
++        open()
++      }
++    }
++    document.addEventListener('visibilitychange', onVisibility)
++    onVisibility()
++  }
++
+   // Joins and leaves in one task (Inertia subscribes before it unsubscribes on a visit) reopen the stream once.
+   const reopen = () => {
+     if (pending) return
+diff --git a/src/Inertia.Net.Live.SignalR/SignalRLiveTransport.cs b/src/Inertia.Net.Live.SignalR/SignalRLiveTransport.cs
+index 3cb846d..40ddaf5 100644
+--- a/src/Inertia.Net.Live.SignalR/SignalRLiveTransport.cs
++++ b/src/Inertia.Net.Live.SignalR/SignalRLiveTransport.cs
+@@ -44,7 +44,12 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
+         ArgumentNullException.ThrowIfNull(message);
+         var key = message.Channel.Key;
+         var clients = message.ExceptSocketId is { } except ? _hub.Clients.GroupExcept(key, [except]) : _hub.Clients.Group(key);
+-        return new ValueTask(clients.SendAsync(InertiaLiveHub.ClientMethod, key, message.Payload, cancellationToken));
++        // Not awaited: one connection that stopped reading would hold every later event, for every client on this instance, until
++        // SignalR's client timeout aborts it. Each connection still gets its events in order (its writes queue behind each other).
++        var send = clients.SendAsync(InertiaLiveHub.ClientMethod, key, message.Payload, CancellationToken.None);
++        if (send.IsCompleted) return new ValueTask(send);
++        _ = send.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
++        return default;
+     }
+ 
+     public ValueTask ResyncAsync(CancellationToken cancellationToken = default)
+diff --git a/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs b/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
+index d73a8ca..3141a75 100644
+--- a/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
++++ b/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
+@@ -2,6 +2,7 @@ using System.Net.ServerSentEvents;
+ using System.Runtime.CompilerServices;
+ using System.Security.Cryptography;
+ using System.Buffers;
++using System.Diagnostics.Metrics;
+ using System.Text.Json;
+ using System.Threading.Channels;
+ using Inertia.Net.Live.Sse;
+@@ -41,11 +42,12 @@ public static class InertiaLiveSseExtensions
+             .Validate(o => o.MaxChannelNameLength > 0, "InertiaLiveSseOptions.MaxChannelNameLength must be positive.")
+             .Validate(o => o.MaxQueuedEvents > 0, "InertiaLiveSseOptions.MaxQueuedEvents must be positive.")
+             .Validate(o => o.HeartbeatInterval > TimeSpan.Zero, "InertiaLiveSseOptions.HeartbeatInterval must be positive.")
++            .Validate(o => o.ReplayBufferBytes >= 0, "InertiaLiveSseOptions.ReplayBufferBytes must not be negative.")
+             .ValidateOnStart();
+         // Only an app-registered policy may serve as the shared fallback.
+         services.Remove(InertiaLiveSignalRExtensions.DefaultAuthorizer);
+         services.TryAddScoped<ILiveChannelAuthorizer>(static _ => DenyingLiveChannelAuthorizer.Instance);
+-        services.TryAddSingleton<SseLiveConnections>();
++        services.TryAddSingleton(static sp => new SseLiveConnections(sp.GetRequiredService<IOptions<InertiaLiveSseOptions>>().Value.ReplayBufferBytes, sp.GetService<IMeterFactory>()));
+         services.TryAddEnumerable(ServiceDescriptor.Singleton<IInertiaLiveLocalTransport, SseLiveConnections>(static sp => sp.GetRequiredService<SseLiveConnections>()));
+         services.TryAddSingleton<LiveOrigin>();
+         return builder;
+@@ -70,6 +72,8 @@ public static class InertiaLiveSseExtensions
+         var connections = services.GetRequiredService<SseLiveConnections>();
+         var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
+         var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
++        // On shutdown (a deploy), every stream ends with a spread-out retry: delay instead of all clients reconnecting at once.
++        stopping.Register(static state => ((SseLiveConnections)state!).CloseAll("shutdown"), connections);
+         return endpoints.MapGet(pattern, http => ConnectAsync(http, options.CurrentValue, origin, connections, clock, stopping));
+     }
+ 
+@@ -120,9 +124,14 @@ public static class InertiaLiveSseExtensions
+         var connection = new SseConnection(id, channels, options.MaxQueuedEvents, clock) { Abort = http.Abort };
+         // Set by UseAuthentication(); without it (or without a sign-in) the stream has no expiry.
+         var expires = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.ExpiresUtc;
+-        using var aborted = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted, stopping);
++        // Not the app's stopping token: a stopping app closes the stream (CloseAll), so it can still send its retry: delay.
++        using var aborted = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
+         var expiry = expires is { } deadline ? AbortAtExpiryAsync(http, deadline, clock, aborted.Token) : Task.CompletedTask;
+-        connections.Add(connection);
++        // EventSource sends the last id it saw when it reconnects by itself; a stream the client reopens (a tab shown again) puts it
++        // in the URL.
++        var lastEventId = http.Request.Headers["Last-Event-ID"] is { Count: > 0 } header ? header.ToString() : http.Request.Query["lastEventId"].ToString();
++        var resumed = connections.Add(connection, lastEventId);
++        if (stopping.IsCancellationRequested) SseLiveConnections.CloseWithRetry(connection); // added after CloseAll ran
+         try
+         {
+             // The headers TypedResults.ServerSentEvents sets; its string items would re-encode every event per subscriber.
+@@ -134,7 +143,7 @@ public static class InertiaLiveSseExtensions
+             http.Features.GetRequiredFeature<IHttpResponseBodyFeature>().DisableBuffering();
+             // Written straight to the response pipe: one copy per subscriber, and one flush per run of queued events.
+             var body = response.BodyWriter;
+-            await foreach (var item in StreamAsync(connection, Connected(id, refused), options.HeartbeatInterval, expires, clock, aborted.Token))
++            await foreach (var item in StreamAsync(connection, Connected(id, refused, resumed), options.HeartbeatInterval, expires, clock, aborted.Token))
+             {
+                 WriteEvent(body, item);
+                 if (!connection.Queue.Reader.TryPeek(out var next) || ReferenceEquals(next, Ping)) await body.FlushAsync(aborted.Token);
+@@ -144,7 +153,7 @@ public static class InertiaLiveSseExtensions
+         }
+         catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+         {
+-            // The client went away, or the app is stopping.
++            // The client went away.
+         }
+         finally
+         {
+@@ -183,7 +192,9 @@ public static class InertiaLiveSseExtensions
+     internal static async IAsyncEnumerable<SseItem<ReadOnlyMemory<byte>>> StreamAsync(SseConnection connection, byte[] connected, TimeSpan heartbeat,
+         DateTimeOffset? expires, TimeProvider clock, [EnumeratorCancellation] CancellationToken cancellationToken)
+     {
+-        yield return new(connected, "connected");
++        yield return new(connected, "connected") { EventId = connection.Position };
++        foreach (var frame in connection.Replay) yield return new(frame, "inertia");
++        connection.Replay = [];
+         var reader = connection.Queue.Reader;
+         var minimumPeriod = TimeSpan.FromMilliseconds(1);
+         if (heartbeat < minimumPeriod) heartbeat = minimumPeriod;
+@@ -257,17 +268,26 @@ public static class InertiaLiveSseExtensions
+         }
+     }
+ 
+-    // The bytes SseFormatter writes for an item: "event: X\ndata: <data>\n[retry: N\n]\n". The data is one line of JSON.
++    // The bytes SseFormatter writes for an item: "event: X\ndata: <data>\n[retry: N\n]\n". The data is one line of JSON. An inertia
++    // item is already a whole frame (SseLiveConnections.Event).
+     internal static void WriteEvent(System.IO.Pipelines.PipeWriter writer, SseItem<ReadOnlyMemory<byte>> item)
+     {
+-        writer.Write(item.EventType switch
++        if (item.EventType == "inertia")
+         {
+-            "inertia" => "event: inertia\ndata: "u8,
+-            "ping" => "event: ping\ndata: "u8,
+-            _ => "event: connected\ndata: "u8,
+-        });
++            writer.Write(item.Data.Span);
++            return;
++        }
++
++        writer.Write(item.EventType == "ping" ? "event: ping\ndata: "u8 : "event: connected\ndata: "u8);
+         writer.Write(item.Data.Span);
+         writer.Write("\n"u8);
++        if (item.EventId is { } id)
++        {
++            writer.Write("id: "u8);
++            writer.Write(System.Text.Encoding.ASCII.GetBytes(id));
++            writer.Write("\n"u8);
++        }
++
+         if (item.ReconnectionInterval is { } retry)
+         {
+             writer.Write("retry: "u8);
+@@ -278,7 +298,7 @@ public static class InertiaLiveSseExtensions
+         writer.Write("\n"u8);
+     }
+ 
+-    private static byte[] Connected(string id, List<string> refused)
++    private static byte[] Connected(string id, List<string> refused, bool resumed)
+     {
+         using var stream = new MemoryStream();
+         using (var writer = new Utf8JsonWriter(stream))
+@@ -288,6 +308,8 @@ public static class InertiaLiveSseExtensions
+             writer.WriteStartArray("refused");
+             foreach (var key in refused) writer.WriteStringValue(key);
+             writer.WriteEndArray();
++            // The events missed since Last-Event-ID follow, so the client need not reload its live props.
++            if (resumed) writer.WriteBoolean("resumed", true);
+             writer.WriteEndObject();
+         }
+ 
+diff --git a/src/Inertia.Net.Live.Sse/InertiaLiveSseOptions.cs b/src/Inertia.Net.Live.Sse/InertiaLiveSseOptions.cs
+index cc56c19..40c38ec 100644
+--- a/src/Inertia.Net.Live.Sse/InertiaLiveSseOptions.cs
++++ b/src/Inertia.Net.Live.Sse/InertiaLiveSseOptions.cs
+@@ -18,11 +18,19 @@ public sealed class InertiaLiveSseOptions
+     public int MaxChannelNameLength { get; set; } = 200;
+ 
+     /// <summary>
+-    /// How many events wait for a slow connection before it is closed (the client reconnects and reloads its live props). Defaults to
++    /// How many events wait for a slow connection before it is closed (the client reconnects and resumes, or reloads its live props). Defaults to
+     /// 256; must be positive.
+     /// </summary>
+     public int MaxQueuedEvents { get; set; } = 256;
+ 
++    /// <summary>
++    /// How many bytes of the latest events this instance keeps, so a stream that reconnects (<c>Last-Event-ID</c>) to the same
++    /// instance gets the events it missed instead of reloading its live props. A reconnect past the buffer, to another instance, or
++    /// after a backplane gap reloads as before. Defaults to 4 MiB (approximate: a kept event counts its payload, its encoded frame and
++    /// 400 bytes); 0 turns event ids and replay off. Read once at startup.
++    /// </summary>
++    public long ReplayBufferBytes { get; set; } = 4 * 1024 * 1024;
++
+     /// <summary>
+     /// How often an idle connection gets a <c>ping</c> event, so proxies keep it open.
+     /// Defaults to 15 seconds; must be positive. Intervals below one millisecond are rounded up.
+diff --git a/src/Inertia.Net.Live.Sse/PublicAPI.Unshipped.txt b/src/Inertia.Net.Live.Sse/PublicAPI.Unshipped.txt
+index 70bc3d5..ed139a3 100644
+--- a/src/Inertia.Net.Live.Sse/PublicAPI.Unshipped.txt
++++ b/src/Inertia.Net.Live.Sse/PublicAPI.Unshipped.txt
+@@ -17,3 +17,5 @@ Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxSubscriptionsPerConnection.get ->
+ Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxSubscriptionsPerConnection.set -> void
+ static Inertia.Net.InertiaLiveSseExtensions.AddSse(this Inertia.Net.IInertiaLiveBuilder! builder, System.Action<Inertia.Net.Live.Sse.InertiaLiveSseOptions!>? configure = null) -> Inertia.Net.IInertiaLiveBuilder!
+ static Inertia.Net.InertiaLiveSseExtensions.MapInertiaLiveSse(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern = "/inertia-live") -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
++Inertia.Net.Live.Sse.InertiaLiveSseOptions.ReplayBufferBytes.get -> long
++Inertia.Net.Live.Sse.InertiaLiveSseOptions.ReplayBufferBytes.set -> void
+diff --git a/src/Inertia.Net.Live.Sse/README.md b/src/Inertia.Net.Live.Sse/README.md
+index f37ef7b..ccaf03b 100644
+--- a/src/Inertia.Net.Live.Sse/README.md
++++ b/src/Inertia.Net.Live.Sse/README.md
+@@ -56,11 +56,14 @@ createInertiaApp({ live: sse() })
+ | `throttle` | `1000` | Inertia's shortest time between two reloads of a prop, in milliseconds (a prop's `.Throttle(...)` wins). |
+ | `pauseWhenHidden` | Inertia's default | Holds reloads while the tab is hidden. |
+ | `onConnection` | none | Called once the first stream opens, with `{ state, stop() }` for tests and diagnostics. |
++| `closeWhenHidden` | `5000` | Milliseconds a hidden tab keeps its stream. It then closes, and reopens from its last event id when the tab is shown, so hidden tabs do not hold the 6 connections per origin a browser allows over HTTP/1.1. `false` keeps it open. |
+ 
+ The stream opens on the first subscription and closes when the page leaves its last channel. The channels are part of the stream URL,
+ so the stream reopens when a page joins or leaves a channel. Joins and leaves in one visit are batched into one reopen, and retained
+ channels are refreshed after the new stream connects. When the stream drops, `EventSource` reconnects on its own. A refused stream (403 or 400) is tried
+-again with a backoff of up to 30 seconds. After a reconnect, Inertia reloads every live prop once, so events missed while offline
++again with a backoff of up to 30 seconds. A reconnect to the same instance sends the last event id (`Last-Event-ID`), and the server
++replays what the stream missed from its `ReplayBufferBytes` buffer, so nothing reloads. Any other reconnect (another instance, a
++restart, a backplane gap, or an id older than the buffer) makes Inertia reload every live prop once, so events missed while offline
+ are caught up.
+ 
+ ## Channel authorization
+@@ -83,8 +86,8 @@ the `connected` event, and the client logs a warning for it. The other channels
+ 
+ | Event | Data |
+ |---|---|
+-| `connected` | `{ "socketId": "…", "refused": ["private:orders.2"] }`, sent first. The socket id is the client's `X-Socket-Id`. |
+-| `inertia` | `{ "channel": "private:orders.1", "payload": … }`, where the payload is the [broadcast envelope](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/protocol.md#broadcast-payload). |
++| `connected` | `{ "socketId": "…", "refused": ["private:orders.2"] }`, sent first. The socket id is the client's `X-Socket-Id`. `"resumed": true` when the missed events since `Last-Event-ID` follow. |
++| `inertia` | `{ "channel": "private:orders.1", "payload": … }`, with an `id:` of `{epoch}.{sequence}` (unless `ReplayBufferBytes` is 0), where the payload is the [broadcast envelope](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/protocol.md#broadcast-payload). |
+ | `ping` | Empty. Sent every `HeartbeatInterval` while the stream is idle, so proxies keep it open. |
+ 
+ ## Options
+@@ -94,8 +97,9 @@ the `connected` event, and the client logs a warning for it. The other channels
+ | `AuthorizePublicChannels` | `false` | Asks the authorizer about public channels too. |
+ | `MaxSubscriptionsPerConnection` | `64` | More channels on one stream get 400. |
+ | `MaxChannelNameLength` | `200` | A longer channel name is refused. |
+-| `MaxQueuedEvents` | `256` | Events waiting for a slow client. When the queue is full, the stream closes, and the client reconnects and reloads its live props. |
++| `MaxQueuedEvents` | `256` | Events waiting for a slow client. When the queue is full, the stream closes, and the client reconnects and resumes (or reloads its live props past the replay buffer). |
+ | `HeartbeatInterval` | 15 seconds | How often an idle stream gets `ping`. |
++| `ReplayBufferBytes` | 4 MiB | The latest events this instance keeps for streams that reconnect with `Last-Event-ID`. 0 turns event ids and replay off. |
+ | `AllowedOrigins` | empty | Origins allowed to connect besides the app's own. |
+ 
+ ## Security
+diff --git a/src/Inertia.Net.Live.Sse/SseLiveConnections.cs b/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
+index 22b1756..d774767 100644
+--- a/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
++++ b/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
+@@ -1,4 +1,5 @@
+ using System.Buffers;
++using System.Diagnostics.Metrics;
+ using System.Collections.Concurrent;
+ using System.Security.Claims;
+ using System.Text.Json;
+@@ -15,26 +16,107 @@ namespace Inertia.Net.Live.Sse;
+ /// </summary>
+ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
+ {
++    internal const long DefaultReplayBytes = 4 * 1024 * 1024;
++
++    private readonly long replayBytes;
++    private readonly Counter<long>? _closed;
++    private readonly Counter<long>? _reconnects;
++
++    public SseLiveConnections(long replayBytes = DefaultReplayBytes, IMeterFactory? meters = null)
++    {
++        this.replayBytes = replayBytes;
++        if (meters?.Create(InertiaDiagnostics.MeterName) is not { } meter) return;
++        meter.CreateObservableUpDownCounter("inertia.live.sse.streams", () => _connections.Count, "{stream}", "Open SSE live streams on this instance.");
++        _closed = meter.CreateCounter<long>("inertia.live.sse.closed", "{stream}",
++            "SSE streams the server ended: reason = overflow (the client fell behind), resync (a backplane gap) or shutdown.");
++        _reconnects = meter.CreateCounter<long>("inertia.live.sse.reconnects", "{stream}",
++            "SSE streams that reconnected with Last-Event-ID: outcome = resumed (replayed) or reload (the client reloads its live props).");
++    }
++
+     private readonly ConcurrentDictionary<string, SseConnection> _connections = new(StringComparer.Ordinal);
+     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, SseConnection>> _channels = new(StringComparer.Ordinal);
+-    private readonly Lock _gate = new(); // Add and Remove only: an empty channel entry is dropped without racing a join
++    // Add, Remove and Deliver: an empty channel entry is dropped without racing a join, and a resumed stream's replay and its queue
++    // neither overlap nor leave a gap.
++    private readonly Lock _gate = new();
++
++    // The latest events in delivery order, so a stream that reconnects with Last-Event-ID gets what it missed instead of reloading.
++    // Ids are "{epoch}.{seq}": a resync or a restart starts a new epoch, and an id from another epoch (or instance) is not resumed.
++    private readonly Queue<Recent> _recent = new();
++    private long _recentBytes;
++    private long _seq;
++    private string _epoch = NewEpoch();
+ 
+     public int Count => _connections.Count;
+ 
+     internal SseConnection[] Snapshot() => [.. _connections.Values];
+ 
+-    public void Add(SseConnection connection)
++    /// <summary>Registers <paramref name="connection"/>; with a <paramref name="lastEventId"/> still in the buffer, sets what it missed.</summary>
++    /// <returns>True when the stream resumes: <see cref="SseConnection.Replay"/> holds every event of its channels after <paramref name="lastEventId"/>.</returns>
++    public bool Add(SseConnection connection, string? lastEventId = null)
+     {
+         lock (_gate)
+         {
+             _connections[connection.Id] = connection;
+             foreach (var key in connection.Channels)
+             {
+-                _channels.GetOrAdd(key, static _ => new(StringComparer.Ordinal))[connection.Id] = connection;
++                // Concurrency level 1: writers already hold _gate, and the default (one lock per core) costs ~3 KB per channel on a 64-core
++                // machine, paid for every private channel.
++                _channels.GetOrAdd(key, static _ => new(1, 1, StringComparer.Ordinal))[connection.Id] = connection;
+             }
++
++            var resumed = !string.IsNullOrEmpty(lastEventId) && TryResume(connection, lastEventId);
++            if (!string.IsNullOrEmpty(lastEventId)) _reconnects?.Add(1, new KeyValuePair<string, object?>("outcome", resumed ? "resumed" : "reload"));
++            // The stream's starting point, sent with `connected`: a stream that gets no event before it drops can still resume. A
++            // resumed stream keeps the id it came with until its replay arrives.
++            if (replayBytes > 0) connection.Position = resumed ? lastEventId : $"{_epoch}.{_seq}";
++            return resumed;
++        }
++    }
++
++    private bool TryResume(SseConnection connection, string lastEventId)
++    {
++        if (!TryParseId(lastEventId, out var last)) return false;
++        // Resumable when nothing after `last` was evicted: the oldest kept event is at most the next one.
++        if (last != _seq && (_recent.Count == 0 || _recent.Peek().Seq > last + 1)) return false;
++        connection.Replay = [.. _recent.Where(e => e.Seq > last && connection.Channels.Contains(e.Message.Channel.Key)).Select(Frame)];
++        return true;
++    }
++
++    // A kept event. Its frame is encoded on first use (a subscriber here, or a replay): with a backplane every instance keeps every
++    // message, mostly for channels it has no stream on.
++    private sealed class Recent(long seq, LiveMessage message)
++    {
++        public long Seq { get; } = seq;
++        public LiveMessage Message { get; } = message;
++        public byte[]? Frame { get; set; }
++        // Measured: a kept message costs its payload plus ~400 bytes (the cloned JsonDocument, LiveMessage and this entry).
++        public int Size { get; set; } = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(message.Payload).Length + 400;
++    }
++
++    // Under _gate: the epoch is the entry's own, since a new epoch empties _recent.
++    private byte[] Frame(Recent entry)
++    {
++        if (entry.Frame is null)
++        {
++            entry.Frame = Event(entry.Message.Channel.Key, entry.Message.Payload, $"{_epoch}.{entry.Seq}");
++            entry.Size += entry.Frame.Length;
++            _recentBytes += entry.Frame.Length;
+         }
++
++        return entry.Frame;
+     }
+ 
++    private bool TryParseId(string? id, out long seq)
++    {
++        seq = 0;
++        var dot = id?.LastIndexOf('.') ?? -1;
++        return replayBytes > 0 && dot > 0 && id.AsSpan(0, dot).SequenceEqual(_epoch)
++            && long.TryParse(id.AsSpan(dot + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out seq)
++            && seq <= _seq;
++    }
++
++    private static string NewEpoch() => Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4));
++
+     public void Remove(SseConnection connection)
+     {
+         lock (_gate)
+@@ -54,15 +136,32 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
+     {
+         ArgumentNullException.ThrowIfNull(message);
+         var key = message.Channel.Key;
+-        if (!_channels.TryGetValue(key, out var members)) return default;
+-        byte[]? data = null; // encoded once, shared by every subscriber's queue
+-        // Enumerating the dictionary itself avoids the snapshot .Values takes on every publish.
+-        foreach (var (_, connection) in members)
++        lock (_gate)
+         {
+-            if (connection.Id == message.ExceptSocketId) continue;
+-            data ??= Event(key, message.Payload);
+-            // A connection that cannot keep up is closed: its client reconnects and reloads its live props, so nothing is lost.
+-            if (!connection.TryEnqueue(data)) connection.Close();
++            Recent? entry = null;
++            if (replayBytes > 0)
++            {
++                // Kept even without subscribers here: the stream that will resume it may be the channel's only one, now reconnecting.
++                entry = new(++_seq, message);
++                _recent.Enqueue(entry);
++                _recentBytes += entry.Size;
++            }
++
++            if (_channels.TryGetValue(key, out var members))
++            {
++                byte[]? data = null; // encoded once, shared by every subscriber's queue
++                // Enumerating the dictionary itself avoids the snapshot .Values takes on every publish.
++                foreach (var (_, connection) in members)
++                {
++                    if (connection.Id == message.ExceptSocketId) continue;
++                    data ??= entry is null ? Event(key, message.Payload, null) : Frame(entry);
++                    // A connection that cannot keep up is closed: its client reconnects and resumes, or reloads its live props.
++                    if (!connection.TryEnqueue(data) && connection.Close()) Closed("overflow");
++                }
++            }
++
++            // After Frame, which counts the frame it encodes.
++            while (_recentBytes > replayBytes && _recent.Count > 0) _recentBytes -= _recent.Dequeue().Size;
+         }
+ 
+         return default;
+@@ -70,24 +169,48 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
+ 
+     public ValueTask ResyncAsync(CancellationToken cancellationToken = default)
+     {
+-        // Ending every stream makes each EventSource reconnect, and a reconnect reloads the page's live props. Each stream first sends
+-        // a random retry delay, so the reloads after a backplane failover spread out instead of arriving at once.
+-        foreach (var connection in _connections.Values)
++        // Events were lost: no stream may resume past the gap.
++        lock (_gate)
+         {
+-            connection.RetryAfter = TimeSpan.FromMilliseconds(Random.Shared.Next(1_000, (int)ResyncSpread.TotalMilliseconds));
+-            connection.Close();
++            _epoch = NewEpoch();
++            _recent.Clear();
++            _recentBytes = 0;
+         }
+ 
++        CloseAll("resync");
+         return default;
+     }
+ 
++    /// <summary>
++    /// Ends every stream, after a backplane gap or when the app stops: each EventSource reconnects, and a reconnect that is not resumed
++    /// reloads the page's live props. Each stream first sends a random retry delay, so the reconnects and reloads spread out instead of
++    /// arriving at once.
++    /// </summary>
++    internal void CloseAll(string reason)
++    {
++        foreach (var connection in _connections.Values)
++        {
++            if (CloseWithRetry(connection)) Closed(reason);
++        }
++    }
++
++    internal static bool CloseWithRetry(SseConnection connection)
++    {
++        connection.RetryAfter = TimeSpan.FromMilliseconds(Random.Shared.Next(1_000, (int)ResyncSpread.TotalMilliseconds));
++        return connection.Close();
++    }
++
++    private void Closed(string reason) => _closed?.Add(1, new KeyValuePair<string, object?>("reason", reason));
++
+     /// <summary>The longest reconnect delay a resync asks for.</summary>
+     internal static readonly TimeSpan ResyncSpread = TimeSpan.FromSeconds(10);
+ 
+-    private static byte[] Event(string channel, JsonElement payload)
++    // The whole SSE frame as SseFormatter writes it, "event: inertia\ndata: {json}\n[id: X\n]\n": the stream writes it as is.
++    internal static byte[] Event(string channel, JsonElement payload, string? id)
+     {
+         // Sized for the whole event: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out.
+-        var buffer = new ArrayBufferWriter<byte>(System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload).Length + channel.Length * 6 + 32);
++        var buffer = new ArrayBufferWriter<byte>(System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload).Length + channel.Length * 6 + 80);
++        buffer.Write("event: inertia\ndata: "u8);
+         using (var writer = new Utf8JsonWriter(buffer))
+         {
+             writer.WriteStartObject();
+@@ -98,6 +221,15 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
+             writer.WriteEndObject();
+         }
+ 
++        buffer.Write("\n"u8);
++        if (id is not null)
++        {
++            buffer.Write("id: "u8);
++            System.Text.EncodingExtensions.GetBytes(System.Text.Encoding.ASCII, id, buffer);
++            buffer.Write("\n"u8);
++        }
++
++        buffer.Write("\n"u8);
+         return buffer.WrittenSpan.ToArray();
+     }
+ }
+@@ -116,6 +248,12 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
+     private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+     private int _closed;
+ 
++    /// <summary>The missed events a resumed stream writes after <c>connected</c>, before its queue.</summary>
++    public byte[][] Replay { get; set; } = [];
++
++    /// <summary>The event id the <c>connected</c> event carries, or null without replay.</summary>
++    public string? Position { get; set; }
++
+     /// <summary>Set before <see cref="Close"/> to send a <c>retry:</c> delay as the stream's last event.</summary>
+     public TimeSpan? RetryAfter { get; set; }
+ 
+@@ -150,11 +288,16 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
+     /// Ends the stream, so its client reconnects and reloads. A write blocked on a stalled client never sees the end of the queue, so
+     /// the connection is aborted if the stream has not ended after <see cref="AbortAfter"/>.
+     /// </summary>
+-    public void Close()
++    /// <returns>True when this call ended the stream (not an earlier close, nor the client going away).</returns>
++    public bool Close()
+     {
+-        Queue.Writer.TryComplete();
+-        if (Interlocked.Exchange(ref _closed, 1) != 0 || Abort is not { } abort) return;
+-        _ = AbortUnlessEndedAsync(_ended.Task, AbortAfter, clock ?? TimeProvider.System, abort);
++        var ended = Queue.Writer.TryComplete();
++        if (Interlocked.Exchange(ref _closed, 1) == 0 && Abort is { } abort)
++        {
++            _ = AbortUnlessEndedAsync(_ended.Task, AbortAfter, clock ?? TimeProvider.System, abort);
++        }
++
++        return ended;
+     }
+ 
+     private static async Task AbortUnlessEndedAsync(Task ended, TimeSpan after, TimeProvider clock, Action abort)
+diff --git a/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs b/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs
+index f02944c..dc1faae 100644
+--- a/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs
++++ b/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs
+@@ -36,7 +36,9 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
+         ValidChannel(options.Channel);
+         if (options.ConnectionString is { } connectionString)
+         {
+-            _source = new NpgsqlSlimDataSourceBuilder(connectionString).EnableTransportSecurity().Build();
++            // Its own pool, whose commands leave no session state: skip the DISCARD ALL that would otherwise run before every publish.
++            var publish = new NpgsqlConnectionStringBuilder(connectionString) { NoResetOnClose = true };
++            _source = new NpgsqlSlimDataSourceBuilder(publish.ConnectionString).EnableTransportSecurity().Build();
+             _ownsSource = true;
+         }
+         else
+@@ -174,7 +176,7 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
+             WITH m AS (INSERT INTO {_table} (body) VALUES (@body) RETURNING id)
+             SELECT pg_notify(@channel, jsonb_set(@ref::jsonb, '{"{ref}"}', to_jsonb(m.id))::text) FROM m
+             """;
+-        command.Parameters.Add(new NpgsqlParameter<byte[]>("body", NpgsqlDbType.Bytea) { TypedValue = data.ToArray() });
++        command.Parameters.Add(new NpgsqlParameter<ReadOnlyMemory<byte>>("body", NpgsqlDbType.Bytea) { TypedValue = data });
+         command.Parameters.Add(new NpgsqlParameter<string>("ref", Encoding.UTF8.GetString(LiveWire.Write(LiveWire.WithoutValues(message), origin, reference: 0))));
+         try
+         {
+diff --git a/src/Inertia.Net.Redis/RedisLiveBackplane.cs b/src/Inertia.Net.Redis/RedisLiveBackplane.cs
+index d87f036..91a0086 100644
+--- a/src/Inertia.Net.Redis/RedisLiveBackplane.cs
++++ b/src/Inertia.Net.Redis/RedisLiveBackplane.cs
+@@ -187,7 +187,8 @@ internal sealed partial class RedisLiveBackplane : IInertiaLiveBackplane, IDispo
+         }
+ 
+         private readonly List<Shard> _shards = [];
+-        private readonly LiveBackplaneInbox<byte[]> _inbox = new(256);
++        // Deep enough for a burst from a worker (256 overflowed on 1,000 publishes and resynced every client); bounded in bytes too.
++        private readonly LiveBackplaneInbox<byte[]> _inbox = new(10_000, static m => m.Length, 64 * 1024 * 1024);
+         private readonly CancellationTokenSource _stopping = new();
+         private CancellationTokenSource _generation = new();
+         private readonly Task _dispatch;
+@@ -285,6 +286,7 @@ internal sealed partial class RedisLiveBackplane : IInertiaLiveBackplane, IDispo
+             {
+                 await foreach (var message in _inbox.Reader.ReadAllAsync(_stopping.Token))
+                 {
++                    _inbox.Taken(message);
+                     try
+                     {
+                         if (message is null) _missed();
+diff --git a/src/Inertia.Net.Templates/content/common/ClientApp/lib/inertia-sse.ts b/src/Inertia.Net.Templates/content/common/ClientApp/lib/inertia-sse.ts
+index 7113734..46c7a1e 100644
+--- a/src/Inertia.Net.Templates/content/common/ClientApp/lib/inertia-sse.ts
++++ b/src/Inertia.Net.Templates/content/common/ClientApp/lib/inertia-sse.ts
+@@ -11,6 +11,8 @@ export type SseOptions = Omit<LiveOptions, 'transport'> & {
+   url?: string
+   /** Called once the transport opens its first stream. */
+   onConnection?: (connection: SseConnection) => void
++  /** Milliseconds a hidden tab keeps its stream before closing it until shown again (false: never). Default 5000. */
++  closeWhenHidden?: number | false
+ }
+ 
+ // Inertia and liveReload() may both listen on a channel: it is joined once, and every handler gets its events.
+@@ -18,18 +20,24 @@ type Subscription = { channel: LiveChannel; handlers: Set<(payload: unknown) =>
+ 
+ const channelKey = (channel: LiveChannel) => `${channel.type}:${channel.name}`
+ 
+-export function sse({ url = '/inertia-live', onConnection, ...options }: SseOptions = {}): LiveOptions {
++export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_000, ...options }: SseOptions = {}): LiveOptions {
+   const subscriptions = new Map<string, Subscription>()
+   let source: EventSource | null = null
+   let draining: EventSource | null = null
+   let streamChannels = new Set<string>()
+   let socketId: string | null = null
+   let connected = false
++  // A connected stream dropped and EventSource is reconnecting with Last-Event-ID: Inertia hears of the gap only if the server
++  // cannot replay what was missed.
++  let interrupted = false
+   let status: ((connected: boolean) => void) | null = null
+   let pending = false
+   let restartAttempt = 0
+   let restartTimer: ReturnType<typeof setTimeout> | undefined
+   let reported = false
++  let lastEventId = ''
++  let paused = false
++  let hideTimer: ReturnType<typeof setTimeout> | undefined
+ 
+   const setConnected = (value: boolean) => {
+     if (connected === value) return
+@@ -39,7 +47,7 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+ 
+   const connection: SseConnection = {
+     get state() {
+-      return connected ? 'Connected' : source ? 'Connecting' : 'Disconnected'
++      return connected && socketId ? 'Connected' : source ? 'Connecting' : 'Disconnected'
+     },
+     stop() {
+       close()
+@@ -65,6 +73,7 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+ 
+   const open = () => {
+     clearTimeout(restartTimer)
++    if (paused) return // reopened with the current channels when the tab is shown
+     const channels = new Set(subscriptions.keys())
+     if (source && channels.size === streamChannels.size && [...channels].every((key) => streamChannels.has(key))) return
+     streamChannels = channels
+@@ -88,21 +97,32 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+     }
+ 
+     const query = new URLSearchParams([...subscriptions.keys()].map((key) => ['channel', key]))
++    // A new EventSource cannot send Last-Event-ID itself: after a pause, the server reads the id from the URL.
++    if (interrupted && lastEventId) query.set('lastEventId', lastEventId)
+     const stream = new EventSource(`${url}?${query}`)
+     source = stream
+     stream.addEventListener('connected', (event) => {
+       if (source !== stream) return
+       draining?.close()
+       draining = null
+-      const { socketId: id, refused } = JSON.parse((event as MessageEvent<string>).data) as { socketId: string; refused: string[] }
++      const { socketId: id, refused, resumed } = JSON.parse((event as MessageEvent<string>).data) as {
++        socketId: string
++        refused: string[]
++        resumed?: boolean
++      }
+       socketId = id
++      lastEventId = (event as MessageEvent<string>).lastEventId || lastEventId // the stream's starting point
+       restartAttempt = 0
+       for (const key of refused) console.warn(`Inertia could not subscribe to the live channel "${key}".`)
++      // A resumed stream replays the events it missed; any other reconnect reports the gap, and Inertia reloads every live prop.
++      if (interrupted && !resumed) setConnected(false)
++      interrupted = false
+       // Reported after the first connect too: Inertia refreshes live props on a reconnect only after it has seen one connect.
+       setConnected(true)
+     })
+     stream.addEventListener('inertia', (event) => {
+       if (source !== stream && draining !== stream) return
++      lastEventId = (event as MessageEvent<string>).lastEventId || lastEventId
+       const { channel, payload } = JSON.parse((event as MessageEvent<string>).data) as { channel: string; payload: unknown }
+       subscriptions.get(channel)?.handlers.forEach((handler) => handler(payload))
+     })
+@@ -117,11 +137,14 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+       draining?.close()
+       draining = null
+       socketId = null
+-      setConnected(false)
+-      // EventSource retries a dropped stream itself; a refused one (403, 400) is closed for good, so try again with a backoff.
++      // EventSource retries a dropped stream itself, sending the last event id; a refused one (403, 400) is closed for good, so try
++      // again with a backoff.
+       if (stream.readyState === EventSource.CLOSED) {
++        setConnected(false)
+         source = null
+         scheduleRestart()
++      } else if (connected) {
++        interrupted = true
+       }
+     }
+     if (!reported) {
+@@ -130,6 +153,31 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
+     }
+   }
+ 
++  // Over HTTP/1.1 a browser allows 6 connections per origin, and each tab's stream holds one, so a 7th tab cannot even load a page.
++  // A tab hidden for a while gives its stream back, and resumes from its last event id when it is shown again.
++  const pause = () => {
++    if (!source) return
++    paused = true
++    if (connected) interrupted = true
++    draining?.close()
++    draining = null
++    source.close()
++    source = null
++    socketId = null
++  }
++  if (closeWhenHidden !== false && typeof document !== 'undefined') {
++    const onVisibility = () => {
++      clearTimeout(hideTimer)
++      if (document.hidden) hideTimer = setTimeout(pause, closeWhenHidden)
++      else if (paused) {
++        paused = false
++        open()
++      }
++    }
++    document.addEventListener('visibilitychange', onVisibility)
++    onVisibility()
++  }
++
+   // Joins and leaves in one task (Inertia subscribes before it unsubscribes on a visit) reopen the stream once.
+   const reopen = () => {
+     if (pending) return
+diff --git a/src/Inertia.Net/LiveBackplane.cs b/src/Inertia.Net/LiveBackplane.cs
+index 08110fd..c620f7b 100644
+--- a/src/Inertia.Net/LiveBackplane.cs
++++ b/src/Inertia.Net/LiveBackplane.cs
+@@ -1,4 +1,3 @@
+-using System.Buffers;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Security.Cryptography;
+ using System.Runtime.InteropServices;
+@@ -78,8 +77,8 @@ public static class LiveWire
+     {
+         ArgumentNullException.ThrowIfNull(message);
+         var payload = JsonMarshal.GetRawUtf8Value(message.Payload);
+-        // Room for the whole message: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out.
+-        var buffer = new ArrayBufferWriter<byte>(payload.Length + 256);
++        // Room for the whole message: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out. Pooled: only the result is allocated.
++        using var buffer = new PooledBufferWriter(payload.Length + 256);
+         using (var writer = new Utf8JsonWriter(buffer))
+         {
+             writer.WriteStartObject();
+@@ -95,7 +94,7 @@ public static class LiveWire
+             writer.WriteEndObject();
+         }
+ 
+-        return buffer.WrittenSpan.ToArray();
++        return buffer.WrittenMemory.ToArray();
+     }
+ 
+     /// <summary>The same event without prop values: its clients reload the prop instead.</summary>
+@@ -247,20 +246,32 @@ public static class LiveWire
+ 
+ // The last slot is reserved for a gap. If a burst ends on a dropped message the reader
+ // still gets its gap, after every previously accepted message and before any later one.
+-internal sealed class LiveBackplaneInbox<T>(int capacity) where T : class
++// With a size, queued messages are also bounded to maxBytes; the reader reports each one it takes with Taken.
++internal sealed class LiveBackplaneInbox<T>(int capacity, Func<T, int>? size = null, long maxBytes = long.MaxValue) where T : class
+ {
+     private readonly Channel<T?> _channel = Channel.CreateBounded<T?>(new BoundedChannelOptions(capacity + 1) { SingleReader = true });
+     private readonly Lock _gate = new();
+     private bool _lastWasGap;
++    private long _bytes;
+ 
+     public ChannelReader<T?> Reader => _channel.Reader;
+ 
++    public void Taken(T? message)
++    {
++        if (message is not null && size is not null) Interlocked.Add(ref _bytes, -size(message));
++    }
++
+     public void Enqueue(T? message)
+     {
+         lock (_gate)
+         {
+-            if (message is not null && Reader.Count < capacity)
++            var bytes = message is null || size is null ? 0 : size(message);
++            // An empty inbox takes any message, so an oversized one is dropped by the reader (as malformed), not turned into a gap.
++            // Behind a queued gap nothing is taken until the inbox drains: the gap's resync covers those messages, and an overload
++            // makes one gap instead of one per freed slot.
++            if (message is not null && (Reader.Count == 0 || (!_lastWasGap && Reader.Count < capacity && bytes <= maxBytes - Volatile.Read(ref _bytes))))
+             {
++                Interlocked.Add(ref _bytes, bytes);
+                 _channel.Writer.TryWrite(message);
+                 _lastWasGap = false;
+             }
+diff --git a/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs b/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs
+index 63c415c..65257da 100644
+--- a/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs
++++ b/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs
+@@ -40,6 +40,10 @@ public sealed class LiveSseTests
+     {
+         public HttpResponseMessage Response { get; } = response;
+ 
++        public string? LastEventId { get; private set; }
++
++        public int? Retry { get; private set; }
++
+         public async Task<(string Event, string Data)> NextAsync(bool skipPings = true)
+         {
+             while (true)
+@@ -49,6 +53,8 @@ public sealed class LiveSseTests
+                 {
+                     if (line.StartsWith("event: ", StringComparison.Ordinal)) type = line[7..];
+                     else if (line.StartsWith("data: ", StringComparison.Ordinal)) data = line[6..];
++                    else if (line.StartsWith("id: ", StringComparison.Ordinal)) LastEventId = line[4..];
++                    else if (line.StartsWith("retry: ", StringComparison.Ordinal)) Retry = int.Parse(line[7..], System.Globalization.CultureInfo.InvariantCulture);
+                 }
+ 
+                 if (type is null) continue;
+@@ -65,11 +71,12 @@ public sealed class LiveSseTests
+         }
+     }
+ 
+-    private static async Task<Stream> OpenAsync(WebApplication app, string query, string? origin = null)
++    private static async Task<Stream> OpenAsync(WebApplication app, string query, string? origin = null, string? lastEventId = null)
+     {
+         using var request = new HttpRequestMessage(HttpMethod.Get, "/inertia-live" + query);
+         request.Headers.Accept.ParseAdd("text/event-stream");
+         if (origin is not null) request.Headers.Add("Origin", origin);
++        if (lastEventId is not null) request.Headers.Add("Last-Event-ID", lastEventId);
+         var response = await app.GetTestClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
+         return new Stream(response, new StreamReader(await response.Content.ReadAsStreamAsync(Ct)));
+     }
+@@ -139,6 +146,111 @@ public sealed class LiveSseTests
+         await connection.Queue.Reader.Completion.WaitAsync(Ct);
+     }
+ 
++    [Fact]
++    public async Task A_stream_that_reconnects_with_its_last_event_id_gets_what_it_missed_on_its_channels()
++    {
++        await using var app = await StartAsync();
++        var live = app.Services.GetRequiredService<IInertiaLive>();
++        string? lastId;
++        await using (var first = await OpenAsync(app, "?channel=public:stats"))
++        {
++            Assert.Equal("connected", (await first.NextAsync()).Event);
++            Assert.EndsWith(".0", first.LastEventId); // a quiet stream can resume from where it started
++            await live.PublishAsync(StatsChanged, cancellationToken: Ct);
++            Assert.Equal("inertia", (await first.NextAsync()).Event);
++            lastId = first.LastEventId;
++            Assert.NotNull(lastId);
++        }
++
++        await live.PublishAsync(Unrelated, cancellationToken: Ct);
++        await live.PublishAsync(StatsChanged, new Dictionary<string, int> { ["n"] = 2 }, cancellationToken: Ct);
++        await using var resumed = await OpenAsync(app, "?channel=public:stats", lastEventId: lastId);
++        Assert.True(JsonNode.Parse((await resumed.NextAsync()).Data)!["resumed"]!.GetValue<bool>());
++        var (type, data) = await resumed.NextAsync();
++        Assert.Equal("inertia", type);
++        Assert.Equal(2, JsonNode.Parse(data)!["payload"]!["__inertia"]!["props"]!["n"]!.GetValue<int>());
++
++        // Live events follow the replay, with nothing skipped or repeated.
++        await live.PublishAsync(StatsChanged, new Dictionary<string, int> { ["n"] = 3 }, cancellationToken: Ct);
++        Assert.Equal(3, JsonNode.Parse((await resumed.NextAsync()).Data)!["payload"]!["__inertia"]!["props"]!["n"]!.GetValue<int>());
++
++        // A stream the client reopens itself (a tab shown again) cannot set the header: the id comes in the URL.
++        await using var reopened = await OpenAsync(app, $"?channel=public:stats&lastEventId={resumed.LastEventId}");
++        Assert.True(JsonNode.Parse((await reopened.NextAsync()).Data)!["resumed"]!.GetValue<bool>());
++    }
++
++    [Fact]
++    public async Task A_stream_is_not_resumed_past_a_resync_an_evicted_event_or_an_unknown_id()
++    {
++        var connections = new SseLiveConnections(replayBytes: 1000);
++        var payload = JsonDocument.Parse("""{"n":"x"}""").RootElement;
++        var message = new LiveMessage(new LiveEvent("E", LiveChannel.Public("feed")), payload);
++        string Id(SseConnection c) => System.Text.Encoding.UTF8.GetString(c.Queue.Reader.TryRead(out var f) ? f : []).Split('\n').Single(l => l.StartsWith("id: ", StringComparison.Ordinal))[4..];
++        SseConnection Stream() => new(Guid.NewGuid().ToString("N"), ["public:feed"], 8);
++
++        var a = Stream();
++        connections.Add(a);
++        await connections.DeliverAsync(message, Ct);
++        var id = Id(a);
++        Assert.True(connections.Add(Stream(), id)); // nothing missed
++        await connections.DeliverAsync(message, Ct);
++        var b = Stream();
++        Assert.True(connections.Add(b, id));
++        Assert.Single(b.Replay);
++
++        // An event with its frame counts ~490 bytes, so 1,000 bytes keep two: three more evict the event after `id`.
++        for (var i = 0; i < 3; i++) await connections.DeliverAsync(message, Ct);
++        Assert.False(connections.Add(Stream(), id));
++        Assert.False(connections.Add(Stream(), "garbage"));
++        Assert.False(connections.Add(Stream(), id.Split('.')[0] + ".999"));
++
++        var c = Stream();
++        connections.Add(c);
++        await connections.DeliverAsync(message, Ct);
++        var latest = Id(c);
++        Assert.True(connections.Add(Stream(), latest));
++        await connections.ResyncAsync(Ct);
++        Assert.False(connections.Add(Stream(), latest));
++    }
++
++    [Fact]
++    public async Task Open_streams_closes_and_reconnects_are_measured()
++    {
++        await using var app = await StartAsync();
++        var factory = app.Services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>();
++        var measured = new System.Collections.Concurrent.ConcurrentBag<(string Name, long Value, string? Tag)>();
++        using var listener = new System.Diagnostics.Metrics.MeterListener();
++        listener.InstrumentPublished = (instrument, l) =>
++        {
++            if (instrument.Meter.Scope == factory && instrument.Name.StartsWith("inertia.live.sse.", StringComparison.Ordinal)) l.EnableMeasurementEvents(instrument);
++        };
++        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => measured.Add((instrument.Name, value, tags.Length > 0 ? tags[0].Value as string : null)));
++        listener.SetMeasurementEventCallback<int>((instrument, value, tags, _) => measured.Add((instrument.Name, value, null)));
++        listener.Start();
++
++        await using var stream = await OpenAsync(app, "?channel=public:stats", lastEventId: "00000000.1");
++        Assert.Equal("connected", (await stream.NextAsync()).Event);
++        listener.RecordObservableInstruments();
++        await app.Services.GetRequiredService<SseLiveConnections>().ResyncAsync(Ct);
++
++        Assert.Contains(("inertia.live.sse.streams", 1L, (string?)null), measured);
++        Assert.Contains(("inertia.live.sse.reconnects", 1L, (string?)"reload"), measured);
++        Assert.Contains(("inertia.live.sse.closed", 1L, (string?)"resync"), measured);
++    }
++
++    [Fact]
++    public async Task A_stopping_app_ends_each_stream_with_a_spread_out_retry()
++    {
++        await using var app = await StartAsync();
++        await using var stream = await OpenAsync(app, "?channel=public:stats");
++        Assert.Equal("connected", (await stream.NextAsync()).Event);
++
++        var stop = app.StopAsync(Ct);
++        Assert.Equal("ping", (await stream.NextAsync(skipPings: false)).Event);
++        Assert.InRange(stream.Retry!.Value, 1_000, (int)SseLiveConnections.ResyncSpread.TotalMilliseconds);
++        await stop.WaitAsync(TimeSpan.FromSeconds(10), Ct);
++    }
++
+     [Fact]
+     public async Task A_closed_stream_that_does_not_end_is_aborted_and_one_that_ends_is_not()
+     {
+@@ -233,7 +345,7 @@ public sealed class LiveSseTests
+     [Fact]
+     public async Task An_event_is_encoded_once_for_every_subscriber_and_a_resync_asks_for_a_spread_out_reconnect()
+     {
+-        var connections = new SseLiveConnections();
++        var connections = new SseLiveConnections(replayBytes: 0);
+         var a = new SseConnection("a", ["public:feed"], 4);
+         var b = new SseConnection("b", ["public:feed"], 4);
+         connections.Add(a);
+@@ -243,7 +355,7 @@ public sealed class LiveSseTests
+         Assert.True(a.Queue.Reader.TryRead(out var first));
+         Assert.True(b.Queue.Reader.TryRead(out var second));
+         Assert.Same(first, second);
+-        Assert.Equal("""{"channel":"public:feed","payload":{"n":"x"}}""", System.Text.Encoding.UTF8.GetString(first));
++        Assert.Equal("event: inertia\ndata: {\"channel\":\"public:feed\",\"payload\":{\"n\":\"x\"}}\n\n", System.Text.Encoding.UTF8.GetString(first));
+ 
+         await using var stream = InertiaLiveSseExtensions.StreamAsync(a, "{}"u8.ToArray(), TimeSpan.FromMinutes(1), null, TimeProvider.System, Ct)
+             .GetAsyncEnumerator(Ct);
+@@ -437,21 +549,22 @@ public sealed class LiveSseTests
+ /// <summary>The SSE stream's bytes are written by hand: they must match what <see cref="System.Net.ServerSentEvents.SseFormatter"/> writes.</summary>
+ public sealed class LiveSseWireTests
+ {
+-    public static TheoryData<string, string, int?> Items => new()
++    public static TheoryData<string, string, int?, string?> Items => new()
+     {
+-        { "connected", """{"id":"a","refused":[]}""", null },
+-        { "inertia", """{"channel":"public:feed","payload":{"n":"x\ny"}}""", null },
+-        { "ping", "", null },
+-        { "ping", "", 7345 },
++        { "connected", """{"id":"a","refused":[]}""", null, null },
++        { "connected", """{"id":"a","refused":[]}""", null, "0a1b2c3d.42" },
++        { "ping", "", null, null },
++        { "ping", "", 7345, null },
+     };
+ 
+     [Theory]
+     [MemberData(nameof(Items))]
+-    public async Task Events_are_written_as_the_formatter_writes_them(string type, string data, int? retryMilliseconds)
++    public async Task Events_are_written_as_the_formatter_writes_them(string type, string data, int? retryMilliseconds, string? id)
+     {
+         var item = new System.Net.ServerSentEvents.SseItem<ReadOnlyMemory<byte>>(System.Text.Encoding.UTF8.GetBytes(data), type)
+         {
+             ReconnectionInterval = retryMilliseconds is { } ms ? TimeSpan.FromMilliseconds(ms) : null,
++            EventId = id,
+         };
+         using var expected = new MemoryStream();
+         await System.Net.ServerSentEvents.SseFormatter.WriteAsync(ToAsync(item), expected, static (i, w) => System.Buffers.BuffersExtensions.Write(w, i.Data.Span), TestContext.Current.CancellationToken);
+@@ -463,16 +576,28 @@ public sealed class LiveSseWireTests
+         Assert.Equal(System.Text.Encoding.UTF8.GetString(expected.ToArray()), System.Text.Encoding.UTF8.GetString(System.Buffers.BuffersExtensions.ToArray(read.Buffer)));
+     }
+ 
++    [Theory]
++    [InlineData(null)]
++    [InlineData("0a1b2c3d.42")]
++    public async Task A_live_event_frame_is_what_the_formatter_writes(string? id)
++    {
++        var payload = JsonDocument.Parse("""{"n":"x\ny"}""").RootElement;
++        var item = new System.Net.ServerSentEvents.SseItem<string>("""{"channel":"public:feed","payload":{"n":"x\ny"}}""", "inertia") { EventId = id };
++        using var expected = new MemoryStream();
++        await System.Net.ServerSentEvents.SseFormatter.WriteAsync(ToAsync(item), expected, TestContext.Current.CancellationToken);
++        Assert.Equal(System.Text.Encoding.UTF8.GetString(expected.ToArray()), System.Text.Encoding.UTF8.GetString(SseLiveConnections.Event("public:feed", payload, id)));
++    }
++
+     [Fact]
+     public async Task An_indented_payload_is_sent_on_one_data_line()
+     {
+-        var connections = new SseLiveConnections();
++        var connections = new SseLiveConnections(replayBytes: 0);
+         var connection = new SseConnection("a", ["public:feed"], 4);
+         connections.Add(connection);
+         var payload = JsonDocument.Parse("{\n  \"n\": \"x\"\n}").RootElement;
+         await connections.DeliverAsync(new LiveMessage(new LiveEvent("E", LiveChannel.Public("feed")), payload), TestContext.Current.CancellationToken);
+         Assert.True(connection.Queue.Reader.TryRead(out var data));
+-        Assert.DoesNotContain((byte)'\n', data);
++        Assert.Equal("event: inertia\ndata: {\"channel\":\"public:feed\",\"payload\":{\"n\":\"x\"}}\n\n", System.Text.Encoding.UTF8.GetString(data));
+     }
+ 
+     private static async IAsyncEnumerable<T> ToAsync<T>(T item)
+diff --git a/tests/Inertia.Net.Tests/LiveBackplaneTests.cs b/tests/Inertia.Net.Tests/LiveBackplaneTests.cs
+index 9ed9127..d770f9b 100644
+--- a/tests/Inertia.Net.Tests/LiveBackplaneTests.cs
++++ b/tests/Inertia.Net.Tests/LiveBackplaneTests.cs
+@@ -36,6 +36,24 @@ public sealed class LiveBackplaneTests
+         Assert.Equal("after", last);
+     }
+ 
++    [Fact]
++    public void An_overflowed_inbox_takes_nothing_behind_its_gap_until_drained_and_bounds_bytes()
++    {
++        var inbox = new LiveBackplaneInbox<string>(10, static s => s.Length, maxBytes: 4);
++        inbox.Enqueue("aaa");
++        inbox.Enqueue("bb"); // over 4 bytes: a gap
++        Assert.True(inbox.Reader.TryRead(out var first));
++        inbox.Taken(first);
++        inbox.Enqueue("c"); // behind the queued gap: dropped, no second gap
++        Assert.True(inbox.Reader.TryRead(out var gap));
++        Assert.Null(gap);
++        Assert.False(inbox.Reader.TryRead(out _));
++
++        inbox.Enqueue("too large for the budget"); // an empty inbox takes anything, so the reader drops it as malformed
++        Assert.True(inbox.Reader.TryRead(out var large));
++        Assert.Equal("too large for the budget", large);
++    }
++
+     private sealed class RecordingTransport : IInertiaLiveLocalTransport
+     {
+         public List<LiveMessage> Delivered { get; } = [];
+diff --git a/tests/e2e/specs/live.spec.ts b/tests/e2e/specs/live.spec.ts
+index b25035b..6ef9768 100644
+--- a/tests/e2e/specs/live.spec.ts
++++ b/tests/e2e/specs/live.spec.ts
+@@ -1,4 +1,5 @@
+ import { expect, test, type Page, type Request } from '@playwright/test'
++import net from 'node:net'
+ 
+ // Live props over SignalR, or Server-Sent Events with LIVE_TRANSPORT=sse: each sample's /live page (contract in samples/README.md).
+ 
+@@ -132,6 +133,46 @@ test('events missed while disconnected are caught up on reconnect', async ({ pag
+   await expect.poll(() => page.evaluate(() => (window as any).__inertiaLive.state)).toBe('Connected')
+ })
+ 
++test('a dropped stream resumes with the events it missed instead of reloading every live prop', async ({ page, request, baseURL }) => {
++  test.skip(process.env.LIVE_TRANSPORT !== 'sse', 'Last-Event-ID replay is the SSE transport')
++  // The page goes through a TCP proxy that can cut its connections, as a network drop would.
++  const target = new URL(baseURL!)
++  const sockets = new Set<net.Socket>()
++  const proxy = net.createServer((client) => {
++    const server = net.connect(Number(target.port), target.hostname)
++    sockets.add(client)
++    client.pipe(server).pipe(client)
++    client.on('error', () => server.destroy()).on('close', () => server.destroy())
++    server.on('error', () => client.destroy()).on('close', () => client.destroy())
++  })
++  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
++  const proxied = `http://localhost:${(proxy.address() as net.AddressInfo).port}`
++  try {
++    const reloads = watchReloads(page)
++    const streams: Request[] = []
++    page.on('request', (r) => {
++      if (new URL(r.url()).pathname === '/inertia-live') streams.push(r)
++    })
++    await page.goto(`${proxied}/live`)
++    await expect(page.getByTestId('counter')).toHaveText('0')
++    await expect.poll(() => page.evaluate(() => (window as any).__inertiaLive.state)).toBe('Connected')
++    await request.post('/__e2e/live/increment-with-value') // the stream now has an event id
++    await expect(page.getByTestId('counter')).toHaveText('1')
++
++    // EventSource reconnects by itself with the last event id, and the server replays what the stream missed.
++    for (const socket of sockets) socket.destroy()
++    await request.post('/__e2e/live/increment')
++
++    await expect(page.getByTestId('counter')).toHaveText('2', { timeout: 15_000 })
++    await page.waitForTimeout(500)
++    expect((await streams.at(-1)!.allHeaders())['last-event-id']).toBeTruthy() // sent by EventSource, not the helper
++    // Only the replayed event's prop reloads; a reconnect that is not resumed reloads every live prop (counter and inbox).
++    expect(reloads.map((r) => r.headers()['x-inertia-partial-data'])).toEqual(['counter'])
++  } finally {
++    proxy.close()
++  }
++})
++
+ test('a live listener that returns false holds the update back', async ({ page, request }) => {
+   const { reloads } = await openLive(page)
+   await page.getByTestId('hold-updates').check()

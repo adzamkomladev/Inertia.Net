@@ -1,0 +1,136 @@
+diff --git a/src/Inertia.Net/InertiaStateStore.cs b/src/Inertia.Net/InertiaStateStore.cs
+index 8fd70de..625e896 100644
+--- a/src/Inertia.Net/InertiaStateStore.cs
++++ b/src/Inertia.Net/InertiaStateStore.cs
+@@ -229,57 +229,79 @@ internal static class InertiaStateSerializer
+             return false;
+         }
+ 
++        // A reader, not a JsonDocument: only flash values need a JsonElement (each its own small document).
+         try
+         {
+-            using var document = JsonDocument.Parse(state);
+-            var root = document.RootElement;
+-            if (root.ValueKind != JsonValueKind.Object)
++            var reader = new Utf8JsonReader(state);
++            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+             {
+                 return false;
+             }
+ 
+             // Validate everything before touching the feature, so malformed state restores nothing.
+-            var errors = new List<(string Bag, string Field, string[] Messages)>();
+-            if (root.TryGetProperty("errors", out var bags))
++            List<(string Bag, string Field, string[] Messages)>? errors = null;
++            List<(string Key, JsonElement Value)>? flash = null;
++            bool clearHistory = false, preserveFragment = false;
++            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+             {
+-                foreach (var bag in bags.EnumerateObject())
++                if (reader.ValueTextEquals("errors"u8))
+                 {
+-                    foreach (var field in bag.Value.EnumerateObject())
++                    Expect(ref reader, JsonTokenType.StartObject);
++                    while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+                     {
+-                        var messages = new string[field.Value.GetArrayLength()];
+-                        var i = 0;
+-                        foreach (var message in field.Value.EnumerateArray())
++                        var bag = reader.GetString()!;
++                        Expect(ref reader, JsonTokenType.StartObject);
++                        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+                         {
+-                            messages[i++] = message.GetString() ?? "";
++                            var field = reader.GetString()!;
++                            Expect(ref reader, JsonTokenType.StartArray);
++                            var messages = new List<string>(1);
++                            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
++                            {
++                                messages.Add(reader.GetString() ?? "");
++                            }
++
++                            (errors ??= []).Add((bag, field, [.. messages]));
+                         }
+-
+-                        errors.Add((bag.Name, field.Name, messages));
+                     }
+                 }
++                else if (reader.ValueTextEquals("flash"u8))
++                {
++                    Expect(ref reader, JsonTokenType.StartObject);
++                    while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
++                    {
++                        var key = reader.GetString()!;
++                        reader.Read();
++                        (flash ??= []).Add((key, JsonElement.ParseValue(ref reader)));
++                    }
++                }
++                else
++                {
++                    var clear = reader.ValueTextEquals("clearHistory"u8);
++                    var preserve = !clear && reader.ValueTextEquals("preserveFragment"u8);
++                    reader.Read();
++                    clearHistory |= clear && reader.TokenType == JsonTokenType.True;
++                    preserveFragment |= preserve && reader.TokenType == JsonTokenType.True;
++                    reader.Skip();
++                }
+             }
+ 
+-            var flash = new List<(string Key, JsonElement Value)>();
+-            if (root.TryGetProperty("flash", out var flashElement))
++            if (reader.TokenType != JsonTokenType.EndObject || reader.Read())
+             {
+-                foreach (var item in flashElement.EnumerateObject())
+-                {
+-                    flash.Add((item.Name, item.Value.Clone()));
+-                }
++                return false;
+             }
+ 
+-            foreach (var (bag, field, messages) in errors)
++            foreach (var (bag, field, messages) in errors ?? [])
+             {
+                 feature.RestoreError(bag, field, messages);
+             }
+ 
+-            foreach (var (key, value) in flash)
++            foreach (var (key, value) in flash ?? [])
+             {
+                 feature.RestoreFlash(key, value);
+             }
+ 
+-            feature.RestoreFlags(
+-                root.TryGetProperty("clearHistory", out var clear) && clear.ValueKind == JsonValueKind.True,
+-                root.TryGetProperty("preserveFragment", out var preserve) && preserve.ValueKind == JsonValueKind.True);
++            feature.RestoreFlags(clearHistory, preserveFragment);
+             return true;
+         }
+         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+@@ -287,4 +309,12 @@ internal static class InertiaStateSerializer
+             return false;
+         }
+     }
++
++    private static void Expect(ref Utf8JsonReader reader, JsonTokenType type)
++    {
++        if (!reader.Read() || reader.TokenType != type)
++        {
++            throw new JsonException();
++        }
++    }
+ }
+diff --git a/tests/Inertia.Net.Tests/StateStoreTests.cs b/tests/Inertia.Net.Tests/StateStoreTests.cs
+index a8ab487..1af3520 100644
+--- a/tests/Inertia.Net.Tests/StateStoreTests.cs
++++ b/tests/Inertia.Net.Tests/StateStoreTests.cs
+@@ -282,6 +282,10 @@ public class StateStoreTests
+     [InlineData("[]")]
+     [InlineData("{\"errors\":{\"default\":{\"f\":\"not an array\"}}}")]
+     [InlineData("{not json")]
++    [InlineData("{}x")]
++    [InlineData("{\"errors\":null}")]
++    [InlineData("{\"flash\":[]}")]
++    [InlineData("{\"flash\":{\"a\":1},\"errors\":{\"default\":{\"f\":[1]}}}")]
+     public void Malformed_state_restores_nothing(string json)
+     {
+         var feature = new InertiaFeature();

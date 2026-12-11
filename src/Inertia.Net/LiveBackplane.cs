@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
@@ -78,8 +77,8 @@ public static class LiveWire
     {
         ArgumentNullException.ThrowIfNull(message);
         var payload = JsonMarshal.GetRawUtf8Value(message.Payload);
-        // Room for the whole message: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out.
-        var buffer = new ArrayBufferWriter<byte>(payload.Length + 256);
+        // Room for the whole message: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out. Pooled: only the result is allocated.
+        using var buffer = new PooledBufferWriter(payload.Length + 256);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
@@ -95,7 +94,7 @@ public static class LiveWire
             writer.WriteEndObject();
         }
 
-        return buffer.WrittenSpan.ToArray();
+        return buffer.WrittenMemory.ToArray();
     }
 
     /// <summary>The same event without prop values: its clients reload the prop instead.</summary>
@@ -247,20 +246,32 @@ public static class LiveWire
 
 // The last slot is reserved for a gap. If a burst ends on a dropped message the reader
 // still gets its gap, after every previously accepted message and before any later one.
-internal sealed class LiveBackplaneInbox<T>(int capacity) where T : class
+// With a size, queued messages are also bounded to maxBytes; the reader reports each one it takes with Taken.
+internal sealed class LiveBackplaneInbox<T>(int capacity, Func<T, int>? size = null, long maxBytes = long.MaxValue) where T : class
 {
     private readonly Channel<T?> _channel = Channel.CreateBounded<T?>(new BoundedChannelOptions(capacity + 1) { SingleReader = true });
     private readonly Lock _gate = new();
     private bool _lastWasGap;
+    private long _bytes;
 
     public ChannelReader<T?> Reader => _channel.Reader;
+
+    public void Taken(T? message)
+    {
+        if (message is not null && size is not null) Interlocked.Add(ref _bytes, -size(message));
+    }
 
     public void Enqueue(T? message)
     {
         lock (_gate)
         {
-            if (message is not null && Reader.Count < capacity)
+            var bytes = message is null || size is null ? 0 : size(message);
+            // An empty inbox takes any message, so an oversized one is dropped by the reader (as malformed), not turned into a gap.
+            // Behind a queued gap nothing is taken until the inbox drains: the gap's resync covers those messages, and an overload
+            // makes one gap instead of one per freed slot.
+            if (message is not null && (Reader.Count == 0 || (!_lastWasGap && Reader.Count < capacity && bytes <= maxBytes - Volatile.Read(ref _bytes))))
             {
+                Interlocked.Add(ref _bytes, bytes);
                 _channel.Writer.TryWrite(message);
                 _lastWasGap = false;
             }
@@ -384,6 +395,7 @@ internal sealed partial class LiveBackplaneRelay : IInertiaLiveBroadcaster, IAsy
             return;
         }
 
+        if (message.Event == InertiaLocalCache.Event) return; // a cache invalidation: InertiaLocalCache reads it
         _metrics.RecordBackplane(InertiaMetrics.BackplaneReceived, _tag);
         if (reference is not null)
         {

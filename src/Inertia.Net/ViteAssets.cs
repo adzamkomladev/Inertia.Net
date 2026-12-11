@@ -4,7 +4,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
@@ -430,8 +429,7 @@ public sealed class ViteAssets
 
         public static ManifestState Load(string path)
         {
-            using var stream = File.OpenRead(path);
-            var chunks = JsonSerializer.Deserialize(stream, InertiaJsonContext.Default.DictionaryStringViteManifestChunk)
+            var chunks = ViteManifestChunk.ParseManifest(File.ReadAllBytes(path))
                 ?? throw new InvalidOperationException($"Vite manifest '{path}' is empty.");
             return new ManifestState { Path = path, Chunks = chunks };
         }
@@ -484,33 +482,111 @@ internal sealed class TagSet
 /// <summary>One entry of the Vite manifest.</summary>
 internal sealed class ViteManifestChunk
 {
-    [JsonPropertyName("file")]
     public string File { get; set; } = "";
 
-    [JsonPropertyName("src")]
     public string? Src { get; set; }
 
-    [JsonPropertyName("css")]
     public string[]? Css { get; set; }
 
-    [JsonPropertyName("assets")]
     public string[]? Assets { get; set; }
 
-    [JsonPropertyName("isEntry")]
     public bool IsEntry { get; set; }
 
-    [JsonPropertyName("name")]
     public string? Name { get; set; }
 
-    [JsonPropertyName("isDynamicEntry")]
     public bool IsDynamicEntry { get; set; }
 
-    [JsonPropertyName("imports")]
     public string[]? Imports { get; set; }
 
-    [JsonPropertyName("dynamicImports")]
     public string[]? DynamicImports { get; set; }
 
-    [JsonPropertyName("integrity")]
     public string? Integrity { get; set; }
+
+    /// <summary>
+    /// The manifest as the serializer read it (case-sensitive names, unknown members skipped, last duplicate wins, null for a JSON null),
+    /// with a reader instead of serializer metadata: building that metadata cost the first page tens of millions of instructions.
+    /// </summary>
+    /// <exception cref="JsonException">The JSON is malformed or a member has the wrong type.</exception>
+    internal static Dictionary<string, ViteManifestChunk>? ParseManifest(ReadOnlySpan<byte> json)
+    {
+        if (json.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF])) json = json[3..]; // the serializer skips a UTF-8 BOM
+        var reader = new Utf8JsonReader(json);
+        reader.Read();
+        if (reader.TokenType == JsonTokenType.Null) return null;
+        Expect(ref reader, JsonTokenType.StartObject);
+        var chunks = new Dictionary<string, ViteManifestChunk>();
+        while (NextMember(ref reader, out var key))
+        {
+            reader.Read();
+            chunks[key] = reader.TokenType == JsonTokenType.Null ? null! : ReadChunk(ref reader);
+        }
+
+        if (reader.Read()) throw Unexpected(ref reader); // content after the root object
+        return chunks;
+    }
+
+    private static ViteManifestChunk ReadChunk(ref Utf8JsonReader reader)
+    {
+        Expect(ref reader, JsonTokenType.StartObject);
+        var chunk = new ViteManifestChunk();
+        while (NextMember(ref reader, out var name))
+        {
+            reader.Read();
+            switch (name)
+            {
+                case "file": chunk.File = ReadString(ref reader)!; break;
+                case "src": chunk.Src = ReadString(ref reader); break;
+                case "css": chunk.Css = ReadStrings(ref reader); break;
+                case "assets": chunk.Assets = ReadStrings(ref reader); break;
+                case "isEntry": chunk.IsEntry = ReadBool(ref reader); break;
+                case "name": chunk.Name = ReadString(ref reader); break;
+                case "isDynamicEntry": chunk.IsDynamicEntry = ReadBool(ref reader); break;
+                case "imports": chunk.Imports = ReadStrings(ref reader); break;
+                case "dynamicImports": chunk.DynamicImports = ReadStrings(ref reader); break;
+                case "integrity": chunk.Integrity = ReadString(ref reader); break;
+                default: reader.Skip(); break;
+            }
+        }
+
+        return chunk;
+    }
+
+    // Moves to the next member name of the current object; false at its end.
+    private static bool NextMember(ref Utf8JsonReader reader, out string name)
+    {
+        reader.Read();
+        name = reader.TokenType == JsonTokenType.PropertyName ? reader.GetString()! : "";
+        return reader.TokenType == JsonTokenType.PropertyName;
+    }
+
+    private static string? ReadString(ref Utf8JsonReader reader) => reader.TokenType switch
+    {
+        JsonTokenType.String => reader.GetString(),
+        JsonTokenType.Null => null,
+        _ => throw Unexpected(ref reader),
+    };
+
+    private static bool ReadBool(ref Utf8JsonReader reader) => reader.TokenType switch
+    {
+        JsonTokenType.True => true,
+        JsonTokenType.False => false,
+        _ => throw Unexpected(ref reader),
+    };
+
+    private static string[]? ReadStrings(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType == JsonTokenType.Null) return null;
+        Expect(ref reader, JsonTokenType.StartArray);
+        var items = new List<string>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray) items.Add(ReadString(ref reader)!);
+        return [.. items];
+    }
+
+    private static void Expect(ref Utf8JsonReader reader, JsonTokenType type)
+    {
+        if (reader.TokenType != type) throw Unexpected(ref reader);
+    }
+
+    private static JsonException Unexpected(ref Utf8JsonReader reader) =>
+        new($"Unexpected {reader.TokenType} in the Vite manifest at byte {reader.TokenStartIndex}.");
 }

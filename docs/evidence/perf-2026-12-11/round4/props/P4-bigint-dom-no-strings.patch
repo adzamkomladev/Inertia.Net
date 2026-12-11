@@ -1,0 +1,63 @@
+diff --git a/src/Inertia.Net/BigIntegerConverters.cs b/src/Inertia.Net/BigIntegerConverters.cs
+index f137e09..c003d1e 100644
+--- a/src/Inertia.Net/BigIntegerConverters.cs
++++ b/src/Inertia.Net/BigIntegerConverters.cs
+@@ -40,7 +40,10 @@ internal static class BigIntegerConverters
+                         continue;
+                     }
+ 
+-                    writer.WritePropertyName(property.Name);
++                    // The raw name is the written one unless it holds escapes: no string for it.
++                    var name = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8PropertyName(property);
++                    if (name.Contains((byte)'\\')) writer.WritePropertyName(property.Name);
++                    else writer.WritePropertyName(name);
+                     WriteElement(writer, property.Value);
+                 }
+                 writer.WriteEndObject();
+@@ -50,9 +53,10 @@ internal static class BigIntegerConverters
+                 foreach (var item in element.EnumerateArray()) WriteElement(writer, item);
+                 writer.WriteEndArray();
+                 break;
+-            case JsonValueKind.Number when IsUnsafeInteger(element, out var number):
++            case JsonValueKind.Number when IsUnsafeInteger(element):
++                // A JSON integer token is already the canonical digits (no '+', no leading zeros) that BigInteger.ToString writes.
+                 writer.WriteStartObject();
+-                writer.WriteString("$bigint", number.ToString(CultureInfo.InvariantCulture));
++                writer.WriteString("$bigint"u8, System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(element));
+                 writer.WriteEndObject();
+                 break;
+             default:
+@@ -93,28 +97,18 @@ internal static class BigIntegerConverters
+     private static bool IsVerbatim(JsonElement element) => element.ValueKind switch
+     {
+         JsonValueKind.Object or JsonValueKind.Array => false,
+-        JsonValueKind.Number => !IsUnsafeInteger(element, out _),
++        JsonValueKind.Number => !IsUnsafeInteger(element),
+         _ => true,
+     };
+ 
+-    private static bool IsUnsafeInteger(JsonElement element, out BigInteger number)
++    private static bool IsUnsafeInteger(JsonElement element)
+     {
+-        number = default;
+-        if (element.TryGetInt64(out var safe) && safe >= -MaxSafeInteger && safe <= MaxSafeInteger)
+-        {
+-            return false;
+-        }
++        if (element.TryGetInt64(out var value)) return value is < -MaxSafeInteger or > MaxSafeInteger;
+ 
+-        // A fraction or an exponent is not an integer token: skip the parse (and the raw text string it used to need).
+-        var raw = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(element);
+-        return raw.IndexOfAny((byte)'.', (byte)'e', (byte)'E') < 0
+-            && TryParse(raw, out number)
+-            && BigInteger.Abs(number) > MaxSafeInteger;
++        // Not an Int64: an integer token (no fraction, no exponent) is beyond the Int64 range, so beyond ±(2^53−1) too.
++        return System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(element).IndexOfAny((byte)'.', (byte)'e', (byte)'E') < 0;
+     }
+ 
+-    private static bool TryParse<T>(ReadOnlySpan<byte> utf8, out T number) where T : INumberBase<T> =>
+-        T.TryParse(utf8, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out number!);
+-
+     internal static void WriteNode(Utf8JsonWriter writer, JsonNode node, JsonSerializerOptions options)
+     {
+         switch (node)

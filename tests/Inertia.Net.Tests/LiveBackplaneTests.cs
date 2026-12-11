@@ -36,6 +36,24 @@ public sealed class LiveBackplaneTests
         Assert.Equal("after", last);
     }
 
+    [Fact]
+    public void An_overflowed_inbox_takes_nothing_behind_its_gap_until_drained_and_bounds_bytes()
+    {
+        var inbox = new LiveBackplaneInbox<string>(10, static s => s.Length, maxBytes: 4);
+        inbox.Enqueue("aaa");
+        inbox.Enqueue("bb"); // over 4 bytes: a gap
+        Assert.True(inbox.Reader.TryRead(out var first));
+        inbox.Taken(first);
+        inbox.Enqueue("c"); // behind the queued gap: dropped, no second gap
+        Assert.True(inbox.Reader.TryRead(out var gap));
+        Assert.Null(gap);
+        Assert.False(inbox.Reader.TryRead(out _));
+
+        inbox.Enqueue("too large for the budget"); // an empty inbox takes anything, so the reader drops it as malformed
+        Assert.True(inbox.Reader.TryRead(out var large));
+        Assert.Equal("too large for the budget", large);
+    }
+
     private sealed class RecordingTransport : IInertiaLiveLocalTransport
     {
         public List<LiveMessage> Delivered { get; } = [];

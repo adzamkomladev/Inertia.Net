@@ -187,7 +187,8 @@ internal sealed partial class RedisLiveBackplane : IInertiaLiveBackplane, IDispo
         }
 
         private readonly List<Shard> _shards = [];
-        private readonly LiveBackplaneInbox<byte[]> _inbox = new(256);
+        // Deep enough for a burst from a worker (256 overflowed on 1,000 publishes and resynced every client); bounded in bytes too.
+        private readonly LiveBackplaneInbox<byte[]> _inbox = new(10_000, static m => m.Length, 64 * 1024 * 1024);
         private readonly CancellationTokenSource _stopping = new();
         private CancellationTokenSource _generation = new();
         private readonly Task _dispatch;
@@ -285,6 +286,7 @@ internal sealed partial class RedisLiveBackplane : IInertiaLiveBackplane, IDispo
             {
                 await foreach (var message in _inbox.Reader.ReadAllAsync(_stopping.Token))
                 {
+                    _inbox.Taken(message);
                     try
                     {
                         if (message is null) _missed();

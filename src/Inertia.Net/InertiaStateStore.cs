@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -6,6 +7,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -39,18 +41,53 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
     // Flash and errors live for one redirect; a captured cookie must not stay valid for ever.
     internal static readonly TimeSpan Lifetime = TimeSpan.FromDays(1);
 
-    private readonly ITimeLimitedDataProtector _protector;
+    private readonly Func<IDataProtectionProvider> _dataProtection;
+    private readonly string? _mount;
+    private ITimeLimitedDataProtector? _protector;
     private readonly string _cookieName;
     private readonly CookieSecurePolicy _securePolicy;
     private readonly ILogger _logger;
+    private readonly bool _remember;
+
+    // Unprotecting costs about 84k instructions (Data Protection derives keys for every payload), and the request after a redirect
+    // usually reaches the process that wrote the cookie. So, with State.RememberWrittenCookies, each cookie this store writes is remembered with its state, used once,
+    // for at most a minute; any other value, or a replayed one, is unprotected as before. Bounded: cleared when full.
+    internal const int MemoLimit = 1024;
+    internal const long MemoMilliseconds = 60_000;
+    // Fixed lock count, and a counter of its own: ConcurrentDictionary.Count takes every lock, and its lock array grows with the
+    // table (measured: about 110k instructions per write once 1024 entries had been held).
+    private readonly ConcurrentDictionary<string, (byte[] State, long Until)> _written = new(Environment.ProcessorCount, 31, StringComparer.Ordinal);
+    private int _writtenCount;
 
     public CookieInertiaStateStore(IDataProtectionProvider dataProtection, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
+        : this(() => dataProtection, options, logger)
     {
-        var protector = dataProtection.CreateProtector("Inertia.Net.State.v3");
-        _protector = (options.Value.Mount is { } mount ? protector.CreateProtector(mount) : protector).ToTimeLimitedDataProtector();
+    }
+
+    // Data Protection is resolved on the first state cookie, not at startup: a GET without the cookie never builds its services.
+    [ActivatorUtilitiesConstructor]
+    public CookieInertiaStateStore(IServiceProvider services, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
+        : this(services.GetRequiredService<IDataProtectionProvider>, options, logger)
+    {
+    }
+
+    private CookieInertiaStateStore(Func<IDataProtectionProvider> dataProtection, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
+    {
+        _dataProtection = dataProtection;
+        _mount = options.Value.Mount;
         _cookieName = options.Value.State.CookieName;
         _securePolicy = options.Value.State.CookieSecurePolicy;
+        _remember = options.Value.State.RememberWrittenCookies;
         _logger = logger;
+    }
+
+    // A race creates two equal protectors; either is fine.
+    private ITimeLimitedDataProtector Protector => _protector ??= CreateProtector();
+
+    private ITimeLimitedDataProtector CreateProtector()
+    {
+        var protector = _dataProtection().CreateProtector("Inertia.Net.State.v3");
+        return (_mount is { } mount ? protector.CreateProtector(mount) : protector).ToTimeLimitedDataProtector();
     }
 
     public ValueTask<byte[]?> LoadAsync(HttpContext httpContext)
@@ -61,9 +98,15 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
             return ValueTask.FromResult<byte[]?>(null);
         }
 
+        if (_remember && _written.TryRemove(value, out var written))
+        {
+            Interlocked.Decrement(ref _writtenCount);
+            if (Environment.TickCount64 < written.Until) return ValueTask.FromResult<byte[]?>(written.State);
+        }
+
         try
         {
-            return ValueTask.FromResult<byte[]?>(_protector.Unprotect(WebEncoders.Base64UrlDecode(value)));
+            return ValueTask.FromResult<byte[]?>(Protector.Unprotect(WebEncoders.Base64UrlDecode(value)));
         }
         catch (Exception ex) when (ex is CryptographicException or FormatException)
         {
@@ -74,10 +117,20 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
 
     public ValueTask SaveAsync(HttpContext httpContext, byte[] state)
     {
-        var value = WebEncoders.Base64UrlEncode(_protector.Protect(state, Lifetime));
+        var value = WebEncoders.Base64UrlEncode(Protector.Protect(state, Lifetime));
         if (value.Length > SizeWarningThreshold)
         {
             LogTooLarge(_logger, _cookieName, value.Length);
+        }
+        else if (_remember)
+        {
+            if (Interlocked.Increment(ref _writtenCount) > MemoLimit)
+            {
+                _written.Clear(); // approximate under races: it only bounds the memory
+                Volatile.Write(ref _writtenCount, 1);
+            }
+
+            _written[value] = (state, Environment.TickCount64 + MemoMilliseconds);
         }
 
         httpContext.Response.Cookies.Append(_cookieName, value, CreateCookieOptions(httpContext));
@@ -229,62 +282,92 @@ internal static class InertiaStateSerializer
             return false;
         }
 
+        // A reader, not a JsonDocument: only flash values need a JsonElement (each its own small document).
         try
         {
-            using var document = JsonDocument.Parse(state);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            var reader = new Utf8JsonReader(state);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
             {
                 return false;
             }
 
             // Validate everything before touching the feature, so malformed state restores nothing.
-            var errors = new List<(string Bag, string Field, string[] Messages)>();
-            if (root.TryGetProperty("errors", out var bags))
+            List<(string Bag, string Field, string[] Messages)>? errors = null;
+            List<(string Key, JsonElement Value)>? flash = null;
+            bool clearHistory = false, preserveFragment = false;
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
             {
-                foreach (var bag in bags.EnumerateObject())
+                if (reader.ValueTextEquals("errors"u8))
                 {
-                    foreach (var field in bag.Value.EnumerateObject())
+                    Expect(ref reader, JsonTokenType.StartObject);
+                    while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
                     {
-                        var messages = new string[field.Value.GetArrayLength()];
-                        var i = 0;
-                        foreach (var message in field.Value.EnumerateArray())
+                        var bag = reader.GetString()!;
+                        Expect(ref reader, JsonTokenType.StartObject);
+                        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
                         {
-                            messages[i++] = message.GetString() ?? "";
-                        }
+                            var field = reader.GetString()!;
+                            Expect(ref reader, JsonTokenType.StartArray);
+                            var messages = new List<string>(1);
+                            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+                            {
+                                messages.Add(reader.GetString() ?? "");
+                            }
 
-                        errors.Add((bag.Name, field.Name, messages));
+                            (errors ??= []).Add((bag, field, [.. messages]));
+                        }
                     }
                 }
-            }
-
-            var flash = new List<(string Key, JsonElement Value)>();
-            if (root.TryGetProperty("flash", out var flashElement))
-            {
-                foreach (var item in flashElement.EnumerateObject())
+                else if (reader.ValueTextEquals("flash"u8))
                 {
-                    flash.Add((item.Name, item.Value.Clone()));
+                    Expect(ref reader, JsonTokenType.StartObject);
+                    while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+                    {
+                        var key = reader.GetString()!;
+                        reader.Read();
+                        (flash ??= []).Add((key, JsonElement.ParseValue(ref reader)));
+                    }
+                }
+                else
+                {
+                    var clear = reader.ValueTextEquals("clearHistory"u8);
+                    var preserve = !clear && reader.ValueTextEquals("preserveFragment"u8);
+                    reader.Read();
+                    clearHistory |= clear && reader.TokenType == JsonTokenType.True;
+                    preserveFragment |= preserve && reader.TokenType == JsonTokenType.True;
+                    reader.Skip();
                 }
             }
 
-            foreach (var (bag, field, messages) in errors)
+            if (reader.TokenType != JsonTokenType.EndObject || reader.Read())
+            {
+                return false;
+            }
+
+            foreach (var (bag, field, messages) in errors ?? [])
             {
                 feature.RestoreError(bag, field, messages);
             }
 
-            foreach (var (key, value) in flash)
+            foreach (var (key, value) in flash ?? [])
             {
                 feature.RestoreFlash(key, value);
             }
 
-            feature.RestoreFlags(
-                root.TryGetProperty("clearHistory", out var clear) && clear.ValueKind == JsonValueKind.True,
-                root.TryGetProperty("preserveFragment", out var preserve) && preserve.ValueKind == JsonValueKind.True);
+            feature.RestoreFlags(clearHistory, preserveFragment);
             return true;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
+        }
+    }
+
+    private static void Expect(ref Utf8JsonReader reader, JsonTokenType type)
+    {
+        if (!reader.Read() || reader.TokenType != type)
+        {
+            throw new JsonException();
         }
     }
 }

@@ -1,0 +1,130 @@
+diff --git a/src/Inertia.Net/InertiaStateStore.cs b/src/Inertia.Net/InertiaStateStore.cs
+index 8fd70de..de9ce5c 100644
+--- a/src/Inertia.Net/InertiaStateStore.cs
++++ b/src/Inertia.Net/InertiaStateStore.cs
+@@ -1,4 +1,5 @@
+ using System.Buffers;
++using System.Collections.Concurrent;
+ using System.Security.Cryptography;
+ using System.Text.Json;
+ using Microsoft.AspNetCore.Builder;
+@@ -44,6 +45,16 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+     private readonly CookieSecurePolicy _securePolicy;
+     private readonly ILogger _logger;
+ 
++    // Unprotecting costs about 84k instructions (Data Protection derives keys for every payload), and the request after a redirect
++    // usually reaches the process that wrote the cookie. So each cookie this store writes is remembered with its state, used once,
++    // for at most a minute; any other value, or a replayed one, is unprotected as before. Bounded: cleared when full.
++    internal const int MemoLimit = 1024;
++    internal const long MemoMilliseconds = 60_000;
++    // Fixed lock count, and a counter of its own: ConcurrentDictionary.Count takes every lock, and its lock array grows with the
++    // table (measured: about 110k instructions per write once 1024 entries had been held).
++    private readonly ConcurrentDictionary<string, (byte[] State, long Until)> _written = new(Environment.ProcessorCount, 31, StringComparer.Ordinal);
++    private int _writtenCount;
++
+     public CookieInertiaStateStore(IDataProtectionProvider dataProtection, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
+     {
+         var protector = dataProtection.CreateProtector("Inertia.Net.State.v3");
+@@ -61,6 +72,12 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+             return ValueTask.FromResult<byte[]?>(null);
+         }
+ 
++        if (_written.TryRemove(value, out var written))
++        {
++            Interlocked.Decrement(ref _writtenCount);
++            if (Environment.TickCount64 < written.Until) return ValueTask.FromResult<byte[]?>(written.State);
++        }
++
+         try
+         {
+             return ValueTask.FromResult<byte[]?>(_protector.Unprotect(WebEncoders.Base64UrlDecode(value)));
+@@ -79,6 +96,16 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
+         {
+             LogTooLarge(_logger, _cookieName, value.Length);
+         }
++        else
++        {
++            if (Interlocked.Increment(ref _writtenCount) > MemoLimit)
++            {
++                _written.Clear(); // approximate under races: it only bounds the memory
++                Volatile.Write(ref _writtenCount, 1);
++            }
++
++            _written[value] = (state, Environment.TickCount64 + MemoMilliseconds);
++        }
+ 
+         httpContext.Response.Cookies.Append(_cookieName, value, CreateCookieOptions(httpContext));
+         return ValueTask.CompletedTask;
+diff --git a/tests/Inertia.Net.Tests/StateStoreTests.cs b/tests/Inertia.Net.Tests/StateStoreTests.cs
+index a8ab487..a560f3d 100644
+--- a/tests/Inertia.Net.Tests/StateStoreTests.cs
++++ b/tests/Inertia.Net.Tests/StateStoreTests.cs
+@@ -43,6 +43,68 @@ public class StateStoreTests
+         public IDataProtector CreateProtector(string purpose) => protector;
+     }
+ 
++    // The request after the redirect reads the cookie this process just wrote without unprotecting it, once; a replay is unprotected.
++    [Fact]
++    public async Task A_cookie_this_store_wrote_is_read_once_without_unprotecting()
++    {
++        var counting = new CountingProvider(new EphemeralDataProtectionProvider());
++        var store = new CookieInertiaStateStore(counting, Microsoft.Extensions.Options.Options.Create(new InertiaOptions()),
++            Microsoft.Extensions.Logging.Abstractions.NullLogger<CookieInertiaStateStore>.Instance);
++        var write = _harness.Context();
++        await store.SaveAsync(write, [1, 2, 3]);
++        var setCookie = write.Response.Headers.SetCookie.ToString();
++        var cookie = setCookie[..setCookie.IndexOf(';', StringComparison.Ordinal)];
++
++        var next = _harness.Context();
++        next.Request.Headers.Cookie = cookie;
++        Assert.Equal(new byte[] { 1, 2, 3 }, await store.LoadAsync(next));
++        Assert.Equal(0, counting.Unprotects);
++
++        var replay = _harness.Context();
++        replay.Request.Headers.Cookie = cookie;
++        Assert.Equal(new byte[] { 1, 2, 3 }, await store.LoadAsync(replay));
++        Assert.Equal(1, counting.Unprotects);
++
++        // Past the limit the memo starts over; the newest cookie is still remembered and the oldest is unprotected.
++        var cookies = new List<string>();
++        for (var i = 0; i <= CookieInertiaStateStore.MemoLimit; i++)
++        {
++            var more = _harness.Context();
++            await store.SaveAsync(more, BitConverter.GetBytes(i));
++            var header = more.Response.Headers.SetCookie.ToString();
++            cookies.Add(header[..header.IndexOf(';', StringComparison.Ordinal)]);
++        }
++
++        var newest = _harness.Context();
++        newest.Request.Headers.Cookie = cookies[^1];
++        Assert.Equal(BitConverter.GetBytes(CookieInertiaStateStore.MemoLimit), await store.LoadAsync(newest));
++        Assert.Equal(1, counting.Unprotects);
++        var oldest = _harness.Context();
++        oldest.Request.Headers.Cookie = cookies[0];
++        Assert.Equal(BitConverter.GetBytes(0), await store.LoadAsync(oldest));
++        Assert.Equal(2, counting.Unprotects);
++    }
++
++    private sealed class CountingProvider(IDataProtectionProvider inner) : IDataProtectionProvider
++    {
++        private readonly int[] _unprotects = [0];
++
++        public int Unprotects => _unprotects[0];
++
++        public IDataProtector CreateProtector(string purpose) => new Counting(inner.CreateProtector(purpose), _unprotects);
++
++        private sealed class Counting(IDataProtector inner, int[] unprotects) : IDataProtector
++        {
++            public IDataProtector CreateProtector(string purpose) => new Counting(inner.CreateProtector(purpose), unprotects);
++            public byte[] Protect(byte[] plaintext) => inner.Protect(plaintext);
++            public byte[] Unprotect(byte[] protectedData)
++            {
++                Interlocked.Increment(ref unprotects[0]);
++                return inner.Unprotect(protectedData);
++            }
++        }
++    }
++
+     [Fact]
+     public async Task State_round_trips_through_the_cookie_into_the_next_page()
+     {

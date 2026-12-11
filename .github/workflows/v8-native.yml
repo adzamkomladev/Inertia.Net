@@ -1,5 +1,8 @@
 name: v8-native
 
+# Builds the embedded V8 bridge for linux-x64 (libinertia_v8.so) and win-x64 and win-arm64 (inertia_v8.dll) and uploads each as
+# v8-native-<rid>. Called by ci.yml, release.yml and v8-preview.yml.
+
 on:
   workflow_call:
 
@@ -32,5 +35,60 @@ jobs:
           path: |
             artifacts/native/linux-x64/libinertia_v8.so
             artifacts/native/linux-x64/inertia_v8_notices.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # Windows links the bridge against the pinned Rusty V8 Windows archive with clang-cl and lld-link from LLVM 22.
+  windows:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            runner: windows-latest
+            llvm: LLVM-22.1.8-win64.exe
+            llvm-sha256: 16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c
+          - rid: win-arm64
+            runner: windows-11-arm
+            llvm: LLVM-22.1.8-woa64.exe
+            llvm-sha256: 76f44ef1ba6eeb5a65904e9500f042f588fade49952778ce48f0374daa934396
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the native build toolchain
+        shell: pwsh
+        env:
+          LLVM_INSTALLER: ${{ matrix.llvm }}
+          LLVM_SHA256: ${{ matrix.llvm-sha256 }}
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP $env:LLVM_INSTALLER
+          Invoke-WebRequest "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/$env:LLVM_INSTALLER" -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:LLVM_SHA256) { throw "LLVM installer hash mismatch" }
+          Start-Process -Wait -FilePath $installer -ArgumentList '/S', '/D=C:\llvm22'
+          & C:\llvm22\bin\clang-cl.exe --version
+          if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+            $rustup = Join-Path $env:RUNNER_TEMP rustup-init.exe
+            $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
+            Invoke-WebRequest "https://static.rust-lang.org/rustup/dist/$arch-pc-windows-msvc/rustup-init.exe" -OutFile $rustup
+            & $rustup -y --profile minimal --default-toolchain none
+            $cargo = Join-Path $env:USERPROFILE '.cargo\bin'
+            $cargo | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+            $env:PATH = "$cargo;$env:PATH"
+          }
+          rustup toolchain install 1.91.0 --profile minimal
+      - name: Build and verify the DLL
+        shell: bash
+        env:
+          LLVM_BIN: C:/llvm22/bin
+        run: INERTIA_V8_CACHE="$(cygpath -u "$RUNNER_TEMP")/v8" bash eng/v8/build-native.sh ${{ matrix.rid }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: v8-native-${{ matrix.rid }}
+          path: |
+            artifacts/native/${{ matrix.rid }}/inertia_v8.dll
+            artifacts/native/${{ matrix.rid }}/inertia_v8_notices.txt
           if-no-files-found: error
           retention-days: 7

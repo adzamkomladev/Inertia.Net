@@ -1,0 +1,357 @@
+diff --git a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+index e66b5df..04361b1 100644
+--- a/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
++++ b/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs
+@@ -99,14 +99,14 @@ public static class InertiaPostgresCacheExtensions
+ /// (<see cref="InertiaCacheTags.Props"/>, <see cref="InertiaCacheTags.Ssr"/>) are implied by the key, so clearing a kind matches the key prefix.
+ /// Large values are compressed by PostgreSQL itself (TOAST).
+ /// </summary>
+-internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IDisposable, IAsyncDisposable
++internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IInertiaAddStore, IDisposable, IAsyncDisposable
+ {
+     private const int SweepEvery = 1024;
+     private const int SweepBatch = 4 * SweepEvery; // more than one cadence of writes, so a backlog of expired rows shrinks
+     private readonly NpgsqlDataSource _source;
+     private readonly bool _ownsSource;
+     private readonly InertiaPostgresCacheOptions _options;
+-    private readonly string _get, _getMany, _set, _remove, _removeTag, _clearKind;
++    private readonly string _get, _getMany, _set, _add, _remove, _removeTag, _clearKind;
+     private readonly (string Sql, long Lock)[] _sweeps;
+     private readonly SemaphoreSlim _tableGate = new(1, 1);
+     private volatile bool _tableReady;
+@@ -139,6 +139,8 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
+             INSERT INTO {table} (key, value, expires_at, tags) VALUES ($1, $2, now() + $3 * interval '1 millisecond', $4)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, tags = excluded.tags
+             """;
++        // A fill's store: only over an expired row, or one in another format (its first byte, the kind, differs) that reads as a miss.
++        _add = _set + $" WHERE {table}.expires_at <= now() OR substring({table}.value for 1) <> substring(excluded.value for 1)";
+         _remove = $"DELETE FROM {table} WHERE key = $1";
+         _removeTag = $"DELETE FROM {table} WHERE tags @> ARRAY[$1]";
+         _clearKind = $"DELETE FROM {table} WHERE starts_with(key, $1) OR tags @> ARRAY[$2]";
+@@ -221,30 +223,39 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
+         return values;
+     }
+ 
+-    public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
++    public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
++        await StoreAsync(key, value, options, ifAbsent: false, cancellationToken);
++
++    public ValueTask<bool> AddAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
++        StoreAsync(key, value, options, ifAbsent: true, cancellationToken);
++
++    private async ValueTask<bool> StoreAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, bool ifAbsent, CancellationToken cancellationToken)
+     {
+         ArgumentNullException.ThrowIfNull(value);
+         var ttl = (long)Math.Ceiling(options.Expiration.TotalMilliseconds);
+         if (ttl <= 0)
+         {
++            if (ifAbsent) return false;
+             await RemoveAsync(key, cancellationToken);
+-            return;
++            return true;
+         }
+ 
+         await EnsureTableAsync(cancellationToken);
+         var implied = key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
+-        await using (var command = _source.CreateCommand(_set))
++        int stored;
++        await using (var command = _source.CreateCommand(ifAbsent ? _add : _set))
+         {
+             command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = key.ToString() });
+             command.Parameters.Add(new NpgsqlParameter<byte[]> { TypedValue = value });
+             command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = ttl });
+             command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. options.Tags.Where(t => t != implied).Distinct(StringComparer.Ordinal)] });
+-            await command.ExecuteNonQueryAsync(cancellationToken);
++            stored = await command.ExecuteNonQueryAsync(cancellationToken);
+         }
+ 
+         // On each instance's first write as well, so replicas that restart before 1,024 writes still prune a shared table.
+         if (_sweepRequests is not null && (uint)Interlocked.Increment(ref _writes) % SweepEvery == 1)
+             _sweepRequests.Writer.TryWrite(0);
++        return stored == 1;
+     }
+ 
+     private async Task SweepAsync(ChannelReader<byte> requests, CancellationToken stopping)
+diff --git a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+index 819ac11..ef9c2e5 100644
+--- a/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
++++ b/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs
+@@ -48,7 +48,7 @@ public sealed class InertiaRedisCacheOptions
+ /// Errors are not swallowed: while a page renders, Inertia.Net logs a failing store and renders without the cache, and
+ /// <see cref="IInertiaCache"/> reports a failed removal to its caller.
+ /// </summary>
+-internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IDisposable
++internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IInertiaAddStore, IDisposable
+ {
+     private const int RemoveBatch = 256;
+     private const string SsrIndex = "ssr-index"; // never matches a kind's SCAN pattern (inertia:ssr:*)
+@@ -88,7 +88,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+ 
+     // KEYS: entry, tag index, [SSR index]. ARGV: value, entry ttl (ms), prefix, [SSR cap]. An untagged entry leaves the tags a tagged one
+     // of the same key had.
+-    private static readonly LuaScript SetUntagged = LuaScript.Prepare(CapFunction + """
++    private const string SetUntaggedBody = """
+         local member = string.sub(KEYS[1], string.len(ARGV[3]) + 1)
+         if KEYS[3] and cap(KEYS[3], ARGV[3], tonumber(ARGV[2]), member, tonumber(ARGV[4])) then return 0 end
+         for _, old in ipairs(redis.call('SMEMBERS', KEYS[2])) do
+@@ -97,7 +97,16 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+         redis.call('UNLINK', KEYS[2])
+         redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+         return 1
+-        """);
++        """;
++
++    // A fill's store: nothing changes when the entry exists (another instance stored it since the fill's read).
++    private const string IfAbsent = """
++        if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
++
++        """;
++
++    private static readonly LuaScript SetUntagged = LuaScript.Prepare(CapFunction + SetUntaggedBody);
++    private static readonly LuaScript AddUntagged = LuaScript.Prepare(CapFunction + IfAbsent + SetUntaggedBody);
+ 
+     // KEYS: entries. ARGV: prefix, '1' when the SSR index is kept. Removes each entry with its tag index and tag memberships (clearing a kind after a SCAN).
+     private static readonly LuaScript RemoveMany = LuaScript.Prepare("""
+@@ -115,7 +124,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+ 
+     // KEYS: entry, tag index, tag sets, [SSR index]. ARGV: value, entry ttl (ms), prefix, tag set ttl (ms), SSR cap (0 for none),
+     // tags (one per tag set).
+-    private static readonly LuaScript Set = LuaScript.Prepare(CapFunction + """
++    private const string SetBody = """
+         local entry, index = KEYS[1], KEYS[2]
+         local max = tonumber(ARGV[5])
+         local last = max > 0 and #KEYS - 1 or #KEYS
+@@ -138,7 +147,10 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+         end
+         if last > 2 then redis.call('PEXPIRE', index, ARGV[2]) end
+         return 1
+-        """);
++        """;
++
++    private static readonly LuaScript Set = LuaScript.Prepare(CapFunction + SetBody);
++    private static readonly LuaScript Add = LuaScript.Prepare(CapFunction + IfAbsent + SetBody);
+ 
+     // KEYS: entry, tag index. ARGV: prefix, '1' when the SSR index is kept.
+     private static readonly LuaScript Remove = LuaScript.Prepare("""
+@@ -328,15 +340,22 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+         return raw;
+     }
+ 
+-    public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
++    public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
++        await StoreAsync(key, value, options, ifAbsent: false, cancellationToken);
++
++    public ValueTask<bool> AddAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
++        StoreAsync(key, value, options, ifAbsent: true, cancellationToken);
++
++    private async ValueTask<bool> StoreAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, bool ifAbsent, CancellationToken cancellationToken)
+     {
+         ArgumentNullException.ThrowIfNull(value);
+         cancellationToken.ThrowIfCancellationRequested();
+         var ttl = (long)Math.Ceiling(options.Expiration.TotalMilliseconds);
+         if (ttl <= 0)
+         {
++            if (ifAbsent) return false;
+             await RemoveAsync(key, cancellationToken);
+-            return;
++            return true;
+         }
+ 
+         var member = key.ToString();
+@@ -353,10 +372,9 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+         var cap = key.Kind == InertiaCacheEntryKind.Ssr && _options.MaxSsrEntries is { } max ? max : 0;
+         if (tags.Count == 0)
+         {
+-            await Database.ScriptEvaluateAsync(SetUntagged.ExecutableScript,
++            return (int)await Database.ScriptEvaluateAsync((ifAbsent ? AddUntagged : SetUntagged).ExecutableScript,
+                 cap > 0 ? [Prefix + member, Prefix + "tags:" + member, Prefix + SsrIndex] : [Prefix + member, Prefix + "tags:" + member],
+-                cap > 0 ? [stored, ttl, Prefix, cap] : [stored, ttl, Prefix]);
+-            return;
++                cap > 0 ? [stored, ttl, Prefix, cap] : [stored, ttl, Prefix]) == 1;
+         }
+ 
+         var keys = new RedisKey[tags.Count + (cap > 0 ? 3 : 2)];
+@@ -375,7 +393,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
+         }
+ 
+         if (cap > 0) keys[^1] = Prefix + SsrIndex;
+-        await Database.ScriptEvaluateAsync(Set.ExecutableScript, keys, args);
++        return (int)await Database.ScriptEvaluateAsync((ifAbsent ? Add : Set).ExecutableScript, keys, args) == 1;
+     }
+ 
+     public async ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+diff --git a/src/Inertia.Net/InertiaCache.cs b/src/Inertia.Net/InertiaCache.cs
+index 004eb89..8495e4a 100644
+--- a/src/Inertia.Net/InertiaCache.cs
++++ b/src/Inertia.Net/InertiaCache.cs
+@@ -41,6 +41,13 @@ internal interface IInertiaBulkPropStore
+     ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken);
+ }
+ 
++// Optional for built-in stores: a fill's "store unless another instance wrote it meanwhile" in one call instead of a read and a write.
++internal interface IInertiaAddStore
++{
++    // Stores the value unless the key holds an unexpired entry; false when it does.
++    ValueTask<bool> AddAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken);
++}
++
+ /// <summary>What a cache entry holds.</summary>
+ public enum InertiaCacheEntryKind
+ {
+@@ -482,7 +489,7 @@ internal sealed partial class InertiaCaching
+     /// request gone, a refresh past its deadline) skips it too. Returns whether the value is still current, that is, no such mutation
+     /// began since <paramref name="stamp"/>: only then may a fill share it with its waiters.
+     /// </summary>
+-    public async ValueTask<bool> SetAsync(InertiaCacheKey key, byte[] value, TimeSpan expiration, string[] tags, CancellationToken cancellationToken, long? stamp = null)
++    public async ValueTask<bool> SetAsync(InertiaCacheKey key, byte[] value, TimeSpan expiration, string[] tags, CancellationToken cancellationToken, long? stamp = null, bool ifAbsent = false)
+     {
+         // Registered before the stamp check: a mutation that increments the stamp afterwards waits for this store (see BeginMutationAsync).
+         var storing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+@@ -490,7 +497,11 @@ internal sealed partial class InertiaCaching
+         try
+         {
+             if ((stamp is { } before && before != InvalidationStamp(key, tags)) || cancellationToken.IsCancellationRequested) return Current();
+-            await Store.SetAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken);
++            if (ifAbsent)
++            {
++                if (!await ((IInertiaAddStore)Store).AddAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken)) return false;
++            }
++            else await Store.SetAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken);
+         }
+         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
+         {
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index d49bec9..13cbd51 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -1085,6 +1085,8 @@ internal sealed class InertiaPageWriter
+     // A value found is kept (the fill's waiters read it from the store); this request still returns the value it loaded.
+     private async ValueTask<bool> StoreIfAbsentAsync(PropCaching caching, byte[] entry, long stamp, CancellationToken cancellationToken)
+     {
++        if (Caching.Store is IInertiaAddStore)
++            return await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp, ifAbsent: true);
+         if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is not null) return false;
+         return await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
+     }
+diff --git a/tests/Inertia.Net.Postgres.Tests/PostgresCacheStoreTests.cs b/tests/Inertia.Net.Postgres.Tests/PostgresCacheStoreTests.cs
+index e79261a..e3b398f 100644
+--- a/tests/Inertia.Net.Postgres.Tests/PostgresCacheStoreTests.cs
++++ b/tests/Inertia.Net.Postgres.Tests/PostgresCacheStoreTests.cs
+@@ -107,6 +107,27 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
+         Assert.Equal(Prop("a"), Assert.Single(rows).Key);
+     }
+ 
++    // A fill stores in one statement: over nothing, an expired row or a row in another format (a miss to readers), never over a live entry.
++    [Fact]
++    public async Task A_fill_stores_only_over_a_missing_expired_or_foreign_row()
++    {
++        var store = (PostgresInertiaCacheStore)Store();
++        Assert.True(await store.AddAsync(Prop("a"), [1, 0], Entry(), Ct));
++        Assert.False(await store.AddAsync(Prop("a"), [1, 1], Entry(), Ct));
++        Assert.Equal([1, 0], await store.GetAsync(Prop("a"), Ct));
++
++        await store.SetAsync(Prop("a"), [9], Entry(), Ct);
++        Assert.True(await store.AddAsync(Prop("a"), [1, 2], Entry(), Ct));
++        Assert.Equal([1, 2], await store.GetAsync(Prop("a"), Ct));
++
++        await using var source = NpgsqlDataSource.Create(Url!);
++        await using var expired = source.CreateCommand($"UPDATE {_table} SET expires_at = now() - interval '1 minute' WHERE key = $1");
++        expired.Parameters.Add(new NpgsqlParameter<string> { TypedValue = Prop("a").ToString() });
++        await expired.ExecuteNonQueryAsync(Ct);
++        Assert.True(await store.AddAsync(Prop("a"), [1, 3], Entry(), Ct));
++        Assert.Equal([1, 3], await store.GetAsync(Prop("a"), Ct));
++    }
++
+     [Fact]
+     public async Task Instances_creating_the_table_at_once_do_not_fail()
+     {
+diff --git a/tests/Inertia.Net.Redis.Tests/RedisCacheStoreTests.cs b/tests/Inertia.Net.Redis.Tests/RedisCacheStoreTests.cs
+index 83921f8..e2c4202 100644
+--- a/tests/Inertia.Net.Redis.Tests/RedisCacheStoreTests.cs
++++ b/tests/Inertia.Net.Redis.Tests/RedisCacheStoreTests.cs
+@@ -510,6 +510,24 @@ public sealed class RedisCacheStoreTests
+         Assert.Equal(16, (await ((RedisInertiaCacheStore)Store(app)).GetManyAsync(Keys(16), Ct)).Count);
+     }
+ 
++    // A fill stores in one script that leaves an entry another instance stored meanwhile, tagged or not, alone.
++    [Fact]
++    public async Task A_fill_stores_only_when_the_key_holds_nothing()
++    {
++        await using var app = App();
++        var store = (RedisInertiaCacheStore)Store(app);
++        Assert.True(await store.AddAsync(Key("add"), [1], Entry(), Ct));
++        Assert.False(await store.AddAsync(Key("add"), [2], Entry(null, "t"), Ct));
++        Assert.Equal([1], await store.GetAsync(Key("add"), Ct));
++
++        await store.RemoveAsync(Key("add"), Ct);
++        Assert.True(await store.AddAsync(Key("add"), [3], Entry(null, "t"), Ct));
++        Assert.False(await store.AddAsync(Key("add"), [4], Entry(), Ct));
++        Assert.Equal([3], await store.GetAsync(Key("add"), Ct));
++        await store.RemoveByTagAsync("t", Ct);
++        Assert.Null(await store.GetAsync(Key("add"), Ct));
++    }
++
+     [Fact]
+     public async Task Cached_props_on_a_cluster_without_a_hash_tag_are_read_key_by_key()
+     {
+diff --git a/tests/Inertia.Net.Tests/CachedPropsTests.cs b/tests/Inertia.Net.Tests/CachedPropsTests.cs
+index ccc05bd..c5a89a6 100644
+--- a/tests/Inertia.Net.Tests/CachedPropsTests.cs
++++ b/tests/Inertia.Net.Tests/CachedPropsTests.cs
+@@ -616,6 +616,56 @@ public sealed class CachedPropsTests
+         Assert.Equal(2, _loads);
+     }
+ 
++    [Fact]
++    public async Task A_store_that_adds_in_one_call_is_not_read_before_a_fill_and_keeps_an_entry_stored_meanwhile()
++    {
++        var store = new AddingStore();
++        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
++        InertiaProps Page() => new() { ["value"] = Prop(() => { Volatile.Write(ref store.Loaded, true); return Interlocked.Increment(ref _loads); }).Cache("stats", TimeSpan.FromMinutes(1)) };
++        Assert.Equal(1, (int?)(await harness.PageAsync(Page()))["props"]!["value"]);
++        Assert.Equal((0, 1), (store.ReadsAfterLoad, store.Adds)); // no read between the load and the fill's add
++
++        // Another instance stores the key between this instance's lookup and its fill's store: the page shows what it loaded, and the
++        // stored entry wins.
++        byte[] other;
++        lock (store.Inner.Values) { other = store.Inner.Values[PropKey("stats")]; store.Inner.Values.Clear(); }
++        store.Meanwhile = other;
++        Assert.Equal(2, (int?)(await harness.PageAsync(Page()))["props"]!["value"]);
++        Assert.Equal(1, (int?)(await harness.PageAsync(Page()))["props"]!["value"]);
++        Assert.Equal(2, _loads);
++    }
++
++    private sealed class AddingStore : IInertiaCacheStore, IInertiaAddStore
++    {
++        public RecordingStore Inner { get; } = new();
++        public int ReadsAfterLoad, Adds;
++        public byte[]? Meanwhile;
++        public bool Loaded;
++
++        public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
++        {
++            if (Volatile.Read(ref Loaded)) Interlocked.Increment(ref ReadsAfterLoad);
++            return Inner.GetAsync(key, cancellationToken);
++        }
++
++        public ValueTask<bool> AddAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
++        {
++            Interlocked.Increment(ref Adds);
++            lock (Inner.Values)
++            {
++                if (Interlocked.Exchange(ref Meanwhile, null) is { } other) Inner.Values[key] = other;
++                if (!Inner.Values.TryAdd(key, value)) return new(false);
++                Inner.Sets.Add((key, options));
++            }
++
++            return new(true);
++        }
++
++        public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) => Inner.SetAsync(key, value, options, cancellationToken);
++        public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken) => Inner.RemoveAsync(key, cancellationToken);
++        public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken) => Inner.RemoveByTagAsync(tag, cancellationToken);
++    }
++
+     [Fact]
+     public async Task A_tag_removal_waits_for_a_store_still_under_way()
+     {

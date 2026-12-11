@@ -122,6 +122,8 @@ public sealed class EndpointAndRedirectTests
 
     [Theory]
     [InlineData("/dashboard")]
+    [InlineData("/")]
+    [InlineData("/\\dashboard")]
     [InlineData("http://localhost/dashboard")]
     public async Task Same_origin_redirects_are_followed_as_usual(string target)
     {

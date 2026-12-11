@@ -1,0 +1,62 @@
+diff --git a/src/Inertia.Net/InertiaOutputCachePolicy.cs b/src/Inertia.Net/InertiaOutputCachePolicy.cs
+--- a/src/Inertia.Net/InertiaOutputCachePolicy.cs
++++ b/src/Inertia.Net/InertiaOutputCachePolicy.cs
+@@ -27,11 +27,15 @@
+         ArgumentNullException.ThrowIfNull(tags);
+         return builder.CacheOutput(policy =>
+         {
+-            policy.AddPolicy(typeof(InertiaOutputCachePolicy)).SetVaryByHeader(InertiaHeaders.PageVaryHeaders);
++            policy.AddPolicy(typeof(InertiaOutputCachePolicy)).SetVaryByHeader(OutputVaryHeaders);
+             if (duration is { } expire) policy.Expire(expire);
+             if (tags.Length > 0) policy.Tag(tags);
+         });
+     }
++
++    // Not Purpose: only stateless 200 pages are stored, and a prefetch of one renders the same bytes as the visit (it only skips loading
++    // state, and a visit with state never reads the cache), so the visit after a prefetch reuses its entry. Responses still vary on it.
++    private static readonly string[] OutputVaryHeaders = [.. InertiaHeaders.PageVaryHeaders.Where(h => h != InertiaHeaders.Purpose)];
+ }
+ 
+ /// <summary>Keeps responses that carry per-visitor Inertia state out of the output cache.</summary>
+diff --git a/tests/Inertia.Net.IntegrationTests/OutputCacheTests.cs b/tests/Inertia.Net.IntegrationTests/OutputCacheTests.cs
+--- a/tests/Inertia.Net.IntegrationTests/OutputCacheTests.cs
++++ b/tests/Inertia.Net.IntegrationTests/OutputCacheTests.cs
+@@ -70,6 +70,38 @@
+         await Visit("/p/x?t=2&t=1");
+         await Visit("/p/x?t=2&t=1");
+         Assert.Equal(13, calls);
++        await app.StopAsync(TestContext.Current.CancellationToken);
++    }
++
++    // A prefetch of a stateless page renders the visit's bytes: the visit that follows reuses its entry.
++    [Fact]
++    public async Task A_visit_reuses_the_entry_its_prefetch_stored()
++    {
++        var calls = 0;
++        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = Path.GetTempPath() });
++        builder.WebHost.UseTestServer();
++        builder.Services.AddInertia(o => o.Version = "1");
++        builder.Services.AddOutputCache();
++        await using var app = builder.Build();
++        app.UseInertia();
++        app.UseOutputCache();
++        app.MapGet("/about", () => { calls++; return Inertia.Render("About", new InertiaProps { ["n"] = calls }); }).CacheInertiaOutput(TimeSpan.FromMinutes(1));
++        await app.StartAsync(TestContext.Current.CancellationToken);
++        var client = app.GetTestClient();
++        async Task<byte[]> Visit(bool prefetch)
++        {
++            using var request = new HttpRequestMessage(HttpMethod.Get, "/about");
++            request.Headers.Add(InertiaHeaders.Inertia, "true");
++            request.Headers.Add(InertiaHeaders.Version, "1");
++            if (prefetch) request.Headers.Add(InertiaHeaders.Purpose, "prefetch");
++            using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
++            Assert.Contains(InertiaHeaders.Purpose, response.Headers.Vary);
++            return await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken);
++        }
++
++        var prefetched = await Visit(prefetch: true);
++        Assert.Equal(prefetched, await Visit(prefetch: false));
++        Assert.Equal(1, calls);
+         await app.StopAsync(TestContext.Current.CancellationToken);
+     }
+ 

@@ -391,6 +391,25 @@ public class PageWriterTests
     }
 
     [Fact]
+    public async Task Compact_html_page_json_escapes_only_the_less_than_sign_and_stays_closed()
+    {
+        var corpus = new[] { "</script><script>alert(1)</script>", "<!--", "-->", "&amp;", "'single'", "\"double\"", "a/b", "+x", "café" };
+        var harness = new Harness(o => o.CompactHtmlPageJson = true);
+        var context = harness.Context("/</script>");
+        var html = await Harness.ExecuteAsync(context, Inertia.Render("</script>", new InertiaProps { ["corpus"] = corpus, ["</script>"] = 1 }));
+
+        var json = Harness.ExtractPageJson(html);
+        // Without '<' the script data can hold neither "</script" nor "<!--"; the other characters are written as JSON allows.
+        Assert.DoesNotContain('<', json);
+        Assert.Equal(1, CountOf(html, "</script>"));
+        Assert.Contains("a/b", json, StringComparison.Ordinal);
+        Assert.Contains("+x", json, StringComparison.Ordinal);
+        var page = JsonNode.Parse(json)!;
+        Assert.Equal(corpus, page["props"]!["corpus"]!.AsArray().Select(n => (string)n!));
+        Assert.Equal("</script>", (string?)page["component"]);
+    }
+
+    [Fact]
     public async Task Html_embedding_stays_safe_with_a_relaxed_app_encoder()
     {
         var harness = new Harness(configureServices: s => s.PostConfigure<Microsoft.AspNetCore.Http.Json.JsonOptions>(

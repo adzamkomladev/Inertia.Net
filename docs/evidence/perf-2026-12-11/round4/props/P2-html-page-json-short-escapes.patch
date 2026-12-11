@@ -1,0 +1,147 @@
+diff --git a/README.md b/README.md
+index 269f4f3..77b922c 100644
+--- a/README.md
++++ b/README.md
+@@ -951,7 +951,7 @@ The root template is the HTML file for the first visit. The default root view pa
+ 
+ Inertia.Net leaves other `@` characters alone, for example in CSS at-rules and e-mail addresses. Token arguments use single or double quotes.
+ 
+-The page JSON is not HTML-entity encoded. `<`, `>`, `&` and `/` are written as `\uXXXX` escapes, so `</script>` in the page JSON can never close the script element. This holds whatever your `JavaScriptEncoder` setting is.
++The page JSON is not HTML-entity encoded. Every `<` is written as `\u003C`, so `</script>` in the page JSON can never close the script element. This holds whatever your `JavaScriptEncoder` setting is. Other characters use JSON's own escapes, as in a JSON response.
+ 
+ Per-response overrides:
+ 
+diff --git a/docs/protocol.md b/docs/protocol.md
+index 11f37b5..a5e63bb 100644
+--- a/docs/protocol.md
++++ b/docs/protocol.md
+@@ -249,7 +249,7 @@ random `retry:` field of 1,000 to 10,000 ms, so `EventSource` clients spread the
+ 
+ - The JSON is **not** HTML-entity encoded.
+ - The guarantee below also holds when the application configures a relaxed encoder (`UnsafeRelaxedJsonEscaping`): declared property names, which System.Text.Json pre-encodes with the options encoder, then use the HTML-safe encoder too.
+-- `<`, `>`, `&` and `/` are escaped as `<`, `>`, `&` and `/` (or `\/`), so `</script>` cannot appear.
++- Every `<` is escaped as `\u003C` (after the page is written, so also inside raw values), so neither `</script>` nor `<!--` can appear. Other characters keep JSON's own escapes (`\"`, and `/`, `&`, `'` as they are), as in a JSON response (deliberate deviation 18).
+ - The root id `app` is configurable. The `data-page` value equals the id.
+ 
+ **With SSR,** the SSR `body` already contains the script element plus `<div data-server-rendered="true" id="app">…</div>`. Echo it verbatim and do not emit a second script. The SSR `head` (`string[]`) is joined with `"\n"` and output wherever the `@inertiaHead` token appears.
+@@ -364,3 +364,4 @@ runs this protocol unchanged with its own options, asset version and state cooki
+ 15. **`Location(url)` accepts only relative and `http(s)` URLs** and throws `ArgumentException` otherwise, because the client assigns the URL to `window.location` and a `javascript:` or `data:` URL would run script. The scheme is read as a browser does (tabs, newlines and leading spaces are ignored).
+ 16. **Partial-reload header lists are capped at 256 entries.** `X-Inertia-Partial-Data`, `X-Inertia-Partial-Except`, `X-Inertia-Reset` and `X-Inertia-Except-Once-Props` with more entries are ignored: an oversized `X-Inertia-Partial-Data` matches no prop (treating it as absent would resolve optional and deferred props too), and the other lists count as absent.
+ 17. **A managed SSR process is ready only after it prints `Inertia SSR server started.`** (`SsrNodeProcessOptions.ReadyOutput`, `null` turns it off); an answer on `/health` alone is not trusted, since another local user could own the port.
++18. **The initial page JSON escapes only `<`.** Laravel's `json_encode` escapes `/` as `\/`; escaping `<` is enough to keep the script element closed, and quotes, `&`, `'` and `/` then cost 1–2 bytes instead of 6.
+diff --git a/src/Inertia.Net/InertiaPageWriter.cs b/src/Inertia.Net/InertiaPageWriter.cs
+index d49bec9..12a059f 100644
+--- a/src/Inertia.Net/InertiaPageWriter.cs
++++ b/src/Inertia.Net/InertiaPageWriter.cs
+@@ -60,6 +60,7 @@ internal sealed class InertiaPageWriter
+     private readonly ObjectPool<PropsWriter> _propsWriters;
+     private readonly JsonWriterOptions _jsonWriterOptions;
+     private readonly JsonWriterOptions _htmlWriterOptions;
++    private readonly JsonWriterOptions _htmlPageWriterOptions;
+ 
+     private readonly VersionProvider _versionProvider;
+     private readonly Lazy<InertiaPageWriter> _alternateIntegers;
+@@ -119,6 +120,7 @@ internal sealed class InertiaPageWriter
+         var maxDepth = serializerOptions.MaxDepth == 0 ? 64 : serializerOptions.MaxDepth;
+         _jsonWriterOptions = new JsonWriterOptions { Encoder = source.Encoder, Indented = serializerOptions.WriteIndented, MaxDepth = maxDepth };
+         _htmlWriterOptions = new JsonWriterOptions { Encoder = HtmlSafeEncoder, MaxDepth = maxDepth };
++        _htmlPageWriterOptions = new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, MaxDepth = maxDepth };
+         _propsWriters = new DefaultObjectPool<PropsWriter>(new PropsWriterPolicy(this));
+     }
+ 
+@@ -143,6 +145,13 @@ internal sealed class InertiaPageWriter
+     /// <summary>Writer options whose output is valid JSON and safe inside a <c>&lt;script&gt;</c> element.</summary>
+     public JsonWriterOptions HtmlWriterOptions => _htmlWriterOptions;
+ 
++    /// <summary>
++    /// Writer options for the page <c>&lt;script&gt;</c> of an HTML response. Only <c>&lt;</c> needs escaping there, and
++    /// <see cref="PooledBufferWriter.EscapeHtmlScriptData"/> escapes every one after the page is written, so values keep the short JSON
++    /// escapes (<c>\"</c>, and <c>/</c>, <c>&amp;</c>, <c>'</c> as they are) instead of six-byte <c>\uXXXX</c> ones.
++    /// </summary>
++    public JsonWriterOptions HtmlPageWriterOptions => _htmlPageWriterOptions;
++
+     /// <summary>Writer options for JSON responses (the app's encoder and indentation).</summary>
+     public JsonWriterOptions JsonWriterOptions => _jsonWriterOptions;
+ 
+diff --git a/src/Inertia.Net/PropsWriter.cs b/src/Inertia.Net/PropsWriter.cs
+index d7f291b..8d6c581 100644
+--- a/src/Inertia.Net/PropsWriter.cs
++++ b/src/Inertia.Net/PropsWriter.cs
+@@ -78,7 +78,7 @@ internal sealed partial class PropsWriter
+     public Utf8JsonWriter Begin(IBufferWriter<byte> buffer, bool htmlSafe, InertiaRequest request, string component, bool plan, IServiceProvider services, CancellationToken cancellationToken, bool broadcast = false, DevToolsCapture? capture = null)
+     {
+         var writer = htmlSafe
+-            ? _htmlWriter ??= new Utf8JsonWriter(buffer, _owner.HtmlWriterOptions)
++            ? _htmlWriter ??= new Utf8JsonWriter(buffer, _owner.HtmlPageWriterOptions)
+             : _jsonWriter ??= new Utf8JsonWriter(buffer, _owner.JsonWriterOptions);
+         writer.Reset(buffer);
+         _writer = writer;
+diff --git a/tests/Inertia.Net.Tests/PageWriterTests.cs b/tests/Inertia.Net.Tests/PageWriterTests.cs
+index 95fec38..9a95629 100644
+--- a/tests/Inertia.Net.Tests/PageWriterTests.cs
++++ b/tests/Inertia.Net.Tests/PageWriterTests.cs
+@@ -374,13 +374,10 @@ public class PageWriterTests
+         var html = await Harness.ExecuteAsync(context, Inertia.Render("</script>", new InertiaProps { ["corpus"] = corpus, ["</script>"] = 1 }));
+ 
+         var json = Harness.ExtractPageJson(html);
++        // Without '<' the script data can hold neither "</script" nor "<!--"; the other characters are written as JSON allows.
+         Assert.DoesNotContain('<', json);
+-        Assert.DoesNotContain('>', json);
+-        Assert.DoesNotContain('&', json);
+-        Assert.DoesNotContain('\'', json);
+-        Assert.DoesNotContain((char)0x2028, json);
+-        Assert.DoesNotContain((char)0x2029, json);
+         Assert.Equal(1, CountOf(html, "</script>"));
++        Assert.Contains("a/b", json, StringComparison.Ordinal);
+ 
+         var page = JsonNode.Parse(json)!;
+         Assert.Equal(corpus, page["props"]!["corpus"]!.AsArray().Select(n => (string)n!));
+diff --git a/tests/Inertia.Net.Tests/ResponseTests.cs b/tests/Inertia.Net.Tests/ResponseTests.cs
+index 58af40d..b6ca261 100644
+--- a/tests/Inertia.Net.Tests/ResponseTests.cs
++++ b/tests/Inertia.Net.Tests/ResponseTests.cs
+@@ -49,7 +49,7 @@ public class ResponseTests
+     {
+         var html = await Html("User/Edit", UserProps());
+         Assert.Equal(
+-            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"\u002Fuser\u002F123","version":"123"}""" + Div,
++            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"/user/123","version":"123"}""" + Div,
+             html);
+     }
+ 
+@@ -58,7 +58,7 @@ public class ResponseTests
+     {
+         var html = await Html("User/Edit", UserProps(("foo", Inertia.Defer(() => "bar", "default"))));
+         Assert.Equal(
+-            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"\u002Fuser\u002F123","version":"123","deferredProps":{"default":["foo"]}}""" + Div,
++            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"/user/123","version":"123","deferredProps":{"default":["foo"]}}""" + Div,
+             html);
+     }
+ 
+@@ -97,7 +97,7 @@ public class ResponseTests
+     {
+         var html = await Html("User/Edit", UserProps(("foo", Inertia.Merge("foo value")), ("bar", Inertia.Merge("bar value"))));
+         Assert.Equal(
+-            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"},"foo":"foo value","bar":"bar value"},"url":"\u002Fuser\u002F123","version":"123","mergeProps":["foo","bar"]}""" + Div,
++            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"},"foo":"foo value","bar":"bar value"},"url":"/user/123","version":"123","mergeProps":["foo","bar"]}""" + Div,
+             html);
+     }
+ 
+@@ -144,7 +144,7 @@ public class ResponseTests
+     {
+         var html = await Html("User/Edit", UserProps(("foo", Inertia.Defer(() => "foo value").Append()), ("bar", Inertia.Merge("bar value"))));
+         Assert.Equal(
+-            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"},"bar":"bar value"},"url":"\u002Fuser\u002F123","version":"123","mergeProps":["foo","bar"],"deferredProps":{"default":["foo"]}}""" + Div,
++            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"},"bar":"bar value"},"url":"/user/123","version":"123","mergeProps":["foo","bar"],"deferredProps":{"default":["foo"]}}""" + Div,
+             html);
+     }
+ 
+@@ -354,7 +354,7 @@ public class ResponseTests
+     {
+         var html = await Html("User/Edit", new InertiaProps { ["foo"] = Inertia.Once(() => "bar") });
+         Assert.Equal(
+-            Script + """{"component":"User\u002FEdit","props":{"errors":{},"foo":"bar"},"url":"\u002Fuser\u002F123","version":"123","onceProps":{"foo":{"prop":"foo","expiresAt":null}}}""" + Div,
++            Script + """{"component":"User/Edit","props":{"errors":{},"foo":"bar"},"url":"/user/123","version":"123","onceProps":{"foo":{"prop":"foo","expiresAt":null}}}""" + Div,
+             html);
+     }
+ 

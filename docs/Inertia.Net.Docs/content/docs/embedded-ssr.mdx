@@ -12,7 +12,7 @@ Embedded SSR runs the JavaScript that renders the initial HTML inside your .NET 
 | Engine | Deployment | Good fit |
 |---|---|---|
 | QuickJS | Linux x64 and arm64 with glibc or musl, macOS arm64, Windows x64 | Low-memory deployments and apps with cacheable pages |
-| V8 | Linux x64 with glibc 2.39 or newer, verified on Ubuntu 24.04 | Higher uncached render throughput inside the app |
+| V8 | Linux x64 with glibc 2.39 or newer, Windows x64 and arm64; verified on Ubuntu 24.04, Windows Server 2025 and Windows 11 arm64 | Higher uncached render throughput inside the app |
 | Node.js or Bun | A separate renderer connected over HTTP | Apps that need host APIs or process isolation |
 
 Both embedded engines support .NET 10 and .NET 11 and Native AOT. JavaScript still runs through the chosen engine. V8 uses executable memory for JavaScript compilation. Start with the defaults and size workers using your page mix, RSS budget and latency target. The benchmark compares runtime memory alongside throughput. [Measurements](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/ssr-memory-results)
@@ -36,7 +36,7 @@ The embedded build bundles dependencies into one classic script, commonly called
 The template generates the client, render entry, Vite config and .NET registration for React, Vue or Svelte. Choose one embedded engine. Replace the framework or add `--aot` for a Native AOT build.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.3
+dotnet new install Inertia.Net.Templates@1.13.4
 dotnet new inertia -n MyApp --framework vue --ssr-engine v8
 cd MyApp
 npm install
@@ -51,7 +51,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 1. **Generate a reference app for your framework.** Run the template in a separate folder. Select `react`, `vue` or `svelte` to match your existing app.
 
    ```sh
-   dotnet new install Inertia.Net.Templates@1.13.3
+   dotnet new install Inertia.Net.Templates@1.13.4
    dotnet new inertia -n EmbeddedReference --framework react --ssr-engine quickjs
    ```
 
@@ -59,7 +59,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 
 3. **Add an embedded Vite build.** Copy the `embedded-ssr` build branch from the reference `vite.config.ts` into yours. It writes one IIFE to `ssr/embedded.js` and bundles the framework and its server renderer. Keep your existing browser build, then add `vite build --mode embedded-ssr` to the end of your build script. Build-time Node.js can run Vite. The deployed embedded renderer only needs the published files and its native library.
 
-4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.13.3 and V8 on a supported Linux x64 host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.3` and configure the engine inside your existing `AddInertia` call.
+4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.13.4 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.4` and configure the engine inside your existing `AddInertia` call.
 
    ```csharp
    builder.Services.AddInertia(o =>
@@ -117,9 +117,9 @@ Keep the generated script and bundle together when publishing. The sidecar requi
 
 ## Workers and failures
 
-A worker handles one render at a time. QuickJS recycles runtimes after repeated renders and at its configured memory threshold. V8 starts at one worker and a 128 MiB JavaScript heap budget per isolate. ArrayBuffer backing stores have a separate budget of the same size. Actual RSS includes both, the compiled code, native allocations and the .NET host.
+A worker handles one render at a time. QuickJS recycles runtimes after repeated renders and at its configured memory threshold. V8 and QuickJS both default to half the available processors, between one and eight workers. V8 has a 128 MiB JavaScript heap budget per isolate. ArrayBuffer backing stores have a separate budget of the same size. Actual RSS includes both, the compiled code, native allocations and the .NET host.
 
-QuickJS defaults to half the available processors, between one and eight workers. Its `RecycleAfterRenders` defaults to 1,000, `MaxHeapBytes` triggers recycling above 64 MiB, and `MemoryLimitBytes` limits allocations to 256 MiB per runtime. Queue capacity and waiting deadlines apply through the gateway. Set an explicit worker count in containers where the memory budget is tighter than the CPU quota suggests.
+QuickJS's `RecycleAfterRenders` defaults to 1,000, `MaxHeapBytes` triggers recycling above 64 MiB, and `MemoryLimitBytes` limits allocations to 256 MiB per runtime. Queue capacity and waiting deadlines apply through the gateway. Set an explicit worker count in containers where the memory budget is tighter than the CPU quota suggests.
 
 A deadline, request cancellation, or recoverable memory-limit failure can replace an affected runtime. A stuck promise, invalid output or oversized response fails through the existing SSR policy. In Preferred mode pages fall back to client rendering. In Required mode startup problems fail startup, and render failures return an error before sending an SSR document.
 
@@ -127,5 +127,5 @@ A deadline, request cancellation, or recoverable memory-limit failure can replac
 
 - If the bundle is missing, run the frontend build and publish `ssr/embedded.js` with the app.
 - If a browser API is missing, load the shared globals before the framework and move browser-only work into a client lifecycle hook.
-- If V8 cannot load, check the platform and glibc version. Ubuntu 24.04 x64 is the verified target.
+- If V8 cannot load, check the platform. Linux needs x64 with glibc 2.39 or newer (Ubuntu 24.04 is the verified target). Windows needs x64 or arm64 and the Microsoft Visual C++ 2015–2022 runtime (`vcruntime140.dll`), which minimal images and Windows containers may lack.
 - If a Svelte component reports `lifecycle_outside_component`, check that the Vite SSR build resolves Svelte's server entry. Use the generated config as a reference.

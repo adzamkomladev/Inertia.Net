@@ -1,0 +1,48 @@
+diff --git a/docs/protocol.md b/docs/protocol.md
+index 11f37b5..54fa078 100644
+--- a/docs/protocol.md
++++ b/docs/protocol.md
+@@ -305,7 +305,7 @@ exception. Policy skips use existing logs/metrics. Callback exceptions are logge
+ 
+ ## 8. SSR
+ 
+-- **Production:** `POST {url}/render` (each of `Ssr.Urls`, default `http://127.0.0.1:13714`, or each managed instance) with the page JSON as a UTF-8 body. A 200 response is `{"head": string[], "body": string}`.
++- **Production:** `POST {url}/render` (each of `Ssr.Urls`, default `http://127.0.0.1:13714`, or each managed instance) with the page JSON as a UTF-8 body. A 200 response is `{"head": string[], "body": string}`, or (deviation, for a server that skips `JSON.stringify`) the embedded engines' framing: 0x00, the head's UTF-8 length (u32, little endian), the head entries joined with `\n`, then the body.
+ - **Development** (Vite hot file present): `POST {viteDevUrl}/__inertia_ssr` with the same body.
+ - **Mode:** `Ssr.Mode` is `Disabled`, `Preferred` or `Required`. A response's `WithSsr(mode)` wins over `ExcludePaths`, which wins over the global mode, except that a global `Disabled` cannot be overridden. `Preferred` logs and falls back to client-side rendering on any failure; `Required` throws `InertiaSsrException` before the first byte of the response.
+ - **Order of checks:** mode, bundle presence (`BundlePath`, skipped while the dev server runs), page size (`MaxPageBytes`), server selection, render slot, HTTP call. Only the last two take time, and both count against `Ssr.Timeout`, the total render deadline; connection establishment is also bounded by `Ssr.ConnectTimeout` (default 5 s); request cancellation propagates and is never treated as a failure.
+diff --git a/src/Inertia.Net/SsrGateway.cs b/src/Inertia.Net/SsrGateway.cs
+index 310a3a4..dae2fd8 100644
+--- a/src/Inertia.Net/SsrGateway.cs
++++ b/src/Inertia.Net/SsrGateway.cs
+@@ -659,7 +659,8 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
+                 }
+ 
+                 _metrics.RecordResponseSize(buffer.WrittenMemory.Length);
+-                return ParseRender(buffer.WrittenMemory.Span) is { } page
++                // The stock server's JSON, or the embedded engines' HTML framing from a server that skips JSON.stringify.
++                return ParseEmbeddedRender(buffer.WrittenMemory.Span) is { } page
+                     ? page.Body.Length > 0 ? new Attempt(page) : Invalid(page)
+                     : new Attempt(SsrFailure.InvalidResponse, "response", "The SSR server returned an empty or invalid response.");
+             }
+diff --git a/tests/Inertia.Net.Tests/SsrGatewayTests.cs b/tests/Inertia.Net.Tests/SsrGatewayTests.cs
+index d8e202f..9aca3c3 100644
+--- a/tests/Inertia.Net.Tests/SsrGatewayTests.cs
++++ b/tests/Inertia.Net.Tests/SsrGatewayTests.cs
+@@ -638,6 +638,16 @@ public sealed class SsrGatewayTests
+         Assert.Equal("b", Encoding.UTF8.GetString(json!.Body.Span));
+     }
+ 
++    [Fact]
++    public async Task An_ssr_server_may_answer_with_the_html_framing()
++    {
++        byte[] output = [0, 18, 0, 0, 0, .. "<title>SSR</title><div id=\"app\"><h1>Hi é</h1></div>"u8];
++        var handler = new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(output) }));
++        var html = await GetAsync(Create(handler));
++        Assert.Contains("<title>SSR</title>", html, StringComparison.Ordinal);
++        Assert.Contains("<div id=\"app\"><h1>Hi é</h1></div>", html, StringComparison.Ordinal);
++    }
++
+     [Theory]
+     [InlineData(new byte[] { 0 })]
+     [InlineData(new byte[] { 0, 9, 0, 0, 0, 0x61 })]

@@ -40,6 +40,10 @@ public sealed class LiveSseTests
     {
         public HttpResponseMessage Response { get; } = response;
 
+        public string? LastEventId { get; private set; }
+
+        public int? Retry { get; private set; }
+
         public async Task<(string Event, string Data)> NextAsync(bool skipPings = true)
         {
             while (true)
@@ -49,6 +53,8 @@ public sealed class LiveSseTests
                 {
                     if (line.StartsWith("event: ", StringComparison.Ordinal)) type = line[7..];
                     else if (line.StartsWith("data: ", StringComparison.Ordinal)) data = line[6..];
+                    else if (line.StartsWith("id: ", StringComparison.Ordinal)) LastEventId = line[4..];
+                    else if (line.StartsWith("retry: ", StringComparison.Ordinal)) Retry = int.Parse(line[7..], System.Globalization.CultureInfo.InvariantCulture);
                 }
 
                 if (type is null) continue;
@@ -65,11 +71,12 @@ public sealed class LiveSseTests
         }
     }
 
-    private static async Task<Stream> OpenAsync(WebApplication app, string query, string? origin = null)
+    private static async Task<Stream> OpenAsync(WebApplication app, string query, string? origin = null, string? lastEventId = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/inertia-live" + query);
         request.Headers.Accept.ParseAdd("text/event-stream");
         if (origin is not null) request.Headers.Add("Origin", origin);
+        if (lastEventId is not null) request.Headers.Add("Last-Event-ID", lastEventId);
         var response = await app.GetTestClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
         return new Stream(response, new StreamReader(await response.Content.ReadAsStreamAsync(Ct)));
     }
@@ -137,6 +144,111 @@ public sealed class LiveSseTests
         Assert.True(connection.Queue.Reader.Completion.IsCompleted || connection.Queue.Reader.Count == 1);
         Assert.True(connection.Queue.Reader.TryRead(out _));
         await connection.Queue.Reader.Completion.WaitAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_stream_that_reconnects_with_its_last_event_id_gets_what_it_missed_on_its_channels()
+    {
+        await using var app = await StartAsync();
+        var live = app.Services.GetRequiredService<IInertiaLive>();
+        string? lastId;
+        await using (var first = await OpenAsync(app, "?channel=public:stats"))
+        {
+            Assert.Equal("connected", (await first.NextAsync()).Event);
+            Assert.EndsWith(".0", first.LastEventId); // a quiet stream can resume from where it started
+            await live.PublishAsync(StatsChanged, cancellationToken: Ct);
+            Assert.Equal("inertia", (await first.NextAsync()).Event);
+            lastId = first.LastEventId;
+            Assert.NotNull(lastId);
+        }
+
+        await live.PublishAsync(Unrelated, cancellationToken: Ct);
+        await live.PublishAsync(StatsChanged, new Dictionary<string, int> { ["n"] = 2 }, cancellationToken: Ct);
+        await using var resumed = await OpenAsync(app, "?channel=public:stats", lastEventId: lastId);
+        Assert.True(JsonNode.Parse((await resumed.NextAsync()).Data)!["resumed"]!.GetValue<bool>());
+        var (type, data) = await resumed.NextAsync();
+        Assert.Equal("inertia", type);
+        Assert.Equal(2, JsonNode.Parse(data)!["payload"]!["__inertia"]!["props"]!["n"]!.GetValue<int>());
+
+        // Live events follow the replay, with nothing skipped or repeated.
+        await live.PublishAsync(StatsChanged, new Dictionary<string, int> { ["n"] = 3 }, cancellationToken: Ct);
+        Assert.Equal(3, JsonNode.Parse((await resumed.NextAsync()).Data)!["payload"]!["__inertia"]!["props"]!["n"]!.GetValue<int>());
+
+        // A stream the client reopens itself (a tab shown again) cannot set the header: the id comes in the URL.
+        await using var reopened = await OpenAsync(app, $"?channel=public:stats&lastEventId={resumed.LastEventId}");
+        Assert.True(JsonNode.Parse((await reopened.NextAsync()).Data)!["resumed"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task A_stream_is_not_resumed_past_a_resync_an_evicted_event_or_an_unknown_id()
+    {
+        var connections = new SseLiveConnections(replayBytes: 1000);
+        var payload = JsonDocument.Parse("""{"n":"x"}""").RootElement;
+        var message = new LiveMessage(new LiveEvent("E", LiveChannel.Public("feed")), payload);
+        string Id(SseConnection c) => System.Text.Encoding.UTF8.GetString(c.Queue.Reader.TryRead(out var f) ? f : []).Split('\n').Single(l => l.StartsWith("id: ", StringComparison.Ordinal))[4..];
+        SseConnection Stream() => new(Guid.NewGuid().ToString("N"), ["public:feed"], 8);
+
+        var a = Stream();
+        connections.Add(a);
+        await connections.DeliverAsync(message, Ct);
+        var id = Id(a);
+        Assert.True(connections.Add(Stream(), id)); // nothing missed
+        await connections.DeliverAsync(message, Ct);
+        var b = Stream();
+        Assert.True(connections.Add(b, id));
+        Assert.Single(b.Replay);
+
+        // An event with its frame counts ~490 bytes, so 1,000 bytes keep two: three more evict the event after `id`.
+        for (var i = 0; i < 3; i++) await connections.DeliverAsync(message, Ct);
+        Assert.False(connections.Add(Stream(), id));
+        Assert.False(connections.Add(Stream(), "garbage"));
+        Assert.False(connections.Add(Stream(), id.Split('.')[0] + ".999"));
+
+        var c = Stream();
+        connections.Add(c);
+        await connections.DeliverAsync(message, Ct);
+        var latest = Id(c);
+        Assert.True(connections.Add(Stream(), latest));
+        await connections.ResyncAsync(Ct);
+        Assert.False(connections.Add(Stream(), latest));
+    }
+
+    [Fact]
+    public async Task Open_streams_closes_and_reconnects_are_measured()
+    {
+        await using var app = await StartAsync();
+        var factory = app.Services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>();
+        var measured = new System.Collections.Concurrent.ConcurrentBag<(string Name, long Value, string? Tag)>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (instrument.Meter.Scope == factory && instrument.Name.StartsWith("inertia.live.sse.", StringComparison.Ordinal)) l.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => measured.Add((instrument.Name, value, tags.Length > 0 ? tags[0].Value as string : null)));
+        listener.SetMeasurementEventCallback<int>((instrument, value, tags, _) => measured.Add((instrument.Name, value, null)));
+        listener.Start();
+
+        await using var stream = await OpenAsync(app, "?channel=public:stats", lastEventId: "00000000.1");
+        Assert.Equal("connected", (await stream.NextAsync()).Event);
+        listener.RecordObservableInstruments();
+        await app.Services.GetRequiredService<SseLiveConnections>().ResyncAsync(Ct);
+
+        Assert.Contains(("inertia.live.sse.streams", 1L, (string?)null), measured);
+        Assert.Contains(("inertia.live.sse.reconnects", 1L, (string?)"reload"), measured);
+        Assert.Contains(("inertia.live.sse.closed", 1L, (string?)"resync"), measured);
+    }
+
+    [Fact]
+    public async Task A_stopping_app_ends_each_stream_with_a_spread_out_retry()
+    {
+        await using var app = await StartAsync();
+        await using var stream = await OpenAsync(app, "?channel=public:stats");
+        Assert.Equal("connected", (await stream.NextAsync()).Event);
+
+        var stop = app.StopAsync(Ct);
+        Assert.Equal("ping", (await stream.NextAsync(skipPings: false)).Event);
+        Assert.InRange(stream.Retry!.Value, 1_000, (int)SseLiveConnections.ResyncSpread.TotalMilliseconds);
+        await stop.WaitAsync(TimeSpan.FromSeconds(10), Ct);
     }
 
     [Fact]
@@ -233,7 +345,7 @@ public sealed class LiveSseTests
     [Fact]
     public async Task An_event_is_encoded_once_for_every_subscriber_and_a_resync_asks_for_a_spread_out_reconnect()
     {
-        var connections = new SseLiveConnections();
+        var connections = new SseLiveConnections(replayBytes: 0);
         var a = new SseConnection("a", ["public:feed"], 4);
         var b = new SseConnection("b", ["public:feed"], 4);
         connections.Add(a);
@@ -243,7 +355,7 @@ public sealed class LiveSseTests
         Assert.True(a.Queue.Reader.TryRead(out var first));
         Assert.True(b.Queue.Reader.TryRead(out var second));
         Assert.Same(first, second);
-        Assert.Equal("""{"channel":"public:feed","payload":{"n":"x"}}""", System.Text.Encoding.UTF8.GetString(first));
+        Assert.Equal("event: inertia\ndata: {\"channel\":\"public:feed\",\"payload\":{\"n\":\"x\"}}\n\n", System.Text.Encoding.UTF8.GetString(first));
 
         await using var stream = InertiaLiveSseExtensions.StreamAsync(a, "{}"u8.ToArray(), TimeSpan.FromMinutes(1), null, TimeProvider.System, Ct)
             .GetAsyncEnumerator(Ct);
@@ -437,21 +549,22 @@ public sealed class LiveSseTests
 /// <summary>The SSE stream's bytes are written by hand: they must match what <see cref="System.Net.ServerSentEvents.SseFormatter"/> writes.</summary>
 public sealed class LiveSseWireTests
 {
-    public static TheoryData<string, string, int?> Items => new()
+    public static TheoryData<string, string, int?, string?> Items => new()
     {
-        { "connected", """{"id":"a","refused":[]}""", null },
-        { "inertia", """{"channel":"public:feed","payload":{"n":"x\ny"}}""", null },
-        { "ping", "", null },
-        { "ping", "", 7345 },
+        { "connected", """{"id":"a","refused":[]}""", null, null },
+        { "connected", """{"id":"a","refused":[]}""", null, "0a1b2c3d.42" },
+        { "ping", "", null, null },
+        { "ping", "", 7345, null },
     };
 
     [Theory]
     [MemberData(nameof(Items))]
-    public async Task Events_are_written_as_the_formatter_writes_them(string type, string data, int? retryMilliseconds)
+    public async Task Events_are_written_as_the_formatter_writes_them(string type, string data, int? retryMilliseconds, string? id)
     {
         var item = new System.Net.ServerSentEvents.SseItem<ReadOnlyMemory<byte>>(System.Text.Encoding.UTF8.GetBytes(data), type)
         {
             ReconnectionInterval = retryMilliseconds is { } ms ? TimeSpan.FromMilliseconds(ms) : null,
+            EventId = id,
         };
         using var expected = new MemoryStream();
         await System.Net.ServerSentEvents.SseFormatter.WriteAsync(ToAsync(item), expected, static (i, w) => System.Buffers.BuffersExtensions.Write(w, i.Data.Span), TestContext.Current.CancellationToken);
@@ -463,16 +576,28 @@ public sealed class LiveSseWireTests
         Assert.Equal(System.Text.Encoding.UTF8.GetString(expected.ToArray()), System.Text.Encoding.UTF8.GetString(System.Buffers.BuffersExtensions.ToArray(read.Buffer)));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("0a1b2c3d.42")]
+    public async Task A_live_event_frame_is_what_the_formatter_writes(string? id)
+    {
+        var payload = JsonDocument.Parse("""{"n":"x\ny"}""").RootElement;
+        var item = new System.Net.ServerSentEvents.SseItem<string>("""{"channel":"public:feed","payload":{"n":"x\ny"}}""", "inertia") { EventId = id };
+        using var expected = new MemoryStream();
+        await System.Net.ServerSentEvents.SseFormatter.WriteAsync(ToAsync(item), expected, TestContext.Current.CancellationToken);
+        Assert.Equal(System.Text.Encoding.UTF8.GetString(expected.ToArray()), System.Text.Encoding.UTF8.GetString(SseLiveConnections.Event("public:feed", payload, id)));
+    }
+
     [Fact]
     public async Task An_indented_payload_is_sent_on_one_data_line()
     {
-        var connections = new SseLiveConnections();
+        var connections = new SseLiveConnections(replayBytes: 0);
         var connection = new SseConnection("a", ["public:feed"], 4);
         connections.Add(connection);
         var payload = JsonDocument.Parse("{\n  \"n\": \"x\"\n}").RootElement;
         await connections.DeliverAsync(new LiveMessage(new LiveEvent("E", LiveChannel.Public("feed")), payload), TestContext.Current.CancellationToken);
         Assert.True(connection.Queue.Reader.TryRead(out var data));
-        Assert.DoesNotContain((byte)'\n', data);
+        Assert.Equal("event: inertia\ndata: {\"channel\":\"public:feed\",\"payload\":{\"n\":\"x\"}}\n\n", System.Text.Encoding.UTF8.GetString(data));
     }
 
     private static async IAsyncEnumerable<T> ToAsync<T>(T item)

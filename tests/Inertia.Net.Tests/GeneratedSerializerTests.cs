@@ -74,6 +74,37 @@ public sealed class GeneratedSerializerTests
     }
 
     [Fact]
+    public async Task A_context_after_the_problem_details_context_is_used()
+    {
+        // AddProblemDetails() (and AddValidation(), AddInertiaErrorPages()) inserts ASP.NET Core's own context ahead of the app's.
+        var harness = new Harness(configureServices: services =>
+        {
+            services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, WebTestContext.Default));
+            services.AddProblemDetails();
+        });
+        Assert.Same(WebTestContext.Default.Options, Entry(harness, typeof(WebRow[])).Options);
+        Assert.Equal(await RenderAsync(Create(o => o.SerializerOptions.Converters.Add(new UnusedConverter())), inertia: true),
+            await RenderAsync(harness, inertia: true));
+    }
+
+    [Fact]
+    public void A_context_whose_options_differ_only_in_reading_is_used()
+    {
+        // A camelCase policy alone leaves NumberHandling strict, where the Web options allow reading numbers from strings.
+        var harness = Create(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, CamelTestContext.Default));
+        Assert.Same(CamelTestContext.Default.Options, Entry(harness, typeof(CamelRow)).Options);
+    }
+
+    [Fact]
+    public void A_type_an_earlier_context_knows_is_not_taken_from_a_later_one()
+    {
+        // The earlier context writes other names (no naming policy), and it supplies the type in the app's chain.
+        var harness = Create(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, PlainTestContext.Default));
+        Assert.NotSame(WebTestContext.Default.Options, Entry(harness, typeof(WebRow[])).Options);
+        Assert.NotSame(PlainTestContext.Default.Options, Entry(harness, typeof(WebRow[])).Options);
+    }
+
+    [Fact]
     public void Types_with_names_the_encoders_write_differently_are_not_used()
     {
         var harness = Create();
@@ -82,11 +113,34 @@ public sealed class GeneratedSerializerTests
     }
 
     [Fact]
-    public void Preserving_big_integers_turns_it_off()
+    public async Task Preserving_big_integers_turns_it_off_for_types_that_can_hold_them()
     {
-        var harness = new Harness(o => o.PreserveBigIntegers = true, configureServices: services =>
-            services.PostConfigure<JsonOptions>(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, WebTestContext.Default)));
-        Assert.NotSame(WebTestContext.Default.Options, Entry(harness, typeof(WebRow)).Options);
+        static Harness Preserving(Action<JsonOptions>? configure = null) => new(o => o.PreserveBigIntegers = true, configureServices: services =>
+            services.PostConfigure<JsonOptions>(o =>
+            {
+                o.SerializerOptions.TypeInfoResolverChain.Insert(0, WebTestContext.Default);
+                configure?.Invoke(o);
+            }));
+        var harness = Preserving();
+        Assert.NotSame(WebTestContext.Default.Options, Entry(harness, typeof(BigRow[])).Options);
+        Assert.Same(WebTestContext.Default.Options, Entry(harness, typeof(WebRow[])).Options);
+
+        var slow = Preserving(o => o.SerializerOptions.Converters.Add(new UnusedConverter()));
+        Assert.NotSame(WebTestContext.Default.Options, Entry(slow, typeof(WebRow[])).Options);
+        var props = new InertiaProps { ["rows"] = Rows, ["big"] = new[] { new BigRow(9007199254740993L, [1L << 60]) } };
+        foreach (var inertia in new[] { false, true })
+        {
+            async Task<string> Render(Harness h)
+            {
+                var context = h.Context("/rows");
+                if (inertia) context.AsInertia();
+                return await Harness.ExecuteAsync(context, Inertia.Render("Rows", props));
+            }
+
+            var fast = await Render(harness);
+            Assert.Contains("9007199254740993", fast, StringComparison.Ordinal);
+            Assert.Equal(await Render(slow), fast);
+        }
     }
 
     private sealed class UnusedConverter : JsonConverter<Guid>
@@ -101,9 +155,21 @@ public enum WebStatus { Open, Closed }
 
 public sealed record WebRow(int Id, string? Title, string Text, WebStatus Status, DateTime At);
 
+public sealed record BigRow(long Id, List<long> Values);
+
 public sealed record OddName([property: JsonPropertyName("a/b")] int Value);
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(WebRow[]))]
 [JsonSerializable(typeof(OddName[]))]
+[JsonSerializable(typeof(BigRow[]))]
 internal sealed partial class WebTestContext : JsonSerializerContext;
+
+public sealed record CamelRow(int Id, string Name);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(CamelRow))]
+internal sealed partial class CamelTestContext : JsonSerializerContext;
+
+[JsonSerializable(typeof(WebRow[]))]
+internal sealed partial class PlainTestContext : JsonSerializerContext;

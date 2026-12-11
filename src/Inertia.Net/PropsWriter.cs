@@ -29,7 +29,13 @@ internal sealed partial class PropsWriter
         PrependPropsName = JsonEncodedText.Encode("prependProps"), DeepMergePropsName = JsonEncodedText.Encode("deepMergeProps"),
         MatchPropsOnName = JsonEncodedText.Encode("matchPropsOn"), DeferredPropsName = JsonEncodedText.Encode("deferredProps"),
         RescuedPropsName = JsonEncodedText.Encode("rescuedProps"), ScrollPropsName = JsonEncodedText.Encode("scrollProps"),
-        OncePropsName = JsonEncodedText.Encode("onceProps");
+        OncePropsName = JsonEncodedText.Encode("onceProps"), PropName = JsonEncodedText.Encode("prop"),
+        ExpiresAtName = JsonEncodedText.Encode("expiresAt"), PageNameName = JsonEncodedText.Encode("pageName"),
+        PreviousPageName = JsonEncodedText.Encode("previousPage"), NextPageName = JsonEncodedText.Encode("nextPage"),
+        CurrentPageName = JsonEncodedText.Encode("currentPage"), ResetName = JsonEncodedText.Encode("reset"),
+        LivePropsName = JsonEncodedText.Encode("liveProps"), ListenersName = JsonEncodedText.Encode("listeners"),
+        ChannelName = JsonEncodedText.Encode("channel"), NameName = JsonEncodedText.Encode("name"), TypeName = JsonEncodedText.Encode("type"),
+        EventsName = JsonEncodedText.Encode("events"), ThrottleName = JsonEncodedText.Encode("throttle");
 
     private readonly InertiaPageWriter _owner;
     private Utf8JsonWriter _writer = null!;
@@ -78,7 +84,7 @@ internal sealed partial class PropsWriter
     public Utf8JsonWriter Begin(IBufferWriter<byte> buffer, bool htmlSafe, InertiaRequest request, string component, bool plan, IServiceProvider services, CancellationToken cancellationToken, bool broadcast = false, DevToolsCapture? capture = null)
     {
         var writer = htmlSafe
-            ? _htmlWriter ??= new Utf8JsonWriter(buffer, _owner.HtmlWriterOptions)
+            ? _htmlWriter ??= new Utf8JsonWriter(buffer, _owner.HtmlPageWriterOptions)
             : _jsonWriter ??= new Utf8JsonWriter(buffer, _owner.JsonWriterOptions);
         writer.Reset(buffer);
         _writer = writer;
@@ -455,11 +461,11 @@ internal sealed partial class PropsWriter
             foreach (var (path, (metadata, reset)) in _scrollProps)
             {
                 _writer.WriteStartObject(path);
-                _writer.WriteString("pageName", metadata.PageName);
-                WritePage("previousPage", metadata.PreviousPage);
-                WritePage("nextPage", metadata.NextPage);
-                WritePage("currentPage", metadata.CurrentPage);
-                _writer.WriteBoolean("reset", reset);
+                _writer.WriteString(PageNameName, metadata.PageName);
+                WritePage(PreviousPageName, metadata.PreviousPage);
+                WritePage(NextPageName, metadata.NextPage);
+                WritePage(CurrentPageName, metadata.CurrentPage);
+                _writer.WriteBoolean(ResetName, reset);
                 _writer.WriteEndObject();
             }
 
@@ -472,14 +478,14 @@ internal sealed partial class PropsWriter
             foreach (var (key, (prop, expiresAt)) in _onceProps)
             {
                 _writer.WriteStartObject(key);
-                _writer.WriteString("prop", prop);
+                _writer.WriteString(PropName, prop);
                 if (expiresAt is { } ms)
                 {
-                    _writer.WriteNumber("expiresAt", ms);
+                    _writer.WriteNumber(ExpiresAtName, ms);
                 }
                 else
                 {
-                    _writer.WriteNull("expiresAt");
+                    _writer.WriteNull(ExpiresAtName);
                 }
 
                 _writer.WriteEndObject();
@@ -498,11 +504,11 @@ internal sealed partial class PropsWriter
     // de-duplicated within a channel (HasLiveUpdates::addLiveListener).
     private void WriteLiveProps(List<(string Path, LiveSpec Spec)> liveProps)
     {
-        _writer.WriteStartObject("liveProps");
+        _writer.WriteStartObject(LivePropsName);
         foreach (var (path, spec) in liveProps)
         {
             _writer.WriteStartObject(path);
-            _writer.WriteStartArray("listeners");
+            _writer.WriteStartArray(ListenersName);
             var listeners = spec.Listeners;
             for (var i = 0; i < listeners.Count; i++)
             {
@@ -513,11 +519,11 @@ internal sealed partial class PropsWriter
                 }
 
                 _writer.WriteStartObject();
-                _writer.WriteStartObject("channel");
-                _writer.WriteString("name", channel.Name);
-                _writer.WriteString("type", channel.TypeName);
+                _writer.WriteStartObject(ChannelName);
+                _writer.WriteString(NameName, channel.Name);
+                _writer.WriteString(TypeName, channel.TypeName);
                 _writer.WriteEndObject();
-                _writer.WriteStartArray("events");
+                _writer.WriteStartArray(EventsName);
                 for (var j = i; j < listeners.Count; j++)
                 {
                     if (listeners[j].Channel == channel && !HasEventBefore(listeners, i, j))
@@ -533,7 +539,7 @@ internal sealed partial class PropsWriter
             _writer.WriteEndArray();
             if (spec.ThrottleMs is { } throttle)
             {
-                _writer.WriteNumber("throttle", throttle);
+                _writer.WriteNumber(ThrottleName, throttle);
             }
 
             _writer.WriteEndObject();
@@ -908,12 +914,36 @@ internal sealed partial class PropsWriter
 
             if (info.Kind == JsonTypeInfoKind.Enumerable && value is IEnumerable items)
             {
+                // A list whose items hold no props right now is written in one call: the bytes each item's own call would write.
+                if (_capture is null && value is IList list && ItemsHoldNoProps(list, info))
+                {
+                    WritePlain(value, info);
+                    return;
+                }
+
                 await WriteArrayAsync(items, info.ElementType ?? typeof(object), parentWasResolved);
                 return;
             }
         }
 
         WritePlain(value, info);
+    }
+
+    // Whether WriteArrayAsync would serialize every item whole (WriteEntryAsync's HoldsNoProps test) with the converter the list's own
+    // contract uses for it: items of one declared object type, no collection-level number handling and no reference preservation.
+    private bool ItemsHoldNoProps(IList items, JsonTypeInfo info)
+    {
+        if (info.ElementType is not { } elementType || elementType == typeof(object) || info.NumberHandling is not null
+            || info.Options.ReferenceHandler is not null) return false;
+        var element = _owner.TypeEntry(elementType).Info;
+        if (element.Kind != JsonTypeInfoKind.Object || element.PolymorphismOptions is not null) return false;
+        var slots = _owner.PropSlots(element);
+        foreach (var item in items)
+        {
+            if (item is not null && !_owner.HoldsNoProps(item, slots)) return false;
+        }
+
+        return true;
     }
 
     // Strings, integers and booleans that the built-in converters write (no custom converter, numbers not written as strings) go to the
@@ -1494,7 +1524,7 @@ internal sealed partial class PropsWriter
         _writer.WriteEndArray();
     }
 
-    private void WritePage(string name, object? page)
+    private void WritePage(JsonEncodedText name, object? page)
     {
         switch (page)
         {

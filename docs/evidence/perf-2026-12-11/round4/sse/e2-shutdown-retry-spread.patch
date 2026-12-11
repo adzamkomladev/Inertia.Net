@@ -1,0 +1,116 @@
+diff --git a/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs b/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
+index f3828d7..4ed62db 100644
+--- a/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
++++ b/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
+@@ -71,6 +71,8 @@ public static class InertiaLiveSseExtensions
+         var connections = services.GetRequiredService<SseLiveConnections>();
+         var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
+         var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
++        // On shutdown (a deploy), every stream ends with a spread-out retry: delay instead of all clients reconnecting at once.
++        stopping.Register(static state => ((SseLiveConnections)state!).CloseAll(), connections);
+         return endpoints.MapGet(pattern, http => ConnectAsync(http, options.CurrentValue, origin, connections, clock, stopping));
+     }
+ 
+@@ -121,10 +123,12 @@ public static class InertiaLiveSseExtensions
+         var connection = new SseConnection(id, channels, options.MaxQueuedEvents, clock) { Abort = http.Abort };
+         // Set by UseAuthentication(); without it (or without a sign-in) the stream has no expiry.
+         var expires = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.ExpiresUtc;
+-        using var aborted = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted, stopping);
++        // Not the app's stopping token: a stopping app closes the stream (CloseAll), so it can still send its retry: delay.
++        using var aborted = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
+         var expiry = expires is { } deadline ? AbortAtExpiryAsync(http, deadline, clock, aborted.Token) : Task.CompletedTask;
+         // EventSource sends the last id it saw when it reconnects by itself.
+         var resumed = connections.Add(connection, http.Request.Headers["Last-Event-ID"].ToString());
++        if (stopping.IsCancellationRequested) SseLiveConnections.CloseWithRetry(connection); // added after CloseAll ran
+         try
+         {
+             // The headers TypedResults.ServerSentEvents sets; its string items would re-encode every event per subscriber.
+@@ -146,7 +150,7 @@ public static class InertiaLiveSseExtensions
+         }
+         catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+         {
+-            // The client went away, or the app is stopping.
++            // The client went away.
+         }
+         finally
+         {
+diff --git a/src/Inertia.Net.Live.Sse/SseLiveConnections.cs b/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
+index e02b584..1a1c3c3 100644
+--- a/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
++++ b/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
+@@ -151,17 +151,26 @@ internal sealed class SseLiveConnections(long replayBytes = SseLiveConnections.D
+             _recentBytes = 0;
+         }
+ 
+-        // Ending every stream makes each EventSource reconnect, and a reconnect reloads the page's live props. Each stream first sends
+-        // a random retry delay, so the reloads after a backplane failover spread out instead of arriving at once.
+-        foreach (var connection in _connections.Values)
+-        {
+-            connection.RetryAfter = TimeSpan.FromMilliseconds(Random.Shared.Next(1_000, (int)ResyncSpread.TotalMilliseconds));
+-            connection.Close();
+-        }
+-
++        CloseAll();
+         return default;
+     }
+ 
++    /// <summary>
++    /// Ends every stream, after a backplane gap or when the app stops: each EventSource reconnects, and a reconnect that is not resumed
++    /// reloads the page's live props. Each stream first sends a random retry delay, so the reconnects and reloads spread out instead of
++    /// arriving at once.
++    /// </summary>
++    internal void CloseAll()
++    {
++        foreach (var connection in _connections.Values) CloseWithRetry(connection);
++    }
++
++    internal static void CloseWithRetry(SseConnection connection)
++    {
++        connection.RetryAfter = TimeSpan.FromMilliseconds(Random.Shared.Next(1_000, (int)ResyncSpread.TotalMilliseconds));
++        connection.Close();
++    }
++
+     /// <summary>The longest reconnect delay a resync asks for.</summary>
+     internal static readonly TimeSpan ResyncSpread = TimeSpan.FromSeconds(10);
+ 
+diff --git a/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs b/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs
+index d517d22..87d842e 100644
+--- a/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs
++++ b/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs
+@@ -42,6 +42,8 @@ public sealed class LiveSseTests
+ 
+         public string? LastEventId { get; private set; }
+ 
++        public int? Retry { get; private set; }
++
+         public async Task<(string Event, string Data)> NextAsync(bool skipPings = true)
+         {
+             while (true)
+@@ -52,6 +54,7 @@ public sealed class LiveSseTests
+                     if (line.StartsWith("event: ", StringComparison.Ordinal)) type = line[7..];
+                     else if (line.StartsWith("data: ", StringComparison.Ordinal)) data = line[6..];
+                     else if (line.StartsWith("id: ", StringComparison.Ordinal)) LastEventId = line[4..];
++                    else if (line.StartsWith("retry: ", StringComparison.Ordinal)) Retry = int.Parse(line[7..], System.Globalization.CultureInfo.InvariantCulture);
+                 }
+ 
+                 if (type is null) continue;
+@@ -205,6 +208,19 @@ public sealed class LiveSseTests
+         Assert.False(connections.Add(Stream(), latest));
+     }
+ 
++    [Fact]
++    public async Task A_stopping_app_ends_each_stream_with_a_spread_out_retry()
++    {
++        await using var app = await StartAsync();
++        await using var stream = await OpenAsync(app, "?channel=public:stats");
++        Assert.Equal("connected", (await stream.NextAsync()).Event);
++
++        var stop = app.StopAsync(Ct);
++        Assert.Equal("ping", (await stream.NextAsync(skipPings: false)).Event);
++        Assert.InRange(stream.Retry!.Value, 1_000, (int)SseLiveConnections.ResyncSpread.TotalMilliseconds);
++        await stop.WaitAsync(TimeSpan.FromSeconds(10), Ct);
++    }
++
+     [Fact]
+     public async Task A_closed_stream_that_does_not_end_is_aborted_and_one_that_ends_is_not()
+     {

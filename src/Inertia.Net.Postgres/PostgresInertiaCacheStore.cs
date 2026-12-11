@@ -99,14 +99,17 @@ public static class InertiaPostgresCacheExtensions
 /// (<see cref="InertiaCacheTags.Props"/>, <see cref="InertiaCacheTags.Ssr"/>) are implied by the key, so clearing a kind matches the key prefix.
 /// Large values are compressed by PostgreSQL itself (TOAST).
 /// </summary>
-internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IDisposable, IAsyncDisposable
+internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IInertiaAddStore, IDisposable, IAsyncDisposable
 {
     private const int SweepEvery = 1024;
     private const int SweepBatch = 4 * SweepEvery; // more than one cadence of writes, so a backlog of expired rows shrinks
     private readonly NpgsqlDataSource _source;
     private readonly bool _ownsSource;
     private readonly InertiaPostgresCacheOptions _options;
-    private readonly string _get, _getMany, _set, _remove, _removeTag, _clearKind;
+    private readonly string _get, _getMany, _set, _add, _setMany, _addMany, _remove, _removeTag, _clearKind;
+    private readonly Lock _queueLock = new();
+    private bool _writing; // a write statement is in flight; writes that arrive meanwhile queue for the next one
+    private List<Write>? _queued;
     private readonly (string Sql, long Lock)[] _sweeps;
     private readonly SemaphoreSlim _tableGate = new(1, 1);
     private volatile bool _tableReady;
@@ -134,11 +137,23 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         }
 
         _get = $"SELECT value FROM {table} WHERE key = $1 AND expires_at > now()";
-        _getMany = $"SELECT key, value FROM {table} WHERE key = ANY($1) AND expires_at > now()";
+        // Rows come back by their key's position in the array: no key strings to read back and look up.
+        _getMany = $"SELECT array_position($1, key), value FROM {table} WHERE key = ANY($1) AND expires_at > now()";
         _set = $"""
             INSERT INTO {table} (key, value, expires_at, tags) VALUES ($1, $2, now() + $3 * interval '1 millisecond', $4)
             ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, tags = excluded.tags
             """;
+        // A fill's store: only over an expired row, or one in another format (its first byte, the kind, differs) that reads as a miss.
+        _add = _set + $" WHERE {table}.expires_at <= now() OR substring({table}.value for 1) <> substring(excluded.value for 1)";
+        // Writes that arrive while one is in flight go together in one statement: a page's fills, and concurrent pages.
+        var many = $"""
+            INSERT INTO {table} (key, value, expires_at, tags)
+            SELECT r.k, r.v, now() + r.t * interval '1 millisecond', ARRAY(SELECT g.tag FROM unnest($4::int[], $5::text[]) AS g(i, tag) WHERE g.i = r.i)
+            FROM unnest($1::text[], $2::bytea[], $3::bigint[]) WITH ORDINALITY AS r(k, v, t, i)
+            ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, tags = excluded.tags
+            """;
+        _setMany = many + " RETURNING key";
+        _addMany = many + $" WHERE {table}.expires_at <= now() OR substring({table}.value for 1) <> substring(excluded.value for 1) RETURNING key";
         _remove = $"DELETE FROM {table} WHERE key = $1";
         _removeTag = $"DELETE FROM {table} WHERE tags @> ARRAY[$1]";
         _clearKind = $"DELETE FROM {table} WHERE starts_with(key, $1) OR tags @> ARRAY[$2]";
@@ -211,40 +226,180 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
     public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
     {
         await EnsureTableAsync(cancellationToken);
-        var names = keys.ToDictionary(static key => key.ToString(), StringComparer.Ordinal);
+        var names = new string[keys.Length];
+        for (var i = 0; i < keys.Length; i++) names[i] = keys[i].ToString();
         await using var command = _source.CreateCommand(_getMany);
-        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. names.Keys] });
+        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = names });
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var values = new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>();
+        var values = new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>(keys.Length);
         while (await reader.ReadAsync(cancellationToken))
-            values.Add(names[reader.GetString(0)], reader.GetFieldValue<byte[]>(1));
+            values.Add(keys[reader.GetInt32(0) - 1], reader.GetFieldValue<byte[]>(1));
         return values;
     }
 
-    public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
+    public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
+        await StoreAsync(key, value, options, ifAbsent: false, cancellationToken);
+
+    public ValueTask<bool> AddAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
+        StoreAsync(key, value, options, ifAbsent: true, cancellationToken);
+
+    private async ValueTask<bool> StoreAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, bool ifAbsent, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(value);
         var ttl = (long)Math.Ceiling(options.Expiration.TotalMilliseconds);
         if (ttl <= 0)
         {
+            if (ifAbsent) return false;
             await RemoveAsync(key, cancellationToken);
-            return;
+            return true;
         }
 
         await EnsureTableAsync(cancellationToken);
         var implied = key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
-        await using (var command = _source.CreateCommand(_set))
-        {
-            command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = key.ToString() });
-            command.Parameters.Add(new NpgsqlParameter<byte[]> { TypedValue = value });
-            command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = ttl });
-            command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. options.Tags.Where(t => t != implied).Distinct(StringComparer.Ordinal)] });
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
+        var name = key.ToString();
+        string[] tags = options.Tags is [var only] && only == implied ? [] : [.. options.Tags.Where(t => t != implied).Distinct(StringComparer.Ordinal)];
 
         // On each instance's first write as well, so replicas that restart before 1,024 writes still prune a shared table.
         if (_sweepRequests is not null && (uint)Interlocked.Increment(ref _writes) % SweepEvery == 1)
             _sweepRequests.Writer.TryWrite(0);
+
+        Write? queued = null;
+        lock (_queueLock)
+        {
+            if (_writing) (_queued ??= []).Add(queued = new Write(name, value, ttl, tags, ifAbsent, cancellationToken));
+            else _writing = true;
+        }
+
+        if (queued is not null) return await queued.Task;
+        try
+        {
+            return await WriteOneAsync(name, value, ttl, tags, ifAbsent, cancellationToken);
+        }
+        finally
+        {
+            NextBatch();
+        }
+    }
+
+    private async ValueTask<bool> WriteOneAsync(string key, byte[] value, long ttl, string[] tags, bool ifAbsent, CancellationToken cancellationToken)
+    {
+        await using var command = _source.CreateCommand(ifAbsent ? _add : _set);
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = key });
+        command.Parameters.Add(new NpgsqlParameter<byte[]> { TypedValue = value });
+        command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = ttl });
+        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = tags });
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+    }
+
+    // Hands the writes queued meanwhile to one statement in the background; the store stays busy until the queue is empty.
+    private void NextBatch()
+    {
+        List<Write>? batch;
+        lock (_queueLock)
+        {
+            batch = _queued;
+            _queued = null;
+            if (batch is null) _writing = false;
+        }
+
+        if (batch is not null) _ = WriteBatchAsync(batch);
+    }
+
+    private async Task WriteBatchAsync(List<Write> batch)
+    {
+        try
+        {
+            batch.RemoveAll(static write => write.CancellationToken.IsCancellationRequested && write.TrySetCanceled(write.CancellationToken));
+            if (batch is [var one]) one.TrySetResult(await WriteOneAsync(one.Key, one.Value, one.Ttl, one.Tags, one.IfAbsent, one.CancellationToken));
+            else if (batch.Count > 1) await WriteManyAsync(batch);
+        }
+        catch (PostgresException) when (batch.Count > 1)
+        {
+            // The server refused the statement (one row over the index size limit, a deadlock): retry each write alone, so only its own fails.
+            foreach (var write in batch)
+            {
+                if (write.Task.IsCompleted) continue;
+                try { write.TrySetResult(await WriteOneAsync(write.Key, write.Value, write.Ttl, write.Tags, write.IfAbsent, write.CancellationToken)); }
+                catch (Exception one) { write.TrySetException(one); }
+            }
+        }
+        catch (Exception ex)
+        {
+            foreach (var write in batch) write.TrySetException(ex);
+        }
+        finally
+        {
+            NextBatch();
+        }
+    }
+
+    // Replacements first (the last of a key wins), then fills (the first of a key; one replaced in this batch keeps its value), in one round trip.
+    private async Task WriteManyAsync(List<Write> batch)
+    {
+        // Sorted: two instances' batches over the same keys then take the row locks in the same order and cannot deadlock.
+        SortedDictionary<string, Write> sets = new(StringComparer.Ordinal), adds = new(StringComparer.Ordinal);
+        foreach (var write in batch)
+        {
+            if (!write.IfAbsent) sets[write.Key] = write;
+            else if (!adds.TryAdd(write.Key, write)) write.TrySetResult(false);
+        }
+
+        await using var connection = await _source.OpenConnectionAsync().ConfigureAwait(false);
+        // A Sync after each statement: replacements and fills commit apart, so locks of one are not held while the other waits.
+        await using var command = new NpgsqlBatch(connection) { EnableErrorBarriers = true };
+        if (sets.Count > 0) command.BatchCommands.Add(Rows(_setMany, sets.Values));
+        if (adds.Count > 0) command.BatchCommands.Add(Rows(_addMany, adds.Values));
+        var stored = new HashSet<string>(StringComparer.Ordinal);
+        await using (var reader = await command.ExecuteReaderAsync().ConfigureAwait(false))
+        {
+            do
+            {
+                while (await reader.ReadAsync().ConfigureAwait(false)) stored.Add(reader.GetString(0));
+            }
+            while (await reader.NextResultAsync().ConfigureAwait(false));
+        }
+
+        foreach (var write in batch) write.TrySetResult(!write.IfAbsent || (ReferenceEquals(adds.GetValueOrDefault(write.Key), write) && !sets.ContainsKey(write.Key) && stored.Contains(write.Key)));
+    }
+
+    private static NpgsqlBatchCommand Rows(string sql, ICollection<Write> writes)
+    {
+        var keys = new string[writes.Count];
+        var values = new byte[writes.Count][];
+        var ttls = new long[writes.Count];
+        List<int> tagRows = [];
+        List<string> tags = [];
+        var i = 0;
+        foreach (var write in writes)
+        {
+            keys[i] = write.Key;
+            values[i] = write.Value;
+            ttls[i++] = write.Ttl;
+            foreach (var tag in write.Tags)
+            {
+                tagRows.Add(i); // WITH ORDINALITY counts from 1
+                tags.Add(tag);
+            }
+        }
+
+        var command = new NpgsqlBatchCommand(sql);
+        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = keys });
+        command.Parameters.Add(new NpgsqlParameter<byte[][]> { TypedValue = values });
+        command.Parameters.Add(new NpgsqlParameter<long[]> { TypedValue = ttls });
+        command.Parameters.Add(new NpgsqlParameter<int[]> { TypedValue = [.. tagRows] });
+        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. tags] });
+        return command;
+    }
+
+    private sealed class Write(string key, byte[] value, long ttl, string[] tags, bool ifAbsent, CancellationToken cancellationToken)
+        : TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+    {
+        public string Key { get; } = key;
+        public byte[] Value { get; } = value;
+        public long Ttl { get; } = ttl;
+        public string[] Tags { get; } = tags;
+        public bool IfAbsent { get; } = ifAbsent;
+        public CancellationToken CancellationToken { get; } = cancellationToken;
     }
 
     private async Task SweepAsync(ChannelReader<byte> requests, CancellationToken stopping)

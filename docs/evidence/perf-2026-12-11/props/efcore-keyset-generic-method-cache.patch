@@ -1,0 +1,37 @@
+diff --git a/src/Inertia.Net.EntityFrameworkCore/KeysetExpression.cs b/src/Inertia.Net.EntityFrameworkCore/KeysetExpression.cs
+index adf4c85..b8d0b76 100644
+--- a/src/Inertia.Net.EntityFrameworkCore/KeysetExpression.cs
++++ b/src/Inertia.Net.EntityFrameworkCore/KeysetExpression.cs
+@@ -23,6 +23,14 @@ internal static class KeysetExpression
+     private static MethodInfo QueryableMethod(string name) =>
+         typeof(Queryable).GetMethods().Single(m => m.Name == name && m.GetParameters().Length == 2);
+ 
++    // MakeGenericMethod costs more than the rest of the expression on each page: instantiate once per definition and types (the app's
++    // row and key types, so the cache stays small).
++    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(MethodInfo Definition, Type First, Type? Second), MethodInfo> Instances = new();
++
++    private static MethodInfo Instance(MethodInfo definition, Type first, Type? second = null) =>
++        Instances.GetOrAdd((definition, first, second), static key =>
++            key.Second is null ? key.Definition.MakeGenericMethod(key.First) : key.Definition.MakeGenericMethod(key.First, key.Second));
++
+     internal static IQueryable<T> Apply<T>(IQueryable<T> query, IReadOnlyList<KeysetKey> keys, bool hasCursor, bool before,
+         LambdaExpression? compositeComparison = null)
+     {
+@@ -77,7 +85,7 @@ internal static class KeysetExpression
+             var method = index == 0
+                 ? descending ? OrderByDescending : OrderBy
+                 : descending ? ThenByDescending : ThenBy;
+-            var expression = Expression.Call(method.MakeGenericMethod(typeof(T), key.Selector.ReturnType),
++            var expression = Expression.Call(Instance(method, typeof(T), key.Selector.ReturnType),
+                 query.Expression, Expression.Quote(key.Selector));
+             query = query.Provider.CreateQuery<T>(expression);
+         }
+@@ -86,7 +94,7 @@ internal static class KeysetExpression
+     }
+ 
+     private static MethodCallExpression ParameterValue(Type type, object? value) =>
+-        Expression.Call(EfParameter.MakeGenericMethod(type), Expression.Constant(value, type));
++        Expression.Call(Instance(EfParameter, type), Expression.Constant(value, type));
+ 
+     private static bool SupportsIndexBound(Type type) =>
+         type == typeof(byte) || type == typeof(sbyte) || type == typeof(short) || type == typeof(ushort)

@@ -11,6 +11,8 @@ export type SseOptions = Omit<LiveOptions, 'transport'> & {
   url?: string
   /** Called once the transport opens its first stream. */
   onConnection?: (connection: SseConnection) => void
+  /** Milliseconds a hidden tab keeps its stream before closing it until shown again (false: never). Default 5000. */
+  closeWhenHidden?: number | false
 }
 
 // Inertia and liveReload() may both listen on a channel: it is joined once, and every handler gets its events.
@@ -18,18 +20,24 @@ type Subscription = { channel: LiveChannel; handlers: Set<(payload: unknown) => 
 
 const channelKey = (channel: LiveChannel) => `${channel.type}:${channel.name}`
 
-export function sse({ url = '/inertia-live', onConnection, ...options }: SseOptions = {}): LiveOptions {
+export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_000, ...options }: SseOptions = {}): LiveOptions {
   const subscriptions = new Map<string, Subscription>()
   let source: EventSource | null = null
   let draining: EventSource | null = null
   let streamChannels = new Set<string>()
   let socketId: string | null = null
   let connected = false
+  // A connected stream dropped and EventSource is reconnecting with Last-Event-ID: Inertia hears of the gap only if the server
+  // cannot replay what was missed.
+  let interrupted = false
   let status: ((connected: boolean) => void) | null = null
   let pending = false
   let restartAttempt = 0
   let restartTimer: ReturnType<typeof setTimeout> | undefined
   let reported = false
+  let lastEventId = ''
+  let paused = false
+  let hideTimer: ReturnType<typeof setTimeout> | undefined
 
   const setConnected = (value: boolean) => {
     if (connected === value) return
@@ -39,7 +47,7 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
 
   const connection: SseConnection = {
     get state() {
-      return connected ? 'Connected' : source ? 'Connecting' : 'Disconnected'
+      return connected && socketId ? 'Connected' : source ? 'Connecting' : 'Disconnected'
     },
     stop() {
       close()
@@ -65,6 +73,7 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
 
   const open = () => {
     clearTimeout(restartTimer)
+    if (paused) return // reopened with the current channels when the tab is shown
     const channels = new Set(subscriptions.keys())
     if (source && channels.size === streamChannels.size && [...channels].every((key) => streamChannels.has(key))) return
     streamChannels = channels
@@ -88,21 +97,32 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
     }
 
     const query = new URLSearchParams([...subscriptions.keys()].map((key) => ['channel', key]))
+    // A new EventSource cannot send Last-Event-ID itself: after a pause, the server reads the id from the URL.
+    if (interrupted && lastEventId) query.set('lastEventId', lastEventId)
     const stream = new EventSource(`${url}?${query}`)
     source = stream
     stream.addEventListener('connected', (event) => {
       if (source !== stream) return
       draining?.close()
       draining = null
-      const { socketId: id, refused } = JSON.parse((event as MessageEvent<string>).data) as { socketId: string; refused: string[] }
+      const { socketId: id, refused, resumed } = JSON.parse((event as MessageEvent<string>).data) as {
+        socketId: string
+        refused: string[]
+        resumed?: boolean
+      }
       socketId = id
+      lastEventId = (event as MessageEvent<string>).lastEventId || lastEventId // the stream's starting point
       restartAttempt = 0
       for (const key of refused) console.warn(`Inertia could not subscribe to the live channel "${key}".`)
+      // A resumed stream replays the events it missed; any other reconnect reports the gap, and Inertia reloads every live prop.
+      if (interrupted && !resumed) setConnected(false)
+      interrupted = false
       // Reported after the first connect too: Inertia refreshes live props on a reconnect only after it has seen one connect.
       setConnected(true)
     })
     stream.addEventListener('inertia', (event) => {
       if (source !== stream && draining !== stream) return
+      lastEventId = (event as MessageEvent<string>).lastEventId || lastEventId
       const { channel, payload } = JSON.parse((event as MessageEvent<string>).data) as { channel: string; payload: unknown }
       subscriptions.get(channel)?.handlers.forEach((handler) => handler(payload))
     })
@@ -117,17 +137,45 @@ export function sse({ url = '/inertia-live', onConnection, ...options }: SseOpti
       draining?.close()
       draining = null
       socketId = null
-      setConnected(false)
-      // EventSource retries a dropped stream itself; a refused one (403, 400) is closed for good, so try again with a backoff.
+      // EventSource retries a dropped stream itself, sending the last event id; a refused one (403, 400) is closed for good, so try
+      // again with a backoff.
       if (stream.readyState === EventSource.CLOSED) {
+        setConnected(false)
         source = null
         scheduleRestart()
+      } else if (connected) {
+        interrupted = true
       }
     }
     if (!reported) {
       reported = true
       onConnection?.(connection)
     }
+  }
+
+  // Over HTTP/1.1 a browser allows 6 connections per origin, and each tab's stream holds one, so a 7th tab cannot even load a page.
+  // A tab hidden for a while gives its stream back, and resumes from its last event id when it is shown again.
+  const pause = () => {
+    if (!source) return
+    paused = true
+    if (connected) interrupted = true
+    draining?.close()
+    draining = null
+    source.close()
+    source = null
+    socketId = null
+  }
+  if (closeWhenHidden !== false && typeof document !== 'undefined') {
+    const onVisibility = () => {
+      clearTimeout(hideTimer)
+      if (document.hidden) hideTimer = setTimeout(pause, closeWhenHidden)
+      else if (paused) {
+        paused = false
+        open()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    onVisibility()
   }
 
   // Joins and leaves in one task (Inertia subscribes before it unsubscribes on a visit) reopen the stream once.

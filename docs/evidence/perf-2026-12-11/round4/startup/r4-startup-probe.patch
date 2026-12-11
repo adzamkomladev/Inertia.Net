@@ -1,0 +1,344 @@
+diff --git a/tests/Inertia.Net.StartupProbe4/Program.cs b/tests/Inertia.Net.StartupProbe4/Program.cs
+new file mode 100644
+index 0000000..5bf8211
+--- /dev/null
++++ b/tests/Inertia.Net.StartupProbe4/Program.cs
+@@ -0,0 +1,287 @@
++// Startup probe app (round 4). Usage: StartupApp MODE
++//   plain      no Inertia: a static HTML page
++//   reg        AddInertia() only; the same static page (registration + hosted services cost)
++//   use        AddInertia() + UseInertia(); the same static page (middleware on a non-Inertia response)
++//   inertia    AddInertia() + UseInertia() + Render("Users/Index", Props20()) (as StartupProbe)
++//   ssr-node   inertia + o.Ssr.UseNodeProcess() on ssr/ssr.mjs (React fixture); renders Home
++//   ssr-qjs    inertia + o.Ssr.UseQuickJs() on the React fixture; renders Home
++// Prints "PORT n" once listening. PHASES=1 prints user instructions of the main thread per phase (perf_event_open, self thread only) to stderr.
++using System.Globalization;
++using System.Runtime.InteropServices;
++using System.Text.Json.Serialization;
++using Inertia.Net;
++
++var mode = args.Length > 0 ? args[0] : "inertia";
++var phases = Environment.GetEnvironmentVariable("PHASES") == "1";
++var markers = Environment.GetEnvironmentVariable("MARKERS") == "1";
++var phaseIndex = 0;
++var counter = phases ? Counter.Open() : -1;
++var last = Counter.Read(counter);
++void Phase(string name)
++{
++    if (!phases) return;
++    var now = Counter.Read(counter);
++    Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"PHASE {name} {now - last}"));
++    if (markers) typeof(Marker).GetMethod("M" + phaseIndex++)!.Invoke(null, null);
++    last = now;
++}
++
++var fixtures = Environment.GetEnvironmentVariable("FIXTURES") ?? "/root/work/OpenSource/Inertia.Net/tests/Inertia.Net.Ssr.QuickJs.Tests/Fixtures";
++var root = ContentRoot.Create();
++Phase("main-entry");
++var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = root, EnvironmentName = "Production" });
++builder.Logging.ClearProviders();
++builder.WebHost.UseUrls("http://127.0.0.1:0");
++builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJson.Default));
++Phase("create-builder");
++if (mode != "plain")
++{
++    builder.Services.AddInertia(o =>
++    {
++        o.Share("appName", "Probe");
++        if (mode == "ssr-node")
++        {
++            o.Ssr.UseNodeProcess(n =>
++            {
++                n.BundlePath = Path.Combine(AppContext.BaseDirectory, "ssr", "ssr.mjs");
++                n.BasePort = int.Parse(Environment.GetEnvironmentVariable("SSR_PORT") ?? "13714", CultureInfo.InvariantCulture);
++                n.Environment["EMBEDDED_BUNDLE"] = Path.Combine(fixtures, "react", "embedded.js");
++            });
++        }
++        else if (mode == "ssr-qjs")
++        {
++            o.Ssr.UseQuickJs(q =>
++            {
++                q.BundlePath = Path.Combine(fixtures, "react", "embedded.js");
++                if (Environment.GetEnvironmentVariable("QJS_WORKERS") is { Length: > 0 } workers) q.Workers = int.Parse(workers, CultureInfo.InvariantCulture);
++            });
++        }
++    });
++}
++Phase("add-inertia");
++var app = builder.Build();
++Phase("build");
++app.MapGet("/__stats", () => string.Join(",", AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetName().Name).Order()));
++app.MapGet("/__mem", () => { var g = GC.GetGCMemoryInfo(); var st = File.ReadAllLines("/proc/self/status").Where(l => l.StartsWith("Rss", StringComparison.Ordinal)).Select(l => string.Join(" ", l.Split(new[] { (char)32, (char)9 }, StringSplitOptions.RemoveEmptyEntries))); return string.Create(CultureInfo.InvariantCulture, $"heap {g.HeapSizeBytes / 1024} kB, committed {g.TotalCommittedBytes / 1024} kB, gcs {GC.CollectionCount(0)}, server {System.Runtime.GCSettings.IsServerGC}; {string.Join("; ", st)}"); });
++const string Page = "<!DOCTYPE html><html><body>Users/Index</body></html>";
++if (mode is "plain" or "reg") app.MapGet("/users", () => Results.Text(Page, "text/html"));
++else
++{
++    app.UseInertia();
++    if (mode == "use") app.MapGet("/users", () => Results.Text(Page, "text/html"));
++    else if (mode.StartsWith("ssr", StringComparison.Ordinal)) app.MapGet("/users", () => Render("Home", new InertiaProps { ["features"] = Data.Features }));
++    else app.MapGet("/users", () => Render("Users/Index", Data.Props20()));
++}
++Phase("map");
++// PROBE=step,step,...: cold first-touch costs run on the main thread before StartAsync, each measured with PHASES=1, in order.
++foreach (var step in (Environment.GetEnvironmentVariable("PROBE") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
++{
++    var sp = app.Services;
++    HttpContext NewContext()
++    {
++        var c = new DefaultHttpContext { RequestServices = sp };
++        c.Request.Method = "GET"; c.Request.Path = "/users"; c.Request.Host = new HostString("p"); c.Request.Scheme = "http";
++        c.Response.Body = new MemoryStream();
++        return c;
++    }
++    switch (step)
++    {
++        case "vite-hash": sp.GetRequiredService<ViteAssets>().ManifestHash(); break;
++        case "opts": _ = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<InertiaOptions>>().Value; break;
++        case "metrics": sp.GetRequiredService<InertiaMetrics>(); break;
++        case "vite": sp.GetRequiredService<ViteAssets>(); break;
++        case "version": sp.GetRequiredService<VersionProvider>(); break;
++        case "store": sp.GetRequiredService<IInertiaStateStore>(); break;
++        case "check": sp.GetRequiredService<PageComponentCheck>(); break;
++        case "nodeproc": sp.GetRequiredService<SsrNodeProcess>(); break;
++        case "httpfactory": sp.GetRequiredService<IHttpClientFactory>(); break;
++        case "jsonopts": _ = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions; break;
++        case "gateway": sp.GetRequiredService<SsrGateway>(); break;
++        case "rootview": sp.GetRequiredService<IInertiaRootView>(); break;
++        case "memcache": sp.GetRequiredService<Microsoft.Extensions.Caching.Memory.IMemoryCache>(); break;
++        case "cachestore": sp.GetRequiredService<IInertiaCacheStore>(); break;
++        case "caching": sp.GetRequiredService<InertiaCaching>(); break;
++        case "refresh": sp.GetRequiredService<InertiaRefreshQueue>(); break;
++        case "writer": sp.GetRequiredService<InertiaPageWriter>(); break;
++        case "hosted": _ = sp.GetServices<Microsoft.Extensions.Hosting.IHostedService>().ToList(); break;
++        case "stj-ctx": _ = InertiaJsonContext.Default; break;
++        case "stj-meta": break; // base breakdown: _ = InertiaJsonContext.Default.DictionaryStringViteManifestChunk (gone with T5)
++        case "stj-parse": break; // base breakdown: JsonSerializer.Deserialize("{\"a\":{\"file\":\"x\"}}", that metadata)
++        case "stj-app": System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new[] { new User(1, "a", "b", true) }, AppJson.Default.UserArray); break;
++        case "htmlenc": System.Text.Encodings.Web.HtmlEncoder.Default.Encode("a<b"); break;
++        case "sha": System.Security.Cryptography.SHA256.HashData([1, 2]); break;
++        case "vite-tags": sp.GetRequiredService<ViteAssets>().RenderTagsUtf8(NewContext(), ["src/app.tsx"]); break;
++        case "dp": sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>().CreateProtector("x"); break;
++        case "dp-ring": sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>().CreateProtector("x").Protect([1]); break;
++        case "render": await Render("Users/Index", Data.Props20()).ExecuteAsync(NewContext()); break;
++        case "render2": await Render("Users/Index", Data.Props20()).ExecuteAsync(NewContext()); break;
++        case "pipeline":
++        {
++            var b = new Microsoft.AspNetCore.Builder.ApplicationBuilder(sp);
++            b.UseInertia();
++            b.Run(c => Render("Users/Index", Data.Props20()).ExecuteAsync(c));
++            await b.Build()(NewContext());
++            break;
++        }
++    }
++    Phase(step);
++}
++await app.StartAsync();
++Phase("start");
++Console.WriteLine("PORT " + new Uri(app.Urls.First()).Port.ToString(CultureInfo.InvariantCulture));
++await app.WaitForShutdownAsync();
++
++public static class Marker
++{
++    // JIT-log markers: MARKERS=1 compiles M<i> after phase i, so a JitStdOutFile list splits by phase.
++    public static void M0() { }
++    public static void M1() { }
++    public static void M2() { }
++    public static void M3() { }
++    public static void M4() { }
++    public static void M5() { }
++    public static void M6() { }
++    public static void M7() { }
++    public static void M8() { }
++    public static void M9() { }
++    public static void M10() { }
++    public static void M11() { }
++    public static void M12() { }
++    public static void M13() { }
++    public static void M14() { }
++    public static void M15() { }
++    public static void M16() { }
++    public static void M17() { }
++    public static void M18() { }
++    public static void M19() { }
++    public static void M20() { }
++    public static void M21() { }
++    public static void M22() { }
++    public static void M23() { }
++    public static void M24() { }
++    public static void M25() { }
++    public static void M26() { }
++    public static void M27() { }
++    public static void M28() { }
++    public static void M29() { }
++    public static void M30() { }
++    public static void M31() { }
++    public static void M32() { }
++    public static void M33() { }
++    public static void M34() { }
++    public static void M35() { }
++    public static void M36() { }
++    public static void M37() { }
++    public static void M38() { }
++    public static void M39() { }
++}
++
++static class Counter
++{
++    [DllImport("libc", SetLastError = true)]
++    private static extern long syscall(long number, ref Attr attr, int pid, int cpu, int groupFd, ulong flags);
++
++    [DllImport("libc", SetLastError = true)]
++    private static extern nint read(int fd, out long value, nint count);
++
++    [StructLayout(LayoutKind.Sequential)]
++    private struct Attr
++    {
++        public uint Type, Size;
++        public ulong Config, SamplePeriod, SampleType, ReadFormat, Flags;
++        public uint WakeupEvents, BpType;
++        public ulong Config1;
++    }
++
++    public static int Open()
++    {
++        // PERF_TYPE_HARDWARE / PERF_COUNT_HW_INSTRUCTIONS, this thread only, exclude_kernel | exclude_hv.
++        var attr = new Attr { Type = 0, Size = 64, Config = 1, Flags = (1UL << 5) | (1UL << 6) };
++        return (int)syscall(298, ref attr, 0, -1, -1, 0);
++    }
++
++    public static long Read(int fd) => fd < 0 ? 0 : read(fd, out var v, 8) == 8 ? v : -1;
++}
++
++static class ContentRoot
++{
++    public static string Create()
++    {
++        var root = Path.Combine(Path.GetTempPath(), "inertia-startup-" + Guid.NewGuid().ToString("N"));
++        Directory.CreateDirectory(Path.Combine(root, "wwwroot", "build", ".vite"));
++        File.WriteAllText(Path.Combine(root, "app.html"), """
++            <!DOCTYPE html>
++            <html lang="en">
++            <head>
++              <meta charset="utf-8">
++              <title>Bench</title>
++              @viteReactRefresh
++              @vite("src/app.tsx")
++              @inertiaHead
++            </head>
++            <body>
++              @inertia
++            </body>
++            </html>
++            """);
++        File.WriteAllText(Path.Combine(root, "wwwroot", "build", ".vite", "manifest.json"), """
++            {
++              "src/app.tsx": { "file": "assets/app-4f2a91c3.js", "src": "src/app.tsx", "isEntry": true, "imports": ["_vendor.js"], "css": ["assets/app-1c9b6e2d.css"] },
++              "_vendor.js": { "file": "assets/vendor-8d1e0b7a.js", "css": ["assets/vendor-55aa01ff.css"] }
++            }
++            """);
++        return root;
++    }
++}
++
++static class Data
++{
++    private static readonly User[] Users = [.. Enumerable.Range(1, 10).Select(i => new User(i, $"User {i}", $"user{i}@example.com", i % 3 == 0))];
++    private static readonly string[] Tags = ["admin", "editor", "viewer", "billing", "support"];
++    private static readonly int[] Ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
++    private static readonly Stat[] Stats = [new("users", 1200), new("orders", 87), new("revenue", 45210)];
++
++    public static readonly Feature[] Features =
++    [
++        new("Lists", "Group todos by project, tag and due date."),
++        new("Reports", "See what got done this week and what slipped."),
++        new("Teams", "Share lists and assign todos to people."),
++    ];
++
++    public static InertiaProps Props20() => new()
++    {
++        ["title"] = "Users",
++        ["count"] = 1234,
++        ["enabled"] = true,
++        ["price"] = 19.99m,
++        ["createdAt"] = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero),
++        ["tags"] = Tags,
++        ["ids"] = Ids,
++        ["user"] = new InertiaProps { ["name"] = "Ada", ["email"] = "ada@example.com", ["roles"] = Tags },
++        ["users"] = Users,
++        ["filters"] = Always(new InertiaProps { ["search"] = "ad", ["sort"] = "name" }),
++        ["stats"] = Defer(() => Stats),
++        ["activity"] = Defer(ct => ValueTask.FromResult(Ids)),
++        ["chart"] = Defer(() => Ids, "charts"),
++        ["plans"] = Once(() => Tags),
++        ["feed"] = Merge(Users),
++        ["lazy"] = Prop(() => "lazy"),
++        ["lazyAsync"] = Prop(ct => ValueTask.FromResult(42)),
++        ["optional"] = Optional(() => "optional"),
++        ["settings"] = new InertiaProps { ["theme"] = "dark", ["locale"] = "en", ["pageSize"] = 25 },
++        ["notifications"] = Prop(() => Task.FromResult(3)),
++    };
++}
++
++public sealed record User(int Id, string Name, string Email, bool Admin);
++
++public sealed record Stat(string Name, int Value);
++
++public sealed record Feature(string Title, string Body);
++
++[JsonSerializable(typeof(User[]))]
++[JsonSerializable(typeof(Stat[]))]
++[JsonSerializable(typeof(Feature[]))]
++[JsonSerializable(typeof(string[]))]
++[JsonSerializable(typeof(int[]))]
++internal sealed partial class AppJson : JsonSerializerContext;
+diff --git a/tests/Inertia.Net.StartupProbe4/StartupApp.csproj b/tests/Inertia.Net.StartupProbe4/StartupApp.csproj
+new file mode 100644
+index 0000000..fc67400
+--- /dev/null
++++ b/tests/Inertia.Net.StartupProbe4/StartupApp.csproj
+@@ -0,0 +1,23 @@
++<Project Sdk="Microsoft.NET.Sdk.Web">
++  <!-- Startup probe app (round 4). Build against a worktree: dotnet publish -c Release -p:InertiaSrc=<worktree>/src -o <out> -->
++  <PropertyGroup>
++    <TargetFramework>net10.0</TargetFramework>
++    <Nullable>enable</Nullable>
++    <ImplicitUsings>enable</ImplicitUsings>
++    <InvariantGlobalization>true</InvariantGlobalization>
++    <!-- An InternalsVisibleTo name of Inertia.Net: the PROBE steps call internals. -->
++    <AssemblyName>Inertia.Net.Benchmarks</AssemblyName>
++    <!-- -p:AppTrim=true: trimming for this project only (a global PublishTrimmed reaches the netstandard2.0 analyzer project). -->
++    <PublishTrimmed Condition="'$(AppTrim)' == 'true'">true</PublishTrimmed>
++    <InertiaSrc Condition="'$(InertiaSrc)' == ''">$(MSBuildThisFileDirectory)../../src</InertiaSrc>
++  </PropertyGroup>
++  <Import Project="$(InertiaSrc)/Inertia.Net/buildTransitive/Inertia.Net.props" />
++  <ItemGroup>
++    <ProjectReference Include="$(InertiaSrc)/Inertia.Net/Inertia.Net.csproj" />
++    <ProjectReference Include="$(InertiaSrc)/Inertia.Net.Ssr.QuickJs/Inertia.Net.Ssr.QuickJs.csproj" />
++  </ItemGroup>
++  <ItemGroup>
++    <None Include="ssr/ssr.mjs" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
++    <None Condition="Exists('$(MSBuildThisFileDirectory)../../artifacts/native/linux-x64/libinertia_quickjs.so')" Include="$(MSBuildThisFileDirectory)../../artifacts/native/linux-x64/libinertia_quickjs.so" Link="libinertia_quickjs.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
++  </ItemGroup>
++</Project>
+diff --git a/tests/Inertia.Net.StartupProbe4/ssr/ssr.mjs b/tests/Inertia.Net.StartupProbe4/ssr/ssr.mjs
+new file mode 100644
+index 0000000..e74473c
+--- /dev/null
++++ b/tests/Inertia.Net.StartupProbe4/ssr/ssr.mjs
+@@ -0,0 +1,16 @@
++// Node SSR sidecar for the startup probe: loads the QuickJS fixture bundle (a classic script) and serves the v3 routes.
++import http from 'node:http'
++import { readFileSync } from 'node:fs'
++import { runInThisContext } from 'node:vm'
++runInThisContext(readFileSync(process.env.EMBEDDED_BUNDLE, 'utf8'))
++http.createServer(async (req, res) => {
++  let body = ''
++  for await (const chunk of req) body += chunk
++  res.writeHead(200, { 'Content-Type': 'application/json' })
++  if (req.url === '/render') {
++    const r = await globalThis.renderInertiaPage(body)
++    return res.end(typeof r === 'string' ? r : JSON.stringify(r))
++  }
++  if (req.url === '/shutdown') { res.end('{}'); process.exit(0) }
++  res.end('{"status":"OK"}')
++}).listen(Number(process.env.INERTIA_SSR_PORT), '127.0.0.1', () => console.log('Inertia SSR server started.'))

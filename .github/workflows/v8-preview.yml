@@ -80,8 +80,10 @@ jobs:
           dotnet-version: 10.0.x
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: v8-native-linux-x64
-          path: artifacts/native/linux-x64
+          pattern: v8-native-*
+          path: artifacts/native
+      - name: Name the native folders by RID
+        run: for dir in artifacts/native/v8-native-*; do mv "$dir" "artifacts/native/${dir##*/v8-native-}"; done
       - name: Read the package version
         id: version
         run: |
@@ -95,8 +97,14 @@ jobs:
           dotnet pack src/Inertia.Net.Ssr.V8 -c Release -warnaserror -p:Version="$V8_PACKAGE_VERSION" \
             -p:PackV8=true -o "$RUNNER_TEMP/v8-feed"
           unzip -l "$RUNNER_TEMP/v8-feed/Inertia.Net.Ssr.V8.$V8_PACKAGE_VERSION.nupkg"
+          unzip -Z1 "$RUNNER_TEMP/v8-feed/Inertia.Net.Ssr.V8.$V8_PACKAGE_VERSION.nupkg" > "$RUNNER_TEMP/v8-assets.txt"
+          for asset in runtimes/linux-x64/native/libinertia_v8.so inertia_v8_notices.txt \
+              runtimes/win-x64/native/inertia_v8.dll runtimes/win-x64/native/inertia_v8_notices.txt \
+              runtimes/win-arm64/native/inertia_v8.dll runtimes/win-arm64/native/inertia_v8_notices.txt; do
+            grep -Fx "$asset" "$RUNNER_TEMP/v8-assets.txt"
+          done
           ldd artifacts/native/linux-x64/libinertia_v8.so
-          du -h "$RUNNER_TEMP/v8-feed"/*.nupkg artifacts/native/linux-x64/libinertia_v8.so
+          du -h "$RUNNER_TEMP/v8-feed"/*.nupkg artifacts/native/linux-x64/libinertia_v8.so artifacts/native/win-*/inertia_v8.dll
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: v8-preview-feed
@@ -106,12 +114,20 @@ jobs:
 
   consume:
     needs: pack
-    runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (inputs.soak_minutes == '240' && matrix.mode == 'aot') && 265 || (inputs.soak_minutes == '30' && matrix.mode == 'aot') && 55 || 25 }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ (inputs.soak_minutes == '240' && matrix.mode == 'aot' && matrix.rid == 'linux-x64') && 265 || (inputs.soak_minutes == '30' && matrix.mode == 'aot' && matrix.rid == 'linux-x64') && 55 || 25 }}
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
         mode: [jit, aot]
+        rid: [linux-x64, win-x64, win-arm64]
+        include:
+          - { rid: linux-x64, runner: ubuntu-24.04, library: libinertia_v8.so, python: python3 }
+          - { rid: win-x64, runner: windows-latest, library: inertia_v8.dll, python: python, exe: .exe }
+          - { rid: win-arm64, runner: windows-11-arm, library: inertia_v8.dll, python: python, exe: .exe }
     env:
       MODE: ${{ matrix.mode }}
       SOAK_MINUTES: ${{ inputs.soak_minutes || '0' }}
@@ -129,22 +145,29 @@ jobs:
           name: v8-preview-feed
           path: ${{ runner.temp }}/v8-feed
       - name: Publish and test the ordinary application entry point
+        env:
+          RID: ${{ matrix.rid }}
+          LIBRARY: ${{ matrix.library }}
+          PYTHON: ${{ matrix.python }}
+          EXE: ${{ matrix.exe }}
         run: |
-          output="$RUNNER_TEMP/v8-app"
+          temp=$RUNNER_TEMP
+          if [[ $RUNNER_OS == Windows ]]; then temp=$(cygpath -m "$RUNNER_TEMP"); fi
+          output="$temp/v8-app"
           options=()
           if [[ "$MODE" == aot ]]; then options=(-p:PublishAot=true); fi
-          dotnet publish tests/Inertia.Net.V8Smoke -c Release -r linux-x64 -o "$output" -warnaserror \
+          dotnet publish tests/Inertia.Net.V8Smoke -c Release -r "$RID" -o "$output" -warnaserror \
             -p:V8PreviewPackageVersion="$V8_PACKAGE_VERSION" \
-            -p:RestoreAdditionalProjectSources="$RUNNER_TEMP/v8-feed" "${options[@]}"
-          test -f "$output/libinertia_v8.so"
+            -p:RestoreAdditionalProjectSources="$temp/v8-feed" "${options[@]}"
+          test -f "$output/$LIBRARY"
           du -sh "$output"
           if [[ "$MODE" == jit ]]; then
-            python3 tests/Inertia.Net.V8Smoke/smoke.py jit dotnet "$output/Inertia.Net.V8Smoke.dll"
+            "$PYTHON" tests/Inertia.Net.V8Smoke/smoke.py jit dotnet "$output/Inertia.Net.V8Smoke.dll"
           else
-            python3 tests/Inertia.Net.V8Smoke/smoke.py aot "$output/Inertia.Net.V8Smoke"
+            "$PYTHON" tests/Inertia.Net.V8Smoke/smoke.py aot "$output/Inertia.Net.V8Smoke$EXE"
           fi
       - name: Soak with two CPUs and a 512 MiB memory limit
-        if: matrix.mode == 'aot' && env.SOAK_MINUTES != '0'
+        if: matrix.mode == 'aot' && matrix.rid == 'linux-x64' && env.SOAK_MINUTES != '0'
         run: |
           set -o pipefail
           docker build -t inertia-v8-soak - <<'DOCKER'
@@ -157,7 +180,7 @@ jobs:
             --idle-seconds 300 --rate 100 \
             aot /app/Inertia.Net.V8Smoke | tee "$RUNNER_TEMP/v8-soak.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && matrix.mode == 'aot' && env.SOAK_MINUTES != '0'
+        if: always() && matrix.mode == 'aot' && matrix.rid == 'linux-x64' && env.SOAK_MINUTES != '0'
         with:
           name: v8-soak
           path: ${{ runner.temp }}/v8-soak.log

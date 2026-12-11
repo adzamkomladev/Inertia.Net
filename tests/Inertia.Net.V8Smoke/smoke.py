@@ -21,7 +21,8 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent
 GOLDENS = ROOT.parent / "Inertia.Net.Ssr.QuickJs.Tests" / "Fixtures"
-TEMPLATE = (ROOT / "app.html").read_text().strip()
+TEMPLATE = (ROOT / "app.html").read_text(encoding="utf-8").strip()
+WINDOWS = os.name == "nt"
 PAGE = re.compile(r'<script data-page="app" type="application/json">(.*?)</script>', re.DOTALL)
 
 
@@ -42,19 +43,21 @@ def launch(command, expected_exit=0, **settings):
         "V8_SMOKE_RELOAD": "0",
         **settings,
     }
-    with tempfile.TemporaryFile() as output:
-        # pread reads the log without moving the descriptor used by the child.
+    # A new process group lets Windows deliver CTRL_BREAK (the host's SIGQUIT) to the app alone for a graceful shutdown.
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {}
+    with tempfile.TemporaryDirectory() as directory, open(Path(directory) / "app.log", "wb") as output:
+        # A separate read leaves the descriptor used by the child where it is.
         def read_log():
-            return os.pread(output.fileno(), os.fstat(output.fileno()).st_size, 0).decode(errors="replace")
+            return Path(output.name).read_bytes().decode(errors="replace").replace("\r\n", "\n")
 
-        with subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT) as proc:
+        with subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT, **group) as proc:
             clean = False
             try:
                 yield proc, read_log
                 clean = True
             finally:
                 if proc.poll() is None:
-                    proc.send_signal(signal.SIGTERM)
+                    proc.send_signal(signal.CTRL_BREAK_EVENT if WINDOWS else signal.SIGTERM)
                     try:
                         proc.wait(timeout=15)
                     except subprocess.TimeoutExpired:
@@ -88,7 +91,7 @@ def get(url):
 
 
 def check_page(html, framework):
-    head, body = (GOLDENS / framework / "home.html").read_text().rstrip("\r\n").split("\n<!--inertia-body-->\n")
+    head, body = (GOLDENS / framework / "home.html").read_text(encoding="utf-8").rstrip("\r\n").split("\n<!--inertia-body-->\n")
     intended = TEMPLATE.replace("@inertiaHead", head).replace("@inertia", body)
     actual_script, expected_script = PAGE.search(html), PAGE.search(intended)
     assert actual_script and expected_script, html
@@ -178,7 +181,7 @@ def check_startup(command):
     with tempfile.TemporaryDirectory() as work:
         # Preserve the ordinary host and its dependencies while removing its V8 runtime asset.
         copied = Path(work) / "app"
-        shutil.copytree(executable.parent, copied, ignore=shutil.ignore_patterns("libinertia_v8.so"))
+        shutil.copytree(executable.parent, copied, ignore=shutil.ignore_patterns("libinertia_v8.so", "inertia_v8.dll"))
         check_startup_mode([*command[:-1], str(copied / executable.name)], V8_SMOKE_CORE_ONLY="1")
 
 

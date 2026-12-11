@@ -1,0 +1,216 @@
+diff --git a/docs/Inertia.Net.Docs/content/docs/live-props-at-scale.mdx b/docs/Inertia.Net.Docs/content/docs/live-props-at-scale.mdx
+index feb1423..fb732b0 100644
+--- a/docs/Inertia.Net.Docs/content/docs/live-props-at-scale.mdx
++++ b/docs/Inertia.Net.Docs/content/docs/live-props-at-scale.mdx
+@@ -312,6 +312,14 @@ The instruments are on the `Inertia.Net` meter (`.WithMetrics(m => m.AddMeter(In
+ | `inertia.live.backplane.oversize` | messages sent without values | `outcome` = `reload` (over the limit) or `missing` (stored copy gone) |
+ | `inertia.live.backplane.errors` | failures | `error.type` = `publish`, `malformed`, `deliver` or `resync` |
+ 
++The SSE transport adds, per instance and without the backplane tag:
++
++| Instrument | Counts | Tag |
++|---|---|---|
++| `inertia.live.sse.streams` | open streams (up-down counter) | |
++| `inertia.live.sse.closed` | streams the server ended | `reason` = `overflow` (the client fell behind), `resync` or `shutdown` |
++| `inertia.live.sse.reconnects` | streams that came back with `Last-Event-ID` | `outcome` = `resumed` (replayed) or `reload` |
++
+ Logs go under the `Inertia.Net.Live` category:
+ 
+ | Event id | Level | Meaning |
+diff --git a/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs b/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
+index 4ed62db..4f59a55 100644
+--- a/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
++++ b/src/Inertia.Net.Live.Sse/InertiaLiveSseExtensions.cs
+@@ -2,6 +2,7 @@ using System.Net.ServerSentEvents;
+ using System.Runtime.CompilerServices;
+ using System.Security.Cryptography;
+ using System.Buffers;
++using System.Diagnostics.Metrics;
+ using System.Text.Json;
+ using System.Threading.Channels;
+ using Inertia.Net.Live.Sse;
+@@ -46,7 +47,7 @@ public static class InertiaLiveSseExtensions
+         // Only an app-registered policy may serve as the shared fallback.
+         services.Remove(InertiaLiveSignalRExtensions.DefaultAuthorizer);
+         services.TryAddScoped<ILiveChannelAuthorizer>(static _ => DenyingLiveChannelAuthorizer.Instance);
+-        services.TryAddSingleton(static sp => new SseLiveConnections(sp.GetRequiredService<IOptions<InertiaLiveSseOptions>>().Value.ReplayBufferBytes));
++        services.TryAddSingleton(static sp => new SseLiveConnections(sp.GetRequiredService<IOptions<InertiaLiveSseOptions>>().Value.ReplayBufferBytes, sp.GetService<IMeterFactory>()));
+         services.TryAddEnumerable(ServiceDescriptor.Singleton<IInertiaLiveLocalTransport, SseLiveConnections>(static sp => sp.GetRequiredService<SseLiveConnections>()));
+         services.TryAddSingleton<LiveOrigin>();
+         return builder;
+@@ -72,7 +73,7 @@ public static class InertiaLiveSseExtensions
+         var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
+         var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+         // On shutdown (a deploy), every stream ends with a spread-out retry: delay instead of all clients reconnecting at once.
+-        stopping.Register(static state => ((SseLiveConnections)state!).CloseAll(), connections);
++        stopping.Register(static state => ((SseLiveConnections)state!).CloseAll("shutdown"), connections);
+         return endpoints.MapGet(pattern, http => ConnectAsync(http, options.CurrentValue, origin, connections, clock, stopping));
+     }
+ 
+diff --git a/src/Inertia.Net.Live.Sse/SseLiveConnections.cs b/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
+index 1a1c3c3..89039d3 100644
+--- a/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
++++ b/src/Inertia.Net.Live.Sse/SseLiveConnections.cs
+@@ -1,4 +1,5 @@
+ using System.Buffers;
++using System.Diagnostics.Metrics;
+ using System.Collections.Concurrent;
+ using System.Security.Claims;
+ using System.Text.Json;
+@@ -13,10 +14,25 @@ namespace Inertia.Net.Live.Sse;
+ /// The open event streams of this app instance, indexed by channel, and the local transport that writes to them. With a backplane
+ /// every instance gets every message, so a publish looks up its channel instead of scanning every connection.
+ /// </summary>
+-internal sealed class SseLiveConnections(long replayBytes = SseLiveConnections.DefaultReplayBytes) : IInertiaLiveLocalTransport
++internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
+ {
+     internal const long DefaultReplayBytes = 4 * 1024 * 1024;
+ 
++    private readonly long replayBytes;
++    private readonly Counter<long>? _closed;
++    private readonly Counter<long>? _reconnects;
++
++    public SseLiveConnections(long replayBytes = DefaultReplayBytes, IMeterFactory? meters = null)
++    {
++        this.replayBytes = replayBytes;
++        if (meters?.Create(InertiaDiagnostics.MeterName) is not { } meter) return;
++        meter.CreateObservableUpDownCounter("inertia.live.sse.streams", () => _connections.Count, "{stream}", "Open SSE live streams on this instance.");
++        _closed = meter.CreateCounter<long>("inertia.live.sse.closed", "{stream}",
++            "SSE streams the server ended: reason = overflow (the client fell behind), resync (a backplane gap) or shutdown.");
++        _reconnects = meter.CreateCounter<long>("inertia.live.sse.reconnects", "{stream}",
++            "SSE streams that reconnected with Last-Event-ID: outcome = resumed (replayed) or reload (the client reloads its live props).");
++    }
++
+     private readonly ConcurrentDictionary<string, SseConnection> _connections = new(StringComparer.Ordinal);
+     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, SseConnection>> _channels = new(StringComparer.Ordinal);
+     // Add, Remove and Deliver: an empty channel entry is dropped without racing a join, and a resumed stream's replay and its queue
+@@ -48,14 +64,22 @@ internal sealed class SseLiveConnections(long replayBytes = SseLiveConnections.D
+                 _channels.GetOrAdd(key, static _ => new(1, 1, StringComparer.Ordinal))[connection.Id] = connection;
+             }
+ 
+-            if (!TryParseId(lastEventId, out var last)) return false;
+-            // Resumable when nothing after `last` was evicted: the oldest kept event is at most the next one.
+-            if (last != _seq && (_recent.Count == 0 || _recent.Peek().Seq > last + 1)) return false;
+-            connection.Replay = [.. _recent.Where(e => e.Seq > last && connection.Channels.Contains(e.Message.Channel.Key)).Select(Frame)];
+-            return true;
++            if (string.IsNullOrEmpty(lastEventId)) return false;
++            var resumed = TryResume(connection, lastEventId);
++            _reconnects?.Add(1, new KeyValuePair<string, object?>("outcome", resumed ? "resumed" : "reload"));
++            return resumed;
+         }
+     }
+ 
++    private bool TryResume(SseConnection connection, string lastEventId)
++    {
++        if (!TryParseId(lastEventId, out var last)) return false;
++        // Resumable when nothing after `last` was evicted: the oldest kept event is at most the next one.
++        if (last != _seq && (_recent.Count == 0 || _recent.Peek().Seq > last + 1)) return false;
++        connection.Replay = [.. _recent.Where(e => e.Seq > last && connection.Channels.Contains(e.Message.Channel.Key)).Select(Frame)];
++        return true;
++    }
++
+     // A kept event. Its frame is encoded on first use (a subscriber here, or a replay): with a backplane every instance keeps every
+     // message, mostly for channels it has no stream on.
+     private sealed class Recent(long seq, LiveMessage message)
+@@ -130,7 +154,7 @@ internal sealed class SseLiveConnections(long replayBytes = SseLiveConnections.D
+                     if (connection.Id == message.ExceptSocketId) continue;
+                     data ??= entry is null ? Event(key, message.Payload, null) : Frame(entry);
+                     // A connection that cannot keep up is closed: its client reconnects and resumes, or reloads its live props.
+-                    if (!connection.TryEnqueue(data)) connection.Close();
++                    if (!connection.TryEnqueue(data) && connection.Close()) Closed("overflow");
+                 }
+             }
+ 
+@@ -151,7 +175,7 @@ internal sealed class SseLiveConnections(long replayBytes = SseLiveConnections.D
+             _recentBytes = 0;
+         }
+ 
+-        CloseAll();
++        CloseAll("resync");
+         return default;
+     }
+ 
+@@ -160,17 +184,22 @@ internal sealed class SseLiveConnections(long replayBytes = SseLiveConnections.D
+     /// reloads the page's live props. Each stream first sends a random retry delay, so the reconnects and reloads spread out instead of
+     /// arriving at once.
+     /// </summary>
+-    internal void CloseAll()
++    internal void CloseAll(string reason)
+     {
+-        foreach (var connection in _connections.Values) CloseWithRetry(connection);
++        foreach (var connection in _connections.Values)
++        {
++            if (CloseWithRetry(connection)) Closed(reason);
++        }
+     }
+ 
+-    internal static void CloseWithRetry(SseConnection connection)
++    internal static bool CloseWithRetry(SseConnection connection)
+     {
+         connection.RetryAfter = TimeSpan.FromMilliseconds(Random.Shared.Next(1_000, (int)ResyncSpread.TotalMilliseconds));
+-        connection.Close();
++        return connection.Close();
+     }
+ 
++    private void Closed(string reason) => _closed?.Add(1, new KeyValuePair<string, object?>("reason", reason));
++
+     /// <summary>The longest reconnect delay a resync asks for.</summary>
+     internal static readonly TimeSpan ResyncSpread = TimeSpan.FromSeconds(10);
+ 
+@@ -254,11 +283,16 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
+     /// Ends the stream, so its client reconnects and reloads. A write blocked on a stalled client never sees the end of the queue, so
+     /// the connection is aborted if the stream has not ended after <see cref="AbortAfter"/>.
+     /// </summary>
+-    public void Close()
++    /// <returns>True when this call ended the stream (not an earlier close, nor the client going away).</returns>
++    public bool Close()
+     {
+-        Queue.Writer.TryComplete();
+-        if (Interlocked.Exchange(ref _closed, 1) != 0 || Abort is not { } abort) return;
+-        _ = AbortUnlessEndedAsync(_ended.Task, AbortAfter, clock ?? TimeProvider.System, abort);
++        var ended = Queue.Writer.TryComplete();
++        if (Interlocked.Exchange(ref _closed, 1) == 0 && Abort is { } abort)
++        {
++            _ = AbortUnlessEndedAsync(_ended.Task, AbortAfter, clock ?? TimeProvider.System, abort);
++        }
++
++        return ended;
+     }
+ 
+     private static async Task AbortUnlessEndedAsync(Task ended, TimeSpan after, TimeProvider clock, Action abort)
+diff --git a/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs b/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs
+index 87d842e..93c4701 100644
+--- a/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs
++++ b/tests/Inertia.Net.IntegrationTests/LiveSseTests.cs
+@@ -208,6 +208,31 @@ public sealed class LiveSseTests
+         Assert.False(connections.Add(Stream(), latest));
+     }
+ 
++    [Fact]
++    public async Task Open_streams_closes_and_reconnects_are_measured()
++    {
++        await using var app = await StartAsync();
++        var factory = app.Services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>();
++        var measured = new System.Collections.Concurrent.ConcurrentBag<(string Name, long Value, string? Tag)>();
++        using var listener = new System.Diagnostics.Metrics.MeterListener();
++        listener.InstrumentPublished = (instrument, l) =>
++        {
++            if (instrument.Meter.Scope == factory && instrument.Name.StartsWith("inertia.live.sse.", StringComparison.Ordinal)) l.EnableMeasurementEvents(instrument);
++        };
++        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => measured.Add((instrument.Name, value, tags.Length > 0 ? tags[0].Value as string : null)));
++        listener.SetMeasurementEventCallback<int>((instrument, value, tags, _) => measured.Add((instrument.Name, value, null)));
++        listener.Start();
++
++        await using var stream = await OpenAsync(app, "?channel=public:stats", lastEventId: "00000000.1");
++        Assert.Equal("connected", (await stream.NextAsync()).Event);
++        listener.RecordObservableInstruments();
++        await app.Services.GetRequiredService<SseLiveConnections>().ResyncAsync(Ct);
++
++        Assert.Contains(("inertia.live.sse.streams", 1L, (string?)null), measured);
++        Assert.Contains(("inertia.live.sse.reconnects", 1L, (string?)"reload"), measured);
++        Assert.Contains(("inertia.live.sse.closed", 1L, (string?)"resync"), measured);
++    }
++
+     [Fact]
+     public async Task A_stopping_app_ends_each_stream_with_a_spread_out_retry()
+     {

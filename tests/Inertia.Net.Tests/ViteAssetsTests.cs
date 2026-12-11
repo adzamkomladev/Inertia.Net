@@ -43,6 +43,44 @@ public sealed class ViteAssetsTests : IDisposable
 
     private static string[] Lines(string tags) => tags.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
+    [Fact]
+    public void Manifest_reader_follows_the_serializer_rules()
+    {
+        // BOM, unknown members of any shape, a duplicate (last wins), escaped names, nulls.
+        var json = "﻿{\"a.js\":{\"file\":\"a-1.js\",\"src\":\"a.js\",\"isEntry\":true,\"css\":[\"a.css\"],\"imports\":[\"_v.js\"],"
+            + "\"extra\":{\"x\":[1,{\"file\":\"no\"}]},\"fi\\u006ce\":\"a-2.js\",\"integrity\":null},\"n\":null,"
+            + "\"_v.js\":{\"file\":\"v.js\",\"isDynamicEntry\":true,\"dynamicImports\":[],\"assets\":null,\"name\":\"v\",\"File\":\"case\"}}";
+        var chunks = ViteManifestChunk.ParseManifest(System.Text.Encoding.UTF8.GetBytes(json))!;
+
+        Assert.Equal(["a.js", "n", "_v.js"], chunks.Keys);
+        var a = chunks["a.js"];
+        Assert.Equal(("a-2.js", "a.js", true, false), (a.File, a.Src, a.IsEntry, a.IsDynamicEntry));
+        Assert.Equal(["a.css"], a.Css!);
+        Assert.Equal(["_v.js"], a.Imports!);
+        Assert.Null(a.Integrity);
+        Assert.Null(chunks["n"]);
+        var v = chunks["_v.js"];
+        Assert.Equal(("v.js", "v", true), (v.File, v.Name, v.IsDynamicEntry));
+        Assert.Empty(v.DynamicImports!);
+        Assert.Null(v.Assets);
+        Assert.Null(ViteManifestChunk.ParseManifest("null"u8.ToArray()));
+        Assert.Empty(ViteManifestChunk.ParseManifest("{}"u8.ToArray())!);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("[]")]
+    [InlineData("{\"a\":{\"isEntry\":\"yes\"}}")]
+    [InlineData("{\"a\":{\"css\":\"a.css\"}}")]
+    [InlineData("{\"a\":{\"file\":1}}")]
+    [InlineData("{\"a\":[]}")]
+    [InlineData("{\"a\":{}} x")]
+    [InlineData("{\"a\":{\"file\":\"a.js\"}")]
+    [InlineData("{\"a\":{}, }")]
+    [InlineData("{/* c */\"a\":{}}")]
+    public void Manifest_reader_rejects_what_the_serializer_rejects(string json) =>
+        Assert.ThrowsAny<System.Text.Json.JsonException>(() => ViteManifestChunk.ParseManifest(System.Text.Encoding.UTF8.GetBytes(json)));
+
     private const string Sample = """
         {
           "src/app.tsx": { "file": "assets/app-1.js", "src": "src/app.tsx", "isEntry": true, "css": ["assets/app-1.css"], "imports": ["_vendor.js", "_ui.js"] },

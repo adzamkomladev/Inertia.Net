@@ -107,6 +107,57 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
         Assert.Equal(Prop("a"), Assert.Single(rows).Key);
     }
 
+    // A fill stores in one statement: over nothing, an expired row or a row in another format (a miss to readers), never over a live entry.
+    [Fact]
+    public async Task A_fill_stores_only_over_a_missing_expired_or_foreign_row()
+    {
+        var store = (PostgresInertiaCacheStore)Store();
+        Assert.True(await store.AddAsync(Prop("a"), [1, 0], Entry(), Ct));
+        Assert.False(await store.AddAsync(Prop("a"), [1, 1], Entry(), Ct));
+        Assert.Equal([1, 0], await store.GetAsync(Prop("a"), Ct));
+
+        await store.SetAsync(Prop("a"), [9], Entry(), Ct);
+        Assert.True(await store.AddAsync(Prop("a"), [1, 2], Entry(), Ct));
+        Assert.Equal([1, 2], await store.GetAsync(Prop("a"), Ct));
+
+        await using var source = NpgsqlDataSource.Create(Url!);
+        await using var expired = source.CreateCommand($"UPDATE {_table} SET expires_at = now() - interval '1 minute' WHERE key = $1");
+        expired.Parameters.Add(new NpgsqlParameter<string> { TypedValue = Prop("a").ToString() });
+        await expired.ExecuteNonQueryAsync(Ct);
+        Assert.True(await store.AddAsync(Prop("a"), [1, 3], Entry(), Ct));
+        Assert.Equal([1, 3], await store.GetAsync(Prop("a"), Ct));
+    }
+
+    // Writes that arrive while one is in flight share a statement: each keeps its own value, tags and fill rule.
+    [Fact]
+    public async Task Concurrent_writes_share_a_statement_and_each_keeps_its_value_tags_and_fill_rule()
+    {
+        var store = (PostgresInertiaCacheStore)Store();
+        await store.SetAsync(Prop("live"), [1, 99], Entry(), Ct);
+        async Task<bool> Set(int n)
+        {
+            await store.SetAsync(Prop("k" + n), [1, (byte)n], Entry(null, "even", "t" + n), Ct);
+            return true;
+        }
+
+        var writes = Enumerable.Range(0, 64).Select(n => n % 2 == 0 ? Set(n) : store.AddAsync(Prop("k" + n), [1, (byte)n], Entry(null, "odd"), Ct).AsTask()).ToList();
+        writes.Add(store.AddAsync(Prop("live"), [1, 0], Entry(), Ct).AsTask());
+        writes.Add(store.AddAsync(Prop("k1"), [1, 200], Entry(), Ct).AsTask()); // a second fill of a key: the first one wins
+        var results = await Task.WhenAll(writes);
+        Assert.All(results[..64], Assert.True);
+        Assert.False(results[64]);
+        Assert.False(results[65]);
+        for (var i = 0; i < 64; i++) Assert.Equal([1, (byte)i], await store.GetAsync(Prop("k" + i), Ct));
+        Assert.Equal([1, 99], await store.GetAsync(Prop("live"), Ct));
+
+        await store.RemoveByTagAsync("odd", Ct);
+        Assert.Null(await store.GetAsync(Prop("k1"), Ct));
+        Assert.NotNull(await store.GetAsync(Prop("k2"), Ct));
+        await store.RemoveByTagAsync("t2", Ct);
+        Assert.Null(await store.GetAsync(Prop("k2"), Ct));
+        Assert.NotNull(await store.GetAsync(Prop("k4"), Ct));
+    }
+
     [Fact]
     public async Task Instances_creating_the_table_at_once_do_not_fail()
     {

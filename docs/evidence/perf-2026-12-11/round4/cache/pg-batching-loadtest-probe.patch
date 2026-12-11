@@ -1,0 +1,339 @@
+diff --git a/tests/Inertia.Net.Benchmarks/PgBatchProbe.cs b/tests/Inertia.Net.Benchmarks/PgBatchProbe.cs
+new file mode 100644
+index 0000000..7e39189
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/PgBatchProbe.cs
+@@ -0,0 +1,321 @@
++using System.Collections.Concurrent;
++using System.Diagnostics;
++using Microsoft.Extensions.DependencyInjection;
++using Microsoft.Extensions.Logging;
++using Npgsql;
++
++namespace Inertia.Net.Benchmarks;
++
++/// <summary>
++/// <c>--pg-batch</c>: load test of the PostgreSQL cache store's write path (compiles on v1.13.3 and on the batching change).
++/// load &lt;conn&gt; &lt;page|store&gt; &lt;concurrency&gt; &lt;bytes&gt; &lt;seconds&gt;: C workers, each a loop of "pages" with 16 misses.
++/// fail-key &lt;conn&gt;: 15 good writes queued behind an in-flight one, plus one with a key over the btree limit.
++/// fail-cancel &lt;conn&gt;: as above, one queued write cancelled.
++/// lock &lt;conn&gt; &lt;holdSeconds&gt;: another session holds a row lock on one key; unrelated writes keep coming.
++/// deadlock &lt;conn&gt; &lt;seconds&gt;: two store instances (two replicas) write the same 16 keys in opposite orders.
++/// restart &lt;conn&gt; &lt;seconds&gt;: store load at 16 workers, reporting errors and throughput per second (restart Postgres meanwhile).
++/// Env: PROBE_STATS (direct connection for TRUNCATE and pg_stat_statements), PROBE_CGROUP (the Postgres container's cgroup dir).
++/// </summary>
++internal static class PgBatchProbe
++{
++    private const string Table = "inertia_cache_lt";
++    private static readonly InertiaCacheEntryOptions Entry = new(TimeSpan.FromMinutes(10), [InertiaCacheTags.Props]);
++
++    public static async Task RunAsync(string[] args)
++    {
++        var conn = args[2];
++        switch (args[1])
++        {
++            case "load": await LoadAsync(conn, args[3], int.Parse(args[4]), int.Parse(args[5]), int.Parse(args[6])); break;
++            case "fail-key": await FailKeyAsync(conn, cancel: false); break;
++            case "fail-cancel": await FailKeyAsync(conn, cancel: true); break;
++            case "lock": await LockAsync(conn, int.Parse(args[3])); break;
++            case "deadlock": await DeadlockAsync(conn, int.Parse(args[3])); break;
++            case "restart": await RestartAsync(conn, int.Parse(args[3])); break;
++            default: throw new ArgumentException(args[1]);
++        }
++    }
++
++    private sealed class ErrorCounter : ILoggerProvider, ILogger
++    {
++        public int Count;
++        public readonly ConcurrentDictionary<string, int> Kinds = new();
++        public ILogger CreateLogger(string categoryName) => this;
++        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
++        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
++        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
++        {
++            if (logLevel < LogLevel.Warning) return;
++            Interlocked.Increment(ref Count);
++            Kinds.AddOrUpdate(Short(exception) ?? formatter(state, exception)[..Math.Min(60, formatter(state, exception).Length)], 1, (_, n) => n + 1);
++        }
++
++        public void Dispose() { }
++    }
++
++    private static string? Short(Exception? ex) => ex is null ? null : ex is PostgresException pg ? $"{pg.SqlState} {pg.MessageText[..Math.Min(50, pg.MessageText.Length)]}" : $"{ex.GetType().Name}: {ex.Message[..Math.Min(50, ex.Message.Length)]}";
++
++    private static (IServiceProvider Services, IInertiaCacheStore Store) Create(string conn, ErrorCounter? errors = null)
++    {
++        var services = BenchApp.CreateServices(null, s =>
++        {
++            if (errors is not null) s.AddSingleton<ILoggerProvider>(errors);
++            s.AddInertiaPostgresCache(o => { o.ConnectionString = conn; o.TableName = Table; o.AutoRemoveExpired = false; });
++        });
++        return (services, services.GetRequiredService<IInertiaCacheStore>());
++    }
++
++    private static byte[] Value(int bytes)
++    {
++        var value = new byte[18 + bytes];
++        value[0] = 1;
++        BitConverter.TryWriteBytes(value.AsSpan(10), long.MaxValue);
++        Random.Shared.NextBytes(value.AsSpan(18)); // incompressible, so TOAST does not shrink it away
++        return value;
++    }
++
++    private static NpgsqlDataSource Stats() => NpgsqlDataSource.Create(Environment.GetEnvironmentVariable("PROBE_STATS")!);
++
++    private static async Task ExecAsync(NpgsqlDataSource source, string sql)
++    {
++        await using var c = source.CreateCommand(sql);
++        await c.ExecuteNonQueryAsync();
++    }
++
++    private static async Task<T> ScalarAsync<T>(NpgsqlDataSource source, string sql)
++    {
++        await using var c = source.CreateCommand(sql);
++        return (T)(await c.ExecuteScalarAsync())!;
++    }
++
++    private static double CgroupUsec()
++    {
++        var path = Environment.GetEnvironmentVariable("PROBE_CGROUP");
++        if (path is null) return 0;
++        foreach (var line in File.ReadLines(Path.Combine(path, "cpu.stat")))
++            if (line.StartsWith("usage_usec ", StringComparison.Ordinal)) return double.Parse(line[11..]);
++        return 0;
++    }
++
++    private static string Pct(List<double> v)
++    {
++        if (v.Count == 0) return "p50=- p99=- max=-";
++        v.Sort();
++        return $"p50={v[v.Count / 2]:F1} p99={v[Math.Min(v.Count - 1, (int)(v.Count * 0.99))]:F1} max={v[^1]:F1}";
++    }
++
++    private static async Task LoadAsync(string conn, string mode, int concurrency, int bytes, int seconds)
++    {
++        var errors = new ErrorCounter();
++        var (services, store) = Create(conn, errors);
++        await using var stats = Stats();
++        await store.SetAsync(new InertiaCacheKey(InertiaCacheEntryKind.Prop, "init"), Value(8), Entry, default); // creates the table
++        await ExecAsync(stats, $"TRUNCATE {Table}; CHECKPOINT");
++        var version = BenchApp.Version(services);
++        var value = Value(bytes);
++        var name = new string('x', bytes);
++        var run = Guid.NewGuid().ToString("N")[..8];
++        var names = Enumerable.Range(0, 16).Select(i => "w" + i).ToArray();
++        var pageLat = new ConcurrentBag<List<double>>();
++        var writeLat = new ConcurrentBag<List<double>>();
++        long pages = 0, failedWrites = 0, failedPages = 0;
++        var exceptions = new ConcurrentDictionary<string, int>();
++        var measuring = false;
++        var stop = false;
++
++        async Task Page(int worker, long it, List<double> writes)
++        {
++            if (mode == "page")
++            {
++                var ctx = BenchApp.CreateContext(services, "/dash", (InertiaHeaders.Inertia, "true"), (InertiaHeaders.Version, version));
++                var page = new InertiaProps { ["title"] = "Dash" };
++                for (var i = 0; i < 16; i++)
++                {
++                    var n = i;
++                    page[names[i]] = Prop(() => new Stat(name, n)).Cache($"{run}-{worker}-{it}-{i}", TimeSpan.FromMinutes(10));
++                }
++
++                await Render(BenchApp.Component, page).ExecuteAsync(ctx);
++                return;
++            }
++
++            var tasks = new Task[16];
++            for (var i = 0; i < 16; i++)
++            {
++                var key = new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"{run}-{worker}-{it}-{i}");
++                tasks[i] = Timed(key);
++            }
++
++            await Task.WhenAll(tasks);
++
++            async Task Timed(InertiaCacheKey key)
++            {
++                var t0 = Stopwatch.GetTimestamp();
++                try
++                {
++                    await store.SetAsync(key, value, Entry, default);
++                }
++                catch (Exception ex)
++                {
++                    if (measuring) { Interlocked.Increment(ref failedWrites); exceptions.AddOrUpdate(Short(ex)!, 1, (_, c) => c + 1); }
++                    return;
++                }
++
++                if (measuring) lock (writes) writes.Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
++            }
++        }
++
++        async Task Worker(int worker)
++        {
++            List<double> lat = [], writes = [];
++            pageLat.Add(lat);
++            writeLat.Add(writes);
++            for (long it = 0; !Volatile.Read(ref stop); it++)
++            {
++                var t0 = Stopwatch.GetTimestamp();
++                try { await Page(worker, it, writes); }
++                catch (Exception ex) { if (measuring) { Interlocked.Increment(ref failedPages); exceptions.AddOrUpdate(Short(ex)!, 1, (_, c) => c + 1); } continue; }
++                if (measuring) { lat.Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds); Interlocked.Increment(ref pages); }
++            }
++        }
++
++        var workers = Enumerable.Range(0, concurrency).Select(w => Task.Run(() => Worker(w))).ToArray();
++        await Task.Delay(1500); // warm up: pool, plans, JIT
++        await ExecAsync(stats, "SELECT pg_stat_statements_reset()");
++        var cpu0 = CgroupUsec();
++        var errors0 = errors.Count;
++        var start = Stopwatch.GetTimestamp();
++        measuring = true;
++        await Task.Delay(TimeSpan.FromSeconds(seconds));
++        measuring = false;
++        var wall = Stopwatch.GetElapsedTime(start).TotalSeconds;
++        var cpu = CgroupUsec() - cpu0;
++        Volatile.Write(ref stop, true);
++        await Task.WhenAll(workers);
++        var loggedErrors = errors.Count - errors0;
++
++        var statements = new List<string>();
++        await using (var c = stats.CreateCommand($"SELECT left(regexp_replace(query, '\\s+', ' ', 'g'), 22), calls, rows, total_exec_time FROM pg_stat_statements WHERE query LIKE '%{Table}%' AND query NOT LIKE '%TRUNCATE%' ORDER BY calls DESC"))
++        await using (var r = await c.ExecuteReaderAsync())
++            while (await r.ReadAsync()) statements.Add($"{r.GetString(0).Trim()}: calls={r.GetInt64(1)} rows={r.GetInt64(2)} exec={r.GetDouble(3):F0}ms");
++
++        var n = Interlocked.Read(ref pages);
++        var expected = await ScalarAsync<long>(stats, $"SELECT count(*) FROM {Table} WHERE key LIKE 'inertia:prop:{run}-%'");
++        Console.WriteLine($"RESULT mode={mode} c={concurrency} bytes={bytes} pages={n} pages/s={n / wall:F0} writes/s={n * 16 / wall:F0} " +
++            $"page[ms] {Pct([.. pageLat.SelectMany(l => l)])} write[ms] {Pct([.. writeLat.SelectMany(l => l)])} " +
++            $"pgcpu={cpu / 1000 / wall:F0}ms/s pgcpu/page={cpu / Math.Max(1, n):F0}us failedWrites={failedWrites} failedPages={failedPages} loggedErrors={loggedErrors} rows={expected}");
++        foreach (var s in statements) Console.WriteLine("  stmt " + s);
++        foreach (var e in exceptions.Concat(errors.Kinds)) Console.WriteLine($"  error {e.Value}x {e.Key}");
++    }
++
++    // One write in flight, then 16 more arrive (one of them bad or cancelled): what happens to the other 15?
++    private static async Task FailKeyAsync(string conn, bool cancel)
++    {
++        var (_, store) = Create(conn);
++        await store.SetAsync(new InertiaCacheKey(InertiaCacheEntryKind.Prop, "init"), Value(8), Entry, default);
++        var big = Value(4 << 20); // 4 MB, so the first write is in flight while the others queue
++        var value = Value(200);
++        var hugeKey = string.Concat(Enumerable.Range(0, 200).Select(_ => Guid.NewGuid().ToString("N"))); // 6,400 random chars: over the btree row limit
++        using var cts = new CancellationTokenSource();
++        var first = store.SetAsync(new InertiaCacheKey(InertiaCacheEntryKind.Prop, "first-" + Guid.NewGuid()), big, Entry, default).AsTask();
++        var others = Enumerable.Range(0, 16).Select(i => i == 7
++            ? store.SetAsync(new InertiaCacheKey(InertiaCacheEntryKind.Prop, cancel ? "cancelled-" + Guid.NewGuid() : hugeKey), value, Entry, cancel ? cts.Token : default).AsTask()
++            : store.SetAsync(new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"ok-{Guid.NewGuid()}"), value, Entry, default).AsTask()).ToArray();
++        if (cancel) cts.Cancel();
++        await Task.WhenAll(others.Append(first)).ContinueWith(_ => { });
++        Console.WriteLine($"RESULT fail-{(cancel ? "cancel" : "key")}: first={Status(first)}; bad/cancelled write={Status(others[7])}; " +
++            $"unrelated: {others.Where((_, i) => i != 7).Count(t => t.IsCompletedSuccessfully)}/15 ok, {others.Where((_, i) => i != 7).Count(t => t.IsFaulted)} failed");
++        static string Status(Task t) => t.IsCompletedSuccessfully ? "ok" : t.IsCanceled ? "cancelled" : "failed (" + Short(t.Exception!.InnerException) + ")";
++    }
++
++    // Another session holds a row lock on one key for N seconds; this instance writes that key once and unrelated keys continuously.
++    private static async Task LockAsync(string conn, int hold)
++    {
++        var (_, store) = Create(conn);
++        var value = Value(200);
++        var locked = new InertiaCacheKey(InertiaCacheEntryKind.Prop, "locked-" + Guid.NewGuid());
++        await store.SetAsync(locked, value, Entry, default);
++        await using var other = NpgsqlDataSource.Create(Environment.GetEnvironmentVariable("PROBE_STATS")!);
++        await using var holder = await other.OpenConnectionAsync();
++        await using var tx = await holder.BeginTransactionAsync();
++        await using (var c = new NpgsqlCommand($"SELECT 1 FROM {Table} WHERE key = 'inertia:prop:{locked.Value}' FOR UPDATE", holder, tx)) await c.ExecuteNonQueryAsync();
++
++        var t0 = Stopwatch.GetTimestamp();
++        var blocked = store.SetAsync(locked, value, Entry, default).AsTask();
++        var lat = new List<(double At, double Ms, bool Ok)>();
++        var workers = Enumerable.Range(0, 8).Select(w => Task.Run(async () =>
++        {
++            while (Stopwatch.GetElapsedTime(t0).TotalSeconds < hold + 3)
++            {
++                var s = Stopwatch.GetTimestamp();
++                var ok = true;
++                try { await store.SetAsync(new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"free-{Guid.NewGuid()}"), value, Entry, default); }
++                catch { ok = false; }
++                lock (lat) lat.Add((Stopwatch.GetElapsedTime(t0).TotalSeconds, Stopwatch.GetElapsedTime(s).TotalMilliseconds, ok));
++            }
++        })).ToArray();
++        await Task.Delay(TimeSpan.FromSeconds(hold));
++        await tx.RollbackAsync();
++        await Task.WhenAll(workers);
++        var blockedMs = await blocked.ContinueWith(t => (Stopwatch.GetElapsedTime(t0).TotalMilliseconds, t.IsCompletedSuccessfully ? "ok" : Short(t.Exception!.InnerException)));
++        var during = lat.Where(l => l.At < hold).ToList();
++        Console.WriteLine($"RESULT lock hold={hold}s: locked-key write finished after {blockedMs.Item1:F0} ms ({blockedMs.Item2}); " +
++            $"unrelated writes completed while lock held: {during.Count} (failed {during.Count(l => !l.Ok)}), {Pct([.. lat.Select(l => l.Ms)])} ms; " +
++            $"after release: {lat.Count(l => l.At >= hold)}");
++    }
++
++    // Two replicas fill the same keys concurrently in opposite orders (a popular page expiring on every replica at once).
++    private static async Task DeadlockAsync(string conn, int seconds)
++    {
++        var a = Create(conn).Store;
++        var b = Create(conn).Store;
++        var value = Value(200);
++        long ok = 0, failed = 0;
++        var kinds = new ConcurrentDictionary<string, int>();
++        var keys = Enumerable.Range(0, 16).Select(i => new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"hot-{i}")).ToArray();
++        var end = Stopwatch.GetTimestamp() + (long)(seconds * Stopwatch.Frequency);
++        async Task Replica(IInertiaCacheStore store, bool reverse)
++        {
++            while (Stopwatch.GetTimestamp() < end)
++            {
++                var order = reverse ? keys.Reverse() : keys;
++                await Task.WhenAll(order.Select(async k =>
++                {
++                    try { await store.SetAsync(k, value, Entry, default); Interlocked.Increment(ref ok); }
++                    catch (Exception ex) { Interlocked.Increment(ref failed); kinds.AddOrUpdate(Short(ex)!, 1, (_, n) => n + 1); }
++                }));
++            }
++        }
++
++        await Task.WhenAll(Enumerable.Range(0, 4).SelectMany(_ => new[] { Task.Run(() => Replica(a, false)), Task.Run(() => Replica(b, true)) }));
++        Console.WriteLine($"RESULT deadlock {seconds}s: writes ok={ok} failed={failed}");
++        foreach (var k in kinds) Console.WriteLine($"  error {k.Value}x {k.Key}");
++    }
++
++    // Store load; prints per-second ok/failed so a Postgres restart's window and the recovery show.
++    private static async Task RestartAsync(string conn, int seconds)
++    {
++        var (_, store) = Create(conn);
++        var value = Value(200);
++        var ok = new long[seconds + 1];
++        var failed = new long[seconds + 1];
++        var kinds = new ConcurrentDictionary<string, int>();
++        var t0 = Stopwatch.GetTimestamp();
++        var workers = Enumerable.Range(0, 16).Select(w => Task.Run(async () =>
++        {
++            for (long it = 0; ; it++)
++            {
++                var sec = (int)Stopwatch.GetElapsedTime(t0).TotalSeconds;
++                if (sec >= seconds) return;
++                await Task.WhenAll(Enumerable.Range(0, 16).Select(async i =>
++                {
++                    try { await store.SetAsync(new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"rs-{w}-{it}-{i}"), value, Entry, default); Interlocked.Increment(ref ok[sec]); }
++                    catch (Exception ex) { Interlocked.Increment(ref failed[sec]); kinds.AddOrUpdate(Short(ex)!, 1, (_, n) => n + 1); }
++                }));
++            }
++        })).ToArray();
++        await Task.WhenAll(workers);
++        Console.WriteLine("RESULT restart per second ok/failed: " + string.Join(" ", Enumerable.Range(0, seconds).Select(s => $"{ok[s]}/{failed[s]}")));
++        foreach (var k in kinds) Console.WriteLine($"  error {k.Value}x {k.Key}");
++    }
++}
+diff --git a/tests/Inertia.Net.Benchmarks/Program.cs b/tests/Inertia.Net.Benchmarks/Program.cs
+index bee38a3..a632037 100644
+--- a/tests/Inertia.Net.Benchmarks/Program.cs
++++ b/tests/Inertia.Net.Benchmarks/Program.cs
+@@ -8,6 +8,7 @@ if (args is [var hot, ..] && hot.StartsWith("--hot-", StringComparison.Ordinal))
+ if (args is ["--perf-review", .. var perfArgs]) { await PerfReviewProbe.RunAsync(perfArgs); return; }
+ if (args is ["--perf-cache", ..]) { await PerfCacheProbe.RunAsync(args); return; }
+ if (args is ["--perf-store", ..]) { await PerfStoreProbe.RunAsync(args); return; }
++if (args is ["--pg-batch", ..]) { await PgBatchProbe.RunAsync(args); return; }
+ if (args is ["--props-probe", .. var propsArgs]) { await PropsProbe.RunAsync(propsArgs); return; }
+ if (args is ["--startup-app", var startupMode]) { await StartupProbe.AppAsync(startupMode); return; }
+ if (args is ["--startup-probe", .. var startupArgs]) { await StartupProbe.RunAsync(startupArgs); return; }

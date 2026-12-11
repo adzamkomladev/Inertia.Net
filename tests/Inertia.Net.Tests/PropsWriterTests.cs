@@ -659,6 +659,31 @@ public class PropsWriterTests
 
         Assert.Equal("""{"errors":{},"shapes":[{"kind":"square","side":2,"meta":"m"}]}""", page["props"]!.ToJsonString());
     }
+
+    [Fact]
+    public async Task A_list_whose_object_members_hold_plain_values_writes_what_each_item_would()
+    {
+        List<MetaRow?> rows = [new(1, "a", null), new(2, "b", "text"), new(3, "c", new PlainMeta("p", 2)), null];
+
+        var page = await Page(new InertiaProps { ["rows"] = rows });
+
+        Assert.Equal(
+            """{"errors":{},"rows":[{"id":1,"name":"a","meta":null},{"id":2,"name":"b","meta":"text"},{"id":3,"name":"c","meta":{"label":"p","size":2}},null]}""",
+            page["props"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_list_with_object_members_keeps_per_item_reference_handling()
+    {
+        var harness = new Harness(configureServices: services => services.ConfigureHttpJsonOptions(o => o.SerializerOptions.ReferenceHandler = ReferenceHandler.Preserve));
+        var meta = new PlainMeta("p", 2);
+
+        var page = await harness.PageAsync(new InertiaProps { ["rows"] = new List<MetaRow> { new(1, "a", meta), new(2, "b", meta) } });
+
+        Assert.Equal(
+            """[{"$id":"1","id":1,"name":"a","meta":{"$id":"2","label":"p","size":2}},{"$id":"1","id":2,"name":"b","meta":{"$id":"2","label":"p","size":2}}]""",
+            page["props"]!["rows"]!.ToJsonString());
+    }
 }
 
 public sealed record MetaRow(int Id, string Name, object? Meta);

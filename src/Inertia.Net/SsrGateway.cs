@@ -122,6 +122,14 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             ? Path.IsPathRooted(bundle) ? bundle : Path.Join(environment.ContentRootPath, bundle)
             : null;
         _caching = caching;
+        // Disabled is a kill switch (RenderAsync returns before any endpoint): no URIs, limiters or circuit gauge, which load
+        // System.Private.Uri parsing, System.Threading.RateLimiting and System.Collections.Immutable at startup.
+        if (_ssr.Mode == SsrMode.Disabled)
+        {
+            _endpoints = [];
+            return;
+        }
+
         _endpoints = [.. EndpointUrls(_ssr).Select((url, i) => new SsrEndpoint(
             i.ToString(System.Globalization.CultureInfo.InvariantCulture), url, "/render", _managed ? i : null, _ssr, timeProvider, metrics))];
         nodeProcess.InstanceReady += instance =>
@@ -642,8 +650,10 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
                 byte[]? extra = null;
                 while (true)
                 {
-                    // A zero-byte read into an empty buffer cannot distinguish EOF from a full buffer.
+                    // A zero-byte read into an empty buffer cannot distinguish EOF from a full buffer. A chunked response grows the buffer
+                    // instead: a 1-byte read would refill the connection's 4 KiB buffer and every later read would copy through it.
                     var remaining = buffer.FreeMemory;
+                    if (remaining.IsEmpty && length is null) remaining = buffer.GetMemory(1);
                     if (remaining.IsEmpty)
                     {
                         extra ??= new byte[1];
@@ -659,7 +669,8 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
                 }
 
                 _metrics.RecordResponseSize(buffer.WrittenMemory.Length);
-                return ParseRender(buffer.WrittenMemory.Span) is { } page
+                // The stock server's JSON, or the embedded engines' HTML framing from a server that skips JSON.stringify.
+                return ParseEmbeddedRender(buffer.WrittenMemory.Span) is { } page
                     ? page.Body.Length > 0 ? new Attempt(page) : Invalid(page)
                     : new Attempt(SsrFailure.InvalidResponse, "response", "The SSR server returned an empty or invalid response.");
             }

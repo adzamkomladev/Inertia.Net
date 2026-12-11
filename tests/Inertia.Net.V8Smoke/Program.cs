@@ -14,6 +14,8 @@ builder.Services.AddInertia(options =>
     options.Ssr.UseV8(v8 =>
     {
         v8.BundlePath = bundle;
+        // The fault checks rely on one worker: its replacement must lose the old mark.
+        v8.Workers = 1;
         v8.HeapLimitBytes = 32L * 1024 * 1024;
         v8.ReloadBundleOnChange = reloadBundle;
         v8.LogJavaScriptConsole = reloadBundle;

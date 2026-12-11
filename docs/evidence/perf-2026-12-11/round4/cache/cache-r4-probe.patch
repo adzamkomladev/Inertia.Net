@@ -1,0 +1,606 @@
+diff --git a/tests/Inertia.Net.Benchmarks/CacheR3Probe.cs b/tests/Inertia.Net.Benchmarks/CacheR3Probe.cs
+new file mode 100644
+index 0000000..3ffc001
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/CacheR3Probe.cs
+@@ -0,0 +1,193 @@
++using System.Diagnostics;
++using Microsoft.AspNetCore.Http;
++using Microsoft.Extensions.DependencyInjection;
++using Npgsql;
++using StackExchange.Redis;
++
++namespace Inertia.Net.Benchmarks;
++
++/// <summary>
++/// <c>--cache-r3</c>: cache research probe (round 3). Per op: client allocated bytes, wall p50, and server-side cost (Redis INFO
++/// commandstats calls/usec, PostgreSQL pg_stat_statements calls/exec time, and the container's cgroup CPU from PROBE_CGROUP).
++/// page &lt;memory|redis|pg&gt; &lt;conn&gt; &lt;props&gt; &lt;hit|miss&gt; &lt;n&gt;
++/// store &lt;memory|redis|pg&gt; &lt;conn&gt; &lt;get|getmany16|set|settagged|setssr&gt; &lt;n&gt; [bytes]
++/// </summary>
++internal static class CacheR3Probe
++{
++    public static async Task RunAsync(string[] args)
++    {
++        switch (args[1])
++        {
++            case "page": await PageAsync(args[2], args[3], int.Parse(args[4]), args[5], int.Parse(args[6])); break;
++            case "store": await StoreAsync(args[2], args[3], args[4], int.Parse(args[5]), args.Length > 6 ? int.Parse(args[6]) : 256); break;
++            case "sweep": await SweepAsync(args[2], int.Parse(args[3]), int.Parse(args[4])); break;
++            case "dump": await DumpAsync(args[2], args[3]); break;
++            default: throw new ArgumentException(args[1]);
++        }
++    }
++
++    internal static string Prefix => $"r3-{Environment.ProcessId}-";
++
++    internal static IServiceProvider Services(string kind, string connection, Action<InertiaOptions>? configure = null) => BenchApp.CreateServices(configure, s =>
++    {
++        if (kind == "redis") s.AddInertiaRedisCache(o => { o.Configuration = connection; o.KeyPrefix = Prefix; });
++        else if (kind == "pg") s.AddInertiaPostgresCache(o => { o.ConnectionString = connection; o.TableName = Environment.GetEnvironmentVariable("PROBE_TABLE") ?? "inertia_cache_r3"; });
++    });
++
++    private static async Task PageAsync(string kind, string connection, int props, string mode, int n)
++    {
++        var s = Services(kind, connection);
++        var ctx = BenchApp.CreateContext(s, "/dash", (InertiaHeaders.Inertia, "true"), (InertiaHeaders.Version, BenchApp.Version(s)));
++        var warm = 200;
++        var keys = new string[warm + n][];
++        for (var it = 0; it < keys.Length; it++)
++        {
++            keys[it] = new string[props];
++            for (var i = 0; i < props; i++) keys[it][i] = mode == "hit" ? $"{Prefix}w{i}" : $"{Prefix}w{i}-{it}";
++        }
++
++        var names = Enumerable.Range(0, props).Select(i => "w" + i).ToArray();
++        var stats = Enumerable.Range(0, props).Select(i => new Stat("widget" + i, i)).ToArray();
++        InertiaProps Page(int it)
++        {
++            var page = new InertiaProps { ["title"] = "Dash" };
++            var k = keys[it];
++            for (var i = 0; i < props; i++)
++            {
++                var stat = stats[i];
++                page[names[i]] = Prop(() => stat).Cache(k[i], TimeSpan.FromMinutes(5));
++            }
++
++            return page;
++        }
++
++        for (var i = 0; i < warm; i++) await Render(BenchApp.Component, Page(i)).ExecuteAsync(ctx);
++        await MeasureAsync(kind, connection, $"page {kind} props={props} {mode}", n, async i => await Render(BenchApp.Component, Page(warm + i)).ExecuteAsync(ctx));
++    }
++
++    private static async Task StoreAsync(string kind, string connection, string op, int n, int bytes)
++    {
++        var s = Services(kind, connection);
++        var store = s.GetRequiredService<IInertiaCacheStore>();
++        var value = new byte[18 + bytes];
++        value[0] = 1;
++        BitConverter.TryWriteBytes(value.AsSpan(10), long.MaxValue);
++        for (var i = 18; i < value.Length; i++) value[i] = (byte)('a' + i % 26);
++        var fixedKeys = Enumerable.Range(0, 16).Select(i => new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"{Prefix}k{i}")).ToArray();
++        foreach (var key in fixedKeys) await store.SetAsync(key, value, new InertiaCacheEntryOptions(TimeSpan.FromMinutes(10), [InertiaCacheTags.Props]), default);
++        var warm = 300;
++        var unique = Enumerable.Range(0, warm + n).Select(i => new InertiaCacheKey(op == "setssr" ? InertiaCacheEntryKind.Ssr : InertiaCacheEntryKind.Prop, $"{Prefix}u{i}")).ToArray();
++        string[] plain = [InertiaCacheTags.Props], tagged = [$"{Prefix}orders", $"{Prefix}tenant:1", InertiaCacheTags.Props], ssr = [InertiaCacheTags.Ssr];
++        var bulk = (IInertiaBulkPropStore?)(store as IInertiaBulkPropStore);
++        Func<int, Task> run = op switch
++        {
++            "get" => async i => { if (await store.GetAsync(fixedKeys[i & 15], default) is null) throw new InvalidOperationException("miss"); },
++            "getmany16" => async i => { if ((await bulk!.GetManyAsync(fixedKeys, default)).Count != 16) throw new InvalidOperationException("miss"); },
++            "set" => async i => await store.SetAsync(unique[i], value, new InertiaCacheEntryOptions(TimeSpan.FromMinutes(10), plain), default),
++            "settagged" => async i => await store.SetAsync(unique[i], value, new InertiaCacheEntryOptions(TimeSpan.FromMinutes(10), tagged), default),
++            "setssr" => async i => await store.SetAsync(unique[i], value, new InertiaCacheEntryOptions(TimeSpan.FromMinutes(10), ssr), default),
++            _ => throw new ArgumentException(op),
++        };
++        for (var i = 0; i < warm; i++) await run(i);
++        await MeasureAsync(kind, connection, $"store {kind} {op} {bytes}B", n, i => run(warm + i));
++    }
++
++    // dump <kind> <conn>: SHA-256 of a 16-prop page (tagged, untagged, scroll-free) on a miss, then on a hit, for byte-identity checks.
++    private static async Task DumpAsync(string kind, string connection)
++    {
++        var s = Services(kind, connection);
++        var version = BenchApp.Version(s);
++        foreach (var round in new[] { "miss", "hit" })
++        {
++            var ctx = BenchApp.CreateContext(s, "/dash", (InertiaHeaders.Inertia, "true"), (InertiaHeaders.Version, version));
++            var body = new MemoryStream();
++            ctx.Response.Body = body;
++            var page = new InertiaProps { ["title"] = "Dash" };
++            for (var i = 0; i < 16; i++)
++            {
++                var n = i;
++                page["w" + i] = Prop(() => new Stat("widget<" + n + ">", n)).Cache($"{Prefix}d{i}", TimeSpan.FromMinutes(5), tags: i % 2 == 0 ? [$"{Prefix}t"] : null);
++            }
++
++            await Render(BenchApp.Component, page).ExecuteAsync(ctx);
++            Console.WriteLine($"dump {kind} {round}: {body.Length} B sha256={Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body.ToArray()))}");
++        }
++    }
++
++    // sweep pg <conn> <ssrRows>: fill N SSR rows, then time the cap sweep statement alone (EXPLAIN ANALYZE buffers).
++    private static async Task SweepAsync(string connection, int rows, int max)
++    {
++        await using var source = NpgsqlDataSource.Create(connection);
++        var table = "inertia_cache_sweep";
++        await using (var c = source.CreateCommand($"DROP TABLE IF EXISTS {table}; " + InertiaPostgresCacheOptions.CreateTableSql(table))) await c.ExecuteNonQueryAsync();
++        await using (var c = source.CreateCommand($"INSERT INTO {table} SELECT 'inertia:ssr:2.' || md5(g::text), decode(repeat('ab', 2000), 'hex'), now() + (g % 600) * interval '1 second', '{{}}' FROM generate_series(1, {rows}) g; ANALYZE {table}")) await c.ExecuteNonQueryAsync();
++        var sql = $"SELECT ctid FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE starts_with(key, 'inertia:ssr:') ORDER BY expires_at DESC OFFSET {max} LIMIT 16384)) LIMIT 4096 FOR UPDATE SKIP LOCKED";
++        await using (var c = source.CreateCommand("EXPLAIN (ANALYZE, BUFFERS) " + sql))
++        await using (var r = await c.ExecuteReaderAsync())
++            while (await r.ReadAsync()) Console.WriteLine(r.GetString(0));
++    }
++
++    internal static async Task MeasureAsync(string kind, string connection, string label, int n, Func<int, Task> run)
++    {
++        var mux = kind == "redis" ? await ConnectionMultiplexer.ConnectAsync(connection + ",allowAdmin=true") : null;
++        await using var pg = kind == "pg" ? NpgsqlDataSource.Create(connection) : null;
++        if (pg is not null) { await using var reset = pg.CreateCommand("SELECT pg_stat_statements_reset()"); await reset.ExecuteNonQueryAsync(); }
++        var before = await ServerAsync(mux, pg);
++        var cpu0 = CgroupUsec();
++        var lat = new double[n];
++        var alloc0 = GC.GetTotalAllocatedBytes(true);
++        var start = Stopwatch.GetTimestamp();
++        for (var i = 0; i < n; i++)
++        {
++            var t0 = Stopwatch.GetTimestamp();
++            await run(i);
++            lat[i] = Stopwatch.GetElapsedTime(t0).TotalMicroseconds;
++        }
++
++        var total = Stopwatch.GetElapsedTime(start).TotalMicroseconds;
++        var alloc = (GC.GetTotalAllocatedBytes(true) - alloc0) / (double)n;
++        var cpu = (CgroupUsec() - cpu0) / (double)n;
++        var after = await ServerAsync(mux, pg);
++        Array.Sort(lat);
++        var server = string.Join(", ", after.Where(p => p.Value.Calls - before.GetValueOrDefault(p.Key).Calls > 0)
++            .Select(p => $"{p.Key}={(p.Value.Calls - before.GetValueOrDefault(p.Key).Calls) / (double)n:F2}x/{(p.Value.Usec - before.GetValueOrDefault(p.Key).Usec) / n:F1}us"));
++        Console.WriteLine($"{label}: n={n} p50={lat[n / 2]:F0}us mean={total / n:F0}us alloc={alloc:F0} B/op; container cpu={cpu:F1} us/op; per op: {server}");
++    }
++
++    private static double CgroupUsec()
++    {
++        var path = Environment.GetEnvironmentVariable("PROBE_CGROUP");
++        if (path is null) return 0;
++        foreach (var line in File.ReadLines(Path.Combine(path, "cpu.stat")))
++            if (line.StartsWith("usage_usec ", StringComparison.Ordinal)) return double.Parse(line[11..]);
++        return 0;
++    }
++
++    private static async Task<Dictionary<string, (long Calls, double Usec)>> ServerAsync(ConnectionMultiplexer? mux, NpgsqlDataSource? pg)
++    {
++        var result = new Dictionary<string, (long, double)>();
++        if (mux is not null)
++        {
++            foreach (var group in await mux.GetServers()[0].InfoAsync("commandstats"))
++            foreach (var pair in group)
++            {
++                var fields = pair.Value.Split(',').Select(f => f.Split('=')).ToDictionary(f => f[0], f => f[1]);
++                result[pair.Key.Replace("cmdstat_", "")] = (long.Parse(fields["calls"]), double.Parse(fields["usec"]));
++            }
++
++            result.Remove("info");
++        }
++        else if (pg is not null)
++        {
++            await using var c = pg.CreateCommand("SELECT left(regexp_replace(query, '\\s+', ' ', 'g'), 40), calls, total_exec_time * 1000 FROM pg_stat_statements WHERE query NOT LIKE '%pg_stat_statements%' AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())");
++            await using var r = await c.ExecuteReaderAsync();
++            while (await r.ReadAsync())
++            {
++                var (calls, usec) = result.GetValueOrDefault(r.GetString(0));
++                result[r.GetString(0)] = (calls + r.GetInt64(1), usec + r.GetDouble(2));
++            }
++        }
++
++        return result;
++    }
++}
+diff --git a/tests/Inertia.Net.Benchmarks/CacheR4Probe.cs b/tests/Inertia.Net.Benchmarks/CacheR4Probe.cs
+new file mode 100644
+index 0000000..441845a
+--- /dev/null
++++ b/tests/Inertia.Net.Benchmarks/CacheR4Probe.cs
+@@ -0,0 +1,376 @@
++using System.Diagnostics;
++using Microsoft.AspNetCore.TestHost;
++using Microsoft.Extensions.DependencyInjection;
++using Npgsql;
++using StackExchange.Redis;
++
++namespace Inertia.Net.Benchmarks;
++
++/// <summary>
++/// <c>--cache-r4</c>: cache research probe (round 4), next to <see cref="CacheR3Probe"/>.
++/// l1page &lt;redis|pg&gt; &lt;conn&gt; &lt;props&gt; &lt;n&gt; &lt;0|1&gt;: a hit page, with the local copy off or on (backplane registered either way).
++/// l1stale &lt;redis|pg&gt; &lt;conn&gt; &lt;rounds&gt;: two instances; B replaces or removes by tag, A polls until it sees it.
++/// l1gap &lt;redis|pg&gt; &lt;conn&gt;: A's backplane subscription is killed, B replaces a value meanwhile; how long A serves the old one.
++/// l1mem &lt;entries&gt; &lt;bytes&gt;: managed bytes per local entry.
++/// expiry &lt;memory|redis&gt; &lt;conn&gt; &lt;loaderMs&gt; &lt;staleMs&gt; &lt;earlyPct&gt; &lt;seconds&gt; &lt;concurrency&gt;: latency around expiry with a slow loader.
++/// </summary>
++internal static class CacheR4Probe
++{
++    public static async Task RunAsync(string[] args)
++    {
++        switch (args[1])
++        {
++            case "l1page": await L1PageAsync(args[2], args[3], int.Parse(args[4]), int.Parse(args[5]), args[6] == "1"); break;
++            case "l1stale": await L1StaleAsync(args[2], args[3], int.Parse(args[4])); break;
++            case "l1gap": await L1GapAsync(args[2], args[3]); break;
++            case "l1dump": await L1DumpAsync(args[2], args[3], args[4] == "1"); break;
++            case "http": await HttpAsync(args[2], int.Parse(args[3]), int.Parse(args[4])); break;
++            case "sha": Sha(int.Parse(args[2]), int.Parse(args[3])); break;
++            case "l1mut": await L1MutAsync(args[2], args[3], int.Parse(args[4]), args[5] == "1"); break;
++            case "l1mem": L1Mem(int.Parse(args[2]), int.Parse(args[3])); break;
++            case "expiry": await ExpiryAsync(args[2], args[3], int.Parse(args[4]), int.Parse(args[5]), int.Parse(args[6]), int.Parse(args[7]), int.Parse(args[8])); break;
++            default: throw new ArgumentException(args[1]);
++        }
++    }
++
++    private static string PgCs(string connection) => connection;
++
++    // An "instance": its own store connection, backplane and (optionally) local copy.
++    private static IServiceProvider Instance(string kind, string connection, bool local, string prefix) => BenchApp.CreateServices(null, s =>
++    {
++        if (kind == "redis")
++        {
++            s.AddInertiaRedisCache(o => { o.Configuration = connection; o.KeyPrefix = prefix; });
++            s.AddInertiaLive().AddRedisBackplane(o => { o.Configuration = connection; o.Prefix = prefix; });
++        }
++        else
++        {
++            s.AddInertiaPostgresCache(o => { o.ConnectionString = connection; o.TableName = "inertia_cache_r4"; });
++            s.AddInertiaLive().AddPostgresBackplane(o => { o.ConnectionString = connection; o.Channel = "r4_" + Environment.ProcessId; });
++        }
++
++        if (local) s.AddInertiaLocalCache();
++    });
++
++    private static async Task StartAsync(IServiceProvider services)
++    {
++        if (services.GetService<InertiaLocalCache>() is { } local) await local.StartAsync(default);
++    }
++
++    private static async Task L1PageAsync(string kind, string connection, int props, int n, bool local)
++    {
++        var prefix = CacheR3Probe.Prefix;
++        var s = Instance(kind, connection, local, prefix);
++        await StartAsync(s);
++        var ctx = BenchApp.CreateContext(s, "/dash", (InertiaHeaders.Inertia, "true"), (InertiaHeaders.Version, BenchApp.Version(s)));
++        var names = Enumerable.Range(0, props).Select(i => "w" + i).ToArray();
++        var keys = Enumerable.Range(0, props).Select(i => $"{prefix}w{i}").ToArray();
++        var stats = Enumerable.Range(0, props).Select(i => new Stat("widget" + i, i)).ToArray();
++        InertiaProps Page()
++        {
++            var page = new InertiaProps { ["title"] = "Dash" };
++            for (var i = 0; i < props; i++)
++            {
++                var stat = stats[i];
++                page[names[i]] = Prop(() => stat).Cache(keys[i], TimeSpan.FromMinutes(5));
++            }
++
++            return page;
++        }
++
++        for (var i = 0; i < 300; i++) await Render(BenchApp.Component, Page()).ExecuteAsync(ctx);
++        await CacheR3Probe.MeasureAsync(kind, connection, $"l1page {kind} props={props} local={local}", n, async _ => await Render(BenchApp.Component, Page()).ExecuteAsync(ctx));
++        if (s.GetService<InertiaLocalCache>() is { } l) Console.WriteLine($"  local entries={l.Count} bytes={l.Bytes}");
++    }
++
++    // l1mut <redis|pg> <conn> <n> <0|1>: IInertiaCache.RemovePropAsync cost with the local copy off or on (on: plus one backplane publish).
++    private static async Task L1MutAsync(string kind, string connection, int n, bool local)
++    {
++        var s = Instance(kind, connection, local, CacheR3Probe.Prefix);
++        await StartAsync(s);
++        var api = s.GetRequiredService<IInertiaCache>();
++        for (var i = 0; i < 200; i++) await api.RemovePropAsync("m" + i);
++        await CacheR3Probe.MeasureAsync(kind, connection, $"l1mut {kind} local={local}", n, async i => await api.RemovePropAsync("m" + i));
++    }
++
++    private static PropCaching Caching(string key, string tag) => PropCaching.Create(key, TimeSpan.FromMinutes(5), null, [tag]);
++
++    private static async Task L1StaleAsync(string kind, string connection, int rounds)
++    {
++        var prefix = CacheR3Probe.Prefix;
++        var a = Instance(kind, connection, true, prefix);
++        var b = Instance(kind, connection, true, prefix);
++        await StartAsync(a);
++        await StartAsync(b);
++        var cacheA = a.GetRequiredService<InertiaCaching>();
++        var apiB = b.GetRequiredService<IInertiaCache>();
++        foreach (var op in new[] { "set", "tag" })
++        {
++            var lags = new List<double>();
++            var stale = 0;
++            for (var r = 0; r < rounds; r++)
++            {
++                var key = $"{prefix}s{r}-{op}";
++                var tag = $"{prefix}t{r}-{op}";
++                var caching = Caching(key, tag);
++                await apiB.SetPropAsync(key, 1, TimeSpan.FromMinutes(5), tags: [tag]);
++                // B's own invalidation must reach A before A's copy counts.
++                for (var tries = 0; cacheA.Local!.TryGet(caching.StoreKey, cacheA.Local.Now()) is null; tries++)
++                {
++                    if (tries == 400) throw new InvalidOperationException("A did not keep it");
++                    await Task.Delay(5);
++                    if (await cacheA.GetPropAsync(caching, default) is null) throw new InvalidOperationException("A missed");
++                }
++                var started = Stopwatch.GetTimestamp();
++                if (op == "set") await apiB.SetPropAsync(key, 2, TimeSpan.FromMinutes(5), tags: [tag]);
++                else await apiB.RemoveByTagAsync(tag);
++                var done = Stopwatch.GetTimestamp();
++                // From the moment B's call returned: how long A still serves the old value.
++                while (true)
++                {
++                    var hit = await cacheA.GetPropAsync(caching, default);
++                    var current = op == "set" ? hit is { } h && h.Json.Span.SequenceEqual("2"u8) : hit is null;
++                    if (current) break;
++                    if (Stopwatch.GetElapsedTime(done).TotalSeconds > 5) throw new InvalidOperationException("never saw it");
++                }
++
++                var lag = Stopwatch.GetElapsedTime(done).TotalMicroseconds;
++                if (lag > 1) stale++;
++                lags.Add(lag);
++                _ = started;
++            }
++
++            lags.Sort();
++            Console.WriteLine($"l1stale {kind} {op}: rounds={rounds} stale-after-return={stale} lag p50={lags[lags.Count / 2]:F0}us p99={lags[(int)(lags.Count * 0.99)]:F0}us max={lags[^1]:F0}us");
++        }
++    }
++
++    private static async Task L1GapAsync(string kind, string connection)
++    {
++        var prefix = CacheR3Probe.Prefix;
++        var a = Instance(kind, connection, true, prefix);
++        var b = Instance(kind, connection, true, prefix);
++        await StartAsync(a);
++        await StartAsync(b);
++        var cacheA = a.GetRequiredService<InertiaCaching>();
++        var apiB = b.GetRequiredService<IInertiaCache>();
++        var key = $"{prefix}gap";
++        var caching = Caching(key, $"{prefix}gt");
++        await apiB.SetPropAsync(key, 1, TimeSpan.FromMinutes(5));
++        await Task.Delay(50);
++        await cacheA.GetPropAsync(caching, default);
++        var cleared = 0;
++        // Cut every backplane subscription (A's and B's): the gap.
++        var cut = Stopwatch.GetTimestamp();
++        if (kind == "redis")
++        {
++            await using var admin = await ConnectionMultiplexer.ConnectAsync(connection + ",allowAdmin=true");
++            await admin.GetServers()[0].ExecuteAsync("CLIENT", "KILL", "TYPE", "pubsub");
++        }
++        else
++        {
++            await using var source = NpgsqlDataSource.Create(PgCs(connection));
++            await using var c = source.CreateCommand("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE query LIKE 'LISTEN%' AND pid <> pg_backend_pid()");
++            Console.WriteLine($"  terminated LISTEN backends: {await c.ExecuteScalarAsync()}");
++        }
++
++        await apiB.SetPropAsync(key, 2, TimeSpan.FromMinutes(5)); // lost: published during the gap
++        var changed = Stopwatch.GetElapsedTime(cut).TotalMilliseconds;
++        var reads = 0;
++        var staleReads = 0;
++        while (true)
++        {
++            reads++;
++            var hit = await cacheA.GetPropAsync(caching, default);
++            if (hit is { } h && h.Json.Span.SequenceEqual("2"u8)) break;
++            staleReads++;
++            if (Stopwatch.GetElapsedTime(cut).TotalSeconds > 90) { Console.WriteLine("  still stale after 90 s"); break; }
++            await Task.Delay(1);
++        }
++
++        cleared = cacheA.Local!.Count;
++        Console.WriteLine($"l1gap {kind}: B wrote at +{changed:F1} ms; A served the old value {staleReads}/{reads} reads, until +{Stopwatch.GetElapsedTime(cut).TotalMilliseconds:F0} ms after the cut (local entries now {cleared})");
++    }
++
++    // SHA-256 of a 16-prop page (half tagged) on a miss, then twice on a hit (the second from the local copy when on).
++    private static async Task L1DumpAsync(string kind, string connection, bool local)
++    {
++        var prefix = $"r4d-{Environment.ProcessId}-";
++        var s = Instance(kind, connection, local, prefix);
++        await StartAsync(s);
++        var version = BenchApp.Version(s);
++        foreach (var round in new[] { "miss", "hit", "hit2" })
++        {
++            var ctx = BenchApp.CreateContext(s, "/dash", (InertiaHeaders.Inertia, "true"), (InertiaHeaders.Version, version));
++            var body = new MemoryStream();
++            ctx.Response.Body = body;
++            var page = new InertiaProps { ["title"] = "Dash" };
++            for (var i = 0; i < 16; i++)
++            {
++                var n = i;
++                page["w" + i] = Prop(() => new Stat("widget<" + n + ">", n)).Cache($"d{i}", TimeSpan.FromMinutes(5), tags: i % 2 == 0 ? ["t"] : null);
++            }
++
++            await Render(BenchApp.Component, page).ExecuteAsync(ctx);
++            Console.WriteLine($"l1dump {kind} local={local} {round}: {body.Length} B sha256={Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body.ToArray()))[..16]} local entries={s.GetService<InertiaLocalCache>()?.Count}");
++        }
++    }
++
++    private static void L1Mem(int entries, int bytes)
++    {
++        var local = new InertiaLocalCache(new ServiceCollection().BuildServiceProvider(), TimeProvider.System, long.MaxValue / 4, TimeSpan.FromMinutes(5));
++        var now = local.Now();
++        var value = new byte[18 + bytes];
++        value[0] = 1;
++        BitConverter.TryWriteBytes(value.AsSpan(2), now + 600_000);
++        BitConverter.TryWriteBytes(value.AsSpan(10), now + 600_000);
++        string[] tags = [InertiaCacheTags.Props];
++        var keys = Enumerable.Range(0, entries).Select(i => new InertiaCacheKey(InertiaCacheEntryKind.Prop, "orders:tenant-" + i)).ToArray();
++        var copies = keys.Select(_ => (byte[])value.Clone()).ToArray();
++        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
++        var before = GC.GetTotalMemory(true);
++        for (var i = 0; i < entries; i++) local.Offer(keys[i], tags, copies[i], local.Generation, now);
++        var after = GC.GetTotalMemory(true);
++        Console.WriteLine($"l1mem entries={local.Count} value={value.Length} B: managed overhead per entry beyond the value array = {(after - before) / (double)entries:F0} B (value arrays pre-allocated; Bytes={local.Bytes})");
++        GC.KeepAlive(copies);
++    }
++
++    // Requests from `concurrency` loops for `seconds`; one cached prop with a slow loader. Reports p50/p99/max of all requests, and
++    // the same around each expiry (within loader time after freshUntil).
++    private static async Task ExpiryAsync(string kind, string connection, int loaderMs, int staleMs, int earlyPct, int seconds, int concurrency)
++    {
++        if (earlyPct > 0) Environment.SetEnvironmentVariable("INERTIA_EARLY_REFRESH_PCT", earlyPct.ToString()); // read once by the K2 prototype
++        var s = kind == "memory" ? BenchApp.CreateServices() : CacheR3Probe.Services(kind, connection);
++        foreach (var hosted in s.GetServices<Microsoft.Extensions.Hosting.IHostedService>()) await hosted.StartAsync(default); // the refresh queue
++        var version = BenchApp.Version(s);
++        var key = $"{CacheR3Probe.Prefix}exp";
++        var duration = TimeSpan.FromSeconds(2);
++        var loads = 0;
++        InertiaProps Page() => new()
++        {
++            ["title"] = "Dash",
++            ["slow"] = Prop(async ct => { Interlocked.Increment(ref loads); await Task.Delay(loaderMs, ct); return 42; })
++                .Cache(key, duration, staleMs > 0 ? TimeSpan.FromMilliseconds(staleMs) : null),
++        };
++        var all = new List<double>[concurrency];
++        var stop = Stopwatch.GetTimestamp() + (long)(seconds * Stopwatch.Frequency);
++        var tasks = Enumerable.Range(0, concurrency).Select(w => Task.Run(async () =>
++        {
++            var lat = all[w] = [];
++            var ctx = BenchApp.CreateContext(s, "/dash", (InertiaHeaders.Inertia, "true"), (InertiaHeaders.Version, version));
++            ctx.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpResponseFeature>(new ProbeResponseFeature());
++            while (Stopwatch.GetTimestamp() < stop)
++            {
++                var t0 = Stopwatch.GetTimestamp();
++                await Render(BenchApp.Component, Page()).ExecuteAsync(ctx);
++                await RunCompletedAsync(ctx);
++                lat.Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
++                await Task.Delay(2);
++            }
++        })).ToArray();
++        await Task.WhenAll(tasks);
++        var merged = all.SelectMany(l => l).OrderBy(x => x).ToArray();
++        double P(double q) => merged[Math.Min(merged.Length - 1, (int)(merged.Length * q))];
++        var slow = merged.Count(x => x >= loaderMs * 0.8);
++        Console.WriteLine($"expiry {kind} loader={loaderMs}ms stale={staleMs}ms early={earlyPct}% conc={concurrency}: n={merged.Length} p50={P(0.5):F2} p99={P(0.99):F2} p999={P(0.999):F2} max={merged[^1]:F1} ms; requests>=0.8*loader: {slow}; loader runs: {loads}");
++    }
++
++    // http <render|hit|304|prefetch-then-visit> <n> <rows>: a JSON visit through TestServer with output caching (CacheInertiaOutput).
++    private static async Task HttpAsync(string mode, int n, int rows)
++    {
++        var builder = Microsoft.AspNetCore.Builder.WebApplication.CreateSlimBuilder(new Microsoft.AspNetCore.Builder.WebApplicationOptions { ContentRootPath = Path.GetTempPath() });
++        builder.WebHost.UseTestServer();
++        builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, BenchJsonContext.Default));
++        builder.Services.AddInertia(o => o.Version = "1");
++        builder.Services.AddOutputCache();
++        await using var app = builder.Build();
++        app.UseInertia();
++        Microsoft.AspNetCore.Builder.OutputCacheApplicationBuilderExtensions.UseOutputCache(app);
++        var users = Enumerable.Range(1, rows).Select(i => new User(i, $"User {i}", $"user{i}@example.com", i % 3 == 0)).ToArray();
++        var renders = 0;
++        Microsoft.AspNetCore.Http.IResult Page() { renders++; return Render(BenchApp.Component, new InertiaProps { ["title"] = "Users", ["users"] = users }); }
++        Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions.MapGet(app, "/c", Page).CacheInertiaOutput(TimeSpan.FromHours(1));
++        Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions.MapGet(app, "/n", Page);
++        await app.StartAsync();
++        var client = app.GetTestClient();
++        HttpRequestMessage Request(string url, string? etag = null, bool prefetch = false)
++        {
++            var request = new HttpRequestMessage(HttpMethod.Get, url);
++            request.Headers.Add(InertiaHeaders.Inertia, "true");
++            request.Headers.Add(InertiaHeaders.Version, "1");
++            if (etag is not null) request.Headers.TryAddWithoutValidation("If-None-Match", etag);
++            if (prefetch) request.Headers.Add(InertiaHeaders.Purpose, "prefetch");
++            return request;
++        }
++
++        var first = await client.SendAsync(Request("/c"));
++        var etag = first.Headers.ETag?.ToString();
++        var firstBody = await first.Content.ReadAsByteArrayAsync();
++        long bytes = 0;
++        var status = 0;
++        var url = mode == "render" ? "/n" : "/c";
++        if (mode == "prefetch-then-visit")
++        {
++            // A prefetch fills the cache; does the visit that follows (after cacheFor) get it?
++            renders = 0;
++            var same = 0;
++            for (var i = 0; i < n; i++)
++            {
++                using var prefetched = await client.SendAsync(Request($"/c?i={i}", prefetch: true));
++                using var visited = await client.SendAsync(Request($"/c?i={i}"));
++                var prefetchedBody = await prefetched.Content.ReadAsByteArrayAsync();
++                var visitedBody = await visited.Content.ReadAsByteArrayAsync();
++                if (prefetchedBody.AsSpan().SequenceEqual(visitedBody)
++                    && prefetched.Headers.Vary.SequenceEqual(visited.Headers.Vary)) same++;
++            }
++
++            Console.WriteLine($"http prefetch-then-visit: {n} prefetch+visit pairs -> {renders} renders; identical body and Vary: {same}/{n}");
++            return;
++        }
++
++        for (var i = 0; i < 200; i++) (await client.SendAsync(Request(url, mode == "304" ? etag : null))).Dispose();
++        await CacheR3Probe.MeasureAsync("memory", "", $"http {mode} rows={rows}", n, async _ =>
++        {
++            using var response = await client.SendAsync(Request(url, mode == "304" ? etag : null));
++            var body = await response.Content.ReadAsByteArrayAsync();
++            bytes = body.Length;
++            status = (int)response.StatusCode;
++        });
++        Console.WriteLine($"  status={status} body={bytes} B (full body {firstBody.Length} B) etag={etag ?? "none"} renders={renders}");
++        await app.StopAsync();
++    }
++
++    // sha <n> <bytes>: the SSR cache key (SHA-256 of mount + page JSON, hex string) of a page of that size, n times.
++    private static void Sha(int n, int bytes)
++    {
++        var json = System.Text.Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, bytes / 16 + 1).Select(i => $"{{\"id\":{i},\"name\":\"User {i}\",\"x\":1}},")))[..bytes];
++        for (var i = 0; i < 1000; i++) InertiaCaching.SsrKey(null, json);
++        var started = Stopwatch.GetTimestamp();
++        for (var i = 0; i < n; i++) InertiaCaching.SsrKey(null, json);
++        Console.WriteLine($"sha bytes={bytes}: {Stopwatch.GetElapsedTime(started).TotalNanoseconds / n:F0} ns/key");
++    }
++
++    // DefaultHttpContext never runs OnCompleted callbacks (where stale refreshes are scheduled): run them like the server would.
++    private static async Task RunCompletedAsync(Microsoft.AspNetCore.Http.HttpContext ctx)
++    {
++        var feature = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseFeature>();
++        if (feature is ProbeResponseFeature probe) await probe.CompleteAsync();
++    }
++}
++
++internal sealed class ProbeResponseFeature : Microsoft.AspNetCore.Http.Features.HttpResponseFeature
++{
++    private readonly List<(Func<object, Task> Callback, object State)> _completed = [];
++
++    public override void OnCompleted(Func<object, Task> callback, object state) => _completed.Add((callback, state));
++
++    public override void OnStarting(Func<object, Task> callback, object state) { }
++
++    public async Task CompleteAsync()
++    {
++        foreach (var (callback, state) in _completed) await callback(state);
++        _completed.Clear();
++        Headers.Clear();
++        StatusCode = 200;
++    }
++}
+diff --git a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+index 471d5fe..3c4a2bf 100644
+--- a/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
++++ b/tests/Inertia.Net.Benchmarks/Inertia.Net.Benchmarks.csproj
+@@ -10,6 +10,7 @@
+   <ItemGroup>
+     <PackageReference Include="BenchmarkDotNet" />
+     <PackageReference Include="MemoryPack" />
++    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+   </ItemGroup>
+   <ItemGroup>
+     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+diff --git a/tests/Inertia.Net.Benchmarks/Program.cs b/tests/Inertia.Net.Benchmarks/Program.cs
+index bee38a3..83d42cc 100644
+--- a/tests/Inertia.Net.Benchmarks/Program.cs
++++ b/tests/Inertia.Net.Benchmarks/Program.cs
+@@ -8,6 +8,8 @@ if (args is [var hot, ..] && hot.StartsWith("--hot-", StringComparison.Ordinal))
+ if (args is ["--perf-review", .. var perfArgs]) { await PerfReviewProbe.RunAsync(perfArgs); return; }
+ if (args is ["--perf-cache", ..]) { await PerfCacheProbe.RunAsync(args); return; }
+ if (args is ["--perf-store", ..]) { await PerfStoreProbe.RunAsync(args); return; }
++if (args is ["--cache-r3", ..]) { await CacheR3Probe.RunAsync(args); return; }
++if (args is ["--cache-r4", ..]) { await CacheR4Probe.RunAsync(args); return; }
+ if (args is ["--props-probe", .. var propsArgs]) { await PropsProbe.RunAsync(propsArgs); return; }
+ if (args is ["--startup-app", var startupMode]) { await StartupProbe.AppAsync(startupMode); return; }
+ if (args is ["--startup-probe", .. var startupArgs]) { await StartupProbe.RunAsync(startupArgs); return; }

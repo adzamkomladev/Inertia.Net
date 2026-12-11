@@ -1,17 +1,17 @@
 # Embedded V8
 
-`Inertia.Net.Ssr.V8` is an optional renderer for Linux x64 with glibc 2.39 or newer. Ubuntu 24.04 is the verified baseline. It runs a trusted classic-script bundle inside the app process. The package targets .NET 10 and .NET 11 with JIT and Native AOT host builds.
+`Inertia.Net.Ssr.V8` is an optional renderer for Linux x64 with glibc 2.39 or newer and for Windows x64 and arm64. Ubuntu 24.04, Windows Server 2025 (x64) and Windows 11 (arm64) are the verified baselines. On Windows the native library needs the Microsoft Visual C++ 2015–2022 runtime (`vcruntime140.dll`); install the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) on minimal images and Windows containers. It runs a trusted classic-script bundle inside the app process. The package targets .NET 10 and .NET 11 with JIT and Native AOT host builds.
 
 ## Configure the renderer
 
-Start with the template or add the package to an existing Inertia.Net 1.13.3 project.
+Start with the template or add the package to an existing Inertia.Net 1.13.4 project.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.3
+dotnet new install Inertia.Net.Templates@1.13.4
 dotnet new inertia --framework vue --ssr-engine v8
 ```
 
-For an existing app, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.3`. To build from source, run the native build and pack the project with `-p:PackV8=true`. [Native build instructions](../eng/v8/README.md)
+For an existing app, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.4`. To build from source, run the native build for each platform (`eng/v8/build-native.sh linux-x64` on Linux, `win-x64` or `win-arm64` in Git Bash on Windows) and pack the project with `-p:PackV8=true`. The package carries `runtimes/linux-x64/native/libinertia_v8.so` and `runtimes/win-x64/native/inertia_v8.dll` and `runtimes/win-arm64/native/inertia_v8.dll`, and .NET picks the one for the host. [Native build instructions](../eng/v8/README.md)
 
 Add the renderer to your Inertia registration.
 
@@ -42,4 +42,4 @@ Native AOT typically reduces host memory while V8 continues to compile JavaScrip
 
 Monitor SSR errors, queue time, fallback rate, p99 and process RSS during a gradual rollout. The `Inertia.Net.Ssr.V8` meter records successful worker replacements in `inertia.ssr.v8.worker.replacements`. If rollout conditions fail, redeploy with QuickJS, Node or client rendering using the same Inertia options. Shared SSR caching can reduce repeated work for byte-identical pages. Keep cache-hit and uncached performance separate when measuring worker capacity.
 
-[Benchmark results and memory guidance](../benchmarks/ssr-memory-results/README.md) · [Roadmap and release criteria](plan-ssr-engines-2026-12.md) · [Linux smoke test](../tests/Inertia.Net.V8Smoke/README.md)
+[Benchmark results and memory guidance](../benchmarks/ssr-memory-results/README.md) · [Roadmap and release criteria](plan-ssr-engines-2026-12.md) · [Smoke test](../tests/Inertia.Net.V8Smoke/README.md)

@@ -1,0 +1,42 @@
+diff --git a/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs b/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs
+index f02944c..dc1faae 100644
+--- a/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs
++++ b/src/Inertia.Net.Postgres/PostgresLiveBackplane.cs
+@@ -174,7 +176,7 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
+             WITH m AS (INSERT INTO {_table} (body) VALUES (@body) RETURNING id)
+             SELECT pg_notify(@channel, jsonb_set(@ref::jsonb, '{"{ref}"}', to_jsonb(m.id))::text) FROM m
+             """;
+-        command.Parameters.Add(new NpgsqlParameter<byte[]>("body", NpgsqlDbType.Bytea) { TypedValue = data.ToArray() });
++        command.Parameters.Add(new NpgsqlParameter<ReadOnlyMemory<byte>>("body", NpgsqlDbType.Bytea) { TypedValue = data });
+         command.Parameters.Add(new NpgsqlParameter<string>("ref", Encoding.UTF8.GetString(LiveWire.Write(LiveWire.WithoutValues(message), origin, reference: 0))));
+         try
+         {
+diff --git a/src/Inertia.Net/LiveBackplane.cs b/src/Inertia.Net/LiveBackplane.cs
+index 08110fd..c620f7b 100644
+--- a/src/Inertia.Net/LiveBackplane.cs
++++ b/src/Inertia.Net/LiveBackplane.cs
+@@ -1,4 +1,3 @@
+-using System.Buffers;
+ using System.Diagnostics.CodeAnalysis;
+ using System.Security.Cryptography;
+ using System.Runtime.InteropServices;
+@@ -78,8 +77,8 @@ public static class LiveWire
+     {
+         ArgumentNullException.ThrowIfNull(message);
+         var payload = JsonMarshal.GetRawUtf8Value(message.Payload);
+-        // Room for the whole message: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out.
+-        var buffer = new ArrayBufferWriter<byte>(payload.Length + 256);
++        // Room for the whole message: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out. Pooled: only the result is allocated.
++        using var buffer = new PooledBufferWriter(payload.Length + 256);
+         using (var writer = new Utf8JsonWriter(buffer))
+         {
+             writer.WriteStartObject();
+@@ -95,7 +94,7 @@ public static class LiveWire
+             writer.WriteEndObject();
+         }
+ 
+-        return buffer.WrittenSpan.ToArray();
++        return buffer.WrittenMemory.ToArray();
+     }
+ 
+     /// <summary>The same event without prop values: its clients reload the prop instead.</summary>

@@ -15,8 +15,11 @@ public sealed class V8SsrOptions
     /// <summary>In Development, reloads a changed bundle before the next render and bypasses the render cache. Defaults to false.</summary>
     public bool ReloadBundleOnChange { get; set; }
 
-    /// <summary>Number of dedicated V8 isolates and rendering threads. Defaults to one.</summary>
-    public int Workers { get; set; } = 1;
+    /// <summary>
+    /// Number of dedicated V8 isolates and rendering threads: the renders that run at once. Default half the processor count, between
+    /// 1 and 8, as for QuickJS. Each worker costs about 5 MiB plus its heap use.
+    /// </summary>
+    public int Workers { get; set; } = Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
 
     /// <summary>
     /// V8 heap budget in bytes per isolate. Defaults to 128 MiB. Process RSS also includes native memory and the .NET host.
