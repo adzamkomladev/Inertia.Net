@@ -220,7 +220,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     internal static byte[] Event(string channel, JsonElement payload, string? id)
     {
         // Sized for the whole event: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out.
-        var buffer = new ArrayBufferWriter<byte>(System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload).Length + channel.Length * 6 + 80);
+        using var buffer = new PooledBufferWriter(System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload).Length + channel.Length * 6 + 80);
         buffer.Write("event: inertia\ndata: "u8);
         using (var writer = new Utf8JsonWriter(buffer))
         {
@@ -241,7 +241,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
         }
 
         buffer.Write("\n"u8);
-        return buffer.WrittenSpan.ToArray();
+        return buffer.WrittenMemory.Span.ToArray();
     }
 }
 
