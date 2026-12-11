@@ -36,7 +36,9 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
         ValidChannel(options.Channel);
         if (options.ConnectionString is { } connectionString)
         {
-            _source = new NpgsqlSlimDataSourceBuilder(connectionString).EnableTransportSecurity().Build();
+            // Its own pool, whose commands leave no session state: skip the DISCARD ALL that would otherwise run before every publish.
+            var publish = new NpgsqlConnectionStringBuilder(connectionString) { NoResetOnClose = true };
+            _source = new NpgsqlSlimDataSourceBuilder(publish.ConnectionString).EnableTransportSecurity().Build();
             _ownsSource = true;
         }
         else
@@ -174,7 +176,7 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
             WITH m AS (INSERT INTO {_table} (body) VALUES (@body) RETURNING id)
             SELECT pg_notify(@channel, jsonb_set(@ref::jsonb, '{"{ref}"}', to_jsonb(m.id))::text) FROM m
             """;
-        command.Parameters.Add(new NpgsqlParameter<byte[]>("body", NpgsqlDbType.Bytea) { TypedValue = data.ToArray() });
+        command.Parameters.Add(new NpgsqlParameter<ReadOnlyMemory<byte>>("body", NpgsqlDbType.Bytea) { TypedValue = data });
         command.Parameters.Add(new NpgsqlParameter<string>("ref", Encoding.UTF8.GetString(LiveWire.Write(LiveWire.WithoutValues(message), origin, reference: 0))));
         try
         {

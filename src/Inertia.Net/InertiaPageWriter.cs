@@ -419,15 +419,18 @@ internal sealed class InertiaPageWriter
     /// Whether an object whose type can hold props holds none right now: every member that could hold one is null or a plain value
     /// (not a prop, a props dictionary, a <see cref="JsonElement"/> or a <see cref="JsonNode"/>). Such an object is serialized whole.
     /// </summary>
-    internal bool HoldsNoProps(object value, JsonTypeInfo info)
+    internal bool HoldsNoProps(object value, JsonTypeInfo info) => info.PolymorphismOptions is null && HoldsNoProps(value, PropSlots(info));
+
+    /// <summary>The members of a non-polymorphic object type that could hold a prop, for <see cref="HoldsNoProps(object, JsonPropertyInfo[])"/>.</summary>
+    internal JsonPropertyInfo[] PropSlots(JsonTypeInfo info) => _propSlots.GetOrAdd(info.Type, static (_, state) =>
+        [.. state.info.Properties.Where(p => p.Get is not null && state.self.ContainsProps(p.PropertyType))], (self: this, info));
+
+    internal bool HoldsNoProps(object value, JsonPropertyInfo[] slots)
     {
-        if (info.PolymorphismOptions is not null) return false;
-        var slots = _propSlots.GetOrAdd(info.Type, static (_, state) =>
-            [.. state.info.Properties.Where(p => p.Get is not null && state.self.ContainsProps(p.PropertyType))], (self: this, info));
         foreach (var property in slots)
         {
             var slot = property.Get!(value);
-            if (slot is JsonElement or JsonNode || (slot is not null && ContainsProps(slot.GetType()))) return false;
+            if (slot is JsonElement or JsonNode || (slot is not null and not string && ContainsProps(slot.GetType()))) return false;
         }
 
         return true;
@@ -1085,6 +1088,8 @@ internal sealed class InertiaPageWriter
     // A value found is kept (the fill's waiters read it from the store); this request still returns the value it loaded.
     private async ValueTask<bool> StoreIfAbsentAsync(PropCaching caching, byte[] entry, long stamp, CancellationToken cancellationToken)
     {
+        if (Caching.Store is IInertiaAddStore)
+            return await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp, ifAbsent: true);
         if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is not null) return false;
         return await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
     }

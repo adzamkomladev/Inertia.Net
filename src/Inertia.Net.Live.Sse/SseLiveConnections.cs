@@ -30,7 +30,9 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
             _connections[connection.Id] = connection;
             foreach (var key in connection.Channels)
             {
-                _channels.GetOrAdd(key, static _ => new(StringComparer.Ordinal))[connection.Id] = connection;
+                // Concurrency level 1: writers already hold _gate, and the default (one lock per core) costs ~3 KB per channel on a 64-core
+                // machine, paid for every private channel.
+                _channels.GetOrAdd(key, static _ => new(1, 1, StringComparer.Ordinal))[connection.Id] = connection;
             }
         }
     }

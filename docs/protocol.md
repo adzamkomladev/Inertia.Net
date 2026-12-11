@@ -305,7 +305,7 @@ exception. Policy skips use existing logs/metrics. Callback exceptions are logge
 
 ## 8. SSR
 
-- **Production:** `POST {url}/render` (each of `Ssr.Urls`, default `http://127.0.0.1:13714`, or each managed instance) with the page JSON as a UTF-8 body. A 200 response is `{"head": string[], "body": string}`.
+- **Production:** `POST {url}/render` (each of `Ssr.Urls`, default `http://127.0.0.1:13714`, or each managed instance) with the page JSON as a UTF-8 body. A 200 response is `{"head": string[], "body": string}`, or (deviation, for a server that skips `JSON.stringify`) the embedded engines' framing: 0x00, the head's UTF-8 length (u32, little endian), the head entries joined with `\n`, then the body.
 - **Development** (Vite hot file present): `POST {viteDevUrl}/__inertia_ssr` with the same body.
 - **Mode:** `Ssr.Mode` is `Disabled`, `Preferred` or `Required`. A response's `WithSsr(mode)` wins over `ExcludePaths`, which wins over the global mode, except that a global `Disabled` cannot be overridden. `Preferred` logs and falls back to client-side rendering on any failure; `Required` throws `InertiaSsrException` before the first byte of the response.
 - **Order of checks:** mode, bundle presence (`BundlePath`, skipped while the dev server runs), page size (`MaxPageBytes`), server selection, render slot, HTTP call. Only the last two take time, and both count against `Ssr.Timeout`, the total render deadline; connection establishment is also bounded by `Ssr.ConnectTimeout` (default 5 s); request cancellation propagates and is never treated as a failure.

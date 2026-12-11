@@ -15,14 +15,17 @@ internal sealed partial class ViteDevServer(IOptions<InertiaOptions> options, Vi
     private readonly ILogger _logger = loggers.CreateLogger("Inertia.Net.Vite");
     private Process? _process;
 
-    public async Task StartAsync(CancellationToken cancellationToken)
+    // The check stays out of the async method, so an app that never starts the dev server never loads System.Diagnostics.Process.
+    public Task StartAsync(CancellationToken cancellationToken)
     {
         var settings = options.Value.Vite;
-        if (!settings.StartDevServer || settings.DevServerUrl is not null || !environment.IsDevelopment() || InertiaTypeScriptWriter.IsGenerateOnly)
-        {
-            return;
-        }
+        return !settings.StartDevServer || settings.DevServerUrl is not null || !environment.IsDevelopment() || InertiaTypeScriptWriter.IsGenerateOnly
+            ? Task.CompletedTask
+            : RunAsync(cancellationToken);
+    }
 
+    private async Task RunAsync(CancellationToken cancellationToken)
+    {
         var hotFile = vite.HotFile;
         if (File.Exists(hotFile))
         {

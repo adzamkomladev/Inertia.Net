@@ -41,6 +41,13 @@ internal interface IInertiaBulkPropStore
     ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken);
 }
 
+// Optional for built-in stores: a fill's "store unless another instance wrote it meanwhile" in one call instead of a read and a write.
+internal interface IInertiaAddStore
+{
+    // Stores the value unless the key holds an unexpired entry; false when it does.
+    ValueTask<bool> AddAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken);
+}
+
 /// <summary>What a cache entry holds.</summary>
 public enum InertiaCacheEntryKind
 {
@@ -482,7 +489,7 @@ internal sealed partial class InertiaCaching
     /// request gone, a refresh past its deadline) skips it too. Returns whether the value is still current, that is, no such mutation
     /// began since <paramref name="stamp"/>: only then may a fill share it with its waiters.
     /// </summary>
-    public async ValueTask<bool> SetAsync(InertiaCacheKey key, byte[] value, TimeSpan expiration, string[] tags, CancellationToken cancellationToken, long? stamp = null)
+    public async ValueTask<bool> SetAsync(InertiaCacheKey key, byte[] value, TimeSpan expiration, string[] tags, CancellationToken cancellationToken, long? stamp = null, bool ifAbsent = false)
     {
         // Registered before the stamp check: a mutation that increments the stamp afterwards waits for this store (see BeginMutationAsync).
         var storing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -490,7 +497,11 @@ internal sealed partial class InertiaCaching
         try
         {
             if ((stamp is { } before && before != InvalidationStamp(key, tags)) || cancellationToken.IsCancellationRequested) return Current();
-            await Store.SetAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken);
+            if (ifAbsent)
+            {
+                if (!await ((IInertiaAddStore)Store).AddAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken)) return false;
+            }
+            else await Store.SetAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken);
         }
         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
         {

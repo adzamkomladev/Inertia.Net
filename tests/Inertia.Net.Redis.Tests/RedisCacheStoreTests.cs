@@ -510,6 +510,24 @@ public sealed class RedisCacheStoreTests
         Assert.Equal(16, (await ((RedisInertiaCacheStore)Store(app)).GetManyAsync(Keys(16), Ct)).Count);
     }
 
+    // A fill stores in one script that leaves an entry another instance stored meanwhile, tagged or not, alone.
+    [Fact]
+    public async Task A_fill_stores_only_when_the_key_holds_nothing()
+    {
+        await using var app = App();
+        var store = (RedisInertiaCacheStore)Store(app);
+        Assert.True(await store.AddAsync(Key("add"), [1], Entry(), Ct));
+        Assert.False(await store.AddAsync(Key("add"), [2], Entry(null, "t"), Ct));
+        Assert.Equal([1], await store.GetAsync(Key("add"), Ct));
+
+        await store.RemoveAsync(Key("add"), Ct);
+        Assert.True(await store.AddAsync(Key("add"), [3], Entry(null, "t"), Ct));
+        Assert.False(await store.AddAsync(Key("add"), [4], Entry(), Ct));
+        Assert.Equal([3], await store.GetAsync(Key("add"), Ct));
+        await store.RemoveByTagAsync("t", Ct);
+        Assert.Null(await store.GetAsync(Key("add"), Ct));
+    }
+
     [Fact]
     public async Task Cached_props_on_a_cluster_without_a_hash_tag_are_read_key_by_key()
     {

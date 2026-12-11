@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -104,7 +105,9 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
         // Lazy refresh remembers token pairs that validated. Not when an additional-data provider takes part: its verdict can change per request.
         var memo = options.CookieRefresh == XsrfCookieRefresh.Lazy && antiforgeryCookie is not null
             && app.ApplicationServices.GetService<IAntiforgeryAdditionalDataProvider>()?.GetType().Name is null or "DefaultAntiforgeryAdditionalDataProvider"
-            ? new System.Collections.Concurrent.ConcurrentDictionary<string, long>(StringComparer.Ordinal) : null;
+            // A fixed lock count: with the default, the lock array grows with the table, and the Count read before each insert takes
+            // every lock (measured: about 112k instructions at 4096 entries, 1.1k with fixed locks).
+            ? new System.Collections.Concurrent.ConcurrentDictionary<(string, string, string), long>(Environment.ProcessorCount, 31) : null;
         return app.Use(async (httpContext, next) =>
         {
             var method = httpContext.Request.Method;
@@ -178,7 +181,7 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
     // Lazy refresh: validates the token the client holds in the cookie as if it had sent it in the header, so a token issued for
     // another user or another antiforgery cookie is replaced. Requests that are not page loads count as holding one (nothing is issued).
     private static async ValueTask<bool> HoldsValidTokenAsync(IAntiforgery antiforgery, InertiaAntiforgeryOptions options, string headerName, HttpContext httpContext,
-        string? antiforgeryCookie = null, System.Collections.Concurrent.ConcurrentDictionary<string, long>? memo = null)
+        string? antiforgeryCookie = null, System.Collections.Concurrent.ConcurrentDictionary<(string, string, string), long>? memo = null)
     {
         var request = httpContext.Request;
         if (!IsPageLoad(request))
@@ -186,20 +189,23 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
             return true;
         }
 
-        if (!request.Cookies.TryGetValue(options.CookieName, out var token) || string.IsNullOrEmpty(token) || request.HasFormContentType)
+        // ContentType first: HasFormContentType creates the form feature, which a GET without a body does not need.
+        if (!request.Cookies.TryGetValue(options.CookieName, out var token) || string.IsNullOrEmpty(token) || (request.ContentType is not null && request.HasFormContentType))
         {
             return false;
         }
 
-        string? key = null;
+        (string, string, string)? key = null;
         if (memo is not null && request.Cookies[antiforgeryCookie!] is { Length: > 0 } cookieToken)
         {
-            var user = httpContext.User.Identity is { IsAuthenticated: true } identity
-                ? identity.AuthenticationType + "\n" + identity.Name + "\n" + httpContext.User.FindFirst("sub")?.Value + "\n"
-                    + httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            // Read through the feature: HttpContext.User builds an empty principal for an anonymous request.
+            var principal = httpContext.Features.Get<IHttpAuthenticationFeature>()?.User;
+            var user = principal?.Identity is { IsAuthenticated: true } identity
+                ? identity.AuthenticationType + "\n" + identity.Name + "\n" + principal.FindFirst("sub")?.Value + "\n"
+                    + principal.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
                 : "";
-            key = string.Concat(cookieToken, "\n", token, "\n", user);
-            if (memo.TryGetValue(key, out var until) && Environment.TickCount64 < until) return true;
+            key = (cookieToken, token, user); // a tuple, not one concatenated string per page load
+            if (memo.TryGetValue(key.Value, out var until) && Environment.TickCount64 < until) return true;
         }
 
         var headers = request.Headers;
@@ -212,7 +218,7 @@ public static class InertiaAntiforgeryApplicationBuilderExtensions
             {
                 // Bounded in size and age: a pair stays remembered for a minute, so a revoked key or signed-out user is noticed soon.
                 if (memo!.Count >= MemoLimit) memo.Clear();
-                memo[key] = Environment.TickCount64 + MemoMilliseconds;
+                memo[key.Value] = Environment.TickCount64 + MemoMilliseconds;
             }
 
             return true;

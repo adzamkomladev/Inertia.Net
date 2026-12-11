@@ -638,6 +638,16 @@ public sealed class SsrGatewayTests
         Assert.Equal("b", Encoding.UTF8.GetString(json!.Body.Span));
     }
 
+    [Fact]
+    public async Task An_ssr_server_may_answer_with_the_html_framing()
+    {
+        byte[] output = [0, 18, 0, 0, 0, .. "<title>SSR</title><div id=\"app\"><h1>Hi é</h1></div>"u8];
+        var handler = new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(output) }));
+        var html = await GetAsync(Create(handler));
+        Assert.Contains("<title>SSR</title>", html, StringComparison.Ordinal);
+        Assert.Contains("<div id=\"app\"><h1>Hi é</h1></div>", html, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(new byte[] { 0 })]
     [InlineData(new byte[] { 0, 9, 0, 0, 0, 0x61 })]

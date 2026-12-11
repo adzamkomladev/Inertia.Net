@@ -204,6 +204,12 @@ internal sealed class InertiaMiddleware
     // An absolute (or protocol-relative) http(s) URL whose scheme, host or port differs from the request's. Relative URLs are same-origin.
     internal static bool IsOtherOrigin(HttpRequest request, string location)
     {
+        // A local path: Uri would only read it as a file: URL (Unix) or fail (Windows), both same-origin, after allocating.
+        if (location.Length > 0 && location[0] == '/' && (location.Length == 1 || location[1] != '/'))
+        {
+            return false;
+        }
+
         if (location.StartsWith("//", StringComparison.Ordinal))
         {
             location = request.Scheme + ":" + location;

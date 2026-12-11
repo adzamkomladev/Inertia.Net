@@ -348,6 +348,10 @@ The executable is configurable. This documentation site builds a self-contained 
 - Nothing is spawned while the Vite dev server runs.
 - For external or remote servers, set `Mode` and `Urls` without `UseNodeProcess()`.
 
+<Callout type="tip" title="One Node process renders on one core">
+Uncached SSR throughput is capped by the renderer, and one Node process renders one page at a time. For more, raise `Instances` (each needs its own port, so the entry must read `INERTIA_SSR_PORT`; each costs about 100–160 MB of memory). Inertia.Net sends each render to the instance with the fewest renders in flight. Prefer this to `createServer`'s `cluster: true`: behind one URL, the cluster's workers share the kept-alive connections unevenly. `Concurrency.MaxActive` (default 8) applies to each instance.
+</Callout>
+
 <Callout type="danger" title="Keep the SSR server on loopback">
 The SSR server has no authentication. Anyone who can reach it can `POST /render`, which uses CPU, or `POST /shutdown`. On loopback, that includes every local user. Its `head` and `body` are written into your pages verbatim. Listen on `127.0.0.1`. Before an instance takes renders, Inertia.Net tries the machine's non-loopback addresses on the instance's port. If the instance answers there, Inertia.Net stops it and logs an error. `AllowNetworkExposure = true` keeps the instance running with a warning.
 </Callout>

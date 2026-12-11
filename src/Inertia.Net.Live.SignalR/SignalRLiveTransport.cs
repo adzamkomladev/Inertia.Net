@@ -44,7 +44,12 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
         ArgumentNullException.ThrowIfNull(message);
         var key = message.Channel.Key;
         var clients = message.ExceptSocketId is { } except ? _hub.Clients.GroupExcept(key, [except]) : _hub.Clients.Group(key);
-        return new ValueTask(clients.SendAsync(InertiaLiveHub.ClientMethod, key, message.Payload, cancellationToken));
+        // Not awaited: one connection that stopped reading would hold every later event, for every client on this instance, until
+        // SignalR's client timeout aborts it. Each connection still gets its events in order (its writes queue behind each other).
+        var send = clients.SendAsync(InertiaLiveHub.ClientMethod, key, message.Payload, CancellationToken.None);
+        if (send.IsCompleted) return new ValueTask(send);
+        _ = send.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return default;
     }
 
     public ValueTask ResyncAsync(CancellationToken cancellationToken = default)

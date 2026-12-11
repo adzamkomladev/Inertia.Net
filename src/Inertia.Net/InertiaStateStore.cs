@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -44,6 +45,16 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
     private readonly CookieSecurePolicy _securePolicy;
     private readonly ILogger _logger;
 
+    // Unprotecting costs about 84k instructions (Data Protection derives keys for every payload), and the request after a redirect
+    // usually reaches the process that wrote the cookie. So each cookie this store writes is remembered with its state, used once,
+    // for at most a minute; any other value, or a replayed one, is unprotected as before. Bounded: cleared when full.
+    internal const int MemoLimit = 1024;
+    internal const long MemoMilliseconds = 60_000;
+    // Fixed lock count, and a counter of its own: ConcurrentDictionary.Count takes every lock, and its lock array grows with the
+    // table (measured: about 110k instructions per write once 1024 entries had been held).
+    private readonly ConcurrentDictionary<string, (byte[] State, long Until)> _written = new(Environment.ProcessorCount, 31, StringComparer.Ordinal);
+    private int _writtenCount;
+
     public CookieInertiaStateStore(IDataProtectionProvider dataProtection, IOptions<InertiaOptions> options, ILogger<CookieInertiaStateStore> logger)
     {
         var protector = dataProtection.CreateProtector("Inertia.Net.State.v3");
@@ -59,6 +70,12 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
             || !httpContext.Request.Cookies.TryGetValue(_cookieName, out var value) || string.IsNullOrEmpty(value))
         {
             return ValueTask.FromResult<byte[]?>(null);
+        }
+
+        if (_written.TryRemove(value, out var written))
+        {
+            Interlocked.Decrement(ref _writtenCount);
+            if (Environment.TickCount64 < written.Until) return ValueTask.FromResult<byte[]?>(written.State);
         }
 
         try
@@ -78,6 +95,16 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
         if (value.Length > SizeWarningThreshold)
         {
             LogTooLarge(_logger, _cookieName, value.Length);
+        }
+        else
+        {
+            if (Interlocked.Increment(ref _writtenCount) > MemoLimit)
+            {
+                _written.Clear(); // approximate under races: it only bounds the memory
+                Volatile.Write(ref _writtenCount, 1);
+            }
+
+            _written[value] = (state, Environment.TickCount64 + MemoMilliseconds);
         }
 
         httpContext.Response.Cookies.Append(_cookieName, value, CreateCookieOptions(httpContext));
@@ -229,62 +256,92 @@ internal static class InertiaStateSerializer
             return false;
         }
 
+        // A reader, not a JsonDocument: only flash values need a JsonElement (each its own small document).
         try
         {
-            using var document = JsonDocument.Parse(state);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            var reader = new Utf8JsonReader(state);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
             {
                 return false;
             }
 
             // Validate everything before touching the feature, so malformed state restores nothing.
-            var errors = new List<(string Bag, string Field, string[] Messages)>();
-            if (root.TryGetProperty("errors", out var bags))
+            List<(string Bag, string Field, string[] Messages)>? errors = null;
+            List<(string Key, JsonElement Value)>? flash = null;
+            bool clearHistory = false, preserveFragment = false;
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
             {
-                foreach (var bag in bags.EnumerateObject())
+                if (reader.ValueTextEquals("errors"u8))
                 {
-                    foreach (var field in bag.Value.EnumerateObject())
+                    Expect(ref reader, JsonTokenType.StartObject);
+                    while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
                     {
-                        var messages = new string[field.Value.GetArrayLength()];
-                        var i = 0;
-                        foreach (var message in field.Value.EnumerateArray())
+                        var bag = reader.GetString()!;
+                        Expect(ref reader, JsonTokenType.StartObject);
+                        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
                         {
-                            messages[i++] = message.GetString() ?? "";
-                        }
+                            var field = reader.GetString()!;
+                            Expect(ref reader, JsonTokenType.StartArray);
+                            var messages = new List<string>(1);
+                            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+                            {
+                                messages.Add(reader.GetString() ?? "");
+                            }
 
-                        errors.Add((bag.Name, field.Name, messages));
+                            (errors ??= []).Add((bag, field, [.. messages]));
+                        }
                     }
                 }
-            }
-
-            var flash = new List<(string Key, JsonElement Value)>();
-            if (root.TryGetProperty("flash", out var flashElement))
-            {
-                foreach (var item in flashElement.EnumerateObject())
+                else if (reader.ValueTextEquals("flash"u8))
                 {
-                    flash.Add((item.Name, item.Value.Clone()));
+                    Expect(ref reader, JsonTokenType.StartObject);
+                    while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+                    {
+                        var key = reader.GetString()!;
+                        reader.Read();
+                        (flash ??= []).Add((key, JsonElement.ParseValue(ref reader)));
+                    }
+                }
+                else
+                {
+                    var clear = reader.ValueTextEquals("clearHistory"u8);
+                    var preserve = !clear && reader.ValueTextEquals("preserveFragment"u8);
+                    reader.Read();
+                    clearHistory |= clear && reader.TokenType == JsonTokenType.True;
+                    preserveFragment |= preserve && reader.TokenType == JsonTokenType.True;
+                    reader.Skip();
                 }
             }
 
-            foreach (var (bag, field, messages) in errors)
+            if (reader.TokenType != JsonTokenType.EndObject || reader.Read())
+            {
+                return false;
+            }
+
+            foreach (var (bag, field, messages) in errors ?? [])
             {
                 feature.RestoreError(bag, field, messages);
             }
 
-            foreach (var (key, value) in flash)
+            foreach (var (key, value) in flash ?? [])
             {
                 feature.RestoreFlash(key, value);
             }
 
-            feature.RestoreFlags(
-                root.TryGetProperty("clearHistory", out var clear) && clear.ValueKind == JsonValueKind.True,
-                root.TryGetProperty("preserveFragment", out var preserve) && preserve.ValueKind == JsonValueKind.True);
+            feature.RestoreFlags(clearHistory, preserveFragment);
             return true;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
+        }
+    }
+
+    private static void Expect(ref Utf8JsonReader reader, JsonTokenType type)
+    {
+        if (!reader.Read() || reader.TokenType != type)
+        {
+            throw new JsonException();
         }
     }
 }
