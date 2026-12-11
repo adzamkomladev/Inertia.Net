@@ -27,22 +27,22 @@ Every package is on [NuGet](https://www.nuget.org/profiles/adzamkomladev); the n
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a .NET Aspire AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it ([Vite integration](/docs/vite-integration#net-aspire)) |
 
 ```sh
-dotnet add package Inertia.Net --version 1.13.4
-dotnet add package Inertia.Net.Mvc --version 1.13.4            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.13.4  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.4 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.13.4        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.13.4   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.13.4        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.13.4          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.13.4       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.13.4        # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.4    # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.13.4        # V8 SSR on Linux x64
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.4 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.13.5
+dotnet add package Inertia.Net.Mvc --version 1.13.5            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.13.5  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.5 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.13.5        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.13.5   # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.13.5        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.13.5          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.13.5       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.13.5        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.5    # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.13.5        # V8 SSR on Linux x64
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.5 # in a .NET Aspire AppHost
 ```
 
-Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.13.4 implements Inertia.js v3.
+Use the same version for every Inertia.Net package. The package version and the Inertia.js protocol version are separate numbers: Inertia.Net 1.13.5 implements Inertia.js v3.
 
 ## Requirements
 
@@ -65,7 +65,7 @@ Every package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.4
+dotnet new install Inertia.Net.Templates@1.13.5
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```
