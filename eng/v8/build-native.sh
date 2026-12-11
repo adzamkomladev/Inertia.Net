@@ -138,7 +138,8 @@ EOF
     winmm.lib dbghelp.lib msvcprt.lib advapi32.lib bcrypt.lib kernel32.lib ntdll.lib userenv.lib ws2_32.lib
 
   "$llvm/llvm-readobj.exe" --coff-imports inertia_v8.dll | sed -n 's/^ *Name: \(.*\.dll\)$/imports \1/Ip'
-  diff -u <(printf '%s\n' "${exports[@]}") \
+  # Chromium's V8 objects also dllexport its crash-report hook for unwinding through generated code.
+  diff -u <(printf '%s\n' CrashForExceptionInNonABICompliantCodeRange "${exports[@]}") \
     <("$llvm/llvm-readobj.exe" --coff-exports inertia_v8.dll | sed -n 's/^ *Name: //p' | LC_ALL=C sort)
 }
 

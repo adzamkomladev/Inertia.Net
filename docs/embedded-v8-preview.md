@@ -1,6 +1,6 @@
 # Embedded V8
 
-`Inertia.Net.Ssr.V8` is an optional renderer for Linux x64 with glibc 2.39 or newer and for Windows x64 and arm64. Ubuntu 24.04, Windows Server 2025 (x64) and Windows 11 (arm64) are the verified baselines. On Windows the native library needs the Microsoft Visual C++ 2015–2022 runtime (`msvcp140.dll`); install the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) on minimal images and Windows containers. It runs a trusted classic-script bundle inside the app process. The package targets .NET 10 and .NET 11 with JIT and Native AOT host builds.
+`Inertia.Net.Ssr.V8` is an optional renderer for Linux x64 with glibc 2.39 or newer and for Windows x64 and arm64. Ubuntu 24.04, Windows Server 2025 (x64) and Windows 11 (arm64) are the verified baselines. On Windows the native library needs the Microsoft Visual C++ 2015–2022 runtime (`vcruntime140.dll`); install the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) on minimal images and Windows containers. It runs a trusted classic-script bundle inside the app process. The package targets .NET 10 and .NET 11 with JIT and Native AOT host builds.
 
 ## Configure the renderer
 

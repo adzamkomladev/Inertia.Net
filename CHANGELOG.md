@@ -9,7 +9,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ### Added
 
-- Embedded V8 SSR on Windows: `Inertia.Net.Ssr.V8` now ships `inertia_v8.dll` for win-x64 and win-arm64 next to the Linux x64 library, built from the same pinned Rusty V8 158.1.0 release (V8 15.8.62.23) with the same native ABI (2). JIT and Native AOT hosts are smoke-tested on Windows in CI. The DLL needs the Microsoft Visual C++ 2015–2022 runtime (`msvcp140.dll`); install the Visual C++ Redistributable on minimal images and Windows containers. `eng/v8/build-native.sh` takes the RID to build (`linux-x64` by default).
+- Embedded V8 SSR on Windows: `Inertia.Net.Ssr.V8` now ships `inertia_v8.dll` for win-x64 and win-arm64 next to the Linux x64 library, built from the same pinned Rusty V8 158.1.0 release (V8 15.8.62.23) with the same native ABI (2). JIT and Native AOT hosts are smoke-tested on Windows in CI. The DLL needs the Microsoft Visual C++ 2015–2022 runtime (`vcruntime140.dll`); install the Visual C++ Redistributable on minimal images and Windows containers. `eng/v8/build-native.sh` takes the RID to build (`linux-x64` by default).
 
 ## [1.13.3] - 2026-12-10
 
