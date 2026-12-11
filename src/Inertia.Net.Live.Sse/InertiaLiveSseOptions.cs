@@ -18,10 +18,18 @@ public sealed class InertiaLiveSseOptions
     public int MaxChannelNameLength { get; set; } = 200;
 
     /// <summary>
-    /// How many events wait for a slow connection before it is closed (the client reconnects and reloads its live props). Defaults to
+    /// How many events wait for a slow connection before it is closed (the client reconnects and resumes, or reloads its live props). Defaults to
     /// 256; must be positive.
     /// </summary>
     public int MaxQueuedEvents { get; set; } = 256;
+
+    /// <summary>
+    /// How many bytes of the latest events this instance keeps, so a stream that reconnects (<c>Last-Event-ID</c>) to the same
+    /// instance gets the events it missed instead of reloading its live props. A reconnect past the buffer, to another instance, or
+    /// after a backplane gap reloads as before. Defaults to 4 MiB (approximate: a kept event counts its payload, its encoded frame and
+    /// 400 bytes); 0 turns event ids and replay off. Read once at startup.
+    /// </summary>
+    public long ReplayBufferBytes { get; set; } = 4 * 1024 * 1024;
 
     /// <summary>
     /// How often an idle connection gets a <c>ping</c> event, so proxies keep it open.

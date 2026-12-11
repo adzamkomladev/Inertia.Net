@@ -312,6 +312,14 @@ The instruments are on the `Inertia.Net` meter (`.WithMetrics(m => m.AddMeter(In
 | `inertia.live.backplane.oversize` | messages sent without values | `outcome` = `reload` (over the limit) or `missing` (stored copy gone) |
 | `inertia.live.backplane.errors` | failures | `error.type` = `publish`, `malformed`, `deliver` or `resync` |
 
+The SSE transport adds, per instance and without the backplane tag:
+
+| Instrument | Counts | Tag |
+|---|---|---|
+| `inertia.live.sse.streams` | open streams (up-down counter) | |
+| `inertia.live.sse.closed` | streams the server ended | `reason` = `overflow` (the client fell behind), `resync` or `shutdown` |
+| `inertia.live.sse.reconnects` | streams that came back with `Last-Event-ID` | `outcome` = `resumed` (replayed) or `reload` |
+
 Logs go under the `Inertia.Net.Live` category:
 
 | Event id | Level | Meaning |

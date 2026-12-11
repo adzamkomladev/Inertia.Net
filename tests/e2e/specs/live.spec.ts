@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Request } from '@playwright/test'
+import net from 'node:net'
 
 // Live props over SignalR, or Server-Sent Events with LIVE_TRANSPORT=sse: each sample's /live page (contract in samples/README.md).
 
@@ -130,6 +131,46 @@ test('events missed while disconnected are caught up on reconnect', async ({ pag
   // The transport restarts the connection, joins its channels again and reports it; Inertia then reloads every live prop.
   await expect(page.getByTestId('counter')).toHaveText('1', { timeout: 15_000 })
   await expect.poll(() => page.evaluate(() => (window as any).__inertiaLive.state)).toBe('Connected')
+})
+
+test('a dropped stream resumes with the events it missed instead of reloading every live prop', async ({ page, request, baseURL }) => {
+  test.skip(process.env.LIVE_TRANSPORT !== 'sse', 'Last-Event-ID replay is the SSE transport')
+  // The page goes through a TCP proxy that can cut its connections, as a network drop would.
+  const target = new URL(baseURL!)
+  const sockets = new Set<net.Socket>()
+  const proxy = net.createServer((client) => {
+    const server = net.connect(Number(target.port), target.hostname)
+    sockets.add(client)
+    client.pipe(server).pipe(client)
+    client.on('error', () => server.destroy()).on('close', () => server.destroy())
+    server.on('error', () => client.destroy()).on('close', () => client.destroy())
+  })
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+  const proxied = `http://localhost:${(proxy.address() as net.AddressInfo).port}`
+  try {
+    const reloads = watchReloads(page)
+    const streams: Request[] = []
+    page.on('request', (r) => {
+      if (new URL(r.url()).pathname === '/inertia-live') streams.push(r)
+    })
+    await page.goto(`${proxied}/live`)
+    await expect(page.getByTestId('counter')).toHaveText('0')
+    await expect.poll(() => page.evaluate(() => (window as any).__inertiaLive.state)).toBe('Connected')
+    await request.post('/__e2e/live/increment-with-value') // the stream now has an event id
+    await expect(page.getByTestId('counter')).toHaveText('1')
+
+    // EventSource reconnects by itself with the last event id, and the server replays what the stream missed.
+    for (const socket of sockets) socket.destroy()
+    await request.post('/__e2e/live/increment')
+
+    await expect(page.getByTestId('counter')).toHaveText('2', { timeout: 15_000 })
+    await page.waitForTimeout(500)
+    expect((await streams.at(-1)!.allHeaders())['last-event-id']).toBeTruthy() // sent by EventSource, not the helper
+    // Only the replayed event's prop reloads; a reconnect that is not resumed reloads every live prop (counter and inbox).
+    expect(reloads.map((r) => r.headers()['x-inertia-partial-data'])).toEqual(['counter'])
+  } finally {
+    proxy.close()
+  }
 })
 
 test('a live listener that returns false holds the update back', async ({ page, request }) => {

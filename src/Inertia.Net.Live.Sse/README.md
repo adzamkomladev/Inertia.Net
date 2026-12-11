@@ -56,11 +56,14 @@ createInertiaApp({ live: sse() })
 | `throttle` | `1000` | Inertia's shortest time between two reloads of a prop, in milliseconds (a prop's `.Throttle(...)` wins). |
 | `pauseWhenHidden` | Inertia's default | Holds reloads while the tab is hidden. |
 | `onConnection` | none | Called once the first stream opens, with `{ state, stop() }` for tests and diagnostics. |
+| `closeWhenHidden` | `5000` | Milliseconds a hidden tab keeps its stream. It then closes, and reopens from its last event id when the tab is shown, so hidden tabs do not hold the 6 connections per origin a browser allows over HTTP/1.1. `false` keeps it open. |
 
 The stream opens on the first subscription and closes when the page leaves its last channel. The channels are part of the stream URL,
 so the stream reopens when a page joins or leaves a channel. Joins and leaves in one visit are batched into one reopen, and retained
 channels are refreshed after the new stream connects. When the stream drops, `EventSource` reconnects on its own. A refused stream (403 or 400) is tried
-again with a backoff of up to 30 seconds. After a reconnect, Inertia reloads every live prop once, so events missed while offline
+again with a backoff of up to 30 seconds. A reconnect to the same instance sends the last event id (`Last-Event-ID`), and the server
+replays what the stream missed from its `ReplayBufferBytes` buffer, so nothing reloads. Any other reconnect (another instance, a
+restart, a backplane gap, or an id older than the buffer) makes Inertia reload every live prop once, so events missed while offline
 are caught up.
 
 ## Channel authorization
@@ -83,8 +86,8 @@ the `connected` event, and the client logs a warning for it. The other channels 
 
 | Event | Data |
 |---|---|
-| `connected` | `{ "socketId": "…", "refused": ["private:orders.2"] }`, sent first. The socket id is the client's `X-Socket-Id`. |
-| `inertia` | `{ "channel": "private:orders.1", "payload": … }`, where the payload is the [broadcast envelope](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/protocol.md#broadcast-payload). |
+| `connected` | `{ "socketId": "…", "refused": ["private:orders.2"] }`, sent first. The socket id is the client's `X-Socket-Id`. `"resumed": true` when the missed events since `Last-Event-ID` follow. |
+| `inertia` | `{ "channel": "private:orders.1", "payload": … }`, with an `id:` of `{epoch}.{sequence}` (unless `ReplayBufferBytes` is 0), where the payload is the [broadcast envelope](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/protocol.md#broadcast-payload). |
 | `ping` | Empty. Sent every `HeartbeatInterval` while the stream is idle, so proxies keep it open. |
 
 ## Options
@@ -94,8 +97,9 @@ the `connected` event, and the client logs a warning for it. The other channels 
 | `AuthorizePublicChannels` | `false` | Asks the authorizer about public channels too. |
 | `MaxSubscriptionsPerConnection` | `64` | More channels on one stream get 400. |
 | `MaxChannelNameLength` | `200` | A longer channel name is refused. |
-| `MaxQueuedEvents` | `256` | Events waiting for a slow client. When the queue is full, the stream closes, and the client reconnects and reloads its live props. |
+| `MaxQueuedEvents` | `256` | Events waiting for a slow client. When the queue is full, the stream closes, and the client reconnects and resumes (or reloads its live props past the replay buffer). |
 | `HeartbeatInterval` | 15 seconds | How often an idle stream gets `ping`. |
+| `ReplayBufferBytes` | 4 MiB | The latest events this instance keeps for streams that reconnect with `Last-Event-ID`. 0 turns event ids and replay off. |
 | `AllowedOrigins` | empty | Origins allowed to connect besides the app's own. |
 
 ## Security

@@ -17,3 +17,5 @@ Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxSubscriptionsPerConnection.get -> 
 Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxSubscriptionsPerConnection.set -> void
 static Inertia.Net.InertiaLiveSseExtensions.AddSse(this Inertia.Net.IInertiaLiveBuilder! builder, System.Action<Inertia.Net.Live.Sse.InertiaLiveSseOptions!>? configure = null) -> Inertia.Net.IInertiaLiveBuilder!
 static Inertia.Net.InertiaLiveSseExtensions.MapInertiaLiveSse(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern = "/inertia-live") -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+Inertia.Net.Live.Sse.InertiaLiveSseOptions.ReplayBufferBytes.get -> long
+Inertia.Net.Live.Sse.InertiaLiveSseOptions.ReplayBufferBytes.set -> void
