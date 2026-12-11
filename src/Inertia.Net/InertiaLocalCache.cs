@@ -105,7 +105,7 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable
     public void InvalidateTag(string tag)
     {
         lock (_writes) Interlocked.Increment(ref _generation);
-        // Scan outside the write lock. A replacement published since we saw this entry belongs to a newer read.
+        // Scan outside the write lock. Remove only the exact entry observed by this scan.
         foreach (var pair in _entries)
         {
             if (Array.IndexOf(pair.Value.Tags, tag) < 0) continue;

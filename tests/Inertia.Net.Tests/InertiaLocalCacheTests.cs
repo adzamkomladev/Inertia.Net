@@ -123,14 +123,16 @@ public sealed class InertiaLocalCacheTests
         var large = small.Concat(new byte[42]).ToArray();
         await Task.WhenAll(Enumerable.Range(0, 4).Select(worker => Task.Run(() =>
         {
+            var ownKey = new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"worker{worker}");
             for (var i = 0; i < 1000; i++)
             {
                 var key = keys[(i + worker) % keys.Length];
                 if (i % 97 == 0)
                 {
                     var stale = local.Generation;
-                    local.InvalidateKey(key);
-                    local.Offer(key, ["t"], large, stale, 0);
+                    local.InvalidateKey(ownKey);
+                    local.Offer(ownKey, ["t"], large, stale, 0);
+                    Assert.Null(local.TryGet(ownKey, 0));
                 }
                 else if (i % 73 == 0) local.Clear();
                 else if (i % 31 == 0) local.InvalidateTag("t");
@@ -172,11 +174,57 @@ public sealed class InertiaLocalCacheTests
         await local.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData("key")]
+    [InlineData("tag")]
+    [InlineData("clear")]
+    [InlineData("set")]
+    public async Task Reads_during_a_store_mutation_cannot_leave_an_old_local_copy(string mutation)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new DictionaryStore();
+        var services = new Harness(configureServices: s =>
+        {
+            s.AddSingleton<IInertiaCacheStore>(store);
+            s.AddInertiaLocalCache();
+        }).Services;
+        var api = services.GetRequiredService<IInertiaCache>();
+        var reader = services.GetRequiredService<InertiaCaching>();
+        var settings = PropCaching.Create("k", TimeSpan.FromMinutes(1), null, ["t"]);
+        await api.SetPropAsync("k", 1, settings.Duration, tags: ["t"], cancellationToken: ct);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.BeforeWrite = gate.Task;
+        var pending = mutation switch
+        {
+            "key" => api.RemovePropAsync("k", ct),
+            "tag" => api.RemoveByTagAsync("t", ct),
+            "clear" => api.ClearPropsAsync(ct),
+            _ => api.SetPropAsync("k", 2, settings.Duration, tags: ["t"], cancellationToken: ct),
+        };
+        try
+        {
+            Assert.False(pending.IsCompleted);
+            var old = await reader.GetPropAsync(settings, ct);
+            Assert.True(old!.Value.Json.Span.SequenceEqual("1"u8));
+            Assert.Equal(1, services.GetRequiredService<InertiaLocalCache>().Count);
+        }
+        finally
+        {
+            gate.SetResult();
+            await pending;
+        }
+
+        var next = await reader.GetPropAsync(settings, ct);
+        if (mutation == "set") Assert.True(next!.Value.Json.Span.SequenceEqual("2"u8));
+        else Assert.Null(next);
+    }
+
     private sealed class DictionaryStore : IInertiaCacheStore
     {
         private readonly ConcurrentDictionary<InertiaCacheKey, (byte[] Value, IReadOnlyList<string> Tags)> _entries = new();
 
         public int Reads;
+        public Task BeforeWrite { get; set; } = Task.CompletedTask;
 
         public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
         {
@@ -184,26 +232,26 @@ public sealed class InertiaLocalCacheTests
             return new(_entries.TryGetValue(key, out var entry) ? entry.Value : null);
         }
 
-        public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
+        public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
         {
+            await BeforeWrite.WaitAsync(cancellationToken);
             _entries[key] = (value, options.Tags);
-            return default;
         }
 
-        public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+        public async ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
         {
+            await BeforeWrite.WaitAsync(cancellationToken);
             _entries.TryRemove(key, out _);
-            return default;
         }
 
-        public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
+        public async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
         {
+            await BeforeWrite.WaitAsync(cancellationToken);
             foreach (var pair in _entries)
             {
                 if (pair.Value.Tags.Contains(tag)) _entries.TryRemove(pair);
             }
 
-            return default;
         }
     }
 

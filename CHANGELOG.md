@@ -11,7 +11,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ### Fixed
 
-- The local cache now keeps its byte count consistent when a store read finishes after an invalidation. A late read can no longer displace a newer local entry.
+- The local cache now keeps its byte count consistent when a store read finishes after an invalidation. A late read can no longer displace a newer local entry. Reads during a shared store removal or replacement no longer leave a stale local copy after the operation completes.
 - SSE replay now enforces its byte budget as soon as a reconnect encodes previously unseen events. The reconnect still receives its entire replay. A later client whose cursor has fallen outside the retained history reloads its live props.
 
 ### Performance

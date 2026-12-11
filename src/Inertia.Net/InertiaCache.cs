@@ -536,7 +536,6 @@ internal sealed partial class InertiaCaching
     public ValueTask BeginMutationAsync(InertiaCacheKey key)
     {
         Interlocked.Increment(ref _invalidations[Slot(key)]);
-        Local?.InvalidateKey(key);
         Filling.TryRemove(key, out _);
         return StoresUnderWayAsync(key, null);
     }
@@ -545,7 +544,6 @@ internal sealed partial class InertiaCaching
     public ValueTask BeginMutationAsync(string tag)
     {
         Interlocked.Increment(ref _invalidations[Slot(tag, 0)]);
-        if (tag is InertiaCacheTags.Props or InertiaCacheTags.Ssr) Local?.Clear(); else Local?.InvalidateTag(tag);
         foreach (var fill in Filling)
         {
             if (Array.IndexOf(fill.Value.Tags, tag) >= 0) Filling.TryRemove(fill);
@@ -960,35 +958,41 @@ internal sealed class InertiaCache(InertiaCaching caching, InertiaPageWriter pag
         ArgumentException.ThrowIfNullOrEmpty(key);
         var storeKey = new InertiaCacheKey(InertiaCacheEntryKind.Prop, key);
         await caching.BeginMutationAsync(storeKey);
-        await caching.Store.RemoveAsync(storeKey, cancellationToken);
-        await Publish(storeKey, null, cancellationToken);
-    }
+        try
+        {
+            await caching.Store.RemoveAsync(storeKey, cancellationToken);
+        }
+        finally
+        {
+            // A local read can still fetch the old value until the shared store finishes the mutation.
+            caching.Local?.InvalidateKey(storeKey);
+        }
 
-    // After the store changed, and after this instance's copy was dropped (BeginMutationAsync): other instances drop theirs.
-    private ValueTask Publish(InertiaCacheKey? key, string? tag, CancellationToken cancellationToken) =>
-        caching.Local is { } local ? local.PublishAsync(key, tag, cancellationToken) : ValueTask.CompletedTask;
+        if (caching.Local is { } local) await local.PublishAsync(storeKey, null, cancellationToken);
+    }
 
     public async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(tag);
         await caching.BeginMutationAsync(tag);
-        await caching.Store.RemoveByTagAsync(tag, cancellationToken);
-        await Publish(null, tag, cancellationToken);
+        try
+        {
+            await caching.Store.RemoveByTagAsync(tag, cancellationToken);
+        }
+        finally
+        {
+            if (tag is InertiaCacheTags.Props or InertiaCacheTags.Ssr) caching.Local?.Clear();
+            else caching.Local?.InvalidateTag(tag);
+        }
+
+        if (caching.Local is { } local) await local.PublishAsync(null, tag, cancellationToken);
     }
 
-    public async ValueTask ClearPropsAsync(CancellationToken cancellationToken = default)
-    {
-        await caching.BeginMutationAsync(InertiaCacheTags.Props);
-        await caching.Store.RemoveByTagAsync(InertiaCacheTags.Props, cancellationToken);
-        await Publish(null, InertiaCacheTags.Props, cancellationToken);
-    }
+    public ValueTask ClearPropsAsync(CancellationToken cancellationToken = default) =>
+        RemoveByTagAsync(InertiaCacheTags.Props, cancellationToken);
 
-    public async ValueTask ClearSsrAsync(CancellationToken cancellationToken = default)
-    {
-        await caching.BeginMutationAsync(InertiaCacheTags.Ssr);
-        await caching.Store.RemoveByTagAsync(InertiaCacheTags.Ssr, cancellationToken);
-        await Publish(null, InertiaCacheTags.Ssr, cancellationToken);
-    }
+    public ValueTask ClearSsrAsync(CancellationToken cancellationToken = default) =>
+        RemoveByTagAsync(InertiaCacheTags.Ssr, cancellationToken);
 
     public async ValueTask SetPropAsync<T>(string key, T value, TimeSpan duration, TimeSpan? staleFor = null, IEnumerable<string>? tags = null, CancellationToken cancellationToken = default)
     {
@@ -1002,9 +1006,10 @@ internal sealed class InertiaCache(InertiaCaching caching, InertiaPageWriter pag
         }
         finally
         {
+            caching.Local?.InvalidateKey(settings.StoreKey);
             caching.MarkWritten(settings.StoreKey); // a render that missed it meanwhile reads again before loading
         }
 
-        await Publish(settings.StoreKey, null, cancellationToken);
+        if (caching.Local is { } local) await local.PublishAsync(settings.StoreKey, null, cancellationToken);
     }
 }
