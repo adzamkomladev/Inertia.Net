@@ -121,7 +121,10 @@ internal sealed class InertiaPageWriter
         var maxDepth = serializerOptions.MaxDepth == 0 ? 64 : serializerOptions.MaxDepth;
         _jsonWriterOptions = new JsonWriterOptions { Encoder = source.Encoder, Indented = serializerOptions.WriteIndented, MaxDepth = maxDepth };
         _htmlWriterOptions = new JsonWriterOptions { Encoder = HtmlSafeEncoder, MaxDepth = maxDepth };
-        _htmlPageWriterOptions = new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, MaxDepth = maxDepth };
+        // Opt-in: the pass that escapes every '<' after the page is written keeps the script element closed on its own.
+        _htmlPageWriterOptions = options.Value.CompactHtmlPageJson
+            ? new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, MaxDepth = maxDepth }
+            : _htmlWriterOptions;
         _propsWriters = new DefaultObjectPool<PropsWriter>(new PropsWriterPolicy(this));
     }
 

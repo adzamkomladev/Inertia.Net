@@ -48,7 +48,9 @@ public class StateStoreTests
     public async Task A_cookie_this_store_wrote_is_read_once_without_unprotecting()
     {
         var counting = new CountingProvider(new EphemeralDataProtectionProvider());
-        var store = new CookieInertiaStateStore(counting, Microsoft.Extensions.Options.Options.Create(new InertiaOptions()),
+        var options = new InertiaOptions();
+        options.State.RememberWrittenCookies = true;
+        var store = new CookieInertiaStateStore(counting, Microsoft.Extensions.Options.Options.Create(options),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<CookieInertiaStateStore>.Instance);
         var write = _harness.Context();
         await store.SaveAsync(write, [1, 2, 3]);
@@ -83,6 +85,22 @@ public class StateStoreTests
         oldest.Request.Headers.Cookie = cookies[0];
         Assert.Equal(BitConverter.GetBytes(0), await store.LoadAsync(oldest));
         Assert.Equal(2, counting.Unprotects);
+    }
+
+    // Off by default: every read unprotects, as before 1.13.4.
+    [Fact]
+    public async Task Written_cookies_are_not_remembered_by_default()
+    {
+        var counting = new CountingProvider(new EphemeralDataProtectionProvider());
+        var store = new CookieInertiaStateStore(counting, Microsoft.Extensions.Options.Options.Create(new InertiaOptions()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<CookieInertiaStateStore>.Instance);
+        var write = _harness.Context();
+        await store.SaveAsync(write, [1, 2, 3]);
+        var setCookie = write.Response.Headers.SetCookie.ToString();
+        var next = _harness.Context();
+        next.Request.Headers.Cookie = setCookie[..setCookie.IndexOf(';', StringComparison.Ordinal)];
+        Assert.Equal(new byte[] { 1, 2, 3 }, await store.LoadAsync(next));
+        Assert.Equal(1, counting.Unprotects);
     }
 
     private sealed class CountingProvider(IDataProtectionProvider inner) : IDataProtectionProvider

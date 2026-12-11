@@ -528,6 +528,30 @@ public sealed class RedisCacheStoreTests
         Assert.Null(await store.GetAsync(Key("add"), Ct));
     }
 
+    // An unreadable value does not hold its key: the read that finds it removes it, so the next fill stores a fresh value.
+    [Fact]
+    public async Task An_unreadable_value_is_removed_so_a_fill_can_replace_it()
+    {
+        await using var app = App();
+        var store = (RedisInertiaCacheStore)Store(app);
+        using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
+        var db = redis.GetDatabase();
+        await db.StringSetAsync(_prefix + "v2:" + Key("bad"), new byte[] { 1, 0xff, 0xff, 0xff, 0x7f, 0 });
+        await db.StringSetAsync(_prefix + "v2:" + Key("bad-many"), new byte[] { 9, 1, 2 });
+
+        Assert.Null(await store.GetAsync(Key("bad"), Ct));
+        Assert.Empty(await store.GetManyAsync([Key("bad-many")], Ct));
+        await WaitUntilAsync(async () => !await db.KeyExistsAsync(_prefix + "v2:" + Key("bad")) && !await db.KeyExistsAsync(_prefix + "v2:" + Key("bad-many")));
+        Assert.True(await store.AddAsync(Key("bad"), [7], Entry(), Ct));
+        Assert.Equal([7], await store.GetAsync(Key("bad"), Ct));
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        for (var i = 0; i < 100 && !await condition(); i++) await Task.Delay(20);
+        Assert.True(await condition());
+    }
+
     [Fact]
     public async Task Cached_props_on_a_cluster_without_a_hash_tag_are_read_key_by_key()
     {

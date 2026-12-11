@@ -49,7 +49,7 @@ public class ResponseTests
     {
         var html = await Html("User/Edit", UserProps());
         Assert.Equal(
-            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"/user/123","version":"123"}""" + Div,
+            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"\u002Fuser\u002F123","version":"123"}""" + Div,
             html);
     }
 
@@ -58,7 +58,7 @@ public class ResponseTests
     {
         var html = await Html("User/Edit", UserProps(("foo", Inertia.Defer(() => "bar", "default"))));
         Assert.Equal(
-            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"/user/123","version":"123","deferredProps":{"default":["foo"]}}""" + Div,
+            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"}},"url":"\u002Fuser\u002F123","version":"123","deferredProps":{"default":["foo"]}}""" + Div,
             html);
     }
 
@@ -97,7 +97,7 @@ public class ResponseTests
     {
         var html = await Html("User/Edit", UserProps(("foo", Inertia.Merge("foo value")), ("bar", Inertia.Merge("bar value"))));
         Assert.Equal(
-            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"},"foo":"foo value","bar":"bar value"},"url":"/user/123","version":"123","mergeProps":["foo","bar"]}""" + Div,
+            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"},"foo":"foo value","bar":"bar value"},"url":"\u002Fuser\u002F123","version":"123","mergeProps":["foo","bar"]}""" + Div,
             html);
     }
 
@@ -144,7 +144,7 @@ public class ResponseTests
     {
         var html = await Html("User/Edit", UserProps(("foo", Inertia.Defer(() => "foo value").Append()), ("bar", Inertia.Merge("bar value"))));
         Assert.Equal(
-            Script + """{"component":"User/Edit","props":{"errors":{},"user":{"name":"Jonathan"},"bar":"bar value"},"url":"/user/123","version":"123","mergeProps":["foo","bar"],"deferredProps":{"default":["foo"]}}""" + Div,
+            Script + """{"component":"User\u002FEdit","props":{"errors":{},"user":{"name":"Jonathan"},"bar":"bar value"},"url":"\u002Fuser\u002F123","version":"123","mergeProps":["foo","bar"],"deferredProps":{"default":["foo"]}}""" + Div,
             html);
     }
 
@@ -354,7 +354,7 @@ public class ResponseTests
     {
         var html = await Html("User/Edit", new InertiaProps { ["foo"] = Inertia.Once(() => "bar") });
         Assert.Equal(
-            Script + """{"component":"User/Edit","props":{"errors":{},"foo":"bar"},"url":"/user/123","version":"123","onceProps":{"foo":{"prop":"foo","expiresAt":null}}}""" + Div,
+            Script + """{"component":"User\u002FEdit","props":{"errors":{},"foo":"bar"},"url":"\u002Fuser\u002F123","version":"123","onceProps":{"foo":{"prop":"foo","expiresAt":null}}}""" + Div,
             html);
     }
 

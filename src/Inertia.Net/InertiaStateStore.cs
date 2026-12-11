@@ -47,9 +47,10 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
     private readonly string _cookieName;
     private readonly CookieSecurePolicy _securePolicy;
     private readonly ILogger _logger;
+    private readonly bool _remember;
 
     // Unprotecting costs about 84k instructions (Data Protection derives keys for every payload), and the request after a redirect
-    // usually reaches the process that wrote the cookie. So each cookie this store writes is remembered with its state, used once,
+    // usually reaches the process that wrote the cookie. So, with State.RememberWrittenCookies, each cookie this store writes is remembered with its state, used once,
     // for at most a minute; any other value, or a replayed one, is unprotected as before. Bounded: cleared when full.
     internal const int MemoLimit = 1024;
     internal const long MemoMilliseconds = 60_000;
@@ -76,6 +77,7 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
         _mount = options.Value.Mount;
         _cookieName = options.Value.State.CookieName;
         _securePolicy = options.Value.State.CookieSecurePolicy;
+        _remember = options.Value.State.RememberWrittenCookies;
         _logger = logger;
     }
 
@@ -96,7 +98,7 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
             return ValueTask.FromResult<byte[]?>(null);
         }
 
-        if (_written.TryRemove(value, out var written))
+        if (_remember && _written.TryRemove(value, out var written))
         {
             Interlocked.Decrement(ref _writtenCount);
             if (Environment.TickCount64 < written.Until) return ValueTask.FromResult<byte[]?>(written.State);
@@ -120,7 +122,7 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
         {
             LogTooLarge(_logger, _cookieName, value.Length);
         }
-        else
+        else if (_remember)
         {
             if (Interlocked.Increment(ref _writtenCount) > MemoLimit)
             {

@@ -7,7 +7,7 @@ using Microsoft.Extensions.Hosting;
 namespace Inertia.Net;
 
 /// <summary>
-/// Prototype (round 4): a per-instance copy of fresh entries read from a shared <see cref="IInertiaCacheStore"/>, kept in front of it.
+/// A per-instance copy of fresh entries read from a shared <see cref="IInertiaCacheStore"/>, kept in front of it.
 /// Only reads fill it, and only while the entry is fresh, so a stale entry always goes to the store (its refresh, by any instance, is
 /// seen). Removals and replacements made through <see cref="IInertiaCache"/> drop it here at once and, through the live backplane, on
 /// every other instance; a backplane gap clears it. Without a backplane an entry lives at most <see cref="MaxAge"/>.
@@ -161,12 +161,38 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable
     internal long Now() => _time.GetUtcNow().ToUnixTimeMilliseconds();
 }
 
-internal static class InertiaLocalCacheExtensions
+/// <summary>Settings for the in-process cache that <see cref="InertiaLocalCacheServiceCollectionExtensions.AddInertiaLocalCache"/> adds.</summary>
+public sealed class InertiaLocalCacheOptions
 {
-    /// <summary>Prototype: puts <see cref="InertiaLocalCache"/> in front of the registered store.</summary>
-    public static IServiceCollection AddInertiaLocalCache(this IServiceCollection services, long maxBytes = 64 << 20, TimeSpan? maxAge = null)
+    /// <summary>The most bytes of cached values kept in each process. Default 64 MiB; must be positive.</summary>
+    public long MaxBytes { get; set; } = 64L << 20;
+
+    /// <summary>
+    /// The longest an entry is kept in a process. Default 1 minute; must be positive. With a live backplane, changes made through
+    /// <see cref="IInertiaCache"/> reach other instances in milliseconds; this bounds how long an instance can serve an old value when
+    /// such a message is lost, or when there is no backplane.
+    /// </summary>
+    public TimeSpan MaxAge { get; set; } = TimeSpan.FromMinutes(1);
+}
+
+/// <summary>Registers the in-process cache in front of a shared cache store.</summary>
+public static class InertiaLocalCacheServiceCollectionExtensions
+{
+    /// <summary>
+    /// Keeps a per-process copy of fresh cached props and SSR renders read from a shared store (Redis, PostgreSQL or a custom
+    /// <see cref="IInertiaCacheStore"/>), so a hit needs no round trip. Removals and replacements made through
+    /// <see cref="IInertiaCache"/> are sent to the other instances over the registered live backplane; until one arrives (usually a few
+    /// milliseconds), another instance can still serve the old value. Without a backplane an entry lives at most
+    /// <see cref="InertiaLocalCacheOptions.MaxAge"/>. Off unless this is called.
+    /// </summary>
+    public static IServiceCollection AddInertiaLocalCache(this IServiceCollection services, Action<InertiaLocalCacheOptions>? configure = null)
     {
-        services.AddSingleton(sp => new InertiaLocalCache(sp, sp.GetService<TimeProvider>() ?? TimeProvider.System, maxBytes, maxAge ?? TimeSpan.FromMinutes(1)));
+        ArgumentNullException.ThrowIfNull(services);
+        var options = new InertiaLocalCacheOptions();
+        configure?.Invoke(options);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxBytes, nameof(options.MaxBytes));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaxAge, TimeSpan.Zero, nameof(options.MaxAge));
+        services.AddSingleton(sp => new InertiaLocalCache(sp, sp.GetService<TimeProvider>() ?? TimeProvider.System, options.MaxBytes, options.MaxAge));
         services.AddHostedService(sp => sp.GetRequiredService<InertiaLocalCache>());
         return services;
     }

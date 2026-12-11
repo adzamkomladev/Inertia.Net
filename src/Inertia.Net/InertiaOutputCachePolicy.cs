@@ -21,13 +21,27 @@ public static class InertiaOutputCacheExtensions
     /// <param name="builder">The endpoint or group.</param>
     /// <param name="duration">How long an entry lives; null uses the output cache default (60 seconds).</param>
     /// <param name="tags">Tags to evict entries with <c>IOutputCacheStore.EvictByTagAsync</c>.</param>
-    public static TBuilder CacheInertiaOutput<TBuilder>(this TBuilder builder, TimeSpan? duration = null, params string[] tags) where TBuilder : IEndpointConventionBuilder
+    /// <remarks>A prefetch (<c>Purpose: prefetch</c>) and the visit after it share one entry, so the page renders once.</remarks>
+    public static TBuilder CacheInertiaOutput<TBuilder>(this TBuilder builder, TimeSpan? duration = null, params string[] tags) where TBuilder : IEndpointConventionBuilder =>
+        Cache(builder, OutputVaryHeaders, duration, tags);
+
+    /// <summary>
+    /// Like <see cref="CacheInertiaOutput{TBuilder}(TBuilder, TimeSpan?, string[])"/>, but a prefetch and a visit are stored as separate
+    /// entries. Use it when the handler renders something different for a prefetch.
+    /// </summary>
+    /// <param name="builder">The endpoint or group.</param>
+    /// <param name="duration">How long an entry lives; null uses the output cache default (60 seconds).</param>
+    /// <param name="tags">Tags to evict entries with <c>IOutputCacheStore.EvictByTagAsync</c>.</param>
+    public static TBuilder CacheInertiaOutputPerPurpose<TBuilder>(this TBuilder builder, TimeSpan? duration = null, params string[] tags) where TBuilder : IEndpointConventionBuilder =>
+        Cache(builder, InertiaHeaders.PageVaryHeaders, duration, tags);
+
+    private static TBuilder Cache<TBuilder>(TBuilder builder, string[] varyHeaders, TimeSpan? duration, string[] tags) where TBuilder : IEndpointConventionBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(tags);
         return builder.CacheOutput(policy =>
         {
-            policy.AddPolicy(typeof(InertiaOutputCachePolicy)).SetVaryByHeader(OutputVaryHeaders);
+            policy.AddPolicy(typeof(InertiaOutputCachePolicy)).SetVaryByHeader(varyHeaders);
             if (duration is { } expire) policy.Expire(expire);
             if (tags.Length > 0) policy.Tag(tags);
         });

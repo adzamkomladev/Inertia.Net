@@ -73,9 +73,11 @@ public sealed class OutputCacheTests
         await app.StopAsync(TestContext.Current.CancellationToken);
     }
 
-    // A prefetch of a stateless page renders the visit's bytes: the visit that follows reuses its entry.
-    [Fact]
-    public async Task A_visit_reuses_the_entry_its_prefetch_stored()
+    // A prefetch of a stateless page renders the visit's bytes: the visit that follows reuses its entry, unless the app opts out.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_visit_reuses_the_entry_its_prefetch_stored(bool share)
     {
         var calls = 0;
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = Path.GetTempPath() });
@@ -85,7 +87,8 @@ public sealed class OutputCacheTests
         await using var app = builder.Build();
         app.UseInertia();
         app.UseOutputCache();
-        app.MapGet("/about", () => { calls++; return Inertia.Render("About", new InertiaProps { ["n"] = calls }); }).CacheInertiaOutput(TimeSpan.FromMinutes(1));
+        var endpoint = app.MapGet("/about", () => { calls++; return Inertia.Render("About", new InertiaProps { ["n"] = calls }); });
+        if (share) endpoint.CacheInertiaOutput(TimeSpan.FromMinutes(1)); else endpoint.CacheInertiaOutputPerPurpose(TimeSpan.FromMinutes(1));
         await app.StartAsync(TestContext.Current.CancellationToken);
         var client = app.GetTestClient();
         async Task<byte[]> Visit(bool prefetch)
@@ -100,8 +103,9 @@ public sealed class OutputCacheTests
         }
 
         var prefetched = await Visit(prefetch: true);
-        Assert.Equal(prefetched, await Visit(prefetch: false));
-        Assert.Equal(1, calls);
+        var visited = await Visit(prefetch: false);
+        if (share) Assert.Equal(prefetched, visited);
+        Assert.Equal(share ? 1 : 2, calls);
         await app.StopAsync(TestContext.Current.CancellationToken);
     }
 

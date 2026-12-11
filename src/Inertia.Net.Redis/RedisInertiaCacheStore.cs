@@ -153,14 +153,22 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     private static readonly LuaScript Add = LuaScript.Prepare(CapFunction + IfAbsent + SetBody);
 
     // KEYS: entry, tag index. ARGV: prefix, '1' when the SSR index is kept.
-    private static readonly LuaScript Remove = LuaScript.Prepare("""
+    private const string RemoveBody = """
         local member = string.sub(KEYS[1], string.len(ARGV[1]) + 1)
         for _, tag in ipairs(redis.call('SMEMBERS', KEYS[2])) do
           redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
         end
         if ARGV[2] == '1' and string.sub(member, 1, 12) == 'inertia:ssr:' then redis.pcall('ZREM', ARGV[1] .. 'ssr-index', member) end
         return redis.call('UNLINK', KEYS[1], KEYS[2])
-        """);
+        """;
+
+    private static readonly LuaScript Remove = LuaScript.Prepare(RemoveBody);
+
+    // KEYS: entry, tag index. ARGV: prefix, '1' when the SSR index is kept, the unreadable value. Removes the entry only while it still
+    // holds that value, so a fill's "write if absent" can replace it and a value stored since is left alone.
+    private static readonly LuaScript RemoveUnreadable = LuaScript.Prepare("""
+        if redis.call('GET', KEYS[1]) ~= ARGV[3] then return 0 end
+        """ + RemoveBody);
 
     // KEYS: tag set. ARGV: prefix, batch size, tag, '1' when the SSR index is kept. Removes up to a batch of the tag's entries with their other memberships; returns how
     // many members it took from the set. A member whose entry's current index lacks the tag is obsolete (the entry expired with its index,
@@ -219,7 +227,30 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         cancellationToken.ThrowIfCancellationRequested();
         // A lease: the reply is read into a pooled buffer and copied once, into the exact array the caller keeps.
         using var lease = await Database.StringGetLeaseAsync(Name(key));
-        return lease is null ? null : Decode(lease.Span);
+        if (lease is null) return null;
+        if (Decode(lease.Span) is { } value) return value;
+        DropUnreadable(key, lease.Span.ToArray());
+        return null;
+    }
+
+    // A value that cannot be decoded (damaged, or written by an incompatible build under this format) is removed in the background,
+    // so the next fill's "write if absent" stores a fresh one instead of finding the key taken until it expires.
+    private void DropUnreadable(InertiaCacheKey key, byte[] stored)
+    {
+        var member = key.ToString();
+        _ = DropAsync();
+
+        async Task DropAsync()
+        {
+            try
+            {
+                await Database.ScriptEvaluateAsync(RemoveUnreadable.ExecutableScript, [Prefix + member, Prefix + "tags:" + member], [Prefix, IndexesSsr, stored]);
+            }
+            catch (Exception)
+            {
+                // Best effort: the entry still expires on its own.
+            }
+        }
     }
 
     // One MGET for a page's cached props instead of a GET each. On Redis Cluster the keys share a slot only through a hash tag in KeyPrefix;
@@ -239,6 +270,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
                 for (var i = 0; i < keys.Length; i++)
                 {
                     if (DecodeMemory(stored[i]) is { } value) values[keys[i]] = value;
+                    else if (!stored[i].IsNull) DropUnreadable(keys[i], (byte[])stored[i]!);
                 }
 
                 return values;
@@ -263,7 +295,9 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         {
             try
             {
-                if (DecodeMemory(await reads[i]) is { } value) values[keys[i]] = value;
+                var stored = await reads[i];
+                if (DecodeMemory(stored) is { } value) values[keys[i]] = value;
+                else if (!stored.IsNull) DropUnreadable(keys[i], (byte[])stored!);
                 succeeded++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

@@ -117,9 +117,9 @@ Keep the generated script and bundle together when publishing. The sidecar requi
 
 ## Workers and failures
 
-A worker handles one render at a time. QuickJS recycles runtimes after repeated renders and at its configured memory threshold. V8 starts at one worker and a 128 MiB JavaScript heap budget per isolate. ArrayBuffer backing stores have a separate budget of the same size. Actual RSS includes both, the compiled code, native allocations and the .NET host.
+A worker handles one render at a time. QuickJS recycles runtimes after repeated renders and at its configured memory threshold. V8 and QuickJS both default to half the available processors, between one and eight workers. V8 has a 128 MiB JavaScript heap budget per isolate. ArrayBuffer backing stores have a separate budget of the same size. Actual RSS includes both, the compiled code, native allocations and the .NET host.
 
-QuickJS defaults to half the available processors, between one and eight workers. Its `RecycleAfterRenders` defaults to 1,000, `MaxHeapBytes` triggers recycling above 64 MiB, and `MemoryLimitBytes` limits allocations to 256 MiB per runtime. Queue capacity and waiting deadlines apply through the gateway. Set an explicit worker count in containers where the memory budget is tighter than the CPU quota suggests.
+QuickJS's `RecycleAfterRenders` defaults to 1,000, `MaxHeapBytes` triggers recycling above 64 MiB, and `MemoryLimitBytes` limits allocations to 256 MiB per runtime. Queue capacity and waiting deadlines apply through the gateway. Set an explicit worker count in containers where the memory budget is tighter than the CPU quota suggests.
 
 A deadline, request cancellation, or recoverable memory-limit failure can replace an affected runtime. A stuck promise, invalid output or oversized response fails through the existing SSR policy. In Preferred mode pages fall back to client rendering. In Required mode startup problems fail startup, and render failures return an error before sending an SSR document.
 

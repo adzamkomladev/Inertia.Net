@@ -951,7 +951,9 @@ The root template is the HTML file for the first visit. The default root view pa
 
 Inertia.Net leaves other `@` characters alone, for example in CSS at-rules and e-mail addresses. Token arguments use single or double quotes.
 
-The page JSON is not HTML-entity encoded. Every `<` is written as `\u003C`, so `</script>` in the page JSON can never close the script element. This holds whatever your `JavaScriptEncoder` setting is. Other characters use JSON's own escapes, as in a JSON response.
+The page JSON is not HTML-entity encoded. `<`, `>`, `&` and `/` are written as `\uXXXX` escapes, so `</script>` in the page JSON can never close the script element. This holds whatever your `JavaScriptEncoder` setting is.
+
+Set `o.CompactHtmlPageJson = true` to escape only `<` (as `\u003C`) and write every other character with JSON's own short escapes. The script element still cannot be closed, and pages with many quotes or URLs get up to a third smaller and cheaper to write. Leave it off if a custom root view puts the page JSON in an HTML attribute.
 
 Per-response overrides:
 

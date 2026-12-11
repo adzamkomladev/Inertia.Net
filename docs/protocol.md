@@ -249,7 +249,7 @@ random `retry:` field of 1,000 to 10,000 ms, so `EventSource` clients spread the
 
 - The JSON is **not** HTML-entity encoded.
 - The guarantee below also holds when the application configures a relaxed encoder (`UnsafeRelaxedJsonEscaping`): declared property names, which System.Text.Json pre-encodes with the options encoder, then use the HTML-safe encoder too.
-- Every `<` is escaped as `\u003C` (after the page is written, so also inside raw values), so neither `</script>` nor `<!--` can appear. Other characters keep JSON's own escapes (`\"`, and `/`, `&`, `'` as they are), as in a JSON response (deliberate deviation 18).
+- `<`, `>`, `&` and `/` are escaped as `\u003C`, `\u003E`, `\u0026` and `\u002F`, so `</script>` cannot appear. With `CompactHtmlPageJson` only `<` is escaped (after the page is written, so also inside raw values); other characters keep JSON's own escapes, as in a JSON response (deliberate deviation 18).
 - The root id `app` is configurable. The `data-page` value equals the id.
 
 **With SSR,** the SSR `body` already contains the script element plus `<div data-server-rendered="true" id="app">…</div>`. Echo it verbatim and do not emit a second script. The SSR `head` (`string[]`) is joined with `"\n"` and output wherever the `@inertiaHead` token appears.
@@ -364,4 +364,4 @@ runs this protocol unchanged with its own options, asset version and state cooki
 15. **`Location(url)` accepts only relative and `http(s)` URLs** and throws `ArgumentException` otherwise, because the client assigns the URL to `window.location` and a `javascript:` or `data:` URL would run script. The scheme is read as a browser does (tabs, newlines and leading spaces are ignored).
 16. **Partial-reload header lists are capped at 256 entries.** `X-Inertia-Partial-Data`, `X-Inertia-Partial-Except`, `X-Inertia-Reset` and `X-Inertia-Except-Once-Props` with more entries are ignored: an oversized `X-Inertia-Partial-Data` matches no prop (treating it as absent would resolve optional and deferred props too), and the other lists count as absent.
 17. **A managed SSR process is ready only after it prints `Inertia SSR server started.`** (`SsrNodeProcessOptions.ReadyOutput`, `null` turns it off); an answer on `/health` alone is not trusted, since another local user could own the port.
-18. **The initial page JSON escapes only `<`.** Laravel's `json_encode` escapes `/` as `\/`; escaping `<` is enough to keep the script element closed, and quotes, `&`, `'` and `/` then cost 1–2 bytes instead of 6.
+18. **With `CompactHtmlPageJson`, the initial page JSON escapes only `<`.** Laravel's `json_encode` escapes `/` as `\/`; escaping `<` is enough to keep the script element closed, and quotes, `&`, `'` and `/` then cost 1–2 bytes instead of 6.
