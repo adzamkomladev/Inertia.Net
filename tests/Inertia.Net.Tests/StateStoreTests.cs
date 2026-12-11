@@ -346,6 +346,32 @@ public class StateStoreTests
     }
 
     [Fact]
+    public void Restoring_error_arrays_preserves_order_nulls_first_field_and_empty_arrays()
+    {
+        var feature = new InertiaFeature();
+        var state = """{"errors":{"form":{"a":[],"b":[null],"c":["one","two",null],"c":["ignored"]}},"flash":{"n":1}}"""u8.ToArray();
+        Assert.True(InertiaStateSerializer.TryRestore(feature, state));
+        var bag = feature.Errors!["form"];
+        Assert.Empty(bag["a"]);
+        Assert.Equal([""], bag["b"]);
+        Assert.Equal(["one", "two", ""], bag["c"]);
+        Assert.Single(feature.FlashData!);
+    }
+
+    [Fact]
+    public void A_failed_state_write_cannot_leak_data_into_the_next_write()
+    {
+        var options = PageOptions();
+        var saved = InertiaStateSerializer.Serialize(new InertiaFeature().Flash("s", new string('x', 8000)), options);
+        var copy = saved.ToArray();
+        var bad = new InertiaFeature().Flash("secret", new string('y', 6000)).Flash("bad", double.NaN);
+        Assert.ThrowsAny<ArgumentException>(() => InertiaStateSerializer.Serialize(bad, options));
+        var next = InertiaStateSerializer.Serialize(new InertiaFeature().Flash("n", 1), options);
+        Assert.Equal("""{"flash":{"n":1}}""", Encoding.UTF8.GetString(next));
+        Assert.Equal(copy, saved);
+    }
+
+    [Fact]
     public void Restored_state_is_carried_on_with_new_state_when_persisted_again()
     {
         var feature = new InertiaFeature();
@@ -360,6 +386,7 @@ public class StateStoreTests
 
     [Theory]
     [InlineData("[]")]
+    [InlineData("""{"errors":{"default":{"ok":["first"],"bad":["second",2]}}}""")]
     [InlineData("{\"errors\":{\"default\":{\"f\":\"not an array\"}}}")]
     [InlineData("{not json")]
     [InlineData("{}x")]

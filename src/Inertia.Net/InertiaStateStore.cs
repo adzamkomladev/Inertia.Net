@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.ObjectPool;
 using Microsoft.Extensions.Options;
 
 namespace Inertia.Net;
@@ -204,9 +205,36 @@ internal sealed class SessionInertiaStateStore(IOptions<InertiaOptions> options,
 /// </summary>
 internal static class InertiaStateSerializer
 {
+    // Keep plaintext state in a private pool. Growth discards the old array, and only cleared buffers are reused.
+    private static readonly DefaultObjectPool<ArrayBufferWriter<byte>> Buffers = new(new StateBufferPolicy());
+
+    private sealed class StateBufferPolicy : PooledObjectPolicy<ArrayBufferWriter<byte>>
+    {
+        public override ArrayBufferWriter<byte> Create() => new(256);
+
+        public override bool Return(ArrayBufferWriter<byte> buffer)
+        {
+            buffer.Clear();
+            return buffer.Capacity <= 16 * 1024;
+        }
+    }
+
     public static byte[] Serialize(InertiaFeature feature, JsonSerializerOptions serializerOptions)
     {
-        var buffer = new ArrayBufferWriter<byte>(256);
+        var buffer = Buffers.Get();
+        try
+        {
+            WriteState(buffer, feature, serializerOptions);
+            return buffer.WrittenSpan.ToArray();
+        }
+        finally
+        {
+            Buffers.Return(buffer);
+        }
+    }
+
+    private static void WriteState(ArrayBufferWriter<byte> buffer, InertiaFeature feature, JsonSerializerOptions serializerOptions)
+    {
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
@@ -270,8 +298,6 @@ internal static class InertiaStateSerializer
 
             writer.WriteEndObject();
         }
-
-        return buffer.WrittenSpan.ToArray();
     }
 
     /// <summary>Restores <paramref name="state"/> into <paramref name="feature"/>; returns false (restoring nothing) when it is malformed.</summary>
@@ -308,13 +334,17 @@ internal static class InertiaStateSerializer
                         {
                             var field = reader.GetString()!;
                             Expect(ref reader, JsonTokenType.StartArray);
-                            var messages = new List<string>(1);
+                            string? first = null;
+                            List<string>? many = null;
                             while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
                             {
-                                messages.Add(reader.GetString() ?? "");
+                                var text = reader.GetString() ?? "";
+                                if (first is null) first = text;
+                                else (many ??= [first]).Add(text);
                             }
 
-                            (errors ??= []).Add((bag, field, [.. messages]));
+                            string[] messages = many is not null ? [.. many] : first is null ? [] : [first];
+                            (errors ??= []).Add((bag, field, messages));
                         }
                     }
                 }
