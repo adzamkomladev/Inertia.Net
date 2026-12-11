@@ -126,7 +126,13 @@ public sealed class InertiaLocalCacheTests
             for (var i = 0; i < 1000; i++)
             {
                 var key = keys[(i + worker) % keys.Length];
-                if (i % 73 == 0) local.Clear();
+                if (i % 97 == 0)
+                {
+                    var stale = local.Generation;
+                    local.InvalidateKey(key);
+                    local.Offer(key, ["t"], large, stale, 0);
+                }
+                else if (i % 73 == 0) local.Clear();
                 else if (i % 31 == 0) local.InvalidateTag("t");
                 else if (i % 11 == 0) local.Drop(key);
                 else if (i % 7 == 0) local.InvalidateKey(key);

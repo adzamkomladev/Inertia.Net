@@ -384,7 +384,7 @@ internal sealed partial class InertiaCaching
                     ? await Store.GetAsync(rest[0], cancellationToken) is { } one ? new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>> { [rest[0]] = one } : []
                     : await store.GetManyAsync(rest, cancellationToken);
                 foreach (var pair in read) local[pair.Key] = pair.Value;
-                Offer(read);
+                Offer(read, keys.Count);
                 values = local;
             }
             else if (keys.Count == 1)
@@ -392,12 +392,12 @@ internal sealed partial class InertiaCaching
                 var key = props[0].Caching!.StoreKey;
                 var value = await Store.GetAsync(key, cancellationToken);
                 values = value is null ? new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>() : new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>> { [key] = value };
-                Offer(values);
+                Offer(values, keys.Count);
             }
             else
             {
                 values = await store.GetManyAsync([.. keys], cancellationToken);
-                Offer(values);
+                Offer(values, keys.Count);
             }
         }
         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
@@ -418,7 +418,7 @@ internal sealed partial class InertiaCaching
         }
         return hits;
 
-        void Offer(IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>> read)
+        void Offer(IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>> read, int distinctKeys)
         {
             if (Local is not { } layer || read.Count == 0) return;
             var now = Now();
@@ -426,7 +426,7 @@ internal sealed partial class InertiaCaching
             {
                 var caching = props[i].Caching!;
                 if (!read.TryGetValue(caching.StoreKey, out var value)) continue;
-                if (keys.Count != props.Count && !CanOffer(i, caching)) continue;
+                if (distinctKeys != props.Count && !CanOffer(i, caching)) continue;
                 layer.Offer(caching.StoreKey, caching.Tags, value, generation, now);
             }
         }
