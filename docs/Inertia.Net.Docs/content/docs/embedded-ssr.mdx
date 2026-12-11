@@ -127,5 +127,5 @@ A deadline, request cancellation, or recoverable memory-limit failure can replac
 
 - If the bundle is missing, run the frontend build and publish `ssr/embedded.js` with the app.
 - If a browser API is missing, load the shared globals before the framework and move browser-only work into a client lifecycle hook.
-- If V8 cannot load, check the platform. Linux needs x64 with glibc 2.39 or newer (Ubuntu 24.04 is the verified target). Windows needs x64 or arm64 and the Microsoft Visual C++ 2015–2022 runtime (`msvcp140.dll`), which minimal images and Windows containers may lack.
+- If V8 cannot load, check the platform. Linux needs x64 with glibc 2.39 or newer (Ubuntu 24.04 is the verified target). Windows needs x64 or arm64 and the Microsoft Visual C++ 2015–2022 runtime (`vcruntime140.dll`), which minimal images and Windows containers may lack.
 - If a Svelte component reports `lifecycle_outside_component`, check that the Vite SSR build resolves Svelte's server entry. Use the generated config as a reference.
