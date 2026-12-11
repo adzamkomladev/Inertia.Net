@@ -23,6 +23,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `WithAllErrors` | `false` | Send every validation message per field instead of the first. |
 | `PreserveBigIntegers` | `false` | Emit integers beyond ±(2^53−1) as `{"$bigint":"..."}`. |
 | `ExposeSharedPropKeys` | `true` | List top-level shared keys in `sharedProps`. |
+| `CompactHtmlPageJson` | `false` | Escape only `<` in the first visit's page JSON ([payload size](/docs/performance#payload-size)). |
 | `CspNonce` | `null` | `Func<HttpContext, string?>`: the request's CSP nonce. |
 | `ConvertExternalRedirects` | `true` | Turn an Inertia redirect to another origin into `409` + `X-Inertia-Location`. |
 | `UrlResolver` | `null` | `Func<HttpContext, string>`: the page `url`. |
@@ -108,6 +109,7 @@ To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr(
 | `RememberPartialReloads` | `false` | Also remember same-component partial reload URLs when previous-URL tracking is enabled. Non-Inertia AJAX, prefetch and Precognition requests remain excluded. |
 | `PreviousUrlCookieName` | `".Inertia.Previous"` | Plain previous-URL cookie, used with either state store. Must be non-empty and different from `CookieName`. |
 | `CookieSecurePolicy` | `SameAsRequest` | When state and previous-URL cookies are `Secure`. |
+| `RememberWrittenCookies` | `false` | Skip decrypting a state cookie this process wrote in the last minute ([flash data](/docs/flash-data#encrypted-cookie-default)). |
 | `UseSession()` | off | Use `ISession` instead of the encrypted cookie. |
 | `AddInertiaMvc(o => o.UseTempDataStateStore())` | off | Use MVC TempData. Requires the Inertia.Net.Mvc package. |
 

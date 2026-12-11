@@ -221,11 +221,22 @@ The default store keeps cached props in the app's `IMemoryCache`, with no size l
 - An `IInertiaCache` removal (`RemovePropAsync`, `RemoveByTagAsync`, `ClearPropsAsync`) can happen while a fill or refresh is running. If the loader started before the removal of its key or of one of its tags, on the same app instance, the fill or refresh does not store its value. The request still gets the value. Removing another key or tag does not affect the fill or refresh.
 - A refresh that fails is logged as a warning, and the stale value stays. The next stale read tries again.
 
+To refresh a hot value before it gets old, give it a short `duration` and a long `staleFor`: readers keep getting the cached value while the refresh runs, so only the first miss ever waits for the loader. With a 200 ms loader under load, this took the slowest requests from about 200 ms to a few milliseconds.
+
 **Another store.** Props and SSR renders live in an `IInertiaCacheStore`. Register your own singleton before or after `AddInertia()`:
 
 ```csharp
 builder.Services.AddSingleton<IInertiaCacheStore, MyRedisInertiaCacheStore>();
 ```
+
+**A copy in each process.** With a shared store ([Redis](/docs/redis), [PostgreSQL](/docs/postgres-cache) or your own), `AddInertiaLocalCache()` also keeps fresh values in each app instance, so a hit needs no round trip:
+
+```csharp
+builder.Services.AddInertiaRedisCache(o => o.Configuration = redis);
+builder.Services.AddInertiaLocalCache(o => o.MaxBytes = 64L << 20); // the default; MaxAge defaults to 1 minute
+```
+
+Only fresh values are copied, so stale-while-revalidate still goes to the store. A removal or replacement made through `IInertiaCache` drops the copy at once on this instance and, through the [live backplane](/docs/live-props-at-scale), on the others, usually within a few milliseconds. Until that message arrives, another instance can still serve the old value. Without a backplane, or when a message is lost, `MaxAge` bounds how long a copy lives. A 16-prop page served from Redis took about 59% fewer instructions and no `MGET`. It is off by default because of that short window.
 
 The store gets and sets byte arrays by `InertiaCacheKey`, removes by key and by tag, and reads unknown formats as a miss. While a page renders, a store that throws is logged, at most once every 30 seconds, and counts as a miss. `IInertiaCache` lets the exception through.
 

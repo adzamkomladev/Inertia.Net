@@ -68,6 +68,8 @@ app.MapGet("/pricing", () => Render("Pricing", pricing)).CacheInertiaOutput(Time
 
 The output cache only stores anonymous GET and HEAD `200` responses without `Set-Cookie`. With `UseInertiaAntiforgery()`, use `CookieRefresh = Lazy`, or every GET sets the XSRF cookie and nothing is stored. Call it before `UseOutputCache()`: a cache hit skips the middleware that comes after it, so a first-time visitor would get no XSRF token. Entries are also keyed on the server's asset version, so the full reload after a deploy gets fresh HTML.
 
+A prefetch and the visit after it share one entry, so a prefetched page renders once; use `CacheInertiaOutputPerPurpose()` instead if your handler renders a prefetch differently. Stored pages carry a weak `ETag`, so a client that revalidates its copy gets a `304` without the body.
+
 ## Asset caching
 
 Vite puts a content hash in every built file name, so files under `build/assets` can be cached as immutable:

@@ -142,10 +142,20 @@ internal sealed partial class AppJsonContext : JsonSerializerContext;
 
 Inertia.Net uses the generated code only when the output would be exactly the same. It checks this for you and falls back to System.Text.Json's general-purpose path when:
 
-- the context is not first in `TypeInfoResolverChain`
+- no context ahead of it in `TypeInfoResolverChain` knows the type. Contexts that `AddProblemDetails()`, `AddValidation()` or `AddInertiaErrorPages()` insert before yours are skipped for types they do not know, so the order of those calls does not matter
 - its settings differ from your app's JSON options (for example, omitting `JsonSerializerDefaults.Web` gives PascalCase instead of camelCase names)
-- your JSON options have custom converters, or `PreserveBigIntegers` is on
+- your JSON options have custom converters, or `PreserveBigIntegers` is on and the type has a property that can hold a big integer
 - a type has a property name with characters other than letters, digits, `_`, `-`, `.` and `$`
+
+## Start faster with ReadyToRun
+
+ReadyToRun precompiles your app's and its packages' code, so less of it is JIT-compiled at startup. In a measured Inertia app, it cut the work Inertia adds before the first response by 44% (545M to 307M instructions). Add it to the project for published builds:
+
+```xml
+<PublishReadyToRun>true</PublishReadyToRun>
+```
+
+The published files grow, and the RID must be set (`-r linux-x64`). Native AOT starts faster still; see [Native AOT](/docs/native-aot).
 
 ## Payload size
 
@@ -157,6 +167,8 @@ Keep pages well under a megabyte:
 - defer slow data with [`Defer`](/docs/deferred-props)
 - load on demand with [`Optional`](/docs/props#the-prop-factories)
 - use a [partial reload](/docs/partial-reloads) for refresh buttons and filters
+
+On the first visit the page JSON sits in a `<script>` element, and by default `<`, `>`, `&`, quotes, `+` and `/` are written as six-byte `\uXXXX` escapes. `o.CompactHtmlPageJson = true` escapes only `<`, which is enough to keep the script element closed; a page with many URLs or quotes gets up to a third smaller and cheaper to write. Leave it off if a custom root view puts the page JSON in an HTML attribute.
 
 `Ssr.MaxPageBytes` keeps larger pages off the SSR server, and `Ssr.MaxResponseBytes` limits the size of the SSR server's answer. Neither setting limits the props.
 

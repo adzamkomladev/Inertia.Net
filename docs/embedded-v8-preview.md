@@ -4,14 +4,14 @@
 
 ## Configure the renderer
 
-Start with the template or add the package to an existing Inertia.Net 1.13.3 project.
+Start with the template or add the package to an existing Inertia.Net 1.13.4 project.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.3
+dotnet new install Inertia.Net.Templates@1.13.4
 dotnet new inertia --framework vue --ssr-engine v8
 ```
 
-For an existing app, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.3`. To build from source, run the native build for each platform (`eng/v8/build-native.sh linux-x64` on Linux, `win-x64` or `win-arm64` in Git Bash on Windows) and pack the project with `-p:PackV8=true`. The package carries `runtimes/linux-x64/native/libinertia_v8.so` and `runtimes/win-x64/native/inertia_v8.dll` and `runtimes/win-arm64/native/inertia_v8.dll`, and .NET picks the one for the host. [Native build instructions](../eng/v8/README.md)
+For an existing app, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.13.4`. To build from source, run the native build for each platform (`eng/v8/build-native.sh linux-x64` on Linux, `win-x64` or `win-arm64` in Git Bash on Windows) and pack the project with `-p:PackV8=true`. The package carries `runtimes/linux-x64/native/libinertia_v8.so` and `runtimes/win-x64/native/inertia_v8.dll` and `runtimes/win-arm64/native/inertia_v8.dll`, and .NET picks the one for the host. [Native build instructions](../eng/v8/README.md)
 
 Add the renderer to your Inertia registration.
 

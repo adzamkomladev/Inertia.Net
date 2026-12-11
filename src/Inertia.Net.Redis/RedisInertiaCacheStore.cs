@@ -168,7 +168,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     // holds that value, so a fill's "write if absent" can replace it and a value stored since is left alone.
     private static readonly LuaScript RemoveUnreadable = LuaScript.Prepare("""
         if redis.call('GET', KEYS[1]) ~= ARGV[3] then return 0 end
-        """ + RemoveBody);
+        """ + "\n" + RemoveBody); // a raw string ends without its last line break
 
     // KEYS: tag set. ARGV: prefix, batch size, tag, '1' when the SSR index is kept. Removes up to a batch of the tag's entries with their other memberships; returns how
     // many members it took from the set. A member whose entry's current index lacks the tag is obsolete (the entry expired with its index,
@@ -332,7 +332,8 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     {
         var memory = (ReadOnlyMemory<byte>)stored;
         if (memory.Length > 0 && memory.Span[0] == Raw) return memory[1..];
-        return Decode(memory.Span) is { } decoded ? decoded : null;
+        // Typed: a null byte[] would convert to an empty value, a hit, instead of a miss.
+        return Decode(memory.Span) is { } decoded ? decoded : (ReadOnlyMemory<byte>?)null;
     }
 
     internal static byte[]? Decode(byte[]? stored) => stored is null ? null : Decode(stored.AsSpan());

@@ -487,6 +487,45 @@ public sealed class LiveSignalRResyncTests
         Assert.All(contexts, c => Assert.True(c.Aborted));
     }
 
+    // A group send that never completes (a client that stopped reading) must not hold the relay's next delivery.
+    [Fact]
+    public async Task A_delivery_does_not_wait_for_a_stalled_group_send()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var stalled = new TaskCompletionSource();
+        var hub = new StalledHub(stalled.Task);
+        var transport = new SignalRLiveTransport(hub, new SignalRLiveConnections(), services, Microsoft.Extensions.Options.Options.Create(new InertiaLiveSignalROptions()),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SignalRLiveTransport>.Instance);
+        var message = new LiveMessage(new LiveEvent("Changed", LiveChannel.Public("stall")), JsonDocument.Parse("{}").RootElement);
+
+        Assert.True(transport.DeliverAsync(message, TestContext.Current.CancellationToken).IsCompleted);
+        Assert.Equal(1, hub.Sends);
+        stalled.SetException(new IOException("gone")); // a later failure is observed, not thrown
+    }
+
+    private sealed class StalledHub(Task send) : IHubContext<InertiaLiveHub>
+    {
+        private readonly StalledClients _clients = new(send);
+        public int Sends => _clients.Sends;
+        public IHubClients Clients => _clients;
+        public IGroupManager Groups => throw new NotSupportedException();
+    }
+
+    private sealed class StalledClients(Task send) : IHubClients, IClientProxy
+    {
+        public int Sends;
+        public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default) { Sends++; return send; }
+        public IClientProxy All => this;
+        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => this;
+        public IClientProxy Client(string connectionId) => this;
+        public IClientProxy Clients(IReadOnlyList<string> connectionIds) => this;
+        public IClientProxy Group(string groupName) => this;
+        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => this;
+        public IClientProxy Groups(IReadOnlyList<string> groupNames) => this;
+        public IClientProxy User(string userId) => this;
+        public IClientProxy Users(IReadOnlyList<string> userIds) => this;
+    }
+
     private sealed class FakeCaller(string id) : Microsoft.AspNetCore.SignalR.HubCallerContext
     {
         private readonly CancellationTokenSource _aborted = new();

@@ -396,6 +396,8 @@ The channel rules and the `ILiveChannelAuthorizer` are the same as for SignalR. 
 - A stream from another origin gets a 403.
 - A stream ends when its sign-in expires, and no event is sent after that time, even one already queued. The client reconnects, and its channels are authorized again.
 - A client too slow to keep up is disconnected. It reloads its live props when it reconnects.
+- A client that reconnects to the same instance sends the id of its last event and gets the events it missed, so nothing reloads. A reconnect to another instance, or after a deploy, reloads its live props.
+- A tab hidden for 5 seconds closes its stream and resumes when it is shown again (`sse({ closeWhenHidden: false })` keeps it open). Over HTTP/1.1 a browser allows 6 connections per origin, so without this a seventh tab of the app would not load.
 
 <Callout type="info" title="One instance, or any number with a backplane">
 Without a backplane, a publish reaches only the clients connected to the instance that sent it. With several instances, or a separate worker, add `.AddRedisBackplane(...)` or `.AddPostgresBackplane(...)` and every instance delivers every event. SSE needs no sticky sessions. See [Live props at scale](/docs/live-props-at-scale).
