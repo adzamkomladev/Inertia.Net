@@ -11,13 +11,13 @@
     "@inertiajs/vite": "^3.11.0",
     "@inertiajs/vue3": "^3.11.0",
     "@microsoft/signalr": "^10.0.11",
-    "vue": "^3.5.44"
+    "vue": "^3.5.47"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
-    "@vitejs/plugin-vue": "^6.0.10",
+    "@types/node": "^26.6.11",
+    "@vitejs/plugin-vue": "^6.1.1",
     "typescript": "~5.9.3",
-    "vite": "^8.3.6",
-    "vue-tsc": "^3.3.14"
+    "vite": "^8.4.1",
+    "vue-tsc": "^3.4.0"
   }
 }
