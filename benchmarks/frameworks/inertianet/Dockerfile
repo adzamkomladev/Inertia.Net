@@ -13,7 +13,7 @@ EXPOSE 8080
 ENTRYPOINT ["dotnet", "InertiaNetBench.dll"]
 
 FROM jit-spa AS jit-ssr
-RUN apk add --no-cache nodejs=24.22.3-r0
+RUN apk add --no-cache nodejs=24.24.0-r0
 COPY ssr ssr
 
 FROM mcr.microsoft.com/dotnet/runtime-deps:10.0.16-alpine3.24 AS aot-spa
@@ -25,5 +25,5 @@ EXPOSE 8080
 ENTRYPOINT ["./InertiaNetBench"]
 
 FROM aot-spa AS aot-ssr
-RUN apk add --no-cache nodejs=24.22.3-r0
+RUN apk add --no-cache nodejs=24.24.0-r0
 COPY ssr ssr

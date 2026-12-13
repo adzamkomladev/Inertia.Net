@@ -180,6 +180,90 @@ public sealed class LiveSseTests
     }
 
     [Fact]
+    public async Task Replay_and_delivery_select_exact_keys_for_multiple_subscriptions()
+    {
+        var connections = new SseLiveConnections();
+        var longName = new string('x', 150);
+        SseConnection Stream() => new("subscriber", ["public:stats", $"private:{longName}"], 4);
+        var initial = Stream();
+        connections.Add(initial);
+        connections.Remove(initial);
+        var payload = JsonElement.Parse("{}");
+        var events = new[] { StatsChanged, Unrelated, new LiveEvent("E", LiveChannel.Public(longName)),
+            new LiveEvent("E", LiveChannel.Private(longName)) };
+        foreach (var item in events)
+            await connections.DeliverAsync(new LiveMessage(item, payload), Ct);
+
+        var resumed = Stream();
+        Assert.True(connections.Add(resumed, initial.Position));
+        Assert.Equal(2, resumed.Replay.Length);
+        Assert.Contains("public:stats", System.Text.Encoding.UTF8.GetString(resumed.Replay[0]));
+        Assert.Contains($"private:{longName}", System.Text.Encoding.UTF8.GetString(resumed.Replay[1]));
+        connections.Remove(initial); // A late close must leave the replacement registered.
+        foreach (var item in events)
+            await connections.DeliverAsync(new LiveMessage(item, payload), Ct);
+        Assert.True(resumed.Queue.Reader.TryRead(out var first));
+        Assert.Contains("public:stats", System.Text.Encoding.UTF8.GetString(first));
+        Assert.True(resumed.Queue.Reader.TryRead(out var second));
+        Assert.Contains($"private:{longName}", System.Text.Encoding.UTF8.GetString(second));
+        Assert.False(resumed.Queue.Reader.TryRead(out _));
+    }
+
+    [Fact]
+    public async Task Replay_matches_long_channel_keys_without_truncating_the_name_or_ignoring_the_type()
+    {
+        var connections = new SseLiveConnections();
+        var name = new string('x', 150);
+        var channel = LiveChannel.Private(name);
+        var stream = new SseConnection("first", [channel.Key], 4);
+        connections.Add(stream);
+        connections.Remove(stream);
+        var payload = JsonElement.Parse("{}");
+        foreach (var target in new[] { LiveChannel.Public(name), LiveChannel.Private(name + "x"), channel })
+            await connections.DeliverAsync(new LiveMessage(new LiveEvent("E", target), payload), Ct);
+
+        var resumed = new SseConnection("next", [channel.Key], 4);
+        Assert.True(connections.Add(resumed, stream.Position));
+        var frame = System.Text.Encoding.UTF8.GetString(Assert.Single(resumed.Replay));
+        Assert.Contains($"\"channel\":\"{channel.Key}\"", frame);
+    }
+
+    [Fact]
+    public async Task Replay_preserves_order_and_channel_selection_when_history_wraps_then_grows()
+    {
+        var connections = new SseLiveConnections(replayBytes: 3200);
+        SseConnection Stream(string id) => new(id, ["public:stats"], 4);
+        var initial = Stream("initial");
+        connections.Add(initial);
+        connections.Remove(initial);
+        var epoch = initial.Position!.Split('.')[0];
+
+        // Only two large events fit. Once they age out, seven smaller events fit in the same budget.
+        var large = JsonElement.Parse($"{{\"data\":\"{new string('x', 900)}\"}}");
+        for (var i = 1; i <= 13; i++)
+            await connections.DeliverAsync(new LiveMessage(StatsChanged, large), Ct);
+        for (var i = 14; i <= 20; i++)
+            await connections.DeliverAsync(new LiveMessage(i % 2 == 0 ? StatsChanged : Unrelated, JsonElement.Parse($"{{\"n\":{i}}}")), Ct);
+
+        var expired = Stream("expired");
+        Assert.False(connections.Add(expired, $"{epoch}.12"));
+        connections.Remove(expired);
+        var resumed = Stream("resumed");
+        Assert.True(connections.Add(resumed, $"{epoch}.13"));
+        Assert.Equal(4, resumed.Replay.Length);
+        for (var i = 0; i < resumed.Replay.Length; i++)
+        {
+            var frame = System.Text.Encoding.UTF8.GetString(resumed.Replay[i]);
+            var expected = 14 + i * 2;
+            Assert.Contains($"\"n\":{expected}", frame);
+            Assert.Contains($"id: {epoch}.{expected}\n", frame);
+        }
+
+        await connections.ResyncAsync(Ct);
+        Assert.False(connections.Add(Stream("old"), $"{epoch}.20"));
+    }
+
+    [Fact]
     public async Task Lazy_frames_are_trimmed_after_replay_without_losing_the_selected_frames()
     {
         var connections = new SseLiveConnections(replayBytes: 1200);

@@ -22,4 +22,4 @@ EXPOSE 8080
 ENTRYPOINT ["./start.sh"]
 
 FROM spa AS ssr
-RUN apk add --no-cache nodejs=24.22.3-r0
+RUN apk add --no-cache nodejs=24.24.0-r0

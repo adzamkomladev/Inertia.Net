@@ -9,7 +9,7 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.13.6** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.13.7** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
 See the [changelog](CHANGELOG.md) for release history.
 
@@ -47,7 +47,7 @@ See the [changelog](CHANGELOG.md) for release history.
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.6
+dotnet new install Inertia.Net.Templates@1.13.7
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -261,7 +261,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.6
+dotnet new install Inertia.Net.Templates@1.13.7
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -450,22 +450,22 @@ For Minimal APIs, install only `Inertia.Net` to get started. Add the MVC or Fast
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.13.6
-dotnet add package Inertia.Net.Mvc --version 1.13.6 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.13.6 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.6 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.13.6 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.13.6 # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.13.6 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.13.6 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.13.6 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.13.6 # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.6 # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.13.6      # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.6 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.13.7
+dotnet add package Inertia.Net.Mvc --version 1.13.7 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.13.7 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.7 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.13.7 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.13.7 # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.13.7 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.13.7 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.13.7 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.13.7 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.7 # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.13.7      # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.7 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.13.6` for all Inertia.Net packages. Inertia.Net 1.13.6 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.13.7` for all Inertia.Net packages. Inertia.Net 1.13.7 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 
@@ -2627,6 +2627,8 @@ Each render goes to the server that has the fewest renders in flight, among the 
 **Remote servers.** The renderer must be trusted: page props travel to it, and its HTML goes into your pages unescaped. A plain `http://` URL that is not loopback logs a warning at startup. Use HTTPS or a private network. The `Inertia.Net.Ssr` HTTP client (`InertiaSsr.HttpClientName`) does not follow redirects and does not use a proxy. To add authentication, add a message handler, for example `services.AddHttpClient(InertiaSsr.HttpClientName).AddHttpMessageHandler<SsrAuthHandler>()`. If you replace the client's primary handler, keep `AllowAutoRedirect = false`. The client's handler is never recycled (`SetHandlerLifetime(Timeout.InfiniteTimeSpan)`), because the built-in transport recycles its own connections every 2 minutes (`PooledConnectionLifetime`). A replacement primary handler should set `PooledConnectionLifetime` too, or DNS changes are never seen. The client logs nothing per request. To restore its logging, call `services.AddHttpClient(InertiaSsr.HttpClientName).AddDefaultLogger()` after `AddInertia`.
 
 #### Let the app run the Node server
+
+The host supplies Node.js. Keep the executable used by the app on a [serviced Node.js release](https://nodejs.org/en/blog/vulnerability/) and restart the renderer after updating it. Updating the NuGet package leaves that executable unchanged.
 
 Call `o.Ssr.UseNodeProcess()` to let the app start, supervise and stop the Node SSR server:
 
