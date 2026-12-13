@@ -281,9 +281,9 @@ not needed on the host).
 |---|---|---|
 | Inertia.Net JIT, SSR / SPA | `mcr.microsoft.com/dotnet/aspnet:10.0.16-alpine3.24` | SSR only |
 | Inertia.Net Native AOT, SSR / SPA | `mcr.microsoft.com/dotnet/runtime-deps:10.0.16-alpine3.24` | SSR only |
-| Next.js, SSR / SPA | `node:24.22.3-alpine3.24` | Always (it is the server) |
-| TanStack Start, SSR / SPA | `node:24.22.3-alpine3.24` | Always (it is the server) |
-| Nuxt, SSR / SPA | `node:24.22.3-alpine3.24` | Always (it is the server) |
+| Next.js, SSR / SPA | `node:24.24.0-alpine3.24` | Always (it is the server) |
+| TanStack Start, SSR / SPA | `node:24.24.0-alpine3.24` | Always (it is the server) |
+| Nuxt, SSR / SPA | `node:24.24.0-alpine3.24` | Always (it is the server) |
 | Laravel, SSR / SPA | `dunglas/frankenphp:1.13.5-php8.5-alpine` | SSR only |
 
 **Every image is Alpine, so every app runs on musl libc.** musl's memory allocator can be slower than glibc's for some
@@ -292,7 +292,7 @@ differently.
 
 Node is in an image only when something runs JavaScript on the server: the Next.js and TanStack Start servers, and the SSR renderer
 of the two Inertia apps (Inertia.Net's managed Node process, inertia-laravel's SSR server). The SPA images of the Inertia apps have
-no Node at all. Where Node is added to a .NET or FrankenPHP image, it is Alpine's own musl build (`apk add nodejs=24.22.3-r0`, the
+no Node at all. Where Node is added to a .NET or FrankenPHP image, it is Alpine's own musl build (`apk add nodejs=24.24.0-r0`, the
 same Node version as the `node` images).
 
 The dev-server images (`Dockerfile.dev`, used by `--dev`) are different: they install the full toolchain and dependencies
@@ -370,9 +370,9 @@ What each stack offers out of the box or through its official packages. "Unverif
 ## Versions
 
 Exact versions are pinned everywhere: npm `package.json` files with exact versions and lockfiles, `laravel/composer.lock`, and Docker
-image tags (runtime: `node:24.22.3-alpine3.24`, `aspnet:10.0.16-alpine3.24`, `runtime-deps:10.0.16-alpine3.24`,
-`dunglas/frankenphp:1.13.5-php8.5-alpine` with Alpine's `nodejs=24.22.3-r0`; build: `sdk:11.0.101-alpine3.24-aot`, `composer:2.11.2`;
-dev: `node:24.22.3-bookworm-slim`, `sdk:11.0.101`, `aspnet:10.0.16-noble`, `dunglas/frankenphp:1.13.5-php8.5-trixie`; services:
-`postgres:18.7-bookworm`, `redis:8.8.4-alpine`). The workflow builds with Node 24.22.3 and the SDK from `global.json`. React is 19.3.1 and
+image tags (runtime: `node:24.24.0-alpine3.24`, `aspnet:10.0.16-alpine3.24`, `runtime-deps:10.0.16-alpine3.24`,
+`dunglas/frankenphp:1.13.5-php8.5-alpine` with Alpine's `nodejs=24.24.0-r0`; build: `sdk:11.0.101-alpine3.24-aot`, `composer:2.11.2`;
+dev: `node:24.24.0-bookworm-slim`, `sdk:11.0.101`, `aspnet:10.0.16-noble`, `dunglas/frankenphp:1.13.5-php8.5-trixie`; services:
+`postgres:18.7-bookworm`, `redis:8.8.4-alpine`). The workflow builds with Node 24.24.0 and the SDK from `global.json`. React is 19.3.1 and
 `@inertiajs/react` 3.11.0 everywhere except Nuxt, which is Vue 3.5.45 with Nuxt 4.6.4 (Nitro 2.13.6, unstorage 1.17.6, ioredis 5.11.1). The Laravel image starts from the `laravel/laravel` v13.11.0 skeleton and overlays the files in
 `laravel/`; the PHP extensions are pdo_pgsql, phpredis 6.3.0 and pcntl (plus zip in the Composer stage).

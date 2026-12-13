@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Override the repository default for standalone, dual-runtime measurements. -->
+    <InertiaSource Condition="'$(InertiaSource)' == ''">$(MSBuildThisFileDirectory)../../..</InertiaSource>
+    <TargetFramework></TargetFramework>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <AssemblyName>Inertia.Net.IntegrationTests</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="$(InertiaSource)/src/Inertia.Net.Live.Sse/Inertia.Net.Live.Sse.csproj" />
+  </ItemGroup>
+</Project>

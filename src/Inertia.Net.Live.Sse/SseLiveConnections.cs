@@ -34,14 +34,18 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     }
 
     private readonly ConcurrentDictionary<string, SseConnection> _connections = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, SseConnection>> _channels = new(StringComparer.Ordinal);
+    // All access to channel membership is under _gate. Only _connections has readers outside the lock.
+    private readonly Dictionary<string, Dictionary<string, SseConnection>> _channels = new(StringComparer.Ordinal);
     // Add, Remove and Deliver: an empty channel entry is dropped without racing a join, and a resumed stream's replay and its queue
     // neither overlap nor leave a gap.
     private readonly Lock _gate = new();
 
     // The latest events in delivery order, so a stream that reconnects with Last-Event-ID gets what it missed instead of reloading.
     // Ids are "{epoch}.{seq}": a resync or a restart starts a new epoch, and an id from another epoch (or instance) is not resumed.
-    private readonly Queue<Recent> _recent = new();
+    // Sequences are contiguous even across channels. A power-of-two ring lets a reconnect start at
+    // its first missed event without scanning earlier events under the delivery lock.
+    private Recent?[] _recent = [];
+    private int _retained;
     private long _recentBytes;
     private long _seq;
     private string _epoch = NewEpoch();
@@ -59,9 +63,12 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
             _connections[connection.Id] = connection;
             foreach (var key in connection.Channels)
             {
-                // Concurrency level 1: writers already hold _gate, and the default (one lock per core) costs ~3 KB per channel on a 64-core
-                // machine, paid for every private channel.
-                _channels.GetOrAdd(key, static _ => new(1, 1, StringComparer.Ordinal))[connection.Id] = connection;
+                if (!_channels.TryGetValue(key, out var members))
+                {
+                    members = new(StringComparer.Ordinal);
+                    _channels.Add(key, members);
+                }
+                members[connection.Id] = connection;
             }
 
             var resumed = !string.IsNullOrEmpty(lastEventId) && TryResume(connection, lastEventId);
@@ -76,17 +83,64 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     private bool TryResume(SseConnection connection, string lastEventId)
     {
         if (!TryParseId(lastEventId, out var last)) return false;
-        // Resumable when nothing after `last` was evicted: the oldest kept event is at most the next one.
+        // The retained events are precisely (_seq - _retained, _seq].
+        if (last < _seq - _retained) return false;
         if (last == _seq)
         {
             connection.Replay = [];
             return true;
         }
-        if (_recent.Count == 0 || _recent.Peek().Seq > last + 1) return false;
-        connection.Replay = [.. _recent.Where(e => e.Seq > last && connection.Channels.Contains(e.Message.Channel.Key)).Select(Frame)];
+        connection.Replay = [.. ReplayAfter(last, connection.Channels)];
         // Encoding a previously unseen frame grows the history. Finish enumerating before we evict.
         TrimReplay();
         return true;
+    }
+
+    private IEnumerable<byte[]> ReplayAfter(long last, HashSet<string> channels)
+    {
+        // For one subscription compare the two parts directly, without formatting or hashing each event's key.
+        var single = channels.Count == 1 ? channels.First() : null;
+        while (last < _seq)
+        {
+            var entry = _recent[Slot(++last, _recent.Length)]!;
+            var channel = entry.Message.Channel;
+            if (single is null ? Subscribed(channels, channel) : Matches(single, channel)) yield return Frame(entry);
+        }
+    }
+
+    private static bool Matches(string key, LiveChannel channel)
+    {
+        var type = channel.TypeName;
+        return key.Length == type.Length + 1 + channel.Name.Length && key[type.Length] == ':'
+            && key.AsSpan(0, type.Length).SequenceEqual(type)
+            && key.AsSpan(type.Length + 1).SequenceEqual(channel.Name);
+    }
+
+    private static bool Subscribed(HashSet<string> channels, LiveChannel channel)
+    {
+        // A replay can check thousands of channels. Avoid allocating a formatted key per event.
+        Span<char> key = stackalloc char[128];
+        if (channels.TryGetAlternateLookup<ReadOnlySpan<char>>(out var lookup)
+            && key.TryWrite($"{channel.TypeName}:{channel.Name}", out var length))
+            return lookup.Contains(key[..length]);
+
+        return channels.Contains(channel.Key);
+    }
+
+    private static int Slot(long sequence, int capacity) => (int)(sequence & (capacity - 1));
+
+    private void Retain(Recent entry)
+    {
+        if (_retained == _recent.Length)
+        {
+            var larger = new Recent?[Math.Max(4, _retained * 2)];
+            foreach (var item in _recent) larger[Slot(item!.Seq, larger.Length)] = item;
+            _recent = larger;
+        }
+
+        _recent[Slot(entry.Seq, _recent.Length)] = entry;
+        _retained++;
+        _recentBytes += entry.Size;
     }
 
     // A kept event. Its frame is encoded on first use (a subscriber here, or a replay): with a backplane every instance keeps every
@@ -101,11 +155,11 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     }
 
     // Under _gate: the epoch is the entry's own, since a new epoch empties _recent.
-    private byte[] Frame(Recent entry)
+    private byte[] Frame(Recent entry, string? key = null)
     {
         if (entry.Frame is null)
         {
-            entry.Frame = Event(entry.Message.Channel.Key, entry.Message.Payload, $"{_epoch}.{entry.Seq}");
+            entry.Frame = Event(key ?? entry.Message.Channel.Key, entry.Message.Payload, $"{_epoch}.{entry.Seq}");
             entry.Size += entry.Frame.Length;
             _recentBytes += entry.Frame.Length;
         }
@@ -129,12 +183,11 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
         lock (_gate)
         {
             if (!_connections.TryRemove(new(connection.Id, connection))) return;
-            // Add and Remove both hold _gate, so a channel found here is still there on the next line.
-            foreach (var key in connection.Channels.Where(_channels.ContainsKey))
+            foreach (var key in connection.Channels)
             {
-                var members = _channels[key];
-                members.TryRemove(new(connection.Id, connection));
-                if (members.IsEmpty) _channels.TryRemove(key, out _);
+                if (!_channels.TryGetValue(key, out var members)) continue;
+                members.Remove(connection.Id);
+                if (members.Count == 0) _channels.Remove(key);
             }
         }
     }
@@ -142,7 +195,6 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     public ValueTask DeliverAsync(LiveMessage message, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(message);
-        var key = message.Channel.Key;
         lock (_gate)
         {
             Recent? entry = null;
@@ -150,21 +202,24 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
             {
                 // Kept even without subscribers here: the stream that will resume it may be the channel's only one, now reconnecting.
                 entry = new(++_seq, message);
-                _recent.Enqueue(entry);
-                _recentBytes += entry.Size;
+                Retain(entry);
             }
 
-            if (_channels.TryGetValue(key, out var members))
+            // Backplane traffic often arrives on an instance with no local listeners.
+            var key = _channels.Count == 0 ? null : message.Channel.Key;
+            if (key is not null && _channels.TryGetValue(key, out var members))
             {
                 byte[]? data = null; // encoded once, shared by every subscriber's queue
-                // Enumerating the dictionary itself avoids the snapshot .Values takes on every publish.
+                var overflow = 0;
                 foreach (var (_, connection) in members)
                 {
                     if (connection.Id == message.ExceptSocketId) continue;
-                    data ??= entry is null ? Event(key, message.Payload, null) : Frame(entry);
+                    data ??= entry is null ? Event(key, message.Payload, null) : Frame(entry, key);
                     // A connection that cannot keep up is closed: its client reconnects and resumes, or reloads its live props.
-                    if (!connection.TryEnqueue(data) && connection.Close()) Closed("overflow");
+                    if (!connection.TryEnqueue(data) && connection.Close()) overflow++;
                 }
+                // Meter listeners can re-enter the transport. Notify them after enumeration.
+                for (var i = 0; i < overflow; i++) Closed("overflow");
             }
 
             TrimReplay();
@@ -175,7 +230,13 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
 
     private void TrimReplay()
     {
-        while (_recentBytes > replayBytes && _recent.Count > 0) _recentBytes -= _recent.Dequeue().Size;
+        while (_recentBytes > replayBytes && _retained > 0)
+        {
+            var oldest = Slot(_seq - _retained + 1, _recent.Length);
+            _recentBytes -= _recent[oldest]!.Size;
+            _recent[oldest] = null;
+            _retained--;
+        }
     }
 
     public ValueTask ResyncAsync(CancellationToken cancellationToken = default)
@@ -184,7 +245,8 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
         lock (_gate)
         {
             _epoch = NewEpoch();
-            _recent.Clear();
+            Array.Clear(_recent);
+            _retained = 0;
             _recentBytes = 0;
         }
 

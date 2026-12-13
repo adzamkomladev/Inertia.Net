@@ -2,7 +2,7 @@
 # Dev-server cold start (run.sh --dev): Vite and dotnet watch side by side, with dependencies installed and nothing built.
 # The app uses the published Inertia.Net package here (InertiaBenchPackage), as an app outside this repository would.
 # Build from the repository root: docker build -f benchmarks/frameworks/inertianet/Dockerfile.dev .
-FROM node:24.22.3-bookworm-slim AS node
+FROM node:24.24.0-bookworm-slim AS node
 
 FROM mcr.microsoft.com/dotnet/sdk:11.0.101
 COPY --from=node /usr/local/bin/node /usr/local/bin/node

@@ -7,6 +7,17 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.13.7] - 2026-12-13
+
+### Performance
+
+- SSE reconnects now look up the first missed event directly. A stream that missed a few events skips the rest of the retained history while holding the delivery lock.
+- SSE replay avoids allocating a channel key for each event on common subscriptions. Publishing skips key formatting when there are no local listeners. Joining and leaving a channel uses fewer allocations.
+
+### Security
+
+- Updated the benchmark and preview environments to Node.js 24.24.0 and 26.15.0 following the [December security releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases). Applications using Node SSR must update Node separately on the host.
+
 ## [1.13.6] - 2026-12-11
 
 ### Changed
