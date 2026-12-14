@@ -1976,7 +1976,7 @@ builder.Services.AddInertiaRedisCache(o => o.Configuration = redis);
 builder.Services.AddInertiaLocalCache(o => o.MaxBytes = 64L << 20); // the default; MaxAge defaults to 1 minute
 ```
 
-Only fresh values are copied, so stale-while-revalidate still goes to the store. A removal or replacement made through `IInertiaCache` drops the copy at once on this instance and, through the [live backplane](/docs/live-props-at-scale), on the others, usually within a few milliseconds. Until that message arrives, another instance can still serve the old value. Without a backplane, or when a message is lost, `MaxAge` bounds how long a copy lives. A 16-prop page served from Redis took about 59% fewer instructions and no `MGET`. It is off by default because of that short window.
+Only fresh values are copied, so stale-while-revalidate still goes to the store. A removal or replacement made through `IInertiaCache` drops the copy at once on this instance and, through the [live backplane](/docs/live-props-at-scale), on the others, usually within a few milliseconds. Until that message arrives, another instance can still serve the old value. Without a backplane, or when a message is lost, `MaxAge` bounds how long a copy lives. A 16-prop page served from Redis took about 59% fewer instructions and no `MGET`. It is off by default because of that short window. `MaxBytes` counts each entry's overhead (about 160 bytes plus twice the key length) as well as its value, so raise it if you sized it from value bytes alone.
 
 The store gets and sets byte arrays by `InertiaCacheKey`, removes by key and by tag, and reads unknown formats as a miss. While a page renders, a store that throws is logged, at most once every 30 seconds, and counts as a miss. `IInertiaCache` lets the exception through.
 
@@ -4092,6 +4092,7 @@ The channel rules and the `ILiveChannelAuthorizer` are the same as for SignalR. 
 
 - A stream from another origin gets a 403.
 - A stream ends when its sign-in expires, and no event is sent after that time, even one already queued. The client reconnects, and its channels are authorized again.
+- A stream flushes once about 64 KiB is waiting, so a client that stops reading cannot make the server buffer its whole queue.
 - A client too slow to keep up is disconnected. It reloads its live props when it reconnects.
 - A client that reconnects to the same instance sends the id of its last event and gets the events it missed, so nothing reloads. A reconnect to another instance, or after a deploy, reloads its live props.
 - A tab hidden for 5 seconds closes its stream and resumes when it is shown again (`sse({ closeWhenHidden: false })` keeps it open). Over HTTP/1.1 a browser allows 6 connections per origin, so without this a seventh tab of the app would not load.
@@ -4240,7 +4241,15 @@ await response.AssertInertiaAsync(page => page
 
 SignalR defaults to 64 subscriptions per connection and a 200-character channel name. Configure `MaxSubscriptionsPerConnection` and `MaxChannelNameLength` through the SignalR options. Both must be positive. Behind a TLS-terminating proxy, configure trusted forwarded headers once and run `UseForwardedHeaders()` before the hub. The origin and scheme checks then see the external address.
 
-Authorization is checked when a client subscribes, not continuously. If access changes, disconnect the client, or use a transport or application strategy that enforces revocation. A `removed` event can tell the UI to update, but it is not a security mechanism for revoking access.
+Authorization is checked when a client subscribes, not continuously. If access changes, disconnect the client, or use a transport or application strategy that enforces revocation. A user who signs out or loses access keeps receiving private events until the connection or stream ends, which with the cookie defaults can be 14 days. To bound that, set a lifetime (one hour is a reasonable bound). Both default to `null`, no limit.
+
+```csharp
+builder.Services.AddInertiaLive().AddSignalR(o => o.MaxConnectionLifetime = TimeSpan.FromHours(1));
+// or, for Server-Sent Events:
+builder.Services.AddInertiaLive().AddSse(o => o.MaxStreamLifetime = TimeSpan.FromHours(1));
+```
+
+Past its lifetime a SignalR connection is aborted and reconnects, and an SSE stream ends with a `retry:` delay and resumes with `Last-Event-ID`. Either way every channel is authorized again. A `removed` event can tell the UI to update, but it is not a security mechanism for revoking access.
 
 ---
 
@@ -5463,6 +5472,10 @@ builder.Services.AddInertia(o =>
 ```
 
 Use app-relative URLs with the actual route parameters and query string you expect visitors to use. Each URL and page JSON combination has its own cache entry. Matching the URL, props and asset version lets an anonymous visitor reuse the warmed render.
+
+<Callout type="warning" title="Keep the request's host and scheme out of warmed pages">
+A prewarm request is addressed to the server's own listen address, such as `http://[::]:8080`. It does not go through forwarded headers, so it does not see your public domain. If a shared prop or a server-side head tag (`WithHead`) is built from `Request.Host` or `Request.Scheme`, the warmed page's JSON differs from a visitor's. The visitor then misses the cache, and nothing is logged. Build canonical, Open Graph and other absolute URLs from a configured public origin instead. To check, request a warmed path right after startup: a cache hit is counted as `inertia.ssr.outcomes{inertia.ssr.reason=cache}`.
+</Callout>
 
 Startup prewarm waits up to 60 seconds for app-managed Node.js or Bun processes and embedded renderers. For external sidecars, make the renderer ready before starting the app. The app runs two anonymous HTML requests at a time through its pipeline, with `X-Inertia-Prewarm: 1`. Only cache-enabled responses render during warmup, including pages using render-behind. Redirects and failed paths are logged, and visitors can arrive while warmup is still running.
 

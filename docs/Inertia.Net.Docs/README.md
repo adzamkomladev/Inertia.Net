@@ -1,6 +1,6 @@
 # [Inertia.Net documentation](https://inertia-dotnet.temtem.dev/)
 
-The documentation site is an Inertia.Net app: an ASP.NET Core Minimal API renders `Home`, `Docs/Show` and `NotFound`; the client is React 19 with the Inertia v3 client, Tailwind CSS and MDX content. Bun 1.4+ installs packages, builds the client and SSR bundles, and runs the SSR server. The production container ships Bun and does not need Node.
+The documentation site is an Inertia.Net app: an ASP.NET Core Minimal API renders `Home`, `Docs/Show` and `NotFound`; the client is React 19 with the Inertia v3 client, Tailwind CSS and MDX content. Bun 1.4+ installs packages and builds the client and SSR bundles. Pages are server-rendered inside the ASP.NET Core process with QuickJS (`Inertia.Net.Ssr.QuickJs`), so the production container needs neither Bun nor Node.
 
 ## Run it
 
@@ -19,7 +19,7 @@ bun run build
 dotnet run -c Release
 ```
 
-The production build writes `wwwroot/build` with a Vite manifest and `ssr/ssr.js` with the Bun SSR server. `app.html`, `content/docs`, the built assets and the SSR bundle are copied to the output on publish.
+The production build writes `wwwroot/build` with a Vite manifest and `ssr/embedded.js`, the bundle QuickJS runs. `app.html`, `content/docs`, the built assets and the SSR bundle are copied to the output on publish.
 
 ## Content
 
@@ -59,18 +59,18 @@ Internal links use normal Markdown and are rendered with the Inertia `Link` comp
 
 ## SSR
 
-SSR is enabled by default. `bun run build` writes both the client assets and `ssr/ssr.js`, and ASP.NET Core starts the renderer with `bun ssr/ssr.js` on port 13715. Node is not required.
+SSR is enabled by default. `bun run build` writes the client assets and `ssr/embedded.js` (`vite build --mode embedded-ssr`), and ASP.NET Core renders pages with one QuickJS worker in its own process. Every page is the same for every visitor, so each render is cached for 10 days and served stale for 2 more while it is rendered again; `/` and every docs page are prewarmed at startup. The page that renders a component must not use browser-only or `Intl` APIs outside effects: QuickJS has neither. While `bun run dev` runs, Vite renders pages with `ClientApp/ssr.tsx` instead. With a project reference, build the QuickJS library for your machine first (`eng/quickjs/build-native.sh <rid>`).
 
 ```sh
 bun run build
 dotnet run -c Release
 ```
 
-Set `INERTIA_SSR=0` to disable SSR at build time and runtime; the build then removes any stale `ssr/` output and the app uses client rendering. Keep the renderer on loopback; see the server-side rendering guide in the site content.
+Set `INERTIA_SSR=0` to disable SSR at build time and runtime; the build then removes any stale `ssr/` output and the app uses client rendering.
 
 ## Deploy on Coolify
 
-The docs app includes a production [`Dockerfile`](Dockerfile) that builds the client and SSR bundle with Bun, publishes the ASP.NET Core app, and ships Bun in the runtime image. The container build restores Inertia.Net from NuGet, so it only needs this directory as its build context.
+The docs app includes a production [`Dockerfile`](Dockerfile) that builds the client and SSR bundle with Bun, publishes the ASP.NET Core app for the target platform only, and runs it on the chiseled ASP.NET runtime image (no shell, package manager, Bun or Node). The health check is the app itself (`dotnet Inertia.Net.Docs.dll --healthcheck`). The container build restores Inertia.Net from NuGet, so it only needs this directory as its build context.
 
 1. Create a new resource in Coolify and connect this repository.
 2. Choose **Dockerfile** as the build pack.
@@ -86,8 +86,8 @@ Environment variables:
 |---|---|---|
 | `ASPNETCORE_ENVIRONMENT` | `Production` | Set in the image |
 | `ASPNETCORE_HTTP_PORTS` | `8080` | Set in the image |
-| `INERTIA_SSR` | `1` | Set to `0` to disable the managed Bun SSR server |
-| `INERTIA_SSR_PORT` | `13715` | Internal Bun SSR port |
+| `INERTIA_SSR` | `1` | Set to `0` to disable embedded SSR |
+| `SiteUrl` | `https://inertia-dotnet.temtem.dev` | Public origin for canonical and Open Graph URLs. Fixed rather than taken from the request, so prewarmed SSR renders match what visitors get |
 
 The image exposes `/health` and runs as the non-root `app` user. The site has no persistent data; docs content and built assets are baked into the image, so a redeploy is enough to publish content changes.
 
@@ -102,6 +102,6 @@ To build and run the same image locally:
 cd docs/Inertia.Net.Docs
 docker build -t inertia-net-docs .
 docker run --rm -p 8080:8080 inertia-net-docs
-# client-only, without restarting the Bun renderer
+# client-only
 docker run --rm -p 8080:8080 -e INERTIA_SSR=0 inertia-net-docs
 ```

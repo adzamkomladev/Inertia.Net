@@ -1,4 +1,4 @@
-// bun run build: type-check, build the client bundle, then the SSR bundle.
+// bun run build: type-check, build the client bundle, then the embedded SSR bundle (ssr/embedded.js, run by QuickJS).
 // Set INERTIA_SSR=0 for a client-only build; `process.execPath` is Bun here.
 import { rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -14,5 +14,5 @@ run('node_modules/vite/bin/vite.js', 'build')
 if (process.env.INERTIA_SSR === '0') {
   rmSync('ssr', { recursive: true, force: true })
 } else {
-  run('node_modules/vite/bin/vite.js', 'build', '--ssr')
+  run('node_modules/vite/bin/vite.js', 'build', '--mode', 'embedded-ssr')
 }
