@@ -553,6 +553,10 @@ builder.Services.AddInertia(o =>
 
 Use app-relative URLs with the actual route parameters and query string you expect visitors to use. Each URL and page JSON combination has its own cache entry. Matching the URL, props and asset version lets an anonymous visitor reuse the warmed render.
 
+<Callout type="warning" title="Keep the request's host and scheme out of warmed pages">
+A prewarm request is addressed to the server's own listen address, such as `http://[::]:8080`. It does not go through forwarded headers, so it does not see your public domain. If a shared prop or a server-side head tag (`WithHead`) is built from `Request.Host` or `Request.Scheme`, the warmed page's JSON differs from a visitor's. The visitor then misses the cache, and nothing is logged. Build canonical, Open Graph and other absolute URLs from a configured public origin instead. To check, request a warmed path right after startup: a cache hit is counted as `inertia.ssr.outcomes{inertia.ssr.reason=cache}`.
+</Callout>
+
 Startup prewarm waits up to 60 seconds for app-managed Node.js or Bun processes and embedded renderers. For external sidecars, make the renderer ready before starting the app. The app runs two anonymous HTML requests at a time through its pipeline, with `X-Inertia-Prewarm: 1`. Only cache-enabled responses render during warmup, including pages using render-behind. Redirects and failed paths are logged, and visitors can arrive while warmup is still running.
 
 Inject `IInertiaSsrPrewarmer` and call `WarmAsync(["/todos", "/todos?page=2"], cancellationToken)` to warm URLs later, for example after `ClearSsrAsync()`. The default cache is per app instance. A shared cache store makes matching warmed entries available to other instances.
