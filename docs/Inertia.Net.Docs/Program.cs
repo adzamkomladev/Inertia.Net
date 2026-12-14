@@ -1,7 +1,24 @@
 using System.Collections.Concurrent;
 using Microsoft.AspNetCore.HttpOverrides;
 
-// Bun SSR is enabled by default; set INERTIA_SSR=0 for client-only rendering.
+// `Inertia.Net.Docs --healthcheck`: the container health check. The chiseled image has no shell or curl,
+// so the app asks its own running instance for /health and exits 0 or 1 without starting a host.
+if (args is ["--healthcheck"])
+{
+    var port = Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS")?.Split(';', ',')[0] ?? "8080";
+    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+    try
+    {
+        using var response = await http.GetAsync(new Uri($"http://127.0.0.1:{port}/health"));
+        return response.IsSuccessStatusCode ? 0 : 1;
+    }
+    catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+    {
+        return 1;
+    }
+}
+
+// Embedded SSR (QuickJS, ssr/embedded.js) is enabled by default; set INERTIA_SSR=0 for client-only rendering.
 var ssr = Environment.GetEnvironmentVariable("INERTIA_SSR") != "0";
 var development = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Development";
 
@@ -23,24 +40,32 @@ builder.Services.AddInertia(o =>
 {
     o.Share("appName", "Inertia.Net");
     o.Share("version", typeof(InertiaHeaders).Assembly.GetName().Version!.ToString(3));
-    o.Share("baseUrl", ctx => $"{ctx.Request.Scheme}://{ctx.Request.Host}{ctx.Request.PathBase}");
     o.Vite.Prefetch = VitePrefetch.Waterfall;
     o.Pages.Directory = "ClientApp/pages";
     o.TypeScript.RoutesOutputPath = "ClientApp/types/routes.ts"; // written in Development, or with --inertia-types
-    o.Ssr.BundlePath = "ssr/ssr.js";
     if (ssr)
     {
-        // The SSR bundle is self-contained; Bun runs it without Node or node_modules.
-        o.Ssr.UseNodeProcess(n =>
+        // Rendered inside this process: no Node or Bun at run time. Every page is the same for every visitor, so each render
+        // is cached for 10 days and served stale for 2 more while it is rendered again; one worker is enough.
+        o.Ssr.UseQuickJs(q => q.Workers = 1);
+        o.Ssr.Cache.Duration = TimeSpan.FromDays(10);
+        o.Ssr.Cache.StaleFor = TimeSpan.FromDays(2);
+        // Every page is rendered once at startup, so no visitor waits for a render after a deploy.
+        o.Ssr.Cache.PrewarmPaths.Add("/");
+        foreach (var slug in DocsCatalog.All(builder.Environment).Keys)
         {
-            n.Executable = "bun";
-            n.BasePort = int.Parse(Environment.GetEnvironmentVariable("INERTIA_SSR_PORT") ?? "13715", System.Globalization.CultureInfo.InvariantCulture);
-        });
+            o.Ssr.Cache.PrewarmPaths.Add($"/docs/{slug}");
+        }
     }
 });
 if (development)
 {
     builder.Services.AddInertiaDevTools();
+}
+
+if (builder.Configuration["SiteUrl"] is { Length: > 0 } siteUrl)
+{
+    Seo.SiteUrl = siteUrl.TrimEnd('/');
 }
 
 var app = builder.Build();
@@ -69,7 +94,7 @@ app.MapGet("/", (HttpContext http) => Render("Home").WithHead(Seo.Tags(http,
     "Inertia.Net — React, Vue and Svelte for ASP.NET Core",
     "Inertia.Net lets .NET developers build React, Vue and Svelte frontends on ASP.NET Core without writing a separate API.")))
     .WithName("home");
-app.MapGet("/health", () => Results.Ok("ok"));
+app.MapGet("/health", () => Results.Text("ok"));
 app.MapMethods("/docs", ["GET", "HEAD"], () => Results.Redirect("/docs/introduction"));
 // The 1.12.0 package READMEs link the page under its first name.
 app.MapMethods("/docs/ssr-quickjs", ["GET", "HEAD"], () => Results.Redirect("/docs/embedded-ssr", permanent: true));
@@ -80,7 +105,8 @@ app.MapGet("/docs/{**slug}", (string slug, HttpContext http, IWebHostEnvironment
         : NotFound(http)).WithName("docs.show");
 app.MapFallback(NotFound);
 
-app.Run();
+await app.RunAsync();
+return 0;
 
 static IResult NotFound(HttpContext http) => Render("NotFound").WithStatusCode(404).WithHead(Seo.Tags(http,
     "Page not found — Inertia.Net", "The requested page is not part of the Inertia.Net documentation.", noIndex: true));
@@ -93,16 +119,14 @@ internal static class DocsCatalog
 {
     private static readonly ConcurrentDictionary<string, Dictionary<string, DocInfo>> Cache = new(StringComparer.Ordinal);
 
-    public static DocInfo? Find(IWebHostEnvironment environment, string slug)
-    {
-        var root = Path.Combine(environment.ContentRootPath, "content", "docs");
-        var pages = Cache.GetOrAdd(root, static path => !Directory.Exists(path)
+    public static DocInfo? Find(IWebHostEnvironment environment, string slug) => All(environment).GetValueOrDefault(slug.Trim('/'));
+
+    /// <summary>Every page by slug.</summary>
+    public static Dictionary<string, DocInfo> All(IWebHostEnvironment environment) =>
+        Cache.GetOrAdd(Path.Combine(environment.ContentRootPath, "content", "docs"), static path => !Directory.Exists(path)
             ? new Dictionary<string, DocInfo>(StringComparer.Ordinal)
             : Directory.EnumerateFiles(path, "*.mdx", SearchOption.AllDirectories).ToDictionary(
                 file => Path.GetRelativePath(path, file).Replace('\\', '/')[..^4], Read, StringComparer.Ordinal));
-
-        return pages.GetValueOrDefault(slug.Trim('/'));
-    }
 
     // The "key: value" lines between the leading "---" fences; values are plain text in this site's pages.
     private static DocInfo Read(string file)
@@ -117,12 +141,16 @@ internal static class DocsCatalog
 /// <summary>The page's title, description, canonical URL, Open Graph and Twitter tags, set on the server (<c>serverHead</c>).</summary>
 internal static class Seo
 {
+    /// <summary>
+    /// The site's public origin (configuration <c>SiteUrl</c>). Not the request's host: the head is part of the page JSON, which keys
+    /// the SSR cache, so a host-dependent head would make prewarmed renders (requested on the listen address) miss for visitors.
+    /// </summary>
+    public static string SiteUrl { get; set; } = "https://inertia-dotnet.temtem.dev";
+
     public static Action<InertiaHead> Tags(HttpContext http, string title, string description, string? section = null, bool noIndex = false) => head =>
     {
-        var request = http.Request;
-        var baseUrl = $"{request.Scheme}://{request.Host}{request.PathBase}";
-        var canonical = baseUrl + request.Path;
-        var image = baseUrl + "/og.png";
+        var canonical = SiteUrl + http.Request.PathBase + http.Request.Path;
+        var image = SiteUrl + "/og.png";
         head.Title(title)
             .Meta("description", description)
             .Link("canonical", canonical)

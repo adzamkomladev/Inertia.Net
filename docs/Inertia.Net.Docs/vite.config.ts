@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import inertia from '@inertiajs/vite'
 import mdx from '@mdx-js/rollup'
@@ -32,47 +33,55 @@ function hotFile(): Plugin {
   }
 }
 
-export default defineConfig(({ command, isSsrBuild }) => ({
-  base: command === 'build' ? '/build/' : '/',
-  publicDir: false,
-  plugins: [
-    mdx({
-      remarkPlugins: [remarkGfm, remarkFrontmatter, [remarkMdxFrontmatter, { name: 'frontmatter' }]],
-      rehypePlugins: [
-        rehypeSlug,
-        [
-          rehypeShiki,
-          {
-            themes: { light: 'github-light', dark: 'github-dark' },
-            defaultColor: false,
-            addLanguageClass: true,
-            fallbackLanguage: 'text',
-          },
-        ],
+const content = () =>
+  mdx({
+    remarkPlugins: [remarkGfm, remarkFrontmatter, [remarkMdxFrontmatter, { name: 'frontmatter' }]],
+    rehypePlugins: [
+      rehypeSlug,
+      [
+        rehypeShiki,
+        {
+          themes: { light: 'github-light', dark: 'github-dark' },
+          defaultColor: false,
+          addLanguageClass: true,
+          fallbackLanguage: 'text',
+        },
       ],
-    }),
-    react(),
-    tailwindcss(),
-    inertia({
-      ssr: {
-        entry: 'ClientApp/ssr.tsx',
-        host: '127.0.0.1',
-        port: Number(process.env.INERTIA_SSR_PORT ?? 13715),
-      },
-    }),
-    hotFile(),
-  ],
-  server: { port: 5170, strictPort: true, origin: 'http://localhost:5170' },
-  // Bundle the SSR dependencies so the published bundle runs with only Node (the container does not ship node_modules).
-  ssr: isSsrBuild ? { noExternal: true } : undefined,
-  build: isSsrBuild
-    ? { outDir: 'ssr', emptyOutDir: true }
-    : {
-        outDir: 'wwwroot/build',
+    ],
+  })
+
+export default defineConfig(({ command, mode }) => {
+  if (command === 'build' && mode === 'embedded-ssr') {
+    // ssr/embedded.js: one classic script that QuickJS runs inside the ASP.NET Core process (no Node or Bun at run time).
+    // React's legacy string renderer works without Web Streams.
+    const reactDom = path.dirname(createRequire(import.meta.url).resolve('react-dom/package.json'))
+    return {
+      base: '/build/', // the same asset URLs as the client bundle, so hydration matches
+      publicDir: false,
+      plugins: [content(), react()],
+      resolve: { alias: { 'react-dom/server': path.join(reactDom, 'cjs/react-dom-server-legacy.browser.production.js') } },
+      define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+      build: {
+        lib: { entry: 'ClientApp/embedded.tsx', formats: ['iife'], name: 'InertiaSsr', fileName: () => 'embedded.js' },
+        outDir: 'ssr',
         emptyOutDir: true,
-        manifest: true,
-        // The docs bundle intentionally includes every MDX page so Inertia navigation is instant.
-        chunkSizeWarningLimit: 1400,
-        rolldownOptions: { input: 'ClientApp/app.tsx' },
       },
-}))
+    }
+  }
+
+  return {
+    base: command === 'build' ? '/build/' : '/',
+    publicDir: false,
+    // In development the Vite dev server renders pages with ClientApp/ssr.tsx.
+    plugins: [content(), react(), tailwindcss(), inertia({ ssr: { entry: 'ClientApp/ssr.tsx' } }), hotFile()],
+    server: { port: 5170, strictPort: true, origin: 'http://localhost:5170' },
+    build: {
+      outDir: 'wwwroot/build',
+      emptyOutDir: true,
+      manifest: true,
+      // The docs bundle intentionally includes every MDX page so Inertia navigation is instant.
+      chunkSizeWarningLimit: 1400,
+      rolldownOptions: { input: 'ClientApp/app.tsx' },
+    },
+  }
+})

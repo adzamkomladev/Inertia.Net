@@ -6,8 +6,7 @@
   "scripts": {
     "generate:docs": "bun scripts/generate-docs.mjs",
     "dev": "bun run generate:docs && vite",
-    "build": "bun run generate:docs && bun scripts/build.mjs",
-    "ssr": "bun ssr/ssr.js"
+    "build": "bun run generate:docs && bun scripts/build.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
@@ -37,6 +36,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "core-js": "^3.51.0",
     "rehype-slug": "^6.0.0",
     "remark-frontmatter": "^5.0.0",
     "remark-mdx-frontmatter": "^6.0.0",

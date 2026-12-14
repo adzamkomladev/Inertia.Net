@@ -457,7 +457,13 @@ export type BarDatum = { label: string; value: number; note?: string }
 type BarGroup = { label: string; values: number[] }
 type BarSeries = { label: string; color: string }
 
-const fmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
+// Like Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }); the embedded QuickJS renderer has no Intl.
+const fmt = {
+  format: (value: number) => {
+    const [whole, fraction] = String(Math.round(value * 100) / 100).split('.')
+    return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? `.${fraction}` : '')
+  },
+}
 
 /** Horizontal bar chart with one shared scale. Labels and values remain visible without animation. */
 export function Bars({
