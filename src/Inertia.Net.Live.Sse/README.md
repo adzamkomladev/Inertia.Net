@@ -99,6 +99,7 @@ the `connected` event, and the client logs a warning for it. The other channels 
 | `MaxChannelNameLength` | `200` | A longer channel name is refused. |
 | `MaxQueuedEvents` | `256` | Events waiting for a slow client. When the queue is full, the stream closes, and the client reconnects and resumes (or reloads its live props past the replay buffer). |
 | `HeartbeatInterval` | 15 seconds | How often an idle stream gets `ping`. |
+| `MaxStreamLifetime` | `null` | The longest one stream stays open. Past it the stream ends with a `retry:` delay, and the client reconnects, resumes and has its channels authorized again. |
 | `ReplayBufferBytes` | 4 MiB | The latest events this instance keeps for streams that reconnect with `Last-Event-ID`. 0 turns event ids and replay off. |
 | `AllowedOrigins` | empty | Origins allowed to connect besides the app's own. |
 
@@ -108,6 +109,9 @@ the `connected` event, and the client logs a warning for it. The other channels 
   headers behind a proxy so the check sees the external scheme and host.
 - **Authentication expiry.** A stream ends when its authentication ticket expires. The client reconnects, and each channel is
   authorized again. Authorization runs when the stream opens, so a change in permissions takes effect on the next stream.
+- **Revoking access.** A user who signs out or loses access keeps an open stream, and its private events, until the stream ends:
+  with the cookie defaults that can be 14 days. Set `o.MaxStreamLifetime` (one hour is a reasonable bound), or close the user's
+  streams when they sign out.
 - **Same values for everyone.** Every subscriber of a channel receives the same published values. When a value depends on the user,
   publish without values and let each client reload its own.
 - **`X-Socket-Id` is client-supplied.** It is only ever used to leave a connection out, never to identify a user.

@@ -42,6 +42,7 @@ public static class InertiaLiveSseExtensions
             .Validate(o => o.MaxChannelNameLength > 0, "InertiaLiveSseOptions.MaxChannelNameLength must be positive.")
             .Validate(o => o.MaxQueuedEvents > 0, "InertiaLiveSseOptions.MaxQueuedEvents must be positive.")
             .Validate(o => o.HeartbeatInterval > TimeSpan.Zero, "InertiaLiveSseOptions.HeartbeatInterval must be positive.")
+            .Validate(o => o.MaxStreamLifetime is null || o.MaxStreamLifetime > TimeSpan.Zero, "InertiaLiveSseOptions.MaxStreamLifetime must be positive.")
             .Validate(o => o.ReplayBufferBytes >= 0, "InertiaLiveSseOptions.ReplayBufferBytes must not be negative.")
             .ValidateOnStart();
         // Only an app-registered policy may serve as the shared fallback.
@@ -132,6 +133,10 @@ public static class InertiaLiveSseExtensions
         var lastEventId = http.Request.Headers["Last-Event-ID"] is { Count: > 0 } header ? header.ToString() : http.Request.Query["lastEventId"].ToString();
         var resumed = connections.Add(connection, lastEventId);
         if (stopping.IsCancellationRequested) SseLiveConnections.CloseWithRetry(connection); // added after CloseAll ran
+        // Past its lifetime the stream ends as on shutdown, so the reconnect authorizes its channels again.
+        using var lifetime = options.MaxStreamLifetime is { } maxLifetime
+            ? clock.CreateTimer(static state => SseLiveConnections.CloseWithRetry((SseConnection)state!), connection, maxLifetime, Timeout.InfiniteTimeSpan)
+            : null;
         try
         {
             // The headers TypedResults.ServerSentEvents sets; its string items would re-encode every event per subscriber.
@@ -141,15 +146,8 @@ public static class InertiaLiveSseExtensions
             response.Headers.Pragma = "no-cache";
             response.Headers.ContentEncoding = "identity";
             http.Features.GetRequiredFeature<IHttpResponseBodyFeature>().DisableBuffering();
-            // Written straight to the response pipe: one copy per subscriber, and one flush per run of queued events.
-            var body = response.BodyWriter;
-            await foreach (var item in StreamAsync(connection, Connected(id, refused, resumed), options.HeartbeatInterval, expires, clock, aborted.Token))
-            {
-                WriteEvent(body, item);
-                if (!connection.Queue.Reader.TryPeek(out var next) || ReferenceEquals(next, Ping)) await body.FlushAsync(aborted.Token);
-            }
-
-            await body.FlushAsync(aborted.Token);
+            await WriteStreamAsync(response.BodyWriter, connection,
+                StreamAsync(connection, Connected(id, refused, resumed), options.HeartbeatInterval, expires, clock, aborted.Token), aborted.Token);
         }
         catch (OperationCanceledException) when (aborted.IsCancellationRequested)
         {
@@ -162,6 +160,29 @@ public static class InertiaLiveSseExtensions
             connections.Remove(connection);
             connection.Ended();
         }
+    }
+
+    /// <summary>The most bytes written to a stream before it is flushed, even while more events are queued.</summary>
+    internal const int FlushThreshold = 64 * 1024;
+
+    // Written straight to the response pipe: one copy per subscriber, and one flush per run of queued events, or per FlushThreshold
+    // bytes: a reader that stops reading cannot make the loop buffer its whole queue and replay before the first flush waits on it.
+    internal static async Task WriteStreamAsync(System.IO.Pipelines.PipeWriter body, SseConnection connection,
+        IAsyncEnumerable<SseItem<ReadOnlyMemory<byte>>> items, CancellationToken cancellationToken)
+    {
+        var unflushed = 0L;
+        await foreach (var item in items)
+        {
+            WriteEvent(body, item);
+            unflushed += item.Data.Length + 32; // an event other than inertia adds its field names and a retry: line
+            if (unflushed >= FlushThreshold || !connection.Queue.Reader.TryPeek(out var next) || ReferenceEquals(next, Ping))
+            {
+                await body.FlushAsync(cancellationToken);
+                unflushed = 0;
+            }
+        }
+
+        await body.FlushAsync(cancellationToken);
     }
 
     // A blocked response write cannot reach the iterator's deadline checks. Abort it independently.

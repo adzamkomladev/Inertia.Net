@@ -51,6 +51,7 @@ public sealed class InertiaRedisCacheOptions
 internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IInertiaAddStore, IDisposable
 {
     private const int RemoveBatch = 256;
+    private const int ScanPage = 1024; // keys per SCAN reply when clearing a kind: fewer round trips; deletes still go 256 at a time
     private const string SsrIndex = "ssr-index"; // never matches a kind's SCAN pattern (inertia:ssr:*)
     private const string Version = "v2:";
     private const byte Raw = 0, Brotli = 1; // the first byte of every stored value
@@ -195,11 +196,18 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     private volatile bool _mgetDenied;
     private readonly string _prefix;
 
+    // Each key's fixed start, encoded once: Prepend keeps it as bytes in front of the key's own text, so no key string is built per call.
+    private readonly RedisKey _propKey, _ssrKey, _propTagsKey, _ssrTagsKey;
+
     public RedisInertiaCacheStore(IOptions<InertiaRedisCacheOptions> options, IServiceProvider services)
     {
         _options = options.Value;
         _ownsConnection = _options.Configuration is not null;
         _prefix = _options.KeyPrefix + Version;
+        _propKey = Utf8(_prefix + "inertia:prop:");
+        _ssrKey = Utf8(_prefix + "inertia:ssr:");
+        _propTagsKey = Utf8(_prefix + "tags:inertia:prop:");
+        _ssrTagsKey = Utf8(_prefix + "tags:inertia:ssr:");
         _connection = _options.Configuration is { } configuration
             ? ConnectionMultiplexer.Connect(configuration)
             : (IConnectionMultiplexer?)services.GetService(typeof(IConnectionMultiplexer))
@@ -215,8 +223,12 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
 
     private string Prefix => _prefix;
 
-    // The entry's Redis key in one string: no intermediate key.ToString().
-    private string Name(InertiaCacheKey key) => string.Concat(_prefix, key.Kind == InertiaCacheEntryKind.Ssr ? "inertia:ssr:" : "inertia:prop:", key.Value);
+    private static RedisKey Utf8(string value) => System.Text.Encoding.UTF8.GetBytes(value);
+
+    // The entry's Redis key, and the key of its tag index: the same bytes as Prefix + key.ToString() (+ "tags:"), without building them.
+    private RedisKey Name(InertiaCacheKey key) => ((RedisKey)key.Value).Prepend(key.Kind == InertiaCacheEntryKind.Ssr ? _ssrKey : _propKey);
+
+    private RedisKey TagsName(InertiaCacheKey key) => ((RedisKey)key.Value).Prepend(key.Kind == InertiaCacheEntryKind.Ssr ? _ssrTagsKey : _propTagsKey);
 
     // Without a cap no SSR index is kept, and removals send no sorted-set command (a cache ACL need not allow one). With it, removals
     // drop index members with pcall: a denied ZREM leaves a stale member that expires, never a half-done removal.
@@ -237,14 +249,13 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     // so the next fill's "write if absent" stores a fresh one instead of finding the key taken until it expires.
     private void DropUnreadable(InertiaCacheKey key, byte[] stored)
     {
-        var member = key.ToString();
         _ = DropAsync();
 
         async Task DropAsync()
         {
             try
             {
-                await Database.ScriptEvaluateAsync(RemoveUnreadable.ExecutableScript, [Prefix + member, Prefix + "tags:" + member], [Prefix, IndexesSsr, stored]);
+                await Database.ScriptEvaluateAsync(RemoveUnreadable.ExecutableScript, [Name(key), TagsName(key)], [Prefix, IndexesSsr, stored]);
             }
             catch (Exception)
             {
@@ -255,13 +266,13 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
 
     // One MGET for a page's cached props instead of a GET each. On Redis Cluster the keys share a slot only through a hash tag in KeyPrefix;
     // without one, or when an ACL or the client's CommandMap denies MGET, each key is read on its own (pipelined, as before).
-    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+    public async ValueTask<ReadOnlyMemory<byte>?[]> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var names = new RedisKey[keys.Length];
         for (var i = 0; i < keys.Length; i++) names[i] = Name(keys[i]);
         var database = Database;
-        var values = new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>(keys.Length);
+        var values = new ReadOnlyMemory<byte>?[keys.Length];
         if (!_mgetDenied && SharesSlots)
         {
             try
@@ -269,7 +280,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
                 var stored = await database.StringGetAsync(names);
                 for (var i = 0; i < keys.Length; i++)
                 {
-                    if (DecodeMemory(stored[i]) is { } value) values[keys[i]] = value;
+                    if (DecodeMemory(stored[i]) is { } value) values[i] = value;
                     else if (!stored[i].IsNull) DropUnreadable(keys[i], (byte[])stored[i]!);
                 }
 
@@ -296,7 +307,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
             try
             {
                 var stored = await reads[i];
-                if (DecodeMemory(stored) is { } value) values[keys[i]] = value;
+                if (DecodeMemory(stored) is { } value) values[i] = value;
                 else if (!stored.IsNull) DropUnreadable(keys[i], (byte[])stored!);
                 succeeded++;
             }
@@ -393,7 +404,6 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
             return true;
         }
 
-        var member = key.ToString();
         var stored = Encode(value, _options.CompressionThreshold);
         var tags = options.Tags;
         if (tags.Count > 0)
@@ -405,17 +415,24 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
 
         // The SSR index joins the entry's own script, so an entry and its place under the cap change together.
         var cap = key.Kind == InertiaCacheEntryKind.Ssr && _options.MaxSsrEntries is { } max ? max : 0;
+        if (tags.Count == 0 && ifAbsent && cap == 0)
+        {
+            // A fill of an untagged entry: one SET NX instead of the script. It leaves a tag index that Redis kept after evicting the
+            // entry (maxmemory), so removing one of those old tags later also drops this entry: at worst one extra reload.
+            return await Database.StringSetAsync(Name(key), stored, TimeSpan.FromMilliseconds(ttl), When.NotExists);
+        }
+
         if (tags.Count == 0)
         {
             return (int)await Database.ScriptEvaluateAsync((ifAbsent ? AddUntagged : SetUntagged).ExecutableScript,
-                cap > 0 ? [Prefix + member, Prefix + "tags:" + member, Prefix + SsrIndex] : [Prefix + member, Prefix + "tags:" + member],
+                cap > 0 ? [Name(key), TagsName(key), Prefix + SsrIndex] : [Name(key), TagsName(key)],
                 cap > 0 ? [stored, ttl, Prefix, cap] : [stored, ttl, Prefix]) == 1;
         }
 
         var keys = new RedisKey[tags.Count + (cap > 0 ? 3 : 2)];
         var args = new RedisValue[tags.Count + 5];
-        keys[0] = Prefix + member;
-        keys[1] = Prefix + "tags:" + member;
+        keys[0] = Name(key);
+        keys[1] = TagsName(key);
         args[0] = stored;
         args[1] = ttl;
         args[2] = Prefix;
@@ -434,8 +451,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     public async ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var member = key.ToString();
-        await Database.ScriptEvaluateAsync(Remove.ExecutableScript, [Prefix + member, Prefix + "tags:" + member], [Prefix, IndexesSsr]);
+        await Database.ScriptEvaluateAsync(Remove.ExecutableScript, [Name(key), TagsName(key)], [Prefix, IndexesSsr]);
     }
 
     public async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
@@ -463,7 +479,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         var batch = new List<RedisKey>(RemoveBatch);
         foreach (var server in _connection.GetServers().Where(static s => !s.IsReplica))
         {
-            await foreach (var key in server.KeysAsync(database, pattern, RemoveBatch).WithCancellation(cancellationToken))
+            await foreach (var key in server.KeysAsync(database, pattern, ScanPage).WithCancellation(cancellationToken))
             {
                 batch.Add(key);
                 if (batch.Count == RemoveBatch) await RemoveBatchAsync(batch);

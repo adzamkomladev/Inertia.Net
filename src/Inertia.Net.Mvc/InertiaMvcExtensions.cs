@@ -47,7 +47,7 @@ public sealed class InertiaMvcOptions
 public static class InertiaMvcExtensions
 {
     /// <summary>
-    /// Adds <see cref="InertiaModelStateFilter"/> as a global filter and, with <see cref="InertiaMvcOptions.UseRazorRootView"/>, the Razor root view.
+    /// Adds the <see cref="InertiaModelStateFilter"/> behavior as a global filter (a synchronous form of it) and, with <see cref="InertiaMvcOptions.UseRazorRootView"/>, the Razor root view.
     /// Call it after <c>AddControllers()</c> / <c>AddControllersWithViews()</c> (the Razor root view needs the latter) and <c>AddInertia()</c>.
     /// <c>[ApiController]</c> controllers are covered too: for Inertia requests the automatic 400 is replaced by the same redirect back.
     /// </summary>
@@ -58,7 +58,7 @@ public static class InertiaMvcExtensions
         configure?.Invoke(options);
 
         builder.Services.AddSingleton(options);
-        builder.AddMvcOptions(o => o.Filters.Add(new InertiaModelStateFilter()));
+        builder.AddMvcOptions(o => o.Filters.Add(new InertiaSyncModelStateFilter()));
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IRouteBodySource, MvcRouteBodySource>());
 
         // ModelStateInvalidFilter (the [ApiController] 400) runs before global filters, so it is wrapped rather than followed.

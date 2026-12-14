@@ -103,8 +103,10 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
         await expired.ExecuteNonQueryAsync(Ct);
 
         var rows = await ((PostgresInertiaCacheStore)store).GetManyAsync([Prop("b"), Prop("missing"), Prop("a")], Ct);
-        Assert.Equal([1], Assert.Single(rows).Value.ToArray());
-        Assert.Equal(Prop("a"), Assert.Single(rows).Key);
+        Assert.Equal(3, rows.Length);
+        Assert.Null(rows[0]);
+        Assert.Null(rows[1]);
+        Assert.Equal([1], rows[2]!.Value.ToArray());
     }
 
     // A fill stores in one statement: over nothing, an expired row or a row in another format (a miss to readers), never over a live entry.

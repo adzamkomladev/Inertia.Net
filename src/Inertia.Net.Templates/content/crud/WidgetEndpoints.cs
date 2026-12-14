@@ -53,9 +53,13 @@ public static class WidgetEndpoints
 
         group.MapGet("/create", () => Render(new WidgetsFormPage(null))).WithName("widgets.create");
 
-        group.MapPost("/", (HttpContext http, WidgetStore store, WidgetInput input) =>
+        group.MapPost("/", IResult (HttpContext http, WidgetStore store, WidgetInput input) =>
         {
-            store.Add(input.Name!, input.Notes);
+            if (store.Add(input.Name!, input.Notes) is null)
+            {
+                return Back("/widget-path/create").WithErrors(new Dictionary<string, string> { ["name"] = "The demo list is full. Delete a widget before adding another." });
+            }
+
             http.Inertia().Flash("success", "Widget created");
             return Results.Redirect("/widget-path");
         }).WithInertiaValidation().WithName("widgets.store");
@@ -107,10 +111,15 @@ public sealed class WidgetStore
         }
     }
 
-    public Widget Add(string name, string? notes)
+    // The list lives in memory and anyone can post to it: keep it bounded until it is backed by a database.
+    private const int Capacity = 100;
+
+    /// <summary>Adds a widget; null when the list already holds <see cref="Capacity"/> of them.</summary>
+    public Widget? Add(string name, string? notes)
     {
         lock (_lock)
         {
+            if (_items.Count >= Capacity) return null;
             var item = new Widget(_nextId++, name, notes);
             _items.Add(item);
             return item;

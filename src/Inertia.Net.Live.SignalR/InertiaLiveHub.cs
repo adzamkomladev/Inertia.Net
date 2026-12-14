@@ -11,13 +11,21 @@ namespace Inertia.Net.Live.SignalR;
 /// </summary>
 public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalRExtensions.HubPolicy)] ILiveChannelAuthorizer authorizer, IOptions<InertiaLiveSignalROptions> options, ILogger<InertiaLiveHub> logger) : Hub
 {
-    private static readonly object SubscriptionsKey = new();
+    private static readonly object SubscriptionsKey = new(), LifetimeKey = new();
 
     /// <inheritdoc />
     public override Task OnConnectedAsync()
     {
         // Tracked so a backplane gap can abort this instance's connections (the hub's constructor is public API, so not injected there).
         Connections?.Add(Context);
+        // Past its lifetime the connection is aborted, so the client's reconnect authorizes its channels again.
+        if (options.Value.MaxConnectionLifetime is { } lifetime)
+        {
+            var clock = Context.GetHttpContext()?.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+            var timer = clock.CreateTimer(static state => ((HubCallerContext)state!).Abort(), Context, lifetime, Timeout.InfiniteTimeSpan);
+            lock (Context.Items) Context.Items[LifetimeKey] = timer;
+        }
+
         return Task.CompletedTask;
     }
 
@@ -25,6 +33,9 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
     public override Task OnDisconnectedAsync(Exception? exception)
     {
         Connections?.Remove(Context);
+        ITimer? timer;
+        lock (Context.Items) timer = Context.Items.TryGetValue(LifetimeKey, out var value) ? value as ITimer : null;
+        timer?.Dispose();
         return Task.CompletedTask;
     }
 

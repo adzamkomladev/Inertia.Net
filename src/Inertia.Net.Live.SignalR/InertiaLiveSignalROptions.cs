@@ -28,6 +28,14 @@ public sealed class InertiaLiveSignalROptions
     /// </summary>
     public bool AllowExternalHubLifetimeManager { get; set; }
 
+    /// <summary>
+    /// The longest one hub connection stays open. Channels are authorized when they are subscribed, so a user who signs out or loses
+    /// access keeps receiving private events while the connection lasts: set this (or abort the user's connections on sign-out) to
+    /// bound that. A connection past it is aborted; the client reconnects and subscribes again, which authorizes its channels again.
+    /// Null (the default) for no limit; must be positive when set.
+    /// </summary>
+    public TimeSpan? MaxConnectionLifetime { get; set; }
+
     internal Func<IServiceProvider, ILiveChannelAuthorizer>? AuthorizerFactory { get; private set; }
 
     /// <summary>Uses <typeparamref name="TAuthorizer"/>, created per hub invocation with constructor injection, to authorize channels.</summary>

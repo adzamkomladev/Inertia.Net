@@ -9,7 +9,7 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.13.7** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.13.8** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
 See the [changelog](CHANGELOG.md) for release history.
 
@@ -47,7 +47,7 @@ See the [changelog](CHANGELOG.md) for release history.
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.7
+dotnet new install Inertia.Net.Templates@1.13.8
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -261,7 +261,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.7
+dotnet new install Inertia.Net.Templates@1.13.8
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -450,22 +450,22 @@ For Minimal APIs, install only `Inertia.Net` to get started. Add the MVC or Fast
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.13.7
-dotnet add package Inertia.Net.Mvc --version 1.13.7 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.13.7 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.7 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.13.7 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.13.7 # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.13.7 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.13.7 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.13.7 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.13.7 # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.7 # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.13.7      # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.7 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.13.8
+dotnet add package Inertia.Net.Mvc --version 1.13.8 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.13.8 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.8 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.13.8 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.13.8 # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.13.8 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.13.8 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.13.8 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.13.8 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.8 # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.13.8      # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.8 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.13.7` for all Inertia.Net packages. Inertia.Net 1.13.7 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.13.8` for all Inertia.Net packages. Inertia.Net 1.13.8 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 

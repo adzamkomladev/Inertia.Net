@@ -39,6 +39,17 @@ public sealed class MvcModelStateTests
     }
 
     [Fact]
+    public async Task AddInertiaMvc_registers_the_synchronous_global_filter_and_not_the_async_one()
+    {
+        await using var app = await StartAsync();
+        var filters = app.App.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Mvc.MvcOptions>>().Value.Filters;
+        Assert.Single(filters, filter => filter is InertiaSyncModelStateFilter);
+        Assert.DoesNotContain(filters, filter => filter is InertiaModelStateFilter);
+        Assert.IsAssignableFrom<Microsoft.AspNetCore.Mvc.Filters.IActionFilter>(filters.Single(filter => filter is InertiaSyncModelStateFilter));
+        Assert.IsAssignableFrom<Microsoft.AspNetCore.Mvc.Filters.IPageFilter>(filters.Single(filter => filter is InertiaSyncModelStateFilter));
+    }
+
+    [Fact]
     public async Task Non_inertia_requests_keep_the_controllers_own_answer()
     {
         await using var app = await StartAsync();

@@ -129,7 +129,7 @@ See [Live props at scale](https://inertia-dotnet.temtem.dev/docs/live-props-at-s
 
 ## Security
 
-By default a connection may subscribe to 64 channels (`MaxSubscriptionsPerConnection`), and channel names may be 200 characters (`MaxChannelNameLength`). Configure trusted forwarded headers behind a proxy so origin checks see the external scheme and host. The hub checks access on each subscription and on reconnect. If a repeat subscription is denied, the hub removes the connection from that channel. Permission changes alone do not trigger a check, so disconnect affected clients when revocation must take effect immediately.
+By default a connection may subscribe to 64 channels (`MaxSubscriptionsPerConnection`), and channel names may be 200 characters (`MaxChannelNameLength`). Configure trusted forwarded headers behind a proxy so origin checks see the external scheme and host. The hub checks access on each subscription and on reconnect. If a repeat subscription is denied, the hub removes the connection from that channel. Permission changes alone do not trigger a check, so disconnect affected clients when revocation must take effect immediately. To bound how long a signed-out user or one who lost access keeps receiving private events, set `o.MaxConnectionLifetime` (for example one hour): a connection past it is aborted, and the client reconnects and subscribes again, which authorizes each channel again.
 
 - **Origin check.** Browsers do not apply CORS to WebSockets, and the hub authenticates with the app's cookie. A request whose `Origin`
   is neither the app's own nor in `o.AllowedOrigins` gets 403. That check stands in for CSRF protection, so `UseInertiaAntiforgery()`

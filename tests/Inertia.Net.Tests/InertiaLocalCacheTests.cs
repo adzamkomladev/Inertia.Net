@@ -90,7 +90,7 @@ public sealed class InertiaLocalCacheTests
         for (var i = 0; i < 100; i++) local.Offer(Key, ["t"], first, oldGeneration, 0);
         Assert.Same(replacement, local.TryGet(Key, 999));
         Assert.Null(local.TryGet(Key, 1000));
-        Assert.Equal(replacement.Length, local.Bytes);
+        Assert.Equal(InertiaLocalCache.Cost(Key, replacement.Length), local.Bytes);
         local.InvalidateKey(Key);
         Assert.Equal(0, local.Bytes);
         local.Offer(Key, ["t"], replacement, oldGeneration, 0);
@@ -110,7 +110,7 @@ public sealed class InertiaLocalCacheTests
         local.Offer(Key, [], reply.AsMemory(1, 19), 0, 99);
         Array.Clear(reply);
         Assert.Equal(Entry(100), local.TryGet(Key, 99));
-        Assert.Equal(19, local.Bytes);
+        Assert.Equal(InertiaLocalCache.Cost(Key, 19), local.Bytes);
         Assert.Null(local.TryGet(Key, 100));
     }
 
@@ -141,11 +141,61 @@ public sealed class InertiaLocalCacheTests
                 else local.Offer(key, ["t"], worker % 2 == 0 ? small : large, local.Generation, 0);
             }
         }, TestContext.Current.CancellationToken)));
-        Assert.Equal(keys.Sum(key => local.TryGet(key, 0)?.LongLength ?? 0), local.Bytes);
+        Assert.Equal(keys.Sum(key => local.TryGet(key, 0) is { } value ? InertiaLocalCache.Cost(key, value.Length) : 0), local.Bytes);
         Assert.InRange(local.Bytes, 0, local.MaxBytes);
         local.Clear();
         Assert.Equal(0, local.Bytes);
         Assert.Equal(0, local.Count);
+    }
+
+    [Fact]
+    public void Many_tiny_values_stay_within_the_budget_because_each_entry_is_charged_its_overhead()
+    {
+        const long maxBytes = 100_000;
+        var local = new InertiaLocalCache(new ServiceCollection().BuildServiceProvider(), new FakeTimeProvider(), maxBytes, TimeSpan.FromMinutes(1));
+        var value = Entry(1_000_000);
+        for (var i = 0; i < 5000; i++)
+            local.Offer(new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"k{i:0000}"), [], value, local.Generation, 0);
+
+        var cost = InertiaLocalCache.Cost(new InertiaCacheKey(InertiaCacheEntryKind.Prop, "k0000"), value.Length);
+        Assert.True(local.Bytes <= maxBytes);
+        Assert.InRange(local.Count, (maxBytes - maxBytes / 64) / cost - 2, maxBytes / cost); // not the 500 000 / 19 the values alone would allow
+        Assert.Equal(local.Count * cost, local.Bytes);
+    }
+
+    [Fact]
+    public void Trimming_stops_just_under_the_budget_not_at_ninety_percent()
+    {
+        const long maxBytes = 64_000;
+        var local = new InertiaLocalCache(new ServiceCollection().BuildServiceProvider(), new FakeTimeProvider(), maxBytes, TimeSpan.FromMinutes(1));
+        var value = Entry(1_000_000);
+        var floor = long.MaxValue;
+        for (var i = 0; i < 2000; i++)
+        {
+            var before = local.Bytes;
+            local.Offer(new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"k{i:0000}"), [], value, local.Generation, 0);
+            if (local.Bytes < before) floor = Math.Min(floor, local.Bytes); // an offer that trimmed
+        }
+
+        Assert.NotEqual(long.MaxValue, floor);
+        Assert.InRange(floor, maxBytes - maxBytes / 64 - 400, maxBytes - maxBytes / 64);
+    }
+
+    [Fact]
+    public async Task Disposing_the_provider_synchronously_does_not_throw_with_or_without_a_live_subscription()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using (var idle = new ServiceCollection().AddInertiaLocalCache().BuildServiceProvider())
+        {
+            _ = idle.GetRequiredService<InertiaLocalCache>();
+        } // synchronous Dispose
+
+        using var provider = new ServiceCollection().AddSingleton<IInertiaLiveBackplane>(new LoopbackBackplane()).AddInertiaLocalCache().BuildServiceProvider();
+        using var local = provider.GetRequiredService<InertiaLocalCache>();
+        await local.StartAsync(ct);
+        provider.Dispose();
+        local.Dispose(); // idempotent; the using declarations dispose both again
+        Assert.IsAssignableFrom<IDisposable>(local);
     }
 
     [Fact]

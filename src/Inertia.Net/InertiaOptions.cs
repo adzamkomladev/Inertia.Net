@@ -12,6 +12,9 @@ public sealed class InertiaOptions
 
     internal Dictionary<string, object?> SharedProps { get; } = new(StringComparer.Ordinal);
 
+    // Changes whenever SharedProps does, so a cache of its keys (the encoded sharedProps list) is not served after a late Share().
+    internal int SharedPropsVersion;
+
     // The value types of typed factory shares, for the TypeScript declarations.
     internal Dictionary<string, Type> SharedPropTypes { get; } = new(StringComparer.Ordinal);
 
@@ -122,6 +125,7 @@ public sealed class InertiaOptions
         ArgumentNullException.ThrowIfNull(key);
         SharedProps[key] = value;
         SharedPropTypes.Remove(key);
+        Interlocked.Increment(ref SharedPropsVersion);
         return this;
     }
 
@@ -132,6 +136,7 @@ public sealed class InertiaOptions
         ArgumentNullException.ThrowIfNull(factory);
         SharedProps[key] = factory;
         SharedPropTypes.Remove(key);
+        Interlocked.Increment(ref SharedPropsVersion);
         return this;
     }
 

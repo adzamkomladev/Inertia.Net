@@ -37,8 +37,8 @@ public interface IInertiaCacheStore
 // Optional for built-in stores. The planner limits each request to a small batch.
 internal interface IInertiaBulkPropStore
 {
-    // The planner passes distinct keys; missing and expired entries are omitted.
-    ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken);
+    // The planner passes distinct keys. The result is aligned with them: null for a missing or expired entry.
+    ValueTask<ReadOnlyMemory<byte>?[]> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken);
 }
 
 // Optional for built-in stores: a fill's "store unless another instance wrote it meanwhile" in one call instead of a read and a write.
@@ -348,93 +348,154 @@ internal sealed partial class InertiaCaching
         }
     }
 
-    internal async Task<CachedProp?[]> GetPropsAsync(IInertiaBulkPropStore store, List<InertiaProp> props,
-        InertiaMetrics metrics, string? mount, CancellationToken cancellationToken)
+    /// <summary>
+    /// The planned lookup of <paramref name="props"/> when the local layer holds every one of them: no store read, nothing to await.
+    /// Null when any is missing there, for <see cref="GetPropsAsync"/>.
+    /// </summary>
+    internal CachedProp?[]? TryGetPropsLocally(List<InertiaProp> props, InertiaMetrics metrics, string? mount)
     {
-        var stamps = new long[props.Count];
-        var keys = new HashSet<InertiaCacheKey>();
+        if (Local is not { } layer) return null;
+        var now = Now();
+        foreach (var prop in props)
+        {
+            if (layer.TryGet(prop.Caching!.StoreKey, now) is null) return null;
+        }
+
+        var started = metrics.PropLookupDurationEnabled ? Stopwatch.GetTimestamp() : 0;
+        var hits = new CachedProp?[props.Count];
         for (var i = 0; i < props.Count; i++)
         {
             var caching = props[i].Caching!;
-            keys.Add(caching.StoreKey);
+            var stamp = InvalidationStamp(caching.StoreKey, caching.Tags); // before the read, as GetPropAsync takes it
+            // An entry dropped since the check above is a miss, as if it had been dropped before.
+            if (layer.TryGet(caching.StoreKey, now) is { } value && CacheEntry.TryReadProp(value, now, out var prop))
+                hits[i] = prop with { Stamp = stamp };
+            if (FirstOf(props, i, caching.StoreKey))
+                metrics.RecordPropLookup(hits[i] is { } cached ? cached.IsStale ? "stale" : "fresh" : "miss", started, mount);
+        }
+
+        return hits;
+    }
+
+    // Whether props[index] is the first with its key: a key is looked up, and its metric recorded, once.
+    private static bool FirstOf(List<InertiaProp> props, int index, InertiaCacheKey key)
+    {
+        for (var j = 0; j < index; j++)
+        {
+            if (props[j].Caching!.StoreKey == key) return false;
+        }
+
+        return true;
+    }
+
+    internal async Task<CachedProp?[]> GetPropsAsync(IInertiaBulkPropStore store, List<InertiaProp> props,
+        InertiaMetrics metrics, string? mount, CancellationToken cancellationToken)
+    {
+        // The distinct keys, and each prop's position among them. The planner sends at most 64 props, so a scan finds duplicates.
+        var count = props.Count;
+        var stamps = new long[count];
+        var slots = new int[count];
+        var keys = new InertiaCacheKey[count];
+        var distinct = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var caching = props[i].Caching!;
+            var slot = Array.IndexOf(keys, caching.StoreKey, 0, distinct);
+            if (slot < 0) keys[slot = distinct++] = caching.StoreKey;
+            slots[i] = slot;
             stamps[i] = InvalidationStamp(caching.StoreKey, caching.Tags);
         }
 
-        var hits = new CachedProp?[props.Count];
+        var hits = new CachedProp?[count];
         var started = metrics.PropLookupDurationEnabled ? Stopwatch.GetTimestamp() : 0;
-        IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>> values;
-        Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>? local = null;
+        var values = new ReadOnlyMemory<byte>?[distinct];
         var generation = Local?.Generation ?? 0;
+        var missing = distinct;
         if (Local is { } layer)
         {
             var now = Now();
-            foreach (var key in keys)
+            for (var k = 0; k < distinct; k++)
             {
-                if (layer.TryGet(key, now) is { } copy) (local ??= new(keys.Count)).Add(key, copy);
+                if (layer.TryGet(keys[k], now) is { } copy)
+                {
+                    values[k] = copy;
+                    missing--;
+                }
             }
         }
 
+        bool[]? read = null; // which keys the store answered: only those are offered to the local layer
         try
         {
-            if (local is not null && local.Count == keys.Count) values = local;
-            else if (local is not null)
+            if (missing > 0)
             {
-                var rest = keys.Where(k => !local.ContainsKey(k)).ToArray();
-                var read = rest.Length == 1
-                    ? await Store.GetAsync(rest[0], cancellationToken) is { } one ? new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>> { [rest[0]] = one } : []
-                    : await store.GetManyAsync(rest, cancellationToken);
-                foreach (var pair in read) local[pair.Key] = pair.Value;
-                Offer(read, keys.Count);
-                values = local;
-            }
-            else if (keys.Count == 1)
-            {
-                var key = props[0].Caching!.StoreKey;
-                var value = await Store.GetAsync(key, cancellationToken);
-                values = value is null ? new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>() : new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>> { [key] = value };
-                Offer(values, keys.Count);
-            }
-            else
-            {
-                values = await store.GetManyAsync([.. keys], cancellationToken);
-                Offer(values, keys.Count);
+                // Only the keys the local layer did not have, by position.
+                var rest = missing == distinct ? distinct == count ? keys : keys[..distinct] : new InertiaCacheKey[missing];
+                var positions = missing == distinct ? null : new int[missing];
+                if (positions is not null)
+                {
+                    for (int k = 0, r = 0; k < distinct; k++)
+                    {
+                        if (values[k] is not null) continue;
+                        rest[r] = keys[k];
+                        positions[r++] = k;
+                    }
+                }
+
+                ReadOnlyMemory<byte>?[] answers;
+                if (rest.Length == 1)
+                {
+                    var one = await Store.GetAsync(rest[0], cancellationToken);
+                    answers = [one is null ? null : one];
+                }
+                else answers = await store.GetManyAsync(rest, cancellationToken);
+                read = new bool[distinct];
+                for (var r = 0; r < rest.Length; r++)
+                {
+                    if (answers[r] is not { } answer) continue;
+                    var k = positions?[r] ?? r;
+                    values[k] = answer;
+                    read[k] = true;
+                }
+
+                Offer();
             }
         }
         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
         {
             LogStoreFailure(ex, "read", props[0].Caching!.StoreKey);
-            foreach (var _ in keys) metrics.RecordPropLookup("error", started, mount);
+            for (var k = 0; k < distinct; k++) metrics.RecordPropLookup("error", started, mount);
             return hits;
         }
 
         var at = Now();
-        for (var i = 0; i < props.Count; i++)
+        for (var i = 0; i < count; i++)
         {
-            var key = props[i].Caching!.StoreKey;
-            if (values.TryGetValue(key, out var value) && CacheEntry.TryReadProp(value, at, out var prop))
+            if (values[slots[i]] is { } value && CacheEntry.TryReadProp(value, at, out var prop))
                 hits[i] = prop with { Stamp = stamps[i] };
-            if (keys.Remove(key))
+            if (FirstOf(props, i, props[i].Caching!.StoreKey))
                 metrics.RecordPropLookup(hits[i] is { } cached ? cached.IsStale ? "stale" : "fresh" : "miss", started, mount);
         }
         return hits;
 
-        void Offer(IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>> read, int distinctKeys)
+        void Offer()
         {
-            if (Local is not { } layer || read.Count == 0) return;
+            if (Local is not { } layer) return;
             var now = Now();
-            for (var i = 0; i < props.Count; i++)
+            for (var i = 0; i < count; i++)
             {
+                var slot = slots[i];
+                if (!read![slot]) continue;
                 var caching = props[i].Caching!;
-                if (!read.TryGetValue(caching.StoreKey, out var value)) continue;
-                if (distinctKeys != props.Count && !CanOffer(i, caching)) continue;
-                layer.Offer(caching.StoreKey, caching.Tags, value, generation, now);
+                if (distinct != count && !CanOffer(i, caching)) continue;
+                layer.Offer(caching.StoreKey, caching.Tags, values[slot]!.Value, generation, now);
             }
         }
 
         // Only duplicate-key batches need this check. Admit once, and only with unambiguous invalidation tags.
         bool CanOffer(int index, PropCaching caching)
         {
-            for (var j = 0; j < props.Count; j++)
+            for (var j = 0; j < count; j++)
             {
                 var other = props[j].Caching!;
                 if (j == index || other.Key != caching.Key) continue;

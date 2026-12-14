@@ -19,3 +19,5 @@ static Inertia.Net.InertiaLiveSseExtensions.AddSse(this Inertia.Net.IInertiaLive
 static Inertia.Net.InertiaLiveSseExtensions.MapInertiaLiveSse(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern = "/inertia-live") -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
 Inertia.Net.Live.Sse.InertiaLiveSseOptions.ReplayBufferBytes.get -> long
 Inertia.Net.Live.Sse.InertiaLiveSseOptions.ReplayBufferBytes.set -> void
+Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxStreamLifetime.get -> System.TimeSpan?
+Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxStreamLifetime.set -> void

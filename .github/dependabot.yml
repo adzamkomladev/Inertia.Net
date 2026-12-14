@@ -16,6 +16,8 @@ updates:
       - /samples/Mvc.Vue
       - /samples/FastEndpoints.Svelte
       - /tests/e2e
+      # Benchmark apps: never shipped, but their lockfiles still install on benchmark runs.
+      - /benchmarks/frameworks/*
       # No lockfile here: these ranges reach every generated app.
       - /src/Inertia.Net.Templates/content/react
       - /src/Inertia.Net.Templates/content/vue

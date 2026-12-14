@@ -7,6 +7,40 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.13.8] - 2026-12-13
+
+No wire-format or protocol change. Response bytes are unchanged.
+
+### Performance
+
+- Partial reloads with four or more `only` selectors index them by top-level key. A reload of 16 of 100 props runs about 54% fewer instructions, and 50 of 1000 about 92% fewer. Before this, a long `only` list could cost more than rendering every prop, and a deferred group of nine or more props hit that on every first page view.
+- The `sharedProps` list is encoded once for pages whose shared keys are `errors` and the `Share()` options, until `Share()` is called again. The empty `errors` object is written directly, plain string, integer and boolean props take a shorter path, and the request's abort token is read once per render.
+- MVC registers a synchronous model-state filter globally, so a valid action allocates no async filter state.
+- Redis: filling an untagged cached prop is one `SET NX` instead of a script. Clearing a kind scans 1,024 keys per round trip instead of 256. Key prefixes are encoded once and sent ahead of each key, so reads and writes build no key string. Key names are unchanged.
+- A page whose cached props are all in the local cache (`AddInertiaLocalCache()`) reads them without allocating a task or a lookup table. A page with some local props reads only the rest from Redis or PostgreSQL.
+- Cursor pagination reuses one JSON writer per thread when it encodes a cursor.
+- The output-cache policy makes its weak ETag with `Random.Shared` instead of the cryptographic generator. The ETag is a validator, not a secret.
+- SSE writes a compact event payload as it is instead of re-serializing it, which roughly halves the frame-building time.
+- The SSR gateway creates its `HttpClient` once instead of on every render. If an app set `SetHandlerLifetime` on the `Inertia.Net.Ssr` client, renders no longer rotate the handler; the library already gives that client an infinite lifetime.
+
+### Security
+
+- An SSE stream also flushes once about 64 KiB is waiting, so a client that stops reading cannot make the server buffer its whole queue and replay (up to 256 frames plus 4 MiB) per connection. Public channels allowed this anonymously.
+- New opt-in `InertiaLiveSseOptions.MaxStreamLifetime` and `InertiaLiveSignalROptions.MaxConnectionLifetime` (default `null`, no change). Live channels are authorized when a stream opens or a channel is subscribed, so a user who signs out or loses access keeps receiving private events until the stream or connection ends. With the cookie defaults that can be 14 days, or forever when the sign-in carries no expiry. Set the lifetime (one hour is a reasonable bound), or close the user's streams on sign-out. Past it, an SSE stream ends with a `retry:` delay and resumes with `Last-Event-ID`, and a SignalR connection is aborted and reconnects. Either way the channels are authorized again.
+- `page.url` no longer starts with `//` when the request path does and there is no path base. `GET //evil.example/x` used to put a protocol-relative URL in the page object.
+- The `inertia-crud` template's in-memory `WidgetStore` holds at most 100 widgets, like the starter's todo list. Past that, a create redirects back with a validation error.
+- Release builds now attest build provenance for the NuGet packages, without a token left in the build checkout. The SSR benchmark workflow passes its `rounds` input through the environment. The Nuxt framework benchmark, which is not shipped, has its critical `cross-spawn` advisory fixed, and Dependabot now covers the framework benchmarks.
+
+### Fixed
+
+- Disposing a service provider synchronously no longer throws when `AddInertiaLocalCache()` is registered.
+- A dot key under `errors` in page props or shares (`"errors.field"`) no longer drops the request's validation errors or leaves `errors` out of a partial reload. The dot keys are set on a copy of the errors, which stay an Always prop (protocol deviation 19).
+
+### Changed
+
+- `InertiaLocalCacheOptions.MaxBytes` now counts each entry's overhead (about 160 bytes plus twice the key length) as well as its value, and a full cache trims to just under the budget instead of 90%. The same budget holds fewer small entries: with 50-byte values in 64 MiB, the heap stays at about 64 MiB instead of 310 MiB, and the longest offer took about 16 ms instead of 138 ms. Raise `MaxBytes` if you sized it from value bytes alone.
+- `AddInertiaMvc()` now registers an internal synchronous filter instead of an `InertiaModelStateFilter` instance. The behavior is the same. Code that looks up `InertiaModelStateFilter` in `MvcOptions.Filters` no longer finds it. The public class still exists and can be added by hand.
+
 ## [1.13.7] - 2026-12-13
 
 ### Performance
