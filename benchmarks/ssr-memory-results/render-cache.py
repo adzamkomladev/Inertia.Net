@@ -5,6 +5,7 @@ import itertools
 import json
 import math
 import os
+import random
 import signal
 import socket
 import subprocess
@@ -37,30 +38,25 @@ def pinned(command, cpus):
     return ["taskset", "--cpu-list", ",".join(map(str, cpus)), *command]
 
 
-def port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 def port_range(count):
-    """A free, consecutive block: the app's managed instances listen on base + 0..count-1."""
-    while True:
-        base = port()
-        if base + count - 1 > 65535:
-            continue
-        sockets = []
-        try:
-            for offset in range(count):
-                sock = socket.socket()
-                sock.bind(("127.0.0.1", base + offset))
-                sockets.append(sock)
-            return base
-        except OSError:
-            continue
-        finally:
-            for sock in sockets:
-                sock.close()
+    """Reserve a consecutive block for all renderer listeners and the app."""
+    # A health check can take a not-yet-started worker's port as its source port
+    # (even connecting to itself). Keep listeners outside Linux's ephemeral range.
+    low, high = map(int, Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split())
+    start, stop = max(((1024, low), (high + 1, 65536)), key=lambda span: span[1] - span[0])
+    if stop - start < count:
+        raise RuntimeError("Not enough non-ephemeral ports for the benchmark")
+    for _ in range(100):
+        base = random.randint(start, stop - count)
+        with ExitStack() as stack:
+            try:
+                for offset in range(count):
+                    sock = stack.enter_context(socket.socket())
+                    sock.bind(("127.0.0.1", base + offset))
+                return base
+            except OSError:
+                continue
+    raise RuntimeError("Could not find a free listener port range")
 
 
 @contextmanager
@@ -151,11 +147,8 @@ def visit(base, path, deferred=False):
 def run(host, driver, renderer, cache, workload, workers, server_cpus, driver_cpus):
     path, todo_rows = workload
     name, _, layout = renderer.partition("-")
-    ssr_port = port_range(workers)
-    while True:
-        app_port = port()
-        if not (ssr_port <= app_port < ssr_port + workers):
-            break
+    ssr_port = port_range(workers + 1)
+    app_port = ssr_port + workers
     prewarm = cache in ("prewarmed", "prewarmed-behind")
     behind = cache in ("behind", "prewarmed-behind")
     env = dict(os.environ, ASPNETCORE_ENVIRONMENT="Production", ASPNETCORE_URLS=f"http://127.0.0.1:{app_port}",
