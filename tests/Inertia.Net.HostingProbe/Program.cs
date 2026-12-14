@@ -52,7 +52,9 @@ if (inertia)
                 ? configuredWorkers
                 : 1;
             if (workers > 64) throw new InvalidOperationException("PROBE_SSR_WORKERS must be between 1 and 64.");
-            o.Ssr.Mode = runtime == "off" ? SsrMode.Disabled : SsrMode.Required;
+            var preferred = Environment.GetEnvironmentVariable("PROBE_SSR_PREFERRED") == "1";
+            o.Ssr.Mode = runtime == "off" ? SsrMode.Disabled : preferred ? SsrMode.Preferred : SsrMode.Required;
+            o.Ssr.Cache.RenderBehind = Environment.GetEnvironmentVariable("PROBE_SSR_RENDER_BEHIND") == "1";
             o.Ssr.Concurrency.MaxActive = int.TryParse(Environment.GetEnvironmentVariable("PROBE_SSR_MAX_ACTIVE"), out var maxActive) ? maxActive : workers;
             switch (runtime)
             {

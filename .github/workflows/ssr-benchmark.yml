@@ -1,7 +1,7 @@
 name: SSR benchmark
 
 # Renders the shared React bundle through V8, QuickJS, Node.js and Bun on GitHub-hosted runners, for 1, 4 and 10 workers.
-# One job per route, so every worker count for a route runs on the same machine. Download the render-cache artifact, then run
+# One job per route and round, so every worker count for a route runs on the same machine. Download the render-cache artifact, then run
 # benchmarks/ssr-memory-results/render-cache-docs.py from the repository root.
 on:
   workflow_dispatch:
@@ -24,9 +24,19 @@ jobs:
 
   natives:
     needs: v8-native
+    outputs:
+      rounds: ${{ steps.trials.outputs.rounds }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Split independent rounds across runners
+        id: trials
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+        run: |
+          [[ "$ROUNDS" =~ ^[1-9][0-9]*$ ]] || { echo "rounds must be a positive integer"; exit 1; }
+          (( ROUNDS <= 64 )) || { echo "at most 64 rounds fit in the job matrix"; exit 1; }
+          echo "rounds=[$(seq -s, 1 "$ROUNDS")]" >> "$GITHUB_OUTPUT"
       - name: Build QuickJS
         run: bash eng/quickjs/build-native.sh linux-x64 --pgo
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -42,11 +52,12 @@ jobs:
   benchmark:
     needs: natives
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
+        round: ${{ fromJSON(needs.natives.outputs.rounds) }}
+        route:
           - { name: home, path: '/', rows: 0 }
           - { name: todos-25, path: '/todos', rows: 25 }
           - { name: todos-100, path: '/todos?perPage=100', rows: 100 }
@@ -73,7 +84,7 @@ jobs:
       - name: Record the runner
         run: |
           {
-            echo "route=${{ matrix.path }}"
+            echo "route=${{ matrix.route.path }} round=${{ matrix.round }}"
             git rev-parse HEAD
             uname -a
             lscpu
@@ -82,7 +93,7 @@ jobs:
             dotnet --info
             node --version
             bun --version
-          } > artifacts/runner-${{ matrix.name }}.txt
+          } > artifacts/runner-${{ matrix.route.name }}-${{ matrix.round }}.txt
       - name: Build the React bundle
         working-directory: tests/Inertia.Net.HostingProbe/ClientApp
         run: |
@@ -96,30 +107,25 @@ jobs:
           dotnet publish tests/Inertia.Net.HostingProbe -c Release -warnaserror \
             -p:HostingProbeEmbeddedSsr=true -p:HostingProbeAot=true -r linux-x64 -o artifacts/ssr-matrix/aot
       - name: Run the route
-        # The input goes through env, never into the script text: a dispatched value cannot inject shell.
-        env:
-          ROUNDS: ${{ inputs.rounds }}
         run: |
-          set -o pipefail
-          [[ "$ROUNDS" =~ ^[1-9][0-9]*$ ]] || { echo "rounds must be a positive integer"; exit 1; }
           python3 -u benchmarks/ssr-memory-results/render-cache.py \
             artifacts/ssr-matrix/jit/Inertia.Net.HostingProbe.dll \
             artifacts/ssr-matrix/aot/Inertia.Net.HostingProbe \
-            artifacts/render-cache-${{ matrix.name }}.csv \
-            --rounds "$ROUNDS" --workers 1 4 10 --workload "${{ matrix.path }}" \
-            > artifacts/render-cache-${{ matrix.name }}.log 2>&1 || {
-              tail -n 80 artifacts/render-cache-${{ matrix.name }}.log >&2
+            artifacts/render-cache-${{ matrix.route.name }}-${{ matrix.round }}.csv \
+            --first-round ${{ matrix.round }} --rounds 1 --workers 1 4 10 --workload "${{ matrix.route.path }}" \
+            > artifacts/render-cache-${{ matrix.route.name }}-${{ matrix.round }}.log 2>&1 || {
+              tail -n 80 artifacts/render-cache-${{ matrix.route.name }}-${{ matrix.round }}.log >&2
               exit 1
             }
-          test "$(wc -l < artifacts/render-cache-${{ matrix.name }}.csv)" = "$((108 * ROUNDS + 1))"
+          test "$(wc -l < artifacts/render-cache-${{ matrix.route.name }}-${{ matrix.round }}.csv)" = 181
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: render-cache-${{ matrix.name }}
+          name: render-cache-${{ matrix.route.name }}-${{ matrix.round }}
           path: |
-            artifacts/render-cache-${{ matrix.name }}.csv
-            artifacts/render-cache-${{ matrix.name }}.log
-            artifacts/runner-${{ matrix.name }}.txt
+            artifacts/render-cache-${{ matrix.route.name }}-${{ matrix.round }}.csv
+            artifacts/render-cache-${{ matrix.route.name }}-${{ matrix.round }}.log
+            artifacts/runner-${{ matrix.route.name }}-${{ matrix.round }}.txt
           if-no-files-found: warn
 
   combine:
@@ -139,8 +145,8 @@ jobs:
           [[ "$ROUNDS" =~ ^[1-9][0-9]*$ ]] || { echo "rounds must be a positive integer"; exit 1; }
           python3 benchmarks/ssr-memory-results/merge-render-cache.py \
             artifacts/render-cache.csv artifacts/rows/*.csv \
-            --expected-rows "$((432 * ROUNDS))"
-          test "$(wc -l < artifacts/render-cache.csv)" = "$((432 * ROUNDS + 1))"
+            --expected-rows "$((720 * ROUNDS))"
+          test "$(wc -l < artifacts/render-cache.csv)" = "$((720 * ROUNDS + 1))"
           cat artifacts/rows/runner-*.txt > artifacts/runner.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
