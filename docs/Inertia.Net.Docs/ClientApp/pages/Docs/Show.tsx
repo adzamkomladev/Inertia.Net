@@ -1,18 +1,17 @@
 import { Link } from '@inertiajs/react'
 import { ChevronRight } from 'lucide-react'
-import { useMemo } from 'react'
+import type { ReactNode } from 'react'
 import { DocsLayout } from '../../components/DocsLayout'
 import { mdxComponents } from '../../components/Mdx'
 import { PageFooter } from '../../components/PageFooter'
 import { InlineContents } from '../../components/TableOfContents'
-import { getHeadings, getPage } from '../../lib/content'
+import { getPage } from '../../lib/content'
 import { getDocModule } from '../../lib/page-content'
 import { routes } from '../../types/routes'
 
 export default function Show({ slug }: { slug: string }) {
   const page = getPage(slug)
   const module = getDocModule(slug)
-  const headings = useMemo(() => getHeadings(slug), [slug])
 
   if (!page || !module) {
     return (
@@ -31,28 +30,29 @@ export default function Show({ slug }: { slug: string }) {
 
   return (
     <>
-      <DocsLayout page={page} headings={headings}>
-        <nav className="mb-5 flex items-center gap-1.5 text-[13px] text-muted-foreground" aria-label="Breadcrumb">
-          <Link href={routes.docs.show.url('introduction')} className="transition-colors hover:text-foreground">
-            Docs
-          </Link>
-          <ChevronRight className="size-3.5 text-muted-foreground/60" />
-          <span className="font-medium text-primary">{page.section}</span>
-        </nav>
+      <nav className="mb-5 flex items-center gap-1.5 text-[13px] text-muted-foreground" aria-label="Breadcrumb">
+        <Link href={routes.docs.show.url('introduction')} className="transition-colors hover:text-foreground">
+          Docs
+        </Link>
+        <ChevronRight className="size-3.5 text-muted-foreground/60" />
+        <span className="font-medium text-primary">{page.section}</span>
+      </nav>
 
-        <header className="mb-10">
-          <h1 className="text-balance text-[2rem] font-semibold leading-[1.15] tracking-[-0.03em] sm:text-[2.5rem]">{page.title}</h1>
-          {page.description && <p className="mt-4 max-w-[60ch] text-pretty text-[17px] leading-7 text-muted-foreground">{page.description}</p>}
-        </header>
+      <header className="mb-10">
+        <h1 className="text-balance text-[2rem] font-semibold leading-[1.15] tracking-[-0.03em] sm:text-[2.5rem]">{page.title}</h1>
+        {page.description && <p className="mt-4 max-w-[60ch] text-pretty text-[17px] leading-7 text-muted-foreground">{page.description}</p>}
+      </header>
 
-        <InlineContents headings={headings} />
+      <InlineContents headings={page.headings} />
 
-        <div className="prose prose-neutral max-w-none dark:prose-invert prose-li:my-1.5">
-          <Content components={mdxComponents} />
-        </div>
+      <div className="prose prose-neutral max-w-none dark:prose-invert prose-li:my-1.5">
+        <Content components={mdxComponents} />
+      </div>
 
-        <PageFooter page={page} />
-      </DocsLayout>
+      <PageFooter page={page} />
     </>
   )
 }
+
+// Keep the sidebar mounted across visits while Inertia replaces the article.
+Show.layout = (children: ReactNode) => <DocsLayout>{children}</DocsLayout>

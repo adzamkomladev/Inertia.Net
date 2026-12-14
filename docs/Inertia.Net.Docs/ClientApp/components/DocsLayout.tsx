@@ -1,12 +1,15 @@
+import { usePage } from '@inertiajs/react'
 import { useState, type ReactNode } from 'react'
-import type { DocPage, Heading } from '../lib/content'
+import { getPage } from '../lib/content'
 import { DocsSidebar } from './DocsSidebar'
 import { MobileNav } from './MobileNav'
 import { SiteHeader } from './SiteHeader'
 import { TableOfContents } from './TableOfContents'
 
-export function DocsLayout({ page, headings, children }: { page: DocPage; headings: Heading[]; children: ReactNode }) {
+export function DocsLayout({ children }: { children: ReactNode }) {
   const [navOpen, setNavOpen] = useState(false)
+  const page = getPage(usePage<{ slug: string }>().props.slug)
+  if (!page) return children
 
   return (
     <div className="min-h-screen">
@@ -18,7 +21,7 @@ export function DocsLayout({ page, headings, children }: { page: DocPage; headin
             {children}
           </article>
         </main>
-        <TableOfContents headings={headings} slug={page.slug} />
+        <TableOfContents headings={page.headings} slug={page.slug} />
       </div>
       <MobileNav open={navOpen} onOpenChange={setNavOpen} />
     </div>

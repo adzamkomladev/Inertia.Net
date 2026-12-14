@@ -34,7 +34,7 @@ order: 2
 ---
 ```
 
-`section` must be one of the sections in `scripts/generate-docs.mjs` (`Get started`, `Essentials`, `Loading data`, `Production`, `Reference`, `Tutorial`); `order` controls the position inside the section. The prebuild script writes the navigation manifest, the lazy search index, and `wwwroot/llms.txt` and `wwwroot/llms-full.txt` for coding agents, so adding a page only requires the MDX file. Commit the regenerated files with the content change.
+`section` must be one of the sections in `scripts/generate-docs.mjs` (`Get started`, `Essentials`, `Loading data`, `Type safety`, `Server-side rendering (SSR)`, `Production`, `Reference`, `Tutorial`); `order` controls the position inside the section. The prebuild script writes the navigation manifest, the lazy search index, and `wwwroot/llms.txt` and `wwwroot/llms-full.txt` for coding agents, so adding a page only requires the MDX file. Commit the regenerated files with the content change.
 
 MDX components available in content:
 
@@ -58,6 +58,8 @@ Internal links use normal Markdown and are rendered with the Inertia `Link` comp
 - MDX mapping: `ClientApp/components/Mdx.tsx`.
 
 ## SSR
+
+The [SSR section](content/docs/server-side-rendering.mdx) covers each deployment option. This site is a working example of [embedded QuickJS](content/docs/embedded-ssr.mdx) with [cache prewarming](content/docs/ssr-cache.mdx). To check sidebar changes, scroll down, click another visible article and confirm that the sidebar stays put while the article starts at the top.
 
 SSR is enabled by default. `bun run build` writes the client assets and `ssr/embedded.js` (`vite build --mode embedded-ssr`), and ASP.NET Core renders pages with one QuickJS worker in its own process. Every page is the same for every visitor, so each render is cached for 10 days and served stale for 2 more while it is rendered again; `/` and every docs page are prewarmed at startup. The page that renders a component must not use browser-only or `Intl` APIs outside effects: QuickJS has neither. While `bun run dev` runs, Vite renders pages with `ClientApp/ssr.tsx` instead. With a project reference, build the QuickJS library for your machine first (`eng/quickjs/build-native.sh <rid>`).
 

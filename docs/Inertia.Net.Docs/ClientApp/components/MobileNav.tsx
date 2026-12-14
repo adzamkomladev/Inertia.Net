@@ -22,7 +22,7 @@ export function MobileNav({ open, onOpenChange }: { open: boolean; onOpenChange:
               </button>
             </Dialog.Close>
           </div>
-          <div className="scrollbar-thin flex-1 overflow-y-auto px-4 py-5">
+          <div data-sidebar-scroll className="scrollbar-thin flex-1 overflow-y-auto px-4 py-5">
             <SidebarNav onNavigate={() => onOpenChange(false)} />
           </div>
         </Dialog.Content>

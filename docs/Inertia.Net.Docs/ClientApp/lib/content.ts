@@ -24,21 +24,10 @@ export interface Heading {
   depth: 2 | 3
 }
 
-const sectionOrder = [
-  'Get started',
-  'Essentials',
-  'Loading data',
-  'Type safety',
-  'Production',
-  'Reference',
-  'Tutorial',
-]
-
 export const pages: DocPage[] = navData.pages as DocPage[]
 
-export const navigation: NavSection[] = sectionOrder
+export const navigation: NavSection[] = [...new Set(pages.map((page) => page.section))]
   .map((title) => ({ title, pages: pages.filter((page) => page.section === title) }))
-  .filter((section) => section.pages.length > 0)
 
 const bySlug = new Map(pages.map((page) => [page.slug, page]))
 
@@ -51,8 +40,6 @@ export function getAdjacent(slug: string) {
     next: index >= 0 && index < pages.length - 1 ? pages[index + 1] : undefined,
   }
 }
-
-export const getHeadings = (slug: string) => getPage(slug)?.headings ?? []
 
 export interface SearchEntry {
   id: string

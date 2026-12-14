@@ -72,10 +72,10 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `Urls` | empty (`http://127.0.0.1:13714`) | SSR server base URLs. Not used with `UseNodeProcess()`. |
 | `Timeout` | `5 s` | Total deadline per render. `Timeout.InfiniteTimeSpan` disables it. |
 | `MaxResponseBytes` | `16 MiB` | Limit on actual response bytes, including errors and chunked responses. |
-| `MaxPageBytes` | `2 MiB` | Pages whose JSON is larger render on the client without a call. |
+| `MaxPageBytes` | `2 MiB` | Larger pages skip rendering: browser fallback in `Preferred`, error in `Required`. |
 | `BundlePath` | `null` | Skip SSR while this file is missing, unless the Vite dev server runs. |
-| `ExcludePaths` | empty | Request paths never rendered on the server (exact, or a trailing `*` for a prefix). |
-| `Concurrency.MaxActive` | `8` | Renders in flight per server from this app instance. `0` means no limit. |
+| `ExcludePaths` | empty | Skip unless a response mode overrides the exclusion (exact, or a trailing `*` for a prefix). |
+| `Concurrency.MaxActive` | `8` | Renders in flight per server from this app instance. `0` removes the HTTP limit. Embedded renders remain capped by worker count. |
 | `Concurrency.MaxQueued` | `32` | Renders waiting for a slot per server. |
 | `Concurrency.QueueTimeout` | `250 ms` | How long a render waits for a slot. |
 | `CircuitBreaker.Enabled` | `true` | Pause servers that keep failing. |
@@ -84,13 +84,14 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `Cache.Duration` | `Zero` (off) | Reuse a render for this long when the page JSON is the same. |
 | `Cache.StaleFor` | `Zero` | Serve stale while re-rendering. |
 | `Cache.MaxBytes` | `64 MiB` | Size of the default store's render cache. |
+| `Cache.RefreshMaxPendingBytes` | `32 MiB` | Budget for page JSON in pending and running background renders across mounts. Set on the default mount. `null` removes the byte cap. |
 | `Cache.RenderBehind` | `false` | Serve a `Preferred` page without a cached render client-rendered, and render it after the response. |
 | `Cache.PrewarmPaths` | empty | Pages requested once the app has started, so their renders are cached first. |
 | `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes. Sets `Mode = Preferred` when the mode is `Disabled`. `Executable` defaults to `node` (use an absolute path in production). `ReadyOutput` (default `Inertia SSR server started.`) is the stdout line that marks an instance ready; `null` turns the check off. |
 | `UseQuickJs(configure?)` | off | [Embedded SSR](/docs/embedded-ssr): render in the app's process with QuickJS (`Inertia.Net.Ssr.QuickJs`). Sets `Mode = Preferred` when the mode is `Disabled`. |
-| `UseV8(configure?)` | off | Render in the app process with `Inertia.Net.Ssr.V8` on Linux x64 with glibc 2.39 or newer. Defaults to one worker with a 128 MiB heap budget. Sets `Mode = Preferred` when the mode is `Disabled`. |
+| `UseV8(configure?)` | off | Render in the app process with `Inertia.Net.Ssr.V8` on Windows x64 or arm64, or Linux x64 with glibc 2.39 or newer. The default heap budget is 128 MiB per isolate. Sets `Mode = Preferred` when the mode is `Disabled`. |
 
-To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr()`. The full SSR options are in [Server-side rendering](/docs/server-side-rendering).
+To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr()`. See [mode precedence](/docs/ssr-modes), [HTTP renderers](/docs/ssr-node), [embedded worker defaults](/docs/embedded-ssr#workers-and-failures) and [cache settings](/docs/ssr-cache).
 
 ## `o.Props`: `InertiaPropsOptions`
 

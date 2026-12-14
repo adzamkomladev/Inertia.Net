@@ -62,3 +62,16 @@ To display this page, follow the [quick start](https://inertia-dotnet.temtem.dev
 | Prepare for production | [Native AOT](https://inertia-dotnet.temtem.dev/docs/native-aot), [performance](https://inertia-dotnet.temtem.dev/docs/performance) and [deployment](https://inertia-dotnet.temtem.dev/docs/deploying) |
 
 See the [package guide](https://inertia-dotnet.temtem.dev/docs/installation) for optional integrations, including EF Core, MongoDB, Redis, PostgreSQL and Aspire.
+
+## Server-side rendering
+
+| Where JavaScript runs | New app | Inside `AddInertia(o => { ... })` |
+|---|---|---|
+| [Managed Node.js or Bun](https://inertia-dotnet.temtem.dev/docs/ssr-node#managed-process) | `--ssr` | `o.Ssr.UseNodeProcess()` (Node by default) |
+| [External HTTP renderer](https://inertia-dotnet.temtem.dev/docs/ssr-node#external-servers) | Adapt `--ssr` | Replace `UseNodeProcess()` with `Mode` and `Urls` |
+| [QuickJS in process](https://inertia-dotnet.temtem.dev/docs/embedded-ssr) | `--ssr-engine quickjs` | `o.Ssr.UseQuickJs()` with `Inertia.Net.Ssr.QuickJs` |
+| [V8 in process](https://inertia-dotnet.temtem.dev/docs/embedded-ssr) | `--ssr-engine v8` | `o.Ssr.UseV8()` with `Inertia.Net.Ssr.V8` |
+
+Choose one renderer. Build the browser assets and the matching server bundle together. Stop Vite and [verify a full page load](https://inertia-dotnet.temtem.dev/docs/server-side-rendering#verify-the-production-renderer) before enabling [caching and prewarming](https://inertia-dotnet.temtem.dev/docs/ssr-cache). The SSR templates already cache identical renders for one minute.
+
+Start with [Preferred mode](https://inertia-dotnet.temtem.dev/docs/ssr-modes) for browser fallback. If a page must return server HTML, use `.WithSsr(SsrMode.Required)` with SSR enabled. See [failures and monitoring](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics) to tell a fallback from a successful render.

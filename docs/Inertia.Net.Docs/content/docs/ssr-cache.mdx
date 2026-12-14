@@ -1,0 +1,82 @@
+---
+title: Caching and prewarming
+description: Reuse HTML, refresh stale pages and warm specific URLs after deployment.
+section: Server-side rendering (SSR)
+order: 5
+---
+
+First [enable a renderer](/docs/server-side-rendering). Caching reuses the rendered head and body, not the entire HTTP response. Your route and prop loaders still run to produce the page JSON.
+
+## Start with one public page
+
+```csharp
+return Render("Pricing", props).WithSsrCache(TimeSpan.FromMinutes(5));
+```
+
+The library default is off. The SSR templates set a global one-minute duration. For a mix of private and public pages, remove the global duration and opt in on shared pages. For an anonymous site, configure all pages inside `AddInertia`:
+
+```csharp
+o.Ssr.Cache.Duration = TimeSpan.FromMinutes(5);
+o.Ssr.Cache.StaleFor = TimeSpan.FromMinutes(30);
+o.Ssr.Cache.MaxBytes = 64 * 1024 * 1024;
+```
+
+## What the visitor gets
+
+With these settings, the clock starts when the render is stored. Each row assumes the same page JSON and no intervening refresh.
+
+| Request | Response | Work |
+|---|---|---|
+| First request or after 35 minutes | Wait for HTML | Render and store it. A failure follows the [page mode](/docs/ssr-modes). |
+| First 5 minutes | Fresh HTML | No render. |
+| Next 30 minutes | Stale HTML | Schedule a background refresh. |
+| Changed props, URL or asset version | New cache key | Treat as a miss immediately, even during the stale window. |
+
+`StaleFor` extends the lifetime of a matching render. It cannot serve an old price after the price prop changes. Rendering should depend only on page data. Avoid request-specific values in shared pages, including timestamps and random IDs.
+
+## Why a request misses
+
+Inertia.Net builds the cache key from the mount and the SHA-256 of the full page JSON, including the component, props, URL and asset version. Changing the props or the asset version changes the key. If a deploy leaves the key unchanged, a cache that survives deploys (such as Redis) can still serve the old HTML: call `ClearSsrAsync()` after such a deploy. Pages with per-user props make one entry per user, so cache the pages that are shared. A cache hit is counted as `inertia.ssr.outcomes{inertia.ssr.outcome=rendered, inertia.ssr.reason=cache}` and bypasses the render slots and circuit breakers. Vite and embedded `ReloadBundleOnChange` bypass this cache.
+
+Concurrent misses for the same page share one fill per app instance. Waiting counts against `Ssr.Timeout`. Cancelling a waiting request does not cancel the request that fills the entry.
+
+With `StaleFor`, a render past its `Duration` is still served. The bounded background worker refreshes it after the response completes, like stale props. The connection can accept its next request while the renderer runs. Refreshes cancel when the host stops. If the 64-entry queue is full, the refresh is dropped and logged. Monitor `inertia.cache.refresh.dropped` with `inertia.cache.kind=ssr`. `IInertiaCache.ClearSsrAsync()` removes every render.
+
+## Render-behind
+
+With render-behind, a `Preferred` request that misses the cache does not wait for a render. It gets the page without server HTML at once, and the app renders and caches the page after the response. Later matching requests can use the cached render:
+
+```csharp
+o.Ssr.Cache.Duration = TimeSpan.FromMinutes(10);
+o.Ssr.Cache.RenderBehind = true;
+
+// or per response
+return Render("Pricing", props).WithSsrCache(TimeSpan.FromHours(1), staleFor: TimeSpan.FromDays(1), renderBehind: true);
+```
+
+The cost is a client-rendered page for the requests that arrive before the render is cached. `Required` requests and prewarm requests still wait for the render on a cache miss. A deferred render counts as `inertia.ssr.outcomes{inertia.ssr.outcome=deferred, inertia.ssr.reason=render-behind}`.
+
+## Prewarm
+
+Choose the concrete URLs to warm. Enable caching on their responses with `.WithSsrCache(...)` or set a global `Ssr.Cache.Duration`.
+
+```csharp
+// Inside the existing AddInertia callback
+o.Ssr.Cache.PrewarmPaths.Add("/todos");
+o.Ssr.Cache.PrewarmPaths.Add("/todos?page=2");
+o.Ssr.Cache.PrewarmPaths.Add("/articles/getting-started");
+```
+
+Use app-relative URLs with the actual route parameters and query string you expect visitors to use. Each URL and page JSON combination has its own cache entry. Matching the URL, props and asset version lets an anonymous visitor reuse the warmed render.
+
+<Callout type="warning" title="Keep the request's host and scheme out of warmed pages">
+A prewarm request is addressed to the server's own listen address, such as `http://[::]:8080`. It does not go through forwarded headers, so it does not see your public domain. If a shared prop or a server-side head tag (`WithHead`) is built from `Request.Host` or `Request.Scheme`, the warmed page's JSON differs from a visitor's. The visitor then misses the cache, and nothing is logged. Build canonical, Open Graph and other absolute URLs from a configured public origin instead. To check, request a warmed path right after startup: a cache hit is counted as `inertia.ssr.outcomes{inertia.ssr.reason=cache}`.
+</Callout>
+
+Startup prewarm waits up to 60 seconds for app-managed Node.js or Bun processes and embedded renderers. For external sidecars, make the renderer ready before starting the app. The app runs two anonymous HTML requests at a time through its pipeline, with `X-Inertia-Prewarm: 1`. Only cache-enabled responses render during warmup, including pages using render-behind. Redirects and failed paths are logged, and visitors can arrive while warmup is still running.
+
+Inject `IInertiaSsrPrewarmer` and call `WarmAsync(["/todos", "/todos?page=2"], cancellationToken)` to warm URLs later, for example after `ClearSsrAsync()`. The default cache is per app instance. A shared cache store makes matching warmed entries available to other instances.
+
+## Background memory budget
+
+`o.Ssr.Cache.RefreshMaxPendingBytes`, set on the default mount, caps the total size of page JSON waiting for or used by background refreshes, across all mounts. The default is 32 MiB, and `null` keeps only the count limit. When the budget is full, a visit still gets its stale render, and a later visit can schedule the refresh. `Ssr.Cache.MaxBytes` is separate: it limits the cached HTML in the default in-memory store.

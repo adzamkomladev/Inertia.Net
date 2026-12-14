@@ -56,15 +56,41 @@ Use the same version for every Inertia.Net package. The package version and the 
 
 ## .NET 10 and .NET 11
 
-Each library package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that matches your app. On .NET 11, keep these points in mind:
+Inertia.Net supports both. Each package contains a .NET 10 build and a .NET 11 build, and NuGet installs the one that matches your project's `<TargetFramework>`. You don't choose or configure anything.
 
-- **Use 1.8.0 or later on .NET 11.** Inertia.Net 1.7.1 and earlier were built against .NET 10 only. .NET 11 changed the experimental resolver API of `Microsoft.Extensions.Validation`. Because of that change, `WithInertiaValidation()` and `WithInertiaPrecognition()` from 1.7.1 fail on .NET 11 with `TypeLoadException: Could not load type 'Microsoft.Extensions.Validation.IValidatableInfo'`.
-- **Retarget, don't roll forward.** A `net10.0` app that calls `AddValidation()` fails when it runs on the .NET 11 runtime (`DOTNET_ROLL_FORWARD=LatestMajor`). It fails whatever adapter it uses, because the validation source generator wrote .NET 10 types that .NET 11 removed. To fix it, set `<TargetFramework>net11.0</TargetFramework>` and rebuild.
-- **Dependencies follow the target framework.** On `net11.0`, `Inertia.Net.EntityFrameworkCore` depends on EF Core 11 and `Inertia.Net.FastEndpoints` depends on FastEndpoints 9. On `net10.0` they use EF Core 10.0.16 and FastEndpoints 8.3.0. Reference the `FastEndpoints.Generator` version that matches your FastEndpoints version.
-- **Async validators.** Errors from `AsyncValidationAttribute` and `IAsyncValidatableObject` go through `WithInertiaValidation()` and `WithInertiaPrecognition()` in the same way as synchronous errors. See [Validation and errors](/docs/validation-and-errors).
-- **Automatic CSRF check.** Apps built with `WebApplication.CreateBuilder` also get the framework's `Sec-Fetch-Site`/`Origin` check. `UseInertiaAntiforgery()` is still the token check Inertia needs. See [CSRF and antiforgery](/docs/csrf-and-antiforgery).
+On .NET 10 nothing changes. The rest of this section is for apps on .NET 11.
+
+### Moving an app to .NET 11
+
+1. **Change the target framework and rebuild.**
+
+   ```xml
+   <TargetFramework>net11.0</TargetFramework>
+   ```
+
+   Don't keep a `net10.0` build and run it on the .NET 11 runtime (`DOTNET_ROLL_FORWARD=LatestMajor`). If the app calls `AddValidation()`, it crashes whichever adapter it uses: the validation source generator wrote code against .NET 10 types that .NET 11 removed. Only a rebuild for `net11.0` fixes that.
+
+2. **Upgrade every Inertia.Net package to 1.8.0 or later.** Version 1.7.1 and earlier contain only a .NET 10 build. They install on .NET 11 without complaint, but validation breaks at runtime because .NET 11 changed the experimental `Microsoft.Extensions.Validation` API they were compiled against. `WithInertiaValidation()` and `WithInertiaPrecognition()` then fail with:
+
+   ```text
+   TypeLoadException: Could not load type 'Microsoft.Extensions.Validation.IValidatableInfo'
+   ```
+
+3. **FastEndpoints users: upgrade `FastEndpoints.Generator` too.** On .NET 11, `Inertia.Net.FastEndpoints` brings in FastEndpoints 9. You add the generator yourself, so update it to the same version as FastEndpoints.
+
+Two packages depend on different versions of other libraries depending on your target framework:
+
+| Package | On `net10.0` | On `net11.0` |
+|---|---|---|
+| `Inertia.Net.EntityFrameworkCore` | EF Core 10.0.16 or later | EF Core 11.0.0 or later |
+| `Inertia.Net.FastEndpoints` | FastEndpoints 8.3.0 or later | FastEndpoints 9.0.0 or later |
+
+### What's new on .NET 11
+
+- **Async validators.** Errors from `AsyncValidationAttribute` and `IAsyncValidatableObject`, such as an "email already taken" check that queries the database, reach the page like errors from synchronous attributes. `WithInertiaValidation()` redirects back with them and `WithInertiaPrecognition()` returns them as a `422`. See [Validation and errors](/docs/validation-and-errors).
+- **Automatic CSRF check.** Apps built with `WebApplication.CreateBuilder` also get the framework's own `Sec-Fetch-Site`/`Origin` check. Keep `UseInertiaAntiforgery()`: it is still the token check Inertia needs. See [CSRF and antiforgery](/docs/csrf-and-antiforgery).
 - **C# 15 unions** work as props and in the generated TypeScript. See [Props](/docs/props) and [TypeScript](/docs/typescript).
-- **Compression.** `AddResponseCompression()` also offers Zstandard and always adds `Vary: Accept-Encoding`. Inertia's `Vary: X-Inertia` stays next to it.
+- **Zstandard compression.** `AddResponseCompression()` also offers Zstandard and always adds `Vary: Accept-Encoding`. Inertia's `Vary: X-Inertia` header is kept alongside it.
 
 ## Start from the template
 

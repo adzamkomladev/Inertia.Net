@@ -4,6 +4,8 @@ Embedded V8 renders [Inertia.Net](https://inertia-dotnet.temtem.dev/) pages insi
 
 `dotnet new inertia --ssr-engine v8` prepares the registration and the shared Vite build for React, Vue or Svelte. Run `npm run build` to produce the browser assets and `ssr/embedded.js` before publishing.
 
+The example sets one worker explicitly. The default is half the available processors, bounded to 1–8 workers. Check [worker sizing](https://inertia-dotnet.temtem.dev/docs/embedded-ssr#workers-and-failures), [page modes](https://inertia-dotnet.temtem.dev/docs/ssr-modes) and [render metrics](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics#observability) before tuning.
+
 ```csharp
 builder.Services.AddInertia(options =>
 {

@@ -469,24 +469,41 @@ Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.
 
 ### .NET 10 and .NET 11
 
-Each library package ships `net10.0` and `net11.0` assemblies, and NuGet picks the one that matches your app. Things to know on .NET 11:
+Inertia.Net supports both. Each package contains a .NET 10 build and a .NET 11 build, and NuGet installs the one that matches your
+project's `<TargetFramework>`. You don't choose or configure anything. On .NET 10 nothing changes; the rest of this section is for
+apps on .NET 11.
 
-- **Use 1.8.0 or later on .NET 11.** Inertia.Net 1.7.1 and earlier were built against .NET 10 only. .NET 11 changed the experimental
-  resolver API of `Microsoft.Extensions.Validation`. Because of that change, `WithInertiaValidation()` and `WithInertiaPrecognition()`
-  from 1.7.1 fail on .NET 11 with `TypeLoadException: Could not load type 'Microsoft.Extensions.Validation.IValidatableInfo'`.
-- **Retarget, don't roll forward.** A `net10.0` app that calls `AddValidation()` and runs on the .NET 11 runtime
-  (`DOTNET_ROLL_FORWARD=LatestMajor`) fails with any adapter. The validation source generator wrote .NET 10 types that .NET 11
-  removed. To fix it, set `<TargetFramework>net11.0</TargetFramework>` and rebuild.
-- **Dependencies follow the target framework.** On `net11.0`, `Inertia.Net.EntityFrameworkCore` depends on EF Core 11 and
-  `Inertia.Net.FastEndpoints` depends on FastEndpoints 9. On `net10.0` they depend on EF Core 10.0.16 and FastEndpoints 8.3.0.
-  Reference the `FastEndpoints.Generator` version that matches your FastEndpoints version.
-- **Async validators.** Errors from `AsyncValidationAttribute` and `IAsyncValidatableObject` are handled like synchronous errors:
-  `WithInertiaValidation()` redirects back with the errors, and `WithInertiaPrecognition()` returns `422`.
-- **Automatic CSRF check.** Apps built with `WebApplication.CreateBuilder` also get the framework's `Sec-Fetch-Site`/`Origin` check.
-  `UseInertiaAntiforgery()` is still the token check Inertia needs. See [CSRF and antiforgery](#csrf-and-antiforgery).
-- **C# 15 unions** work as props and in the generated TypeScript. See [Props reference](#props-reference) and [TypeScript types](#typescript-types).
-- **Compression.** `AddResponseCompression()` also offers Zstandard and always adds `Vary: Accept-Encoding`. Inertia's `Vary: X-Inertia`
-  stays next to it.
+**Moving an app to .NET 11**
+
+1. **Change the target framework and rebuild.** Set `<TargetFramework>net11.0</TargetFramework>`. Don't keep a `net10.0` build and
+   run it on the .NET 11 runtime (`DOTNET_ROLL_FORWARD=LatestMajor`). If the app calls `AddValidation()`, it crashes whichever
+   adapter it uses: the validation source generator wrote code against .NET 10 types that .NET 11 removed. Only a rebuild for
+   `net11.0` fixes that.
+2. **Upgrade every Inertia.Net package to 1.8.0 or later.** Version 1.7.1 and earlier contain only a .NET 10 build. They install on
+   .NET 11 without complaint, but validation breaks at runtime because .NET 11 changed the experimental
+   `Microsoft.Extensions.Validation` API they were compiled against. `WithInertiaValidation()` and `WithInertiaPrecognition()` then
+   fail with `TypeLoadException: Could not load type 'Microsoft.Extensions.Validation.IValidatableInfo'`.
+3. **FastEndpoints users: upgrade `FastEndpoints.Generator` too.** On .NET 11, `Inertia.Net.FastEndpoints` brings in FastEndpoints 9.
+   You add the generator yourself, so update it to the same version as FastEndpoints.
+
+Two packages depend on different versions of other libraries depending on your target framework:
+
+| Package | On `net10.0` | On `net11.0` |
+|---|---|---|
+| `Inertia.Net.EntityFrameworkCore` | EF Core 10.0.16 or later | EF Core 11.0.0 or later |
+| `Inertia.Net.FastEndpoints` | FastEndpoints 8.3.0 or later | FastEndpoints 9.0.0 or later |
+
+**What's new on .NET 11**
+
+- **Async validators.** Errors from `AsyncValidationAttribute` and `IAsyncValidatableObject`, such as an "email already taken" check
+  that queries the database, reach the page like errors from synchronous attributes. `WithInertiaValidation()` redirects back with
+  them and `WithInertiaPrecognition()` returns them as a `422`.
+- **Automatic CSRF check.** Apps built with `WebApplication.CreateBuilder` also get the framework's own `Sec-Fetch-Site`/`Origin`
+  check. Keep `UseInertiaAntiforgery()`: it is still the token check Inertia needs; see [CSRF and antiforgery](#csrf-and-antiforgery).
+- **C# 15 unions** work as props and in the generated TypeScript; see [Props reference](#props-reference) and
+  [TypeScript types](#typescript-types).
+- **Zstandard compression.** `AddResponseCompression()` also offers Zstandard and always adds `Vary: Accept-Encoding`. Inertia's
+  `Vary: X-Inertia` header is kept alongside it.
 
 ### Factory name collision
 > The namespace is `Inertia.Net` and the static factory class is `Inertia.Net.Inertia`. C# resolves a leading `Inertia` to the *namespace*, so `Inertia.Render(...)` does **not** compile in your app (outside the `Inertia.Net` namespace).
@@ -2438,9 +2455,18 @@ that content before the app's JavaScript finishes loading, and search engines an
 app then hydrates the page: it makes the existing HTML interactive instead of drawing it again. Only full page loads are server-rendered
 (opening a URL, reloading, a new tab); following an Inertia link fetches JSON.
 
-The server needs something that runs JavaScript. Inertia.Net supports two ways: a Node.js or Bun server next to the app (this
-section), or [embedded SSR](#embedded-ssr), where an engine inside the app's own process renders the pages. In `Preferred` mode, if
-a render fails or is too slow, the page is sent without server HTML and the browser renders it from the page data.
+| Where JavaScript runs | New app | Inside `AddInertia(o => { ... })` |
+|---|---|---|
+| [Managed Node.js or Bun](https://inertia-dotnet.temtem.dev/docs/ssr-node#managed-process) | `--ssr` | `o.Ssr.UseNodeProcess()` (Node by default) |
+| [External HTTP renderer](https://inertia-dotnet.temtem.dev/docs/ssr-node#external-servers) | Adapt `--ssr` | Replace `UseNodeProcess()` with `Mode` and `Urls` |
+| [QuickJS in process](https://inertia-dotnet.temtem.dev/docs/embedded-ssr) | `--ssr-engine quickjs` | `o.Ssr.UseQuickJs()` with `Inertia.Net.Ssr.QuickJs` |
+| [V8 in process](https://inertia-dotnet.temtem.dev/docs/embedded-ssr) | `--ssr-engine v8` | `o.Ssr.UseV8()` with `Inertia.Net.Ssr.V8` |
+
+Choose one renderer. Build the browser assets and the matching server bundle together. Stop Vite and [verify a full page load](https://inertia-dotnet.temtem.dev/docs/server-side-rendering#verify-the-production-renderer) before enabling [caching and prewarming](https://inertia-dotnet.temtem.dev/docs/ssr-cache). The SSR templates already cache identical renders for one minute.
+
+Start with [Preferred mode](https://inertia-dotnet.temtem.dev/docs/ssr-modes) for browser fallback. If a page must return server HTML, use `.WithSsr(SsrMode.Required)` with SSR enabled. See [failures and monitoring](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics) to tell a fallback from a successful render.
+
+The bundle examples below use HTTP. For an in-process renderer, jump to [embedded SSR](#embedded-ssr).
 
 **Failure monitoring:** to be told when a render fails, set `o.Ssr.OnRenderFailed = failure => ...` during registration. The
 thread-safe callback receives `SsrRenderFailed`. It holds the error, type, hint, timestamp, component, URL and optional renderer
@@ -2633,7 +2659,7 @@ The host supplies Node.js. Keep the executable used by the app on a [serviced No
 Call `o.Ssr.UseNodeProcess()` to let the app start, supervise and stop the Node SSR server:
 
 ```csharp
-o.Ssr.UseNodeProcess();          // also sets Mode = Preferred when it is Disabled
+// Expanded alternative to UseNodeProcess() with its defaults:
 o.Ssr.UseNodeProcess(n =>
 {
     n.BundlePath = "ssr/ssr.js";                 // default: Ssr.BundlePath, else the first of ssr/ssr.{js,mjs}, bootstrap/ssr/ssr.{js,mjs}, dist/ssr.{js,mjs}
@@ -3714,10 +3740,10 @@ configuration too, because build-time generation cannot run an arbitrary runtime
 | `ConnectTimeout` | `5 s` | Timeout for establishing a connection, independent of the render deadline. Must be positive or `Timeout.InfiniteTimeSpan`. |
 | `Timeout` | `5 s` | Total deadline per render: the wait for a slot plus the HTTP call. `Timeout.InfiniteTimeSpan` disables it. |
 | `MaxResponseBytes` | `16 MiB` | Limit on actual response bytes, including errors and chunked responses. Oversized responses fall back, or throw with type `response-too-large`. |
-| `MaxPageBytes` | `2 MiB` | A page whose JSON is larger renders on the client, without a call to the SSR server (type `page-too-large`). |
+| `MaxPageBytes` | `2 MiB` | Larger pages skip rendering: browser fallback in `Preferred`, error in `Required`. |
 | `BundlePath` | `null` | Skip SSR while this file is missing, unless the Vite dev server runs. A missing bundle is re-checked at most once per second. In production, a bundle that is present is not checked again. |
 | `ExcludePaths` | empty | Request paths that are never rendered on the server, unless the response calls `WithSsr`. An entry is an exact path, or ends with `*` to match a prefix. Each entry must start with `/`. |
-| `Concurrency.MaxActive` | `8` | Maximum renders in flight per server from this app instance. `0` means no limit. |
+| `Concurrency.MaxActive` | `8` | Maximum renders in flight per server from this app instance. `0` removes the HTTP limit. Embedded renders remain capped by worker count. |
 | `Concurrency.MaxQueued` | `32` | Maximum renders waiting for a slot per server. Further renders fall back at once. |
 | `Concurrency.QueueTimeout` | `250 ms` | How long a render waits for a slot. |
 | `CircuitBreaker.Enabled` | `true` | Pause servers that keep failing. |
@@ -3726,9 +3752,12 @@ configuration too, because build-time generation cannot run an arbitrary runtime
 | `Cache.Duration` | `Zero` (off) | Reuse a render for this long when the page JSON is the same. Per response: `WithSsrCache(duration)`. |
 | `Cache.StaleFor` | `Zero` | After `Cache.Duration`, keep serving the cached render for this long, while the page renders again after the response. Per response: `WithSsrCache(duration, staleFor)`. |
 | `Cache.MaxBytes` | `64 MiB` | Size of the default store's render cache; least recently used renders are evicted. |
+| `Cache.RefreshMaxPendingBytes` | `32 MiB` | Budget for page JSON in pending and running background renders across mounts. Set on the default mount. `null` removes the byte cap. |
 | `Cache.RenderBehind` | `false` | Serve a `Preferred` page without a cached render client-rendered, then render it after the response. Per response: `WithSsrCache(duration, staleFor, renderBehind)`. |
 | `Cache.PrewarmPaths` | empty | Pages the app requests once it has started, so their renders are cached first. |
 | `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes with the app. Sets `Mode = Preferred` when the mode is `Disabled`. The options are in the next table. |
+
+`UseQuickJs()` and `UseV8()` select an embedded engine instead of a managed process. Both promote `Disabled` to `Preferred`.
 
 To set the SSR mode for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr()`.
 

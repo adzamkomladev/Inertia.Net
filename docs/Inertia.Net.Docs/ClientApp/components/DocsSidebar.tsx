@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react'
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { navigation } from '../lib/content'
 import { cn } from '../lib/utils'
 
@@ -9,13 +9,13 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const ref = useRef<HTMLElement>(null)
 
   // Keep the current page visible when the sidebar is taller than the viewport.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const active = ref.current?.querySelector<HTMLElement>('[aria-current="page"]')
     const scroller = active?.closest<HTMLElement>('[data-sidebar-scroll]')
     if (!active || !scroller) return
     const { top, bottom } = active.getBoundingClientRect()
     const bounds = scroller.getBoundingClientRect()
-    if (top < bounds.top + 24 || bottom > bounds.bottom - 24) {
+    if (top < bounds.top || bottom > bounds.bottom) {
       scroller.scrollTop += top - bounds.top - bounds.height / 3
     }
   }, [path])

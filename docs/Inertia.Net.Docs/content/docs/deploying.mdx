@@ -100,7 +100,7 @@ builder.Services.AddHealthChecks().AddInertiaSsr();
 app.MapHealthChecks("/health");
 ```
 
-The SSR health check is covered in [Server-side rendering](/docs/server-side-rendering#7-health-check).
+The SSR health check is covered in [Server-side rendering](/docs/ssr-diagnostics#health-check).
 
 ## Deployment checklist
 
@@ -110,7 +110,7 @@ The SSR health check is covered in [Server-side rendering](/docs/server-side-ren
 - [ ] Data Protection keys are shared between instances.
 - [ ] Static assets under `/build/assets` are cached as immutable.
 - [ ] Response compression is enabled at the proxy or in the app.
-- [ ] SSR listens on loopback and its bundle is deployed when SSR is enabled.
+- [ ] Deploy the SSR bundle with its renderer. Keep managed HTTP listeners on loopback or verify the embedded native library is present.
 - [ ] The client build and server build are the same version, so `X-Inertia-Version` converges.
 
 ## Hosts and SSR failures

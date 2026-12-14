@@ -164,6 +164,16 @@
           "depth": 2
         },
         {
+          "id": "moving-an-app-to-net-11",
+          "text": "Moving an app to .NET 11",
+          "depth": 3
+        },
+        {
+          "id": "whats-new-on-net-11",
+          "text": "What's new on .NET 11",
+          "depth": 3
+        },
+        {
           "id": "start-from-the-template",
           "text": "Start from the template",
           "depth": 2
@@ -1194,18 +1204,43 @@
       "slug": "server-side-rendering",
       "url": "/docs/server-side-rendering",
       "title": "Server-side rendering",
-      "description": "Send finished HTML on full page loads, rendered by a Node.js or Bun server or inside the app, with caching and safe fallbacks.",
-      "section": "Production",
+      "description": "Choose an SSR engine, run a starter app and check the first HTML response.",
+      "section": "Server-side rendering (SSR)",
       "order": 1,
       "headings": [
         {
-          "id": "where-renders-run",
-          "text": "Where renders run",
+          "id": "choose-where-javascript-runs",
+          "text": "Choose where JavaScript runs",
           "depth": 2
         },
         {
-          "id": "1-build-the-ssr-bundle",
-          "text": "1. Build the SSR bundle",
+          "id": "try-a-new-app",
+          "text": "Try a new app",
+          "depth": 2
+        },
+        {
+          "id": "verify-the-production-renderer",
+          "text": "Verify the production renderer",
+          "depth": 2
+        },
+        {
+          "id": "how-a-full-load-differs-from-a-visit",
+          "text": "How a full load differs from a visit",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "ssr-node",
+      "url": "/docs/ssr-node",
+      "title": "Node.js and Bun",
+      "description": "Build a React, Vue or Svelte renderer and decide who starts it.",
+      "section": "Server-side rendering (SSR)",
+      "order": 2,
+      "headings": [
+        {
+          "id": "build-the-server-entry",
+          "text": "Build the server entry",
           "depth": 2
         },
         {
@@ -1219,63 +1254,43 @@
           "depth": 3
         },
         {
-          "id": "2-enable-it",
-          "text": "2. Enable it",
+          "id": "hydrate-or-mount",
+          "text": "Hydrate or mount",
           "depth": 2
         },
         {
-          "id": "3-let-the-app-run-bun-or-node",
-          "text": "3. Let the app run Bun or Node",
+          "id": "publish-both-builds",
+          "text": "Publish both builds",
           "depth": 2
         },
         {
-          "id": "4-development",
-          "text": "4. Development",
+          "id": "managed-process",
+          "text": "Managed process",
           "depth": 2
         },
         {
-          "id": "5-failures-and-fallbacks",
-          "text": "5. Failures and fallbacks",
-          "depth": 2
-        },
-        {
-          "id": "send-failures-to-monitoring",
-          "text": "Send failures to monitoring",
+          "id": "startup-and-readiness",
+          "text": "Startup and readiness",
           "depth": 3
         },
         {
-          "id": "6-several-servers",
-          "text": "6. Several servers",
-          "depth": 2
-        },
-        {
-          "id": "7-health-check",
-          "text": "7. Health check",
-          "depth": 2
-        },
-        {
-          "id": "8-observability",
-          "text": "8. Observability",
-          "depth": 2
-        },
-        {
-          "id": "9-response-cache",
-          "text": "9. Response cache",
-          "depth": 2
-        },
-        {
-          "id": "render-behind",
-          "text": "Render-behind",
+          "id": "restart-behavior",
+          "text": "Restart behavior",
           "depth": 3
         },
         {
-          "id": "prewarm",
-          "text": "Prewarm",
+          "id": "external-servers",
+          "text": "External servers",
+          "depth": 2
+        },
+        {
+          "id": "load-balancing",
+          "text": "Load balancing",
           "depth": 3
         },
         {
-          "id": "10-timeouts-and-stale-refreshes",
-          "text": "10. Timeouts and stale refreshes",
+          "id": "development",
+          "text": "Development",
           "depth": 2
         }
       ]
@@ -1285,8 +1300,8 @@
       "url": "/docs/embedded-ssr",
       "title": "Embedded SSR",
       "description": "Render React, Vue or Svelte inside ASP.NET Core with QuickJS or V8.",
-      "section": "Production",
-      "order": 1.5,
+      "section": "Server-side rendering (SSR)",
+      "order": 3,
       "headings": [
         {
           "id": "choose-an-engine",
@@ -1336,12 +1351,117 @@
       ]
     },
     {
+      "slug": "ssr-modes",
+      "url": "/docs/ssr-modes",
+      "title": "Modes and page overrides",
+      "description": "Choose a fallback policy, exclude routes and set time and size limits.",
+      "section": "Server-side rendering (SSR)",
+      "order": 4,
+      "headings": [
+        {
+          "id": "which-setting-wins",
+          "text": "Which setting wins?",
+          "depth": 2
+        },
+        {
+          "id": "set-the-global-mode-last",
+          "text": "Set the global mode last",
+          "depth": 2
+        },
+        {
+          "id": "development-takes-precedence",
+          "text": "Development takes precedence",
+          "depth": 2
+        },
+        {
+          "id": "set-a-render-budget",
+          "text": "Set a render budget",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "ssr-cache",
+      "url": "/docs/ssr-cache",
+      "title": "Caching and prewarming",
+      "description": "Reuse HTML, refresh stale pages and warm specific URLs after deployment.",
+      "section": "Server-side rendering (SSR)",
+      "order": 5,
+      "headings": [
+        {
+          "id": "start-with-one-public-page",
+          "text": "Start with one public page",
+          "depth": 2
+        },
+        {
+          "id": "what-the-visitor-gets",
+          "text": "What the visitor gets",
+          "depth": 2
+        },
+        {
+          "id": "why-a-request-misses",
+          "text": "Why a request misses",
+          "depth": 2
+        },
+        {
+          "id": "render-behind",
+          "text": "Render-behind",
+          "depth": 2
+        },
+        {
+          "id": "prewarm",
+          "text": "Prewarm",
+          "depth": 2
+        },
+        {
+          "id": "background-memory-budget",
+          "text": "Background memory budget",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "ssr-diagnostics",
+      "url": "/docs/ssr-diagnostics",
+      "title": "Failures and monitoring",
+      "description": "Diagnose client fallbacks, queue pressure and renderer outages.",
+      "section": "Server-side rendering (SSR)",
+      "order": 6,
+      "headings": [
+        {
+          "id": "start-with-the-symptom",
+          "text": "Start with the symptom",
+          "depth": 2
+        },
+        {
+          "id": "send-failures-to-monitoring",
+          "text": "Send failures to monitoring",
+          "depth": 2
+        },
+        {
+          "id": "circuit-breaker-and-queues",
+          "text": "Circuit breaker and queues",
+          "depth": 2
+        },
+        {
+          "id": "health-check",
+          "text": "Health check",
+          "depth": 2
+        },
+        {
+          "id": "observability",
+          "text": "Observability",
+          "depth": 2
+        }
+      ]
+    },
+    {
       "slug": "ssr-benchmarks",
       "url": "/docs/ssr-benchmarks",
       "title": "SSR benchmarks",
       "description": "Compare latency, throughput and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes, with 1, 4, and 10 workers.",
-      "section": "Production",
-      "order": 1.6,
+      "section": "Server-side rendering (SSR)",
+      "order": 7,
       "headings": [
         {
           "id": "results-by-route",

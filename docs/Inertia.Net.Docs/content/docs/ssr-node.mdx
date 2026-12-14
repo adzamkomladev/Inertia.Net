@@ -1,0 +1,327 @@
+---
+title: Node.js and Bun
+description: Build a React, Vue or Svelte renderer and decide who starts it.
+section: Server-side rendering (SSR)
+order: 2
+---
+
+ASP.NET Core posts the page JSON to `/render`. The renderer returns `{ "head": [...], "body": "..." }`. The root template inserts the head tags at `@inertiaHead` and the body at `@inertia`. You need one renderer owner:
+
+- **ASP.NET Core** starts a [managed process](#managed-process) on the same host. Do not also start the script yourself.
+- **Your deployment platform** starts an [external server](#external-servers). The app only needs its URL.
+
+For a new app, [generate the Node template](/docs/server-side-rendering#try-a-new-app). To add SSR to an existing app, generate a reference project with `--ssr` for your framework and compare its entries, Vite config and publish items with yours.
+
+## Build the server entry
+
+Choose the Vite plugin for a single fixed port. Write the entry manually if multiple processes must read different ports at runtime. In either case keep the browser build, set the SSR build's `outDir` to `ssr` and verify the output filename before configuring ASP.NET Core.
+
+### With @inertiajs/vite
+
+Merge these settings into your existing Vite config, keeping the browser entry, base and hot-file settings. The `@inertiajs/vite` plugin wraps the entry with the SSR server bootstrap and resolves your pages. The entry is `ClientApp/ssr.tsx` for React and `ClientApp/ssr.ts` for Vue and Svelte.
+
+<Tabs>
+  <Tab label="React">
+
+```tsx
+// ClientApp/ssr.tsx
+import { createInertiaApp } from '@inertiajs/react'
+
+createInertiaApp()
+```
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+import inertia from '@inertiajs/vite'
+
+export default defineConfig(({ isSsrBuild }) => ({
+  build: isSsrBuild ? { outDir: 'ssr' } : { outDir: 'wwwroot/build', manifest: true },
+  plugins: [
+    react(),
+    inertia({
+      ssr: { entry: 'ClientApp/ssr.tsx', host: '127.0.0.1', port: 13714 },
+    }),
+  ],
+}))
+```
+
+  </Tab>
+  <Tab label="Vue">
+
+```ts
+// ClientApp/ssr.ts
+import { createInertiaApp } from '@inertiajs/vue3'
+
+createInertiaApp()
+```
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import inertia from '@inertiajs/vite'
+
+export default defineConfig(({ isSsrBuild }) => ({
+  build: isSsrBuild ? { outDir: 'ssr' } : { outDir: 'wwwroot/build', manifest: true },
+  plugins: [
+    vue(),
+    inertia({
+      ssr: { entry: 'ClientApp/ssr.ts', host: '127.0.0.1', port: 13714 },
+    }),
+  ],
+}))
+```
+
+  </Tab>
+  <Tab label="Svelte">
+
+```ts
+// ClientApp/ssr.ts
+import { createInertiaApp } from '@inertiajs/svelte'
+
+createInertiaApp()
+```
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite'
+import { svelte } from '@sveltejs/vite-plugin-svelte'
+import inertia from '@inertiajs/vite'
+
+export default defineConfig(({ isSsrBuild }) => ({
+  build: isSsrBuild ? { outDir: 'ssr' } : { outDir: 'wwwroot/build', manifest: true },
+  plugins: [
+    svelte(),
+    inertia({
+      ssr: { entry: 'ClientApp/ssr.ts', host: '127.0.0.1', port: 13714 },
+    }),
+  ],
+}))
+```
+
+  </Tab>
+</Tabs>
+
+Build both bundles:
+
+```json
+{ "scripts": { "build": "vite build && vite build --ssr" } }
+```
+
+### Without the plugin
+
+Set the SSR input explicitly, for example `vite build --ssr resources/js/ssr.tsx --outDir ssr`. Write the server entry yourself (`ssr.tsx` for React, `ssr.ts` for Vue and Svelte):
+
+<Tabs>
+  <Tab label="React">
+
+```tsx
+// resources/js/ssr.tsx
+import { createInertiaApp, type ResolvedComponent } from '@inertiajs/react'
+import createServer from '@inertiajs/react/server'
+import ReactDOMServer from 'react-dom/server'
+
+createServer((page) =>
+  createInertiaApp({
+    page,
+    render: ReactDOMServer.renderToString,
+    resolve: (name) => {
+      const pages = import.meta.glob<{ default: ResolvedComponent }>('./Pages/**/*.tsx', { eager: true })
+      return pages[`./Pages/${name}.tsx`]
+    },
+    setup: ({ App, props }) => <App {...props} />,
+  }),
+  { host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714) },
+)
+```
+
+  </Tab>
+  <Tab label="Vue">
+
+```ts
+// resources/js/ssr.ts
+import { createSSRApp, h, type DefineComponent } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { createInertiaApp } from '@inertiajs/vue3'
+import createServer from '@inertiajs/vue3/server'
+
+createServer((page) =>
+  createInertiaApp({
+    page,
+    render: renderToString,
+    resolve: (name) => {
+      const pages = import.meta.glob<{ default: DefineComponent }>('./Pages/**/*.vue', { eager: true })
+      return pages[`./Pages/${name}.vue`]
+    },
+    setup: ({ App, props, plugin }) => createSSRApp({ render: () => h(App, props) }).use(plugin),
+  }),
+  { host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714) },
+)
+```
+
+  </Tab>
+  <Tab label="Svelte">
+
+```ts
+// resources/js/ssr.ts
+import { render } from 'svelte/server'
+import { createInertiaApp, type ResolvedComponent } from '@inertiajs/svelte'
+import createServer from '@inertiajs/svelte/server'
+
+createServer((page) =>
+  createInertiaApp({
+    page,
+    resolve: (name) => {
+      const pages = import.meta.glob<ResolvedComponent>('./Pages/**/*.svelte', { eager: true })
+      return pages[`./Pages/${name}.svelte`]
+    },
+    setup: ({ App, props }) => render(App, { props }),
+  }),
+  { host: '127.0.0.1', port: Number(process.env.INERTIA_SSR_PORT ?? 13714) },
+)
+```
+
+  </Tab>
+</Tabs>
+
+## Hydrate or mount
+
+The client entry hydrates the page when the server rendered it:
+
+<Tabs>
+  <Tab label="React">
+
+```tsx
+import { createRoot, hydrateRoot } from 'react-dom/client'
+
+setup({ el, App, props }) {
+  if (!el) throw new Error('Inertia root element not found')
+  if (el.dataset.serverRendered === 'true') hydrateRoot(el, <App {...props} />)
+  else createRoot(el).render(<App {...props} />)
+}
+```
+
+  </Tab>
+  <Tab label="Vue">
+
+```ts
+import { createApp, createSSRApp, h } from 'vue'
+
+setup({ el, App, props, plugin }) {
+  if (!el) throw new Error('Inertia root element not found')
+  const create = el.dataset.serverRendered === 'true' ? createSSRApp : createApp
+  create({ render: () => h(App, props) }).use(plugin).mount(el)
+}
+```
+
+  </Tab>
+  <Tab label="Svelte">
+
+```ts
+import { hydrate, mount } from 'svelte'
+
+setup({ el, App, props }) {
+  if (!el) throw new Error('Inertia root element not found')
+  if (el.dataset.serverRendered === 'true') hydrate(App, { target: el, props })
+  else mount(App, { target: el, props })
+}
+```
+
+  </Tab>
+</Tabs>
+
+## Publish both builds
+
+Build before `dotnet publish`. Ship `wwwroot/build` and its manifest with the app. Put `ssr/ssr.js` and any chunks outside `wwwroot` on the renderer host. For externalized imports, ship `package.json` and the lockfile and run `npm ci --omit=dev` there. Keep runtime imports in `dependencies`.
+
+## Managed process
+
+Start with `builder.Services.AddInertia(o => o.Ssr.UseNodeProcess());`. For Bun, use `o.Ssr.UseNodeProcess(n => n.Executable = "bun")`. Prefer an absolute executable path in production. To customize it, use this expanded form inside `AddInertia` instead:
+
+```csharp
+o.Ssr.UseNodeProcess(n =>
+{
+    n.BundlePath = "ssr/ssr.js";
+    n.Executable = "node";
+    n.Arguments.Add("--enable-source-maps");
+    n.WorkingDirectory = null;                   // default: content root
+    n.StartupTimeout = TimeSpan.FromSeconds(10);
+    n.RestartOnExit = true;
+    n.Instances = 1;                             // instance i listens on BasePort + i
+    n.BasePort = 13714;
+    n.LivenessInterval = TimeSpan.FromSeconds(5);
+    n.LivenessFailureThreshold = 3;
+    n.AllowNetworkExposure = false;
+});
+```
+
+### Startup and readiness
+
+1. The hosted service checks that each port is free, then starts one process per instance. The default working directory is the content root. `Ssr.Urls` is ignored.
+2. Each child must print `Inertia SSR server started.` to stdout and respond to `GET /health`. The message proves the child started a server, but not which port it chose. For a custom server, set `ReadyOutput` to its startup message. Setting it to `null` removes this check.
+3. If the bundle or executable is missing, or startup times out, `Preferred` logs the failure and allows client rendering. With global `Required`, startup fails. Check `Inertia.Net.Ssr` for child stdout (Information) and stderr (Warning).
+
+The Vite plugin fixes the port at build time. Keep `Instances = 1` and match `BasePort` to that port, or switch to the [manual entry](#without-the-plugin) before adding instances. Each process gets `INERTIA_SSR_PORT` set to `BasePort` plus its zero-based index.
+
+### Restart behavior
+
+- With `RestartOnExit` enabled, an instance that exits is restarted after 1 second. The delay doubles up to 30 seconds.
+- An instance that stops answering its liveness check is killed and restarted the same way.
+- Shutdown stops the owned process trees without requesting `/shutdown`.
+- Nothing is spawned while the Vite dev server runs.
+- For external or remote servers, set `Mode` and `Urls` without `UseNodeProcess()`.
+
+<Callout type="tip" title="One Node process renders on one core">
+Uncached SSR throughput is capped by the renderer, and one Node process renders one page at a time. For more, raise `Instances` (each needs its own port, so the entry must read `INERTIA_SSR_PORT`; each costs about 100–160 MB of memory). Inertia.Net sends each render to the instance with the fewest renders in flight. Prefer this to `createServer`'s `cluster: true`: behind one URL, the cluster's workers share the kept-alive connections unevenly. `Concurrency.MaxActive` (default 8) applies to each instance.
+</Callout>
+
+<Callout type="danger" title="Keep the SSR server on loopback">
+The SSR server has no authentication. Anyone who can reach it can `POST /render`, which uses CPU, or `POST /shutdown`. On loopback, that includes every local user. Its `head` and `body` are written into your pages verbatim. Listen on `127.0.0.1`. Before an instance takes renders, Inertia.Net tries the machine's non-loopback addresses on the instance's port. If the instance answers there, Inertia.Net stops it and logs an error. `AllowNetworkExposure = true` keeps the instance running with a warning.
+</Callout>
+
+<Callout type="warning" title="Orphans">
+A graceful shutdown stops the SSR process. If the .NET process is killed outright, the OS does not stop the SSR runtime with it. Use a process manager or container for hard-crash cleanup.
+</Callout>
+
+## External servers
+
+Start the built script on the renderer host, for example `node ssr/ssr.js` or `bun ssr/ssr.js`. Point the app at its base URL, without `/render`:
+
+```csharp
+builder.Services.AddInertia(o =>
+{
+    o.Ssr.Mode = SsrMode.Preferred;
+    o.Ssr.Urls.Add("http://127.0.0.1:13714");
+});
+```
+
+An empty list defaults to that loopback address. In separate containers, use the renderer's private service address. Remove `UseNodeProcess()` and any local `o.Ssr.BundlePath` check from a managed template. That check looks on the **ASP.NET Core host** and can skip a healthy remote server.
+
+### Load balancing
+
+For more render capacity, run several SSR servers and list them all:
+
+```csharp
+o.Ssr.Urls.Add("http://ssr-1:13714");
+o.Ssr.Urls.Add("http://ssr-2:13714");
+```
+
+Each render goes to a server whose circuit is closed: the one with the fewest renders in progress. Ties rotate. Every server has its own slots, queue and circuit. Only a refused connection is retried on another server, within the same deadline.
+
+Page props travel to the renderer, and the renderer's HTML goes into your pages unescaped. The renderer must therefore be trusted. A plain `http://` URL that is not loopback logs a warning at startup. Use HTTPS or a private network.
+
+## Development
+
+When the Vite hot file is present (Development only), or `o.Vite.DevServerUrl` is set, Inertia.Net posts to `{viteDevUrl}/__inertia_ssr`. `@inertiajs/vite` serves this endpoint, so you need no built bundle and no separate SSR server.
+
+```ts
+import inertia from '@inertiajs/vite'
+
+inertia({ ssr: { entry: 'ClientApp/ssr.tsx', host: '127.0.0.1', port: 13714 } })
+```
+
+Use `ssr.ts` as the entry for Vue and Svelte.
+
+`BundlePath` is ignored while the dev server runs.

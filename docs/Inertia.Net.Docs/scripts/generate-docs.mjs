@@ -14,6 +14,7 @@ const sectionOrder = [
   'Essentials',
   'Loading data',
   'Type safety',
+  'Server-side rendering (SSR)',
   'Production',
   'Reference',
   'Tutorial',
@@ -75,7 +76,8 @@ async function walk(directory) {
   return files
 }
 
-const files = await walk(docsRoot)
+// Keep search results stable across filesystems.
+const files = (await walk(docsRoot)).sort()
 const pages = []
 const search = []
 const sourceBySlug = new Map()

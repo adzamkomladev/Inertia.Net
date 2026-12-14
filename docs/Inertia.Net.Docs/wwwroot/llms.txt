@@ -44,11 +44,18 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 - [TypeScript types](https://inertia-dotnet.temtem.dev/docs/typescript): Generate declarations for page props, shared props and flash data from your .NET contracts.
 - [Typed routes](https://inertia-dotnet.temtem.dev/docs/typed-routes): Generate a typed routes.ts for named endpoints, with typed parameters and request bodies, and write it at build time.
 
+## Server-side rendering (SSR)
+
+- [Server-side rendering](https://inertia-dotnet.temtem.dev/docs/server-side-rendering): Choose an SSR engine, run a starter app and check the first HTML response.
+- [Node.js and Bun](https://inertia-dotnet.temtem.dev/docs/ssr-node): Build a React, Vue or Svelte renderer and decide who starts it.
+- [Embedded SSR](https://inertia-dotnet.temtem.dev/docs/embedded-ssr): Render React, Vue or Svelte inside ASP.NET Core with QuickJS or V8.
+- [Modes and page overrides](https://inertia-dotnet.temtem.dev/docs/ssr-modes): Choose a fallback policy, exclude routes and set time and size limits.
+- [Caching and prewarming](https://inertia-dotnet.temtem.dev/docs/ssr-cache): Reuse HTML, refresh stale pages and warm specific URLs after deployment.
+- [Failures and monitoring](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics): Diagnose client fallbacks, queue pressure and renderer outages.
+- [SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks): Compare latency, throughput and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes, with 1, 4, and 10 workers.
+
 ## Production
 
-- [Server-side rendering](https://inertia-dotnet.temtem.dev/docs/server-side-rendering): Send finished HTML on full page loads, rendered by a Node.js or Bun server or inside the app, with caching and safe fallbacks.
-- [Embedded SSR](https://inertia-dotnet.temtem.dev/docs/embedded-ssr): Render React, Vue or Svelte inside ASP.NET Core with QuickJS or V8.
-- [SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks): Compare latency, throughput and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes, with 1, 4, and 10 workers.
 - [Vite](https://inertia-dotnet.temtem.dev/docs/vite-integration): Manifest tags, the dev-server hot file, asset base URLs, prefetching and CSP nonces.
 - [Asset versioning](https://inertia-dotnet.temtem.dev/docs/asset-versioning): Tell the client when its JavaScript and CSS are stale, and reload once when they are.
 - [CSRF protection](https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery): Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.

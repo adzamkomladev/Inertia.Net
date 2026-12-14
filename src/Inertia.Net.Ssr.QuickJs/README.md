@@ -6,6 +6,8 @@ no Node.js or Bun server to install, start, supervise or call over HTTP, so you 
 compiler, so rendering is usually slower than on Node.js: pair it with the response cache. The
 [Embedded SSR docs](https://inertia-dotnet.temtem.dev/docs/embedded-ssr) explain when to choose it and how it works.
 
+The example sets four workers explicitly. The default is half the available processors, bounded to 1–8 workers. Check [worker sizing](https://inertia-dotnet.temtem.dev/docs/embedded-ssr#workers-and-failures), [page modes](https://inertia-dotnet.temtem.dev/docs/ssr-modes) and [render metrics](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics#observability) before tuning.
+
 ```csharp
 builder.Services.AddInertia(o => o.Ssr.UseQuickJs(q =>
 {

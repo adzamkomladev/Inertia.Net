@@ -260,7 +260,7 @@ You still write components, hooks and styles. What you no longer write is the co
 | Error pages | Routing failures and unhandled exceptions rendered as Inertia pages | [Error pages](/docs/error-pages) |
 | Asset versioning | The client reloads once when your JavaScript or CSS changes | [Asset versioning](/docs/asset-versioning) |
 | Vite | Manifest and dev-server tags, CDN base URLs, prefetching and CSP nonces | [Vite](/docs/vite-integration) |
-| Server-side rendering | Render the first visit on Node or Bun, supervised by the app, with a fallback to client rendering | [SSR](/docs/server-side-rendering) |
+| Server-side rendering | Render the first visit in process with QuickJS or V8, or over HTTP with Node.js or Bun, with a fallback to client rendering | [SSR](/docs/server-side-rendering) |
 | CSRF | The `XSRF-TOKEN` cookie and `X-XSRF-TOKEN` header, configured for you | [CSRF](/docs/csrf-and-antiforgery) |
 | Multiple apps | Mount a second Inertia UI under its own path with its own shared props and root view | [Mounts](/docs/mounts) |
 | Native AOT | Minimal API apps publish as Native AOT, using source-generated JSON metadata | [Native AOT](/docs/native-aot) |
@@ -501,15 +501,41 @@ Use the same version for every Inertia.Net package. The package version and the 
 
 ## .NET 10 and .NET 11
 
-Each library package ships `net10.0` and `net11.0` assemblies. NuGet picks the one that matches your app. On .NET 11, keep these points in mind:
+Inertia.Net supports both. Each package contains a .NET 10 build and a .NET 11 build, and NuGet installs the one that matches your project's `<TargetFramework>`. You don't choose or configure anything.
 
-- **Use 1.8.0 or later on .NET 11.** Inertia.Net 1.7.1 and earlier were built against .NET 10 only. .NET 11 changed the experimental resolver API of `Microsoft.Extensions.Validation`. Because of that change, `WithInertiaValidation()` and `WithInertiaPrecognition()` from 1.7.1 fail on .NET 11 with `TypeLoadException: Could not load type 'Microsoft.Extensions.Validation.IValidatableInfo'`.
-- **Retarget, don't roll forward.** A `net10.0` app that calls `AddValidation()` fails when it runs on the .NET 11 runtime (`DOTNET_ROLL_FORWARD=LatestMajor`). It fails whatever adapter it uses, because the validation source generator wrote .NET 10 types that .NET 11 removed. To fix it, set `<TargetFramework>net11.0</TargetFramework>` and rebuild.
-- **Dependencies follow the target framework.** On `net11.0`, `Inertia.Net.EntityFrameworkCore` depends on EF Core 11 and `Inertia.Net.FastEndpoints` depends on FastEndpoints 9. On `net10.0` they use EF Core 10.0.16 and FastEndpoints 8.3.0. Reference the `FastEndpoints.Generator` version that matches your FastEndpoints version.
-- **Async validators.** Errors from `AsyncValidationAttribute` and `IAsyncValidatableObject` go through `WithInertiaValidation()` and `WithInertiaPrecognition()` in the same way as synchronous errors. See [Validation and errors](/docs/validation-and-errors).
-- **Automatic CSRF check.** Apps built with `WebApplication.CreateBuilder` also get the framework's `Sec-Fetch-Site`/`Origin` check. `UseInertiaAntiforgery()` is still the token check Inertia needs. See [CSRF and antiforgery](/docs/csrf-and-antiforgery).
+On .NET 10 nothing changes. The rest of this section is for apps on .NET 11.
+
+### Moving an app to .NET 11
+
+1. **Change the target framework and rebuild.**
+
+   ```xml
+   <TargetFramework>net11.0</TargetFramework>
+   ```
+
+   Don't keep a `net10.0` build and run it on the .NET 11 runtime (`DOTNET_ROLL_FORWARD=LatestMajor`). If the app calls `AddValidation()`, it crashes whichever adapter it uses: the validation source generator wrote code against .NET 10 types that .NET 11 removed. Only a rebuild for `net11.0` fixes that.
+
+2. **Upgrade every Inertia.Net package to 1.8.0 or later.** Version 1.7.1 and earlier contain only a .NET 10 build. They install on .NET 11 without complaint, but validation breaks at runtime because .NET 11 changed the experimental `Microsoft.Extensions.Validation` API they were compiled against. `WithInertiaValidation()` and `WithInertiaPrecognition()` then fail with:
+
+   ```text
+   TypeLoadException: Could not load type 'Microsoft.Extensions.Validation.IValidatableInfo'
+   ```
+
+3. **FastEndpoints users: upgrade `FastEndpoints.Generator` too.** On .NET 11, `Inertia.Net.FastEndpoints` brings in FastEndpoints 9. You add the generator yourself, so update it to the same version as FastEndpoints.
+
+Two packages depend on different versions of other libraries depending on your target framework:
+
+| Package | On `net10.0` | On `net11.0` |
+|---|---|---|
+| `Inertia.Net.EntityFrameworkCore` | EF Core 10.0.16 or later | EF Core 11.0.0 or later |
+| `Inertia.Net.FastEndpoints` | FastEndpoints 8.3.0 or later | FastEndpoints 9.0.0 or later |
+
+### What's new on .NET 11
+
+- **Async validators.** Errors from `AsyncValidationAttribute` and `IAsyncValidatableObject`, such as an "email already taken" check that queries the database, reach the page like errors from synchronous attributes. `WithInertiaValidation()` redirects back with them and `WithInertiaPrecognition()` returns them as a `422`. See [Validation and errors](/docs/validation-and-errors).
+- **Automatic CSRF check.** Apps built with `WebApplication.CreateBuilder` also get the framework's own `Sec-Fetch-Site`/`Origin` check. Keep `UseInertiaAntiforgery()`: it is still the token check Inertia needs. See [CSRF and antiforgery](/docs/csrf-and-antiforgery).
 - **C# 15 unions** work as props and in the generated TypeScript. See [Props](/docs/props) and [TypeScript](/docs/typescript).
-- **Compression.** `AddResponseCompression()` also offers Zstandard and always adds `Vary: Accept-Encoding`. Inertia's `Vary: X-Inertia` stays next to it.
+- **Zstandard compression.** `AddResponseCompression()` also offers Zstandard and always adds `Vary: Accept-Encoding`. Inertia's `Vary: X-Inertia` header is kept alongside it.
 
 ## Start from the template
 
@@ -1061,7 +1087,7 @@ export default defineConfig({
   </Tab>
 </Tabs>
 
-Keep the SSR listener on the loopback address (`127.0.0.1`). The renderer trusts its output and has no authentication. The [SSR guide](/docs/server-side-rendering) covers the full setup.
+Keep the SSR listener on the loopback address (`127.0.0.1`). The renderer trusts its output and has no authentication. The [Node.js and Bun guide](/docs/ssr-node) covers the full setup.
 
 ---
 
@@ -4923,21 +4949,51 @@ The client shows the destination while the GET is pending. Let the page render a
 
 URL: https://inertia-dotnet.temtem.dev/docs/server-side-rendering
 
-> Send finished HTML on full page loads, rendered by a Node.js or Bun server or inside the app, with caching and safe fallbacks.
+> Choose an SSR engine, run a starter app and check the first HTML response.
 
-Without server-side rendering (SSR), the first response for a page is an almost empty HTML shell: a `<div id="app">` and your JavaScript. The browser downloads the JavaScript, runs it, and only then draws the page. Until it finishes, visitors see a blank screen, and search engines or link previews may see no content at all.
+A full page load can show your React, Vue or Svelte page before JavaScript downloads. The browser then **hydrates** that HTML, attaching state and event handlers. Later Inertia links fetch JSON and render in the browser. SSR changes the first response, not the cost of those visits.
 
-With SSR, the server runs your React, Vue or Svelte page and puts its **HTML** in the response. The browser can show that content before the app's JavaScript has loaded. The JavaScript then **hydrates** the page: it makes the HTML that is already there interactive, attaching click handlers and state, instead of drawing the page again.
+Start with public pages where the initial HTML matters, such as articles, product pages and link previews. For a signed-in dashboard that mostly uses Inertia visits, client rendering may be enough. Each uncached server render adds CPU work and time before the response starts.
 
-SSR helps most when:
+## Choose where JavaScript runs
 
-- search engines and link previews (Slack, X, LinkedIn) should be able to read the page content from the HTML
-- visitors have a slow connection or device, because the browser can show the content before it finishes downloading and running the app's JavaScript
-- the moment content first appears matters, as on landing, pricing and article pages
+Pick **one** row. The template flags are alternatives for a new project. For an existing app, follow the guide in the first column and use the registration shown inside `AddInertia(o => { ... })`.
 
-It costs CPU on the server for each render, and components must not touch browser-only objects such as `window` while they render.
+| Renderer | Choose it when | Template flag | Registration |
+|---|---|---|---|
+| [Managed Node.js or Bun](/docs/ssr-node#managed-process) | You need Node APIs or process isolation and want ASP.NET Core to supervise the renderer. | `--ssr` (Node) | `o.Ssr.UseNodeProcess()` |
+| [External HTTP server](/docs/ssr-node#external-servers) | Your platform runs the renderer separately or scales it independently. | Adapt `--ssr` | Replace `UseNodeProcess` with `Mode` and `Urls` |
+| [QuickJS](/docs/embedded-ssr) | You want a small deployment, especially for cacheable pages. | `--ssr-engine quickjs` | `o.Ssr.UseQuickJs()` |
+| [V8](/docs/embedded-ssr) | You need more uncached throughput in process and have memory for the workers. | `--ssr-engine v8` | `o.Ssr.UseV8()` |
 
-**Only full page loads are server-rendered:** opening a URL, reloading, or opening a link in a new tab. When a visitor follows an Inertia link inside the app, the browser gets the new page's data as JSON and updates the page itself, so SSR adds nothing to those visits.
+Both embedded engines need a [supported platform](/docs/embedded-ssr#choose-an-engine) and a self-contained `ssr/embedded.js`. Neither provides a Node environment. The HTTP options normally run `ssr/ssr.js`. All four still need the browser build. Compare [benchmark results](/docs/ssr-benchmarks) using a page size and cache hit rate close to yours.
+
+## Try a new app
+
+This example uses React and managed Node.js. Replace `react` with `vue` or `svelte`, or swap `--ssr` for an engine flag above.
+
+```sh
+dotnet new install Inertia.Net.Templates@1.13.8
+dotnet new inertia -n MyApp --framework react --ssr
+cd MyApp
+npm install
+npm run build
+dotnet run -c Release --no-launch-profile
+```
+
+Open the ASP.NET Core URL printed in the terminal. The SSR templates enable `Preferred` mode and cache identical renders for one minute. In an existing app, the library defaults to SSR off and no render cache.
+
+## Verify the production renderer
+
+1. Stop Vite and unset `Vite.DevServerUrl`. A running Vite development server can render the page even when the production bundle is missing.
+2. Reload a page directly. In **View Page Source**, look for `data-server-rendered="true"` and actual page content inside the app root. The Elements panel shows the DOM after JavaScript has run, so it can hide a fallback.
+3. Click an interactive control to check hydration. Follow an Inertia link and inspect the network response. JSON is expected here.
+
+If only the empty root arrives, check [modes and exclusions](/docs/ssr-modes), then [diagnose the failure](/docs/ssr-diagnostics). Once a cold render works, [cache and prewarm](/docs/ssr-cache) frequently requested pages.
+
+## How a full load differs from a visit
+
+Here is the HTTP path. With an embedded engine, the middle call runs in process instead of crossing the network.
 
 <Sequence
   caption="Figure: a full page load is rendered by the SSR server; Inertia visits are JSON only."
@@ -4957,29 +5013,28 @@ It costs CPU on the server for each render, and components must not touch browse
   ]}
 />
 
-## Where renders run
+---
 
-Your pages are JavaScript, so something has to run JavaScript on the server. Inertia.Net supports two ways:
+# Node.js and Bun
 
-| | A Node.js or Bun server | Embedded SSR |
-|---|---|---|
-| How | A separate Node.js or Bun process receives page data over HTTP. | QuickJS or V8 renders inside the ASP.NET Core process. |
-| Needs | Node.js or Bun on the renderer host and the built SSR bundle | An embedded engine package, the built SSR bundle, and a platform supported by that engine |
-| Set up | This page | [Embedded SSR](/docs/embedded-ssr) |
+URL: https://inertia-dotnet.temtem.dev/docs/ssr-node
 
-This page sets up a Node.js or Bun server. Both options share the SSR modes, fallbacks, circuit breaker, response cache, render-behind, prewarm, health checks and metrics described below. [Several servers](#6-several-servers) and `Ssr.ConnectTimeout` apply only to SSR over HTTP.
+> Build a React, Vue or Svelte renderer and decide who starts it.
 
-**Fallbacks.** In `Preferred` mode, if the renderer fails, times out or is too busy, Inertia.Net sends the page without server-rendered HTML. The browser then renders it from the page data, as if SSR were off. This is the fallback to client-side rendering, and you see the failure in logs and metrics.
+ASP.NET Core posts the page JSON to `/render`. The renderer returns `{ "head": [...], "body": "..." }`. The root template inserts the head tags at `@inertiaHead` and the body at `@inertia`. You need one renderer owner:
 
-See [SSR benchmarks](/docs/ssr-benchmarks) for QuickJS, V8, Node.js and Bun measurements with .NET JIT and Native AOT.
+- **ASP.NET Core** starts a [managed process](#managed-process) on the same host. Do not also start the script yourself.
+- **Your deployment platform** starts an [external server](#external-servers). The app only needs its URL.
 
-## 1. Build the SSR bundle
+For a new app, [generate the Node template](/docs/server-side-rendering#try-a-new-app). To add SSR to an existing app, generate a reference project with `--ssr` for your framework and compare its entries, Vite config and publish items with yours.
 
-The SSR bundle is a second build of your pages, made to run on a server instead of in a browser. It starts a small HTTP server that receives a page and answers with its HTML.
+## Build the server entry
+
+Choose the Vite plugin for a single fixed port. Write the entry manually if multiple processes must read different ports at runtime. In either case keep the browser build, set the SSR build's `outDir` to `ssr` and verify the output filename before configuring ASP.NET Core.
 
 ### With @inertiajs/vite
 
-The `@inertiajs/vite` plugin wraps the entry with the SSR server bootstrap and resolves your pages. The entry is `ClientApp/ssr.tsx` for React and `ClientApp/ssr.ts` for Vue and Svelte.
+Merge these settings into your existing Vite config, keeping the browser entry, base and hot-file settings. The `@inertiajs/vite` plugin wraps the entry with the SSR server bootstrap and resolves your pages. The entry is `ClientApp/ssr.tsx` for React and `ClientApp/ssr.ts` for Vue and Svelte.
 
 <Tabs>
   <Tab label="React">
@@ -4997,14 +5052,15 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import inertia from '@inertiajs/vite'
 
-export default defineConfig({
+export default defineConfig(({ isSsrBuild }) => ({
+  build: isSsrBuild ? { outDir: 'ssr' } : { outDir: 'wwwroot/build', manifest: true },
   plugins: [
     react(),
     inertia({
       ssr: { entry: 'ClientApp/ssr.tsx', host: '127.0.0.1', port: 13714 },
     }),
   ],
-})
+}))
 ```
 
   </Tab>
@@ -5023,14 +5079,15 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import inertia from '@inertiajs/vite'
 
-export default defineConfig({
+export default defineConfig(({ isSsrBuild }) => ({
+  build: isSsrBuild ? { outDir: 'ssr' } : { outDir: 'wwwroot/build', manifest: true },
   plugins: [
     vue(),
     inertia({
       ssr: { entry: 'ClientApp/ssr.ts', host: '127.0.0.1', port: 13714 },
     }),
   ],
-})
+}))
 ```
 
   </Tab>
@@ -5049,14 +5106,15 @@ import { defineConfig } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import inertia from '@inertiajs/vite'
 
-export default defineConfig({
+export default defineConfig(({ isSsrBuild }) => ({
+  build: isSsrBuild ? { outDir: 'ssr' } : { outDir: 'wwwroot/build', manifest: true },
   plugins: [
     svelte(),
     inertia({
       ssr: { entry: 'ClientApp/ssr.ts', host: '127.0.0.1', port: 13714 },
     }),
   ],
-})
+}))
 ```
 
   </Tab>
@@ -5070,7 +5128,7 @@ Build both bundles:
 
 ### Without the plugin
 
-Write the server entry yourself (`ssr.tsx` for React, `ssr.ts` for Vue and Svelte):
+Set the SSR input explicitly, for example `vite build --ssr resources/js/ssr.tsx --outDir ssr`. Write the server entry yourself (`ssr.tsx` for React, `ssr.ts` for Vue and Svelte):
 
 <Tabs>
   <Tab label="React">
@@ -5144,6 +5202,8 @@ createServer((page) =>
   </Tab>
 </Tabs>
 
+## Hydrate or mount
+
 The client entry hydrates the page when the server rendered it:
 
 <Tabs>
@@ -5188,58 +5248,15 @@ setup({ el, App, props }) {
   </Tab>
 </Tabs>
 
-Run the bundle with Bun or Node, or let the app start it:
+## Publish both builds
 
-```sh
-bun ssr/ssr.js        # listens on http://127.0.0.1:13714
-# or
-node ssr/ssr.js
-```
+Build before `dotnet publish`. Ship `wwwroot/build` and its manifest with the app. Put `ssr/ssr.js` and any chunks outside `wwwroot` on the renderer host. For externalized imports, ship `package.json` and the lockfile and run `npm ci --omit=dev` there. Keep runtime imports in `dependencies`.
 
-Build and run from a directory with `node_modules` installed. The SSR build leaves `node_modules` imports external.
+## Managed process
 
-## 2. Enable it
-
-Turn SSR on by choosing a mode:
-
-| Mode | What happens |
-|---|---|
-| `Disabled` | The default. No page is server-rendered. |
-| `Preferred` | Pages are server-rendered when possible. If a render fails, the page is sent without server HTML and the browser renders it. Use this almost always. |
-| `Required` | A page must be server-rendered. If the render fails, the request fails with an error before anything is sent. Use it only where client rendering is not acceptable. |
+Start with `builder.Services.AddInertia(o => o.Ssr.UseNodeProcess());`. For Bun, use `o.Ssr.UseNodeProcess(n => n.Executable = "bun")`. Prefer an absolute executable path in production. To customize it, use this expanded form inside `AddInertia` instead:
 
 ```csharp
-builder.Services.AddInertia(o =>
-{
-    o.Ssr.Mode = SsrMode.Preferred;                  // Disabled (default), Preferred or Required
-    o.Ssr.Urls.Add("http://127.0.0.1:13714");       // default when empty; add more servers to spread renders
-    o.Ssr.ConnectTimeout = TimeSpan.FromSeconds(5);  // connection establishment
-    o.Ssr.Timeout = TimeSpan.FromSeconds(5);         // total deadline per render
-    o.Ssr.MaxPageBytes = 2 * 1024 * 1024;            // larger pages render on the client without a call
-    o.Ssr.MaxResponseBytes = 16L * 1024 * 1024;      // success and error responses
-    o.Ssr.BundlePath = "ssr/ssr.js";                 // skip SSR while this file does not exist
-    o.Ssr.ExcludePaths.Add("/admin/*");              // exact, or a trailing * for a prefix
-});
-```
-
-A response can choose its own mode:
-
-```csharp
-return Render("Checkout").WithoutSsr();
-return Render("Landing").WithSsr(SsrMode.Required);
-return Render("Admin/Home").WithSsr(SsrMode.Preferred);
-```
-
-The global mode decides first. When it is `Disabled`, SSR is off and no response can override that. Otherwise the response's mode wins, then `ExcludePaths`, then the global mode.
-
-SSR runs only for first visits, which are the HTML responses. Inertia.Net posts the page JSON to `{url}/render`. The answer, `{ "head": [...], "body": "..." }`, is written into the root view: `@inertiaHead` outputs the head tags and `@inertia` outputs the body.
-
-## 3. Let the app run Bun or Node
-
-You can start the SSR server yourself, or let the app start it, watch it and restart it when it stops:
-
-```csharp
-o.Ssr.UseNodeProcess();          // also sets Mode = Preferred when it is Disabled
 o.Ssr.UseNodeProcess(n =>
 {
     n.BundlePath = "ssr/ssr.js";
@@ -5256,13 +5273,17 @@ o.Ssr.UseNodeProcess(n =>
 });
 ```
 
-A hosted service runs `{Executable} {bundle}` once per instance. The executable is `node` by default, and Bun works too. The service logs stdout as Information and stderr as Warning under `Inertia.Net.Ssr`. It waits for every instance's `GET /health`, and trusts an instance only after its own process prints `Inertia SSR server started.` on stdout (`ReadyOutput`, the line `createServer` prints once it listens; `null` turns the check off). A custom SSR server must print the line or set `ReadyOutput`. The line proves the child started its server, not which port it chose, so build the bundle for `BasePort` (or read `INERTIA_SSR_PORT`). A warning naming the option is logged if `/health` answers for 10 seconds without the line. Occupied ports are refused before anything is spawned. `Ssr.Urls` is not used in managed mode, where the app runs the SSR process.
+### Startup and readiness
 
-<Callout type="tip" title="Bun works too">
-The executable is configurable. This documentation site builds a self-contained SSR bundle and runs it with Bun: `o.Ssr.UseNodeProcess(n => n.Executable = "bun")`. The default is `node`. The bundle accepts either runtime. In production, set an absolute path.
-</Callout>
+1. The hosted service checks that each port is free, then starts one process per instance. The default working directory is the content root. `Ssr.Urls` is ignored.
+2. Each child must print `Inertia SSR server started.` to stdout and respond to `GET /health`. The message proves the child started a server, but not which port it chose. For a custom server, set `ReadyOutput` to its startup message. Setting it to `null` removes this check.
+3. If the bundle or executable is missing, or startup times out, `Preferred` logs the failure and allows client rendering. With global `Required`, startup fails. Check `Inertia.Net.Ssr` for child stdout (Information) and stderr (Warning).
 
-- An instance that exits is restarted after 1 second. The delay doubles up to 30 seconds.
+The Vite plugin fixes the port at build time. Keep `Instances = 1` and match `BasePort` to that port, or switch to the [manual entry](#without-the-plugin) before adding instances. Each process gets `INERTIA_SSR_PORT` set to `BasePort` plus its zero-based index.
+
+### Restart behavior
+
+- With `RestartOnExit` enabled, an instance that exits is restarted after 1 second. The delay doubles up to 30 seconds.
 - An instance that stops answering its liveness check is killed and restarted the same way.
 - Shutdown stops the owned process trees without requesting `/shutdown`.
 - Nothing is spawned while the Vite dev server runs.
@@ -5280,93 +5301,21 @@ The SSR server has no authentication. Anyone who can reach it can `POST /render`
 A graceful shutdown stops the SSR process. If the .NET process is killed outright, the OS does not stop the SSR runtime with it. Use a process manager or container for hard-crash cleanup.
 </Callout>
 
-## 4. Development
+## External servers
 
-During development you do not need a built bundle or a separate SSR server.
-
-When the Vite hot file is present (Development only), or `o.Vite.DevServerUrl` is set, Inertia.Net posts to `{viteDevUrl}/__inertia_ssr`. `@inertiajs/vite` serves this endpoint, so you need no built bundle and no separate SSR server.
-
-```ts
-import inertia from '@inertiajs/vite'
-
-inertia({ ssr: { entry: 'resources/js/ssr.tsx', host: '127.0.0.1', port: 13714 } })
-```
-
-Use `ssr.ts` as the entry for Vue and Svelte.
-
-`BundlePath` is ignored while the dev server runs.
-
-## 5. Failures and fallbacks
-
-### Send failures to monitoring
-
-`Preferred` mode logs a failed render and lets the browser render the page. `Required` mode fails the request before any HTML is sent.
-To send failures to monitoring, set the `o.Ssr.OnRenderFailed` callback during registration (fragment):
+Start the built script on the renderer host, for example `node ssr/ssr.js` or `bun ssr/ssr.js`. Point the app at its base URL, without `/render`:
 
 ```csharp
 builder.Services.AddInertia(o =>
 {
     o.Ssr.Mode = SsrMode.Preferred;
-    o.Ssr.OnRenderFailed = failure =>
-        Console.Error.WriteLine($"SSR {failure.Type}: {failure.Component} at {failure.Url}");
+    o.Ssr.Urls.Add("http://127.0.0.1:13714");
 });
 ```
 
-The callback receives the error, type, hint, timestamp and any available stack or source information. It runs once for the
-final failed attempt, before the fallback or the Required-mode exception. Keep the callback thread-safe. Do not show these
-details to users, because renderer diagnostics may contain secrets. Policy skips, such as a missing bundle or an open circuit,
-use logs and metrics.
+An empty list defaults to that loopback address. In separate containers, use the renderer's private service address. Remove `UseNodeProcess()` and any local `o.Ssr.BundlePath` check from a managed template. That check looks on the **ASP.NET Core host** and can skip a healthy remote server.
 
-In `Preferred` mode, a failure logs a warning (repeated skips are summarized) and the page renders on the client. In `Required` mode, a failure throws `InertiaSsrException` before the first byte is written, so the app's exception handler can still answer.
-
-When the SSR server is down, every render would wait for a connection error. The **circuit breaker** avoids that: after repeated failures such as timeouts, it pauses requests to that renderer. If no renderer is available, `Preferred` mode falls back to browser rendering and `Required` mode fails the request. After a short pause, one render tests the renderer again:
-
-<Flow
-  caption="Figure: how the circuit breaker moves between closed, open and half open."
-  height={290}
-  nodes={[
-    { id: 'closed', label: 'Closed', sub: 'renders go to the server', x: 130, y: 80, tone: 'success' },
-    { id: 'open', label: 'Open', sub: 'server skipped, client renders', x: 630, y: 80, tone: 'danger' },
-    { id: 'half', label: 'Half open', sub: 'one probe render allowed', x: 380, y: 225, tone: 'warning' },
-  ]}
-  edges={[
-    { from: 'closed', to: 'open', label: '5 failures in a row', dashed: true },
-    { from: 'open', to: 'half', label: 'after 10 s', bend: 45 },
-    { from: 'half', to: 'closed', label: 'probe succeeds', bend: 30 },
-    { from: 'half', to: 'open', label: 'probe fails', bend: 45 },
-  ]}
-  narrow={{
-    height: 440,
-    nodes: [
-      { id: 'closed', label: 'Closed', sub: 'renders go to the server', x: 120, y: 50, tone: 'success', w: 190 },
-      { id: 'open', label: 'Open', sub: 'server skipped', x: 240, y: 200, tone: 'danger', w: 190 },
-      { id: 'half', label: 'Half open', sub: 'one probe render', x: 120, y: 360, tone: 'warning', w: 190 },
-    ],
-    edges: [
-      { from: 'closed', to: 'open', label: '5 failures in a row', dashed: true },
-      { from: 'open', to: 'half', label: 'after 10 s', bend: -34 },
-      { from: 'half', to: 'open', label: 'probe fails', bend: -34 },
-      { from: 'half', to: 'closed', label: 'probe succeeds', bend: -62 },
-    ],
-  }}
-/>
-
-| Type | Cause | Opens the circuit |
-|---|---|---|
-| `connection` | Connection refused or reset. A refused connection is retried on another server. | yes |
-| `timeout` | `Ssr.Timeout` elapsed | yes |
-| `http` | Non-2xx answer without a structured error | yes |
-| `response` | Empty or malformed answer | yes |
-| `render` | The component threw (structured error from the renderer) | no |
-| `response-too-large` | Answer over `MaxResponseBytes` | no |
-| `overloaded` | No render slot within `Concurrency.QueueTimeout`, or the queue is full | no |
-| `circuit-open`, `not-ready`, `page-too-large`, `bundle-missing` | Skipped without a call | no |
-
-**Circuit breaker.** The circuit breaker counts consecutive failures of the types that open the circuit. After `CircuitBreaker.FailureThreshold` of them (default 5), a server is skipped for `BreakDuration` (default 10 s). Then one render probes the server. If the probe succeeds, the circuit closes. If the probe fails, another break starts. A page that fails because of its own code never pauses the server.
-
-**Render slots.** Each server takes at most `Concurrency.MaxActive` renders at once from this app instance. The default is 8, and `0` means no limit. Up to `MaxQueued` more renders (default 32) wait for a slot, each for at most `QueueTimeout` (default 250 ms). Renders that find no slot fall back immediately.
-
-## 6. Several servers
+### Load balancing
 
 For more render capacity, run several SSR servers and list them all:
 
@@ -5379,119 +5328,19 @@ Each render goes to a server whose circuit is closed: the one with the fewest re
 
 Page props travel to the renderer, and the renderer's HTML goes into your pages unescaped. The renderer must therefore be trusted. A plain `http://` URL that is not loopback logs a warning at startup. Use HTTPS or a private network.
 
-## 7. Health check
+## Development
 
-A health check lets a load balancer or orchestrator see whether SSR is working:
+When the Vite hot file is present (Development only), or `o.Vite.DevServerUrl` is set, Inertia.Net posts to `{viteDevUrl}/__inertia_ssr`. `@inertiajs/vite` serves this endpoint, so you need no built bundle and no separate SSR server.
 
-```csharp
-builder.Services.AddHealthChecks().AddInertiaSsr();
-app.MapHealthChecks("/health");
+```ts
+import inertia from '@inertiajs/vite'
+
+inertia({ ssr: { entry: 'ClientApp/ssr.tsx', host: '127.0.0.1', port: 13714 } })
 ```
 
-The health check reports what the renders have already shown. It does not call the SSR servers. It reports:
+Use `ssr.ts` as the entry for Vue and Svelte.
 
-- healthy while SSR is disabled, while SSR goes through the Vite dev server, or while every server can take renders
-- degraded while some circuits are open or some managed instances are not ready
-- the registration's failure status (default unhealthy) when no server can take renders
-
-The check's data lists each server's state.
-
-## 8. Observability
-
-Inertia.Net reports page and SSR timings as OpenTelemetry metrics and traces:
-
-```csharp
-builder.Services.AddOpenTelemetry()
-    .WithMetrics(m => m.AddMeter(InertiaDiagnostics.MeterName))
-    .WithTracing(t => t.AddSource(InertiaDiagnostics.ActivitySourceName));
-```
-
-| Instrument | Type | Tags |
-|---|---|---|
-| `inertia.page.duration` (s) | histogram | `inertia.response`, `inertia.partial` |
-| `inertia.page.size` (By) | histogram | `inertia.response` |
-| `inertia.ssr.duration` (s) | histogram | `inertia.ssr.outcome` |
-| `inertia.ssr.queue.duration` (s) | histogram | |
-| `inertia.ssr.active` | up-down counter | |
-| `inertia.ssr.outcomes` | counter | `inertia.ssr.outcome`, `inertia.ssr.reason` |
-| `inertia.ssr.response.size` (By) | histogram | |
-| `inertia.ssr.circuit.state` | gauge | `inertia.ssr.endpoint` |
-| `inertia.ssr.circuit.transitions` | counter | `inertia.ssr.endpoint`, `to` |
-| `inertia.ssr.process.restarts` | counter | `cause` |
-| `inertia.props.rescued` | counter | |
-
-Tag values are bounded: they contain no URLs, component names or user data. The `inertia.render` activity carries `inertia.component`. Each loader that runs gets a child `inertia.prop` activity tagged `inertia.prop` with the prop's path, so a trace shows which loader is slow. `Parallel()` loaders overlap under the render. The `inertia.ssr` activity carries `inertia.ssr.endpoint`, `inertia.ssr.outcome` and `inertia.ssr.reason`. Nothing is recorded unless a listener is attached.
-
-## 9. Response cache
-
-Rendering costs CPU, and many pages are the same for every visitor: a home page, a pricing page, an article. The response cache saves server-rendered HTML. Later requests to the same Inertia mount reuse it while the entry is still valid and the page JSON matches exactly, byte for byte:
-
-```csharp
-builder.Services.AddInertia(o =>
-{
-    o.Ssr.Cache.Duration = TimeSpan.FromMinutes(5);
-    o.Ssr.Cache.StaleFor = TimeSpan.FromMinutes(30);
-    o.Ssr.Cache.MaxBytes = 64 * 1024 * 1024;
-});
-
-return Render("Pricing", props).WithSsrCache(TimeSpan.FromHours(1));
-return Render("Pricing", props).WithSsrCache(TimeSpan.FromHours(1), staleFor: TimeSpan.FromDays(1));
-```
-
-Inertia.Net builds the cache key from the mount and the SHA-256 of the full page JSON, including the component, props, URL and asset version. Changing the props or the asset version changes the key. If a deploy leaves the key unchanged, a cache that survives deploys (such as Redis) can still serve the old HTML: call `ClearSsrAsync()` after such a deploy. Pages with per-user props make one entry per user, so cache the pages that are shared. A cache hit is counted as `inertia.ssr.outcomes{inertia.ssr.outcome=rendered, inertia.ssr.reason=cache}` and bypasses the render slots and circuit breakers. Nothing is cached while the Vite dev server renders.
-
-Concurrent misses for the same page share one fill per app instance. Waiting counts against `Ssr.Timeout`. Cancelling a waiting request does not cancel the request that fills the entry.
-
-With `StaleFor`, a render past its `Duration` is still served. The bounded background worker refreshes it after the response completes, like stale props. The connection can accept its next request while the renderer runs. Refreshes cancel when the host stops. If the 64-entry queue is full, the refresh is dropped and logged. Monitor `inertia.cache.refresh.dropped` with `inertia.cache.kind=ssr`. `IInertiaCache.ClearSsrAsync()` removes every render.
-
-### Render-behind
-
-With render-behind, a `Preferred` request that misses the cache does not wait for a render. It gets the page without server HTML at once, and the app renders and caches the page after the response. The response goes out client-rendered at once, and the page is rendered after it, once per page and app instance, within the refresh byte budget. The next requests get the cached render:
-
-```csharp
-o.Ssr.Cache.Duration = TimeSpan.FromMinutes(10);
-o.Ssr.Cache.RenderBehind = true;
-
-// or per response
-return Render("Pricing", props).WithSsrCache(TimeSpan.FromHours(1), staleFor: TimeSpan.FromDays(1), renderBehind: true);
-```
-
-The cost is a client-rendered page for the requests that arrive before the render is cached. `Required` requests and prewarm requests still wait for the render on a cache miss. A deferred render counts as `inertia.ssr.outcomes{inertia.ssr.outcome=deferred, inertia.ssr.reason=render-behind}`. `Required` pages still render during the request.
-
-### Prewarm
-
-Choose the concrete URLs to warm. Enable caching on their responses with `.WithSsrCache(...)` or set a global `Ssr.Cache.Duration`.
-
-```csharp
-builder.Services.AddInertia(o =>
-{
-    o.Ssr.Cache.PrewarmPaths.Add("/todos");
-    o.Ssr.Cache.PrewarmPaths.Add("/todos?page=2");
-    o.Ssr.Cache.PrewarmPaths.Add("/articles/getting-started");
-});
-```
-
-Use app-relative URLs with the actual route parameters and query string you expect visitors to use. Each URL and page JSON combination has its own cache entry. Matching the URL, props and asset version lets an anonymous visitor reuse the warmed render.
-
-<Callout type="warning" title="Keep the request's host and scheme out of warmed pages">
-A prewarm request is addressed to the server's own listen address, such as `http://[::]:8080`. It does not go through forwarded headers, so it does not see your public domain. If a shared prop or a server-side head tag (`WithHead`) is built from `Request.Host` or `Request.Scheme`, the warmed page's JSON differs from a visitor's. The visitor then misses the cache, and nothing is logged. Build canonical, Open Graph and other absolute URLs from a configured public origin instead. To check, request a warmed path right after startup: a cache hit is counted as `inertia.ssr.outcomes{inertia.ssr.reason=cache}`.
-</Callout>
-
-Startup prewarm waits up to 60 seconds for app-managed Node.js or Bun processes and embedded renderers. For external sidecars, make the renderer ready before starting the app. The app runs two anonymous HTML requests at a time through its pipeline, with `X-Inertia-Prewarm: 1`. Only cache-enabled responses render during warmup, including pages using render-behind. Redirects and failed paths are logged, and visitors can arrive while warmup is still running.
-
-Inject `IInertiaSsrPrewarmer` and call `WarmAsync(["/todos", "/todos?page=2"], cancellationToken)` to warm URLs later, for example after `ClearSsrAsync()`. The default cache is per app instance. A shared cache store makes matching warmed entries available to other instances.
-
-## 10. Timeouts and stale refreshes
-
-`Ssr.ConnectTimeout` (default 5 seconds) limits the time to connect to an SSR server. `Ssr.Timeout` limits the whole render. Both accept a positive duration or `Timeout.InfiniteTimeSpan`.
-
-In `Required` mode, `InertiaSsrException.Message` holds a generic failure category that is safe for an error page. The renderer's diagnostics stay in the application logs and in the exception's diagnostic properties. They can contain private details, so never show them to visitors.
-
-A stale cache hit returns at once and schedules a refresh on a bounded background worker, whose queue holds 64 pending refreshes. A dropped refresh logs a warning and increments `inertia.cache.refresh.dropped` with `inertia.cache.kind=ssr`. Cached prop loaders used with stale refresh must use singleton dependencies or create their own scope: never capture request-scoped services or `HttpContext`.
-
-The global `Ssr.Cache.Duration` suits sites whose pages are anonymous. Otherwise prefer `WithSsrCache` on the pages that are the same for everyone.
-
-`o.Ssr.Cache.RefreshMaxPendingBytes`, set on the default mount, caps the total size of page JSON waiting for or used by background refreshes, across all mounts. The default is 32 MiB, and `null` keeps only the count limit. When the budget is full, a visit still gets its stale render, and a later visit can schedule the refresh. `Ssr.Cache.MaxBytes` is separate: it limits the cached HTML in the default in-memory store.
+`BundlePath` is ignored while the dev server runs.
 
 ---
 
@@ -5501,7 +5350,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/embedded-ssr
 
 > Render React, Vue or Svelte inside ASP.NET Core with QuickJS or V8.
 
-Embedded SSR runs the JavaScript that renders the initial HTML inside your .NET process. The [SSR gateway](/docs/server-side-rendering) still handles the deadline, concurrency, caching, health checks and fallback. Inertia visits after the first load continue to exchange page JSON.
+Embedded SSR runs the JavaScript that renders the initial HTML inside your .NET process. The same [page modes](/docs/ssr-modes), [cache](/docs/ssr-cache) and [health checks](/docs/ssr-diagnostics#health-check) apply. Inertia visits after the first load continue to exchange page JSON.
 
 ## Choose an engine
 
@@ -5586,7 +5435,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 
 ### Shared runtime helpers and BigInt
 
-The generated entry imports `ClientApp/embedded-globals.ts` before the framework. The file adds the supported URL, Base64, microtask and structured-clone APIs when needed. Embedded file and form classes support `instanceof` checks. Code that creates files or form bodies, performs network requests, or uses the DOM belongs in the browser or a renderer with those host APIs.
+The generated entry imports `ClientApp/embedded-globals.ts` before the framework. The file adds the supported URL, Base64, microtask and structured-clone APIs when needed. Embedded file and form classes support `instanceof` checks. QuickJS has no built-in `Intl`. Pass formatted values as props when the server and browser must agree. Code that creates files or form bodies, performs network requests, or uses the DOM belongs in the browser or a renderer with those host APIs.
 
 Use `registerEmbeddedRender` from `ClientApp/embedded-runtime.ts` to register a framework render function. The helper decodes the page and revives tagged integers when the page opts into `PreserveBigIntegers`. The renderer sees actual JavaScript `bigint` values, so values above JavaScript's safe integer range keep their precision. Existing embedded entries can adopt the same helper instead of passing the result of plain `JSON.parse` to the framework.
 
@@ -5625,6 +5474,297 @@ A deadline, request cancellation, or recoverable memory-limit failure can replac
 - If a browser API is missing, load the shared globals before the framework and move browser-only work into a client lifecycle hook.
 - If V8 cannot load, check the platform. Linux needs x64 with glibc 2.39 or newer (Ubuntu 24.04 is the verified target). Windows needs x64 or arm64 and the Microsoft Visual C++ 2015–2022 runtime (`vcruntime140.dll`), which minimal images and Windows containers may lack.
 - If a Svelte component reports `lifecycle_outside_component`, check that the Vite SSR build resolves Svelte's server entry. Use the generated config as a reference.
+
+---
+
+# Modes and page overrides
+
+URL: https://inertia-dotnet.temtem.dev/docs/ssr-modes
+
+> Choose a fallback policy, exclude routes and set time and size limits.
+
+A renderer determines **where** the page runs. The mode determines **whether** to render it and what to do if rendering fails.
+
+| Mode | What happens |
+|---|---|
+| `Disabled` | The default. No page is server-rendered. |
+| `Preferred` | Pages are server-rendered when possible. If a render fails, the page is sent without server HTML and the browser renders it. Use this almost always. |
+| `Required` | A page must be server-rendered. If the render fails, the request fails with an error before anything is sent. Use it only where client rendering is not acceptable. |
+
+## Which setting wins?
+
+Inertia visits return JSON regardless of mode. For an HTML request, apply these rules in order:
+
+1. Global `Disabled` wins over everything, including `.WithSsr(SsrMode.Required)`.
+2. An explicit response mode wins over an excluded path. `.WithoutSsr()` turns SSR off for that response.
+3. Otherwise an exact `ExcludePaths` match or a trailing `*` prefix match disables rendering. Everything else uses the global mode.
+
+For example, render public pages when possible, skip the admin area, but require HTML on one shareable report:
+
+```csharp
+builder.Services.AddInertia(o =>
+{
+    o.Ssr.UseNodeProcess();
+    o.Ssr.ExcludePaths.Add("/admin/*");
+});
+
+app.MapGet("/admin/report", () => Render("Report").WithSsr(SsrMode.Required));
+```
+
+`/admin/*` matches `/admin/users`. Add `/admin` separately for the bare path. The report still renders because it opts in explicitly. Exclusions control rendering only, not access to the route.
+
+## Set the global mode last
+
+`UseNodeProcess()`, `UseQuickJs()` and `UseV8()` promote `Disabled` to `Preferred`. To disable SSR for an environment, skip the registration there or set `Mode` afterwards. External servers require an explicit mode. Enabling the cache alone never enables SSR.
+
+```csharp
+builder.Services.AddInertia(o =>
+{
+    o.Ssr.UseQuickJs();
+    o.Ssr.Mode = SsrMode.Required;
+});
+```
+
+With global `Required`, a managed process or embedded engine that fails to start can prevent the app from starting. Requiring just one response affects that request. A missing bundle, an oversized page or no available renderer can also trigger `InertiaSsrException` in `Required` mode.
+
+## Development takes precedence
+
+When SSR is enabled and the Vite hot file is present in Development, or `o.Vite.DevServerUrl` is set, requests go to Vite's `/__inertia_ssr`. The production bundle check and render cache are bypassed. Stop Vite to test the deployed renderer. For [embedded development](/docs/embedded-ssr#development), bundle watching is a separate option.
+
+## Set a render budget
+
+These are the defaults. Adjust them inside your existing `AddInertia` callback.
+
+```csharp
+o.Ssr.Timeout = TimeSpan.FromSeconds(5);
+o.Ssr.ConnectTimeout = TimeSpan.FromSeconds(5);
+o.Ssr.MaxPageBytes = 2 * 1024 * 1024;
+o.Ssr.MaxResponseBytes = 16L * 1024 * 1024;
+```
+
+`Timeout` covers the render, including queue time and any retry. `ConnectTimeout` limits just the HTTP connection, not an extra five seconds. Both accept a positive duration or `Timeout.InfiniteTimeSpan`. The page limit checks serialized JSON **before** the cache lookup. Reduce large props or [defer secondary data](/docs/deferred-props) before raising it. The response limit includes error responses.
+
+See [failures and capacity](/docs/ssr-diagnostics) for queue limits and [configuration](/docs/configuration) for the option defaults.
+
+---
+
+# Caching and prewarming
+
+URL: https://inertia-dotnet.temtem.dev/docs/ssr-cache
+
+> Reuse HTML, refresh stale pages and warm specific URLs after deployment.
+
+First [enable a renderer](/docs/server-side-rendering). Caching reuses the rendered head and body, not the entire HTTP response. Your route and prop loaders still run to produce the page JSON.
+
+## Start with one public page
+
+```csharp
+return Render("Pricing", props).WithSsrCache(TimeSpan.FromMinutes(5));
+```
+
+The library default is off. The SSR templates set a global one-minute duration. For a mix of private and public pages, remove the global duration and opt in on shared pages. For an anonymous site, configure all pages inside `AddInertia`:
+
+```csharp
+o.Ssr.Cache.Duration = TimeSpan.FromMinutes(5);
+o.Ssr.Cache.StaleFor = TimeSpan.FromMinutes(30);
+o.Ssr.Cache.MaxBytes = 64 * 1024 * 1024;
+```
+
+## What the visitor gets
+
+With these settings, the clock starts when the render is stored. Each row assumes the same page JSON and no intervening refresh.
+
+| Request | Response | Work |
+|---|---|---|
+| First request or after 35 minutes | Wait for HTML | Render and store it. A failure follows the [page mode](/docs/ssr-modes). |
+| First 5 minutes | Fresh HTML | No render. |
+| Next 30 minutes | Stale HTML | Schedule a background refresh. |
+| Changed props, URL or asset version | New cache key | Treat as a miss immediately, even during the stale window. |
+
+`StaleFor` extends the lifetime of a matching render. It cannot serve an old price after the price prop changes. Rendering should depend only on page data. Avoid request-specific values in shared pages, including timestamps and random IDs.
+
+## Why a request misses
+
+Inertia.Net builds the cache key from the mount and the SHA-256 of the full page JSON, including the component, props, URL and asset version. Changing the props or the asset version changes the key. If a deploy leaves the key unchanged, a cache that survives deploys (such as Redis) can still serve the old HTML: call `ClearSsrAsync()` after such a deploy. Pages with per-user props make one entry per user, so cache the pages that are shared. A cache hit is counted as `inertia.ssr.outcomes{inertia.ssr.outcome=rendered, inertia.ssr.reason=cache}` and bypasses the render slots and circuit breakers. Vite and embedded `ReloadBundleOnChange` bypass this cache.
+
+Concurrent misses for the same page share one fill per app instance. Waiting counts against `Ssr.Timeout`. Cancelling a waiting request does not cancel the request that fills the entry.
+
+With `StaleFor`, a render past its `Duration` is still served. The bounded background worker refreshes it after the response completes, like stale props. The connection can accept its next request while the renderer runs. Refreshes cancel when the host stops. If the 64-entry queue is full, the refresh is dropped and logged. Monitor `inertia.cache.refresh.dropped` with `inertia.cache.kind=ssr`. `IInertiaCache.ClearSsrAsync()` removes every render.
+
+## Render-behind
+
+With render-behind, a `Preferred` request that misses the cache does not wait for a render. It gets the page without server HTML at once, and the app renders and caches the page after the response. Later matching requests can use the cached render:
+
+```csharp
+o.Ssr.Cache.Duration = TimeSpan.FromMinutes(10);
+o.Ssr.Cache.RenderBehind = true;
+
+// or per response
+return Render("Pricing", props).WithSsrCache(TimeSpan.FromHours(1), staleFor: TimeSpan.FromDays(1), renderBehind: true);
+```
+
+The cost is a client-rendered page for the requests that arrive before the render is cached. `Required` requests and prewarm requests still wait for the render on a cache miss. A deferred render counts as `inertia.ssr.outcomes{inertia.ssr.outcome=deferred, inertia.ssr.reason=render-behind}`.
+
+## Prewarm
+
+Choose the concrete URLs to warm. Enable caching on their responses with `.WithSsrCache(...)` or set a global `Ssr.Cache.Duration`.
+
+```csharp
+// Inside the existing AddInertia callback
+o.Ssr.Cache.PrewarmPaths.Add("/todos");
+o.Ssr.Cache.PrewarmPaths.Add("/todos?page=2");
+o.Ssr.Cache.PrewarmPaths.Add("/articles/getting-started");
+```
+
+Use app-relative URLs with the actual route parameters and query string you expect visitors to use. Each URL and page JSON combination has its own cache entry. Matching the URL, props and asset version lets an anonymous visitor reuse the warmed render.
+
+<Callout type="warning" title="Keep the request's host and scheme out of warmed pages">
+A prewarm request is addressed to the server's own listen address, such as `http://[::]:8080`. It does not go through forwarded headers, so it does not see your public domain. If a shared prop or a server-side head tag (`WithHead`) is built from `Request.Host` or `Request.Scheme`, the warmed page's JSON differs from a visitor's. The visitor then misses the cache, and nothing is logged. Build canonical, Open Graph and other absolute URLs from a configured public origin instead. To check, request a warmed path right after startup: a cache hit is counted as `inertia.ssr.outcomes{inertia.ssr.reason=cache}`.
+</Callout>
+
+Startup prewarm waits up to 60 seconds for app-managed Node.js or Bun processes and embedded renderers. For external sidecars, make the renderer ready before starting the app. The app runs two anonymous HTML requests at a time through its pipeline, with `X-Inertia-Prewarm: 1`. Only cache-enabled responses render during warmup, including pages using render-behind. Redirects and failed paths are logged, and visitors can arrive while warmup is still running.
+
+Inject `IInertiaSsrPrewarmer` and call `WarmAsync(["/todos", "/todos?page=2"], cancellationToken)` to warm URLs later, for example after `ClearSsrAsync()`. The default cache is per app instance. A shared cache store makes matching warmed entries available to other instances.
+
+## Background memory budget
+
+`o.Ssr.Cache.RefreshMaxPendingBytes`, set on the default mount, caps the total size of page JSON waiting for or used by background refreshes, across all mounts. The default is 32 MiB, and `null` keeps only the count limit. When the budget is full, a visit still gets its stale render, and a later visit can schedule the refresh. `Ssr.Cache.MaxBytes` is separate: it limits the cached HTML in the default in-memory store.
+
+---
+
+# Failures and monitoring
+
+URL: https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics
+
+> Diagnose client fallbacks, queue pressure and renderer outages.
+
+## Start with the symptom
+
+| Symptom | First check |
+|---|---|
+| Page works but source has no content | Reload directly. Check [mode and path rules](/docs/ssr-modes), then check for a [render-behind miss](/docs/ssr-cache#render-behind). Temporarily use `Required` locally to surface failures. |
+| Works in Vite only | Stop Vite and check the published bundle, native library or [Node dependencies](/docs/ssr-node). Vite uses its own renderer. |
+| HTML appears but buttons do nothing | Check browser console errors. Deploy the client and server builds together. Hydrate rendered markup and mount from scratch after fallback. |
+| Hydration mismatch | Compare the first render on both sides. Pass dates and locale-sensitive text as props, and move `window` access to a client lifecycle hook. |
+| Healthy but still falling back | The health check is passive. Inspect `inertia.ssr.outcomes` by reason and the `Inertia.Net.Ssr` logs. Component errors do not open the circuit. |
+| First requests are slow after deploy | Check [prewarm paths and cache keys](/docs/ssr-cache#prewarm). For a busy renderer, compare queue time with total render time before adding workers. |
+
+## Send failures to monitoring
+
+`Preferred` mode logs a failed render and lets the browser render the page. `Required` mode fails the request before any HTML is sent.
+To send failures to monitoring, set the `o.Ssr.OnRenderFailed` callback during registration (fragment):
+
+```csharp
+builder.Services.AddInertia(o =>
+{
+    o.Ssr.Mode = SsrMode.Preferred;
+    o.Ssr.OnRenderFailed = failure =>
+        Console.Error.WriteLine($"SSR {failure.Type}: {failure.Component} at {failure.Url}");
+});
+```
+
+The callback receives the error, type, hint, timestamp and any available stack or source information. It runs once for the
+final failed attempt, before the fallback or the Required-mode exception. Keep the callback thread-safe. Do not show these
+details to users, because renderer diagnostics may contain secrets. Policy skips, such as a missing bundle or an open circuit,
+use logs and metrics.
+
+In `Preferred` mode, a failure logs a warning (repeated skips are summarized) and the page renders on the client. In `Required` mode, a failure throws `InertiaSsrException` before the first byte is written, so the app's exception handler can still answer.
+
+## Circuit breaker and queues
+
+When the SSR server is down, every render would wait for a connection error. The **circuit breaker** avoids that: after repeated failures such as timeouts, it pauses requests to that renderer. If no renderer is available, `Preferred` mode falls back to browser rendering and `Required` mode fails the request. After a short pause, one render tests the renderer again:
+
+<Flow
+  caption="Figure: how the circuit breaker moves between closed, open and half open."
+  height={290}
+  nodes={[
+    { id: 'closed', label: 'Closed', sub: 'renders go to the server', x: 130, y: 80, tone: 'success' },
+    { id: 'open', label: 'Open', sub: 'server skipped, client renders', x: 630, y: 80, tone: 'danger' },
+    { id: 'half', label: 'Half open', sub: 'one probe render allowed', x: 380, y: 225, tone: 'warning' },
+  ]}
+  edges={[
+    { from: 'closed', to: 'open', label: '5 failures in a row', dashed: true },
+    { from: 'open', to: 'half', label: 'after 10 s', bend: 45 },
+    { from: 'half', to: 'closed', label: 'probe succeeds', bend: 30 },
+    { from: 'half', to: 'open', label: 'probe fails', bend: 45 },
+  ]}
+  narrow={{
+    height: 440,
+    nodes: [
+      { id: 'closed', label: 'Closed', sub: 'renders go to the server', x: 120, y: 50, tone: 'success', w: 190 },
+      { id: 'open', label: 'Open', sub: 'server skipped', x: 240, y: 200, tone: 'danger', w: 190 },
+      { id: 'half', label: 'Half open', sub: 'one probe render', x: 120, y: 360, tone: 'warning', w: 190 },
+    ],
+    edges: [
+      { from: 'closed', to: 'open', label: '5 failures in a row', dashed: true },
+      { from: 'open', to: 'half', label: 'after 10 s', bend: -34 },
+      { from: 'half', to: 'open', label: 'probe fails', bend: -34 },
+      { from: 'half', to: 'closed', label: 'probe succeeds', bend: -62 },
+    ],
+  }}
+/>
+
+| Type | Cause | Opens the circuit |
+|---|---|---|
+| `connection` | Connection refused or reset. A refused connection is retried on another server. | yes |
+| `timeout` | `Ssr.Timeout` elapsed | yes |
+| `http` | Non-2xx answer without a structured error | yes |
+| `response` | Empty or malformed answer | yes |
+| `render` | The component threw (structured error from the renderer) | no |
+| `response-too-large` | Answer over `MaxResponseBytes` | no |
+| `overloaded` | No render slot within `Concurrency.QueueTimeout`, or the queue is full | no |
+| `circuit-open`, `not-ready`, `page-too-large`, `bundle-missing` | Skipped without a call | no |
+
+**Circuit breaker.** The circuit breaker counts consecutive failures of the types that open the circuit. After `CircuitBreaker.FailureThreshold` of them (default 5), a server is skipped for `BreakDuration` (default 10 s). Then one render probes the server. If the probe succeeds, the circuit closes. If the probe fails, another break starts. A page that fails because of its own code never pauses the server.
+
+**Render slots.** Each server takes at most `Concurrency.MaxActive` renders at once from this app instance. The default is 8, and `0` removes the HTTP concurrency limit. Up to `MaxQueued` more renders (default 32) wait for a slot, each for at most `QueueTimeout` (default 250 ms). A full queue or expired wait triggers the page’s failure policy. An embedded engine can never exceed its worker count, even with `MaxActive = 0`. See [worker sizing](/docs/embedded-ssr#workers-and-failures).
+
+In `Required` mode, `InertiaSsrException.Message` holds a generic failure category that is safe for an error page. The renderer's diagnostics stay in the application logs and in the exception's diagnostic properties. They can contain private details, so never show them to visitors.
+
+## Health check
+
+A health check lets a load balancer or orchestrator see whether SSR is working:
+
+```csharp
+builder.Services.AddHealthChecks().AddInertiaSsr();
+
+// After builder.Build():
+app.MapHealthChecks("/health");
+```
+
+The health check reports what the renders have already shown. It does not call the SSR servers. It reports:
+
+- healthy while SSR is disabled, while SSR goes through the Vite dev server, or while every server can take renders
+- degraded while some circuits are open or some managed instances are not ready
+- the registration's failure status (default unhealthy) when no server can take renders
+
+The check's data lists each server's state.
+
+## Observability
+
+Inertia.Net reports page and SSR timings as OpenTelemetry metrics and traces:
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithMetrics(m => m.AddMeter(InertiaDiagnostics.MeterName))
+    .WithTracing(t => t.AddSource(InertiaDiagnostics.ActivitySourceName));
+```
+
+| Instrument | Type | Tags |
+|---|---|---|
+| `inertia.page.duration` (s) | histogram | `inertia.response`, `inertia.partial` |
+| `inertia.page.size` (By) | histogram | `inertia.response` |
+| `inertia.ssr.duration` (s) | histogram | `inertia.ssr.outcome` |
+| `inertia.ssr.queue.duration` (s) | histogram | |
+| `inertia.ssr.active` | up-down counter | |
+| `inertia.ssr.outcomes` | counter | `inertia.ssr.outcome`, `inertia.ssr.reason` |
+| `inertia.ssr.response.size` (By) | histogram | |
+| `inertia.ssr.circuit.state` | gauge | `inertia.ssr.endpoint` |
+| `inertia.ssr.circuit.transitions` | counter | `inertia.ssr.endpoint`, `to` |
+| `inertia.ssr.process.restarts` | counter | `cause` |
+| `inertia.props.rescued` | counter | |
+
+Tag values are bounded: they contain no URLs, component names or user data. The `inertia.render` activity carries `inertia.component`. Each loader that runs gets a child `inertia.prop` activity tagged `inertia.prop` with the prop's path, so a trace shows which loader is slow. `Parallel()` loaders overlap under the render. The `inertia.ssr` activity carries `inertia.ssr.endpoint`, `inertia.ssr.outcome` and `inertia.ssr.reason`. Nothing is recorded unless a listener is attached.
 
 ---
 
@@ -7913,7 +8053,7 @@ builder.Services.AddHealthChecks().AddInertiaSsr();
 app.MapHealthChecks("/health");
 ```
 
-The SSR health check is covered in [Server-side rendering](/docs/server-side-rendering#7-health-check).
+The SSR health check is covered in [Server-side rendering](/docs/ssr-diagnostics#health-check).
 
 ## Deployment checklist
 
@@ -7923,7 +8063,7 @@ The SSR health check is covered in [Server-side rendering](/docs/server-side-ren
 - [ ] Data Protection keys are shared between instances.
 - [ ] Static assets under `/build/assets` are cached as immutable.
 - [ ] Response compression is enabled at the proxy or in the app.
-- [ ] SSR listens on loopback and its bundle is deployed when SSR is enabled.
+- [ ] Deploy the SSR bundle with its renderer. Keep managed HTTP listeners on loopback or verify the embedded native library is present.
 - [ ] The client build and server build are the same version, so `X-Inertia-Version` converges.
 
 ## Hosts and SSR failures
@@ -8326,7 +8466,7 @@ Warm, in-process probes on .NET 10, on a loaded test VM. Host load affects instr
 
 With 4 cached props the `MGET` read was 9% slower at p50 and 10% faster at p90: the gain grows with the number of props a page reads.
 
-For the render cost of embedded SSR with QuickJS, see [Embedded SSR](/docs/embedded-ssr#about-quickjs).
+For the render cost of embedded SSR with QuickJS, see [SSR benchmarks](/docs/ssr-benchmarks).
 
 ---
 
@@ -8790,7 +8930,7 @@ Node.js runs one request's JavaScript at a time, so a single Node.js server uses
 
 All the results above run each setup without page caching. The dashboard data is still cached as described earlier. The results measure the complete request path, not only the framework or adapter. A real app usually caches what it can. So we ran the .NET app once more, next to a copy of itself with Inertia.Net's optional caching features turned on:
 
-- **The SSR render cache** keeps the HTML of a server-rendered page. When the next visitor gets exactly the same page, Inertia.Net sends that HTML without asking Node to render it again. See [Server-side rendering](/docs/server-side-rendering).
+- **The SSR render cache** keeps the HTML of a server-rendered page. When the next visitor gets exactly the same page, Inertia.Net sends that HTML without asking Node to render it again. See [Caching and prewarming](/docs/ssr-cache).
 - **Two Node renderers** instead of one, so rendering can use both CPU cores.
 - **Cached props with stale-while-revalidate**: the dashboard totals and each page of the todo list are kept in memory for a few seconds and refreshed in the background. See [Props](/docs/props).
 
@@ -8845,7 +8985,7 @@ In the benchmark's tuned app, a todo list visit therefore reads the rows from th
 
 This is different from the other frameworks' caches, which store the whole response under its address. Those caches skip your code entirely on a hit. But they show the same response, possibly out of date, until it expires. They also need care so that one user's page isn't served to another. Inertia.Net always runs your code, so permissions and per-user data are checked on every request, and you decide which data may be a little old.
 
-See [Server-side rendering](/docs/server-side-rendering) for the render cache and [Props](/docs/props) for cached props.
+See [Caching and prewarming](/docs/ssr-cache) for the render cache and [Props](/docs/props) for cached props.
 
 ## What this means for you
 
@@ -9425,10 +9565,10 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `Urls` | empty (`http://127.0.0.1:13714`) | SSR server base URLs. Not used with `UseNodeProcess()`. |
 | `Timeout` | `5 s` | Total deadline per render. `Timeout.InfiniteTimeSpan` disables it. |
 | `MaxResponseBytes` | `16 MiB` | Limit on actual response bytes, including errors and chunked responses. |
-| `MaxPageBytes` | `2 MiB` | Pages whose JSON is larger render on the client without a call. |
+| `MaxPageBytes` | `2 MiB` | Larger pages skip rendering: browser fallback in `Preferred`, error in `Required`. |
 | `BundlePath` | `null` | Skip SSR while this file is missing, unless the Vite dev server runs. |
-| `ExcludePaths` | empty | Request paths never rendered on the server (exact, or a trailing `*` for a prefix). |
-| `Concurrency.MaxActive` | `8` | Renders in flight per server from this app instance. `0` means no limit. |
+| `ExcludePaths` | empty | Skip unless a response mode overrides the exclusion (exact, or a trailing `*` for a prefix). |
+| `Concurrency.MaxActive` | `8` | Renders in flight per server from this app instance. `0` removes the HTTP limit. Embedded renders remain capped by worker count. |
 | `Concurrency.MaxQueued` | `32` | Renders waiting for a slot per server. |
 | `Concurrency.QueueTimeout` | `250 ms` | How long a render waits for a slot. |
 | `CircuitBreaker.Enabled` | `true` | Pause servers that keep failing. |
@@ -9437,13 +9577,14 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `Cache.Duration` | `Zero` (off) | Reuse a render for this long when the page JSON is the same. |
 | `Cache.StaleFor` | `Zero` | Serve stale while re-rendering. |
 | `Cache.MaxBytes` | `64 MiB` | Size of the default store's render cache. |
+| `Cache.RefreshMaxPendingBytes` | `32 MiB` | Budget for page JSON in pending and running background renders across mounts. Set on the default mount. `null` removes the byte cap. |
 | `Cache.RenderBehind` | `false` | Serve a `Preferred` page without a cached render client-rendered, and render it after the response. |
 | `Cache.PrewarmPaths` | empty | Pages requested once the app has started, so their renders are cached first. |
 | `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes. Sets `Mode = Preferred` when the mode is `Disabled`. `Executable` defaults to `node` (use an absolute path in production). `ReadyOutput` (default `Inertia SSR server started.`) is the stdout line that marks an instance ready; `null` turns the check off. |
 | `UseQuickJs(configure?)` | off | [Embedded SSR](/docs/embedded-ssr): render in the app's process with QuickJS (`Inertia.Net.Ssr.QuickJs`). Sets `Mode = Preferred` when the mode is `Disabled`. |
-| `UseV8(configure?)` | off | Render in the app process with `Inertia.Net.Ssr.V8` on Linux x64 with glibc 2.39 or newer. Defaults to one worker with a 128 MiB heap budget. Sets `Mode = Preferred` when the mode is `Disabled`. |
+| `UseV8(configure?)` | off | Render in the app process with `Inertia.Net.Ssr.V8` on Windows x64 or arm64, or Linux x64 with glibc 2.39 or newer. The default heap budget is 128 MiB per isolate. Sets `Mode = Preferred` when the mode is `Disabled`. |
 
-To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr()`. The full SSR options are in [Server-side rendering](/docs/server-side-rendering).
+To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr()`. See [mode precedence](/docs/ssr-modes), [HTTP renderers](/docs/ssr-node), [embedded worker defaults](/docs/embedded-ssr#workers-and-failures) and [cache settings](/docs/ssr-cache).
 
 ## `o.Props`: `InertiaPropsOptions`
 
@@ -9977,7 +10118,7 @@ Every instance must listen on its own port. For that, the SSR entry has to read 
 
 ## The SSR output is not hydrated
 
-Use the hydrating client entry shown in [Server-side rendering](/docs/server-side-rendering) and build both bundles from the same sources. The SSR body is marked `data-server-rendered="true"`.
+Use the hydrating client entry shown in [Hydrate or mount](/docs/ssr-node#hydrate-or-mount) and build both bundles from the same sources. The SSR body is marked `data-server-rendered="true"`.
 
 ## Does it work behind a path base?
 

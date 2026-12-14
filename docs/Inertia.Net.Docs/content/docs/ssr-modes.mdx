@@ -1,0 +1,69 @@
+---
+title: Modes and page overrides
+description: Choose a fallback policy, exclude routes and set time and size limits.
+section: Server-side rendering (SSR)
+order: 4
+---
+
+A renderer determines **where** the page runs. The mode determines **whether** to render it and what to do if rendering fails.
+
+| Mode | What happens |
+|---|---|
+| `Disabled` | The default. No page is server-rendered. |
+| `Preferred` | Pages are server-rendered when possible. If a render fails, the page is sent without server HTML and the browser renders it. Use this almost always. |
+| `Required` | A page must be server-rendered. If the render fails, the request fails with an error before anything is sent. Use it only where client rendering is not acceptable. |
+
+## Which setting wins?
+
+Inertia visits return JSON regardless of mode. For an HTML request, apply these rules in order:
+
+1. Global `Disabled` wins over everything, including `.WithSsr(SsrMode.Required)`.
+2. An explicit response mode wins over an excluded path. `.WithoutSsr()` turns SSR off for that response.
+3. Otherwise an exact `ExcludePaths` match or a trailing `*` prefix match disables rendering. Everything else uses the global mode.
+
+For example, render public pages when possible, skip the admin area, but require HTML on one shareable report:
+
+```csharp
+builder.Services.AddInertia(o =>
+{
+    o.Ssr.UseNodeProcess();
+    o.Ssr.ExcludePaths.Add("/admin/*");
+});
+
+app.MapGet("/admin/report", () => Render("Report").WithSsr(SsrMode.Required));
+```
+
+`/admin/*` matches `/admin/users`. Add `/admin` separately for the bare path. The report still renders because it opts in explicitly. Exclusions control rendering only, not access to the route.
+
+## Set the global mode last
+
+`UseNodeProcess()`, `UseQuickJs()` and `UseV8()` promote `Disabled` to `Preferred`. To disable SSR for an environment, skip the registration there or set `Mode` afterwards. External servers require an explicit mode. Enabling the cache alone never enables SSR.
+
+```csharp
+builder.Services.AddInertia(o =>
+{
+    o.Ssr.UseQuickJs();
+    o.Ssr.Mode = SsrMode.Required;
+});
+```
+
+With global `Required`, a managed process or embedded engine that fails to start can prevent the app from starting. Requiring just one response affects that request. A missing bundle, an oversized page or no available renderer can also trigger `InertiaSsrException` in `Required` mode.
+
+## Development takes precedence
+
+When SSR is enabled and the Vite hot file is present in Development, or `o.Vite.DevServerUrl` is set, requests go to Vite's `/__inertia_ssr`. The production bundle check and render cache are bypassed. Stop Vite to test the deployed renderer. For [embedded development](/docs/embedded-ssr#development), bundle watching is a separate option.
+
+## Set a render budget
+
+These are the defaults. Adjust them inside your existing `AddInertia` callback.
+
+```csharp
+o.Ssr.Timeout = TimeSpan.FromSeconds(5);
+o.Ssr.ConnectTimeout = TimeSpan.FromSeconds(5);
+o.Ssr.MaxPageBytes = 2 * 1024 * 1024;
+o.Ssr.MaxResponseBytes = 16L * 1024 * 1024;
+```
+
+`Timeout` covers the render, including queue time and any retry. `ConnectTimeout` limits just the HTTP connection, not an extra five seconds. Both accept a positive duration or `Timeout.InfiniteTimeSpan`. The page limit checks serialized JSON **before** the cache lookup. Reduce large props or [defer secondary data](/docs/deferred-props) before raising it. The response limit includes error responses.
+
+See [failures and capacity](/docs/ssr-diagnostics) for queue limits and [configuration](/docs/configuration) for the option defaults.

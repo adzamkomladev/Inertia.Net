@@ -1,11 +1,11 @@
 ---
 title: Embedded SSR
 description: Render React, Vue or Svelte inside ASP.NET Core with QuickJS or V8.
-section: Production
-order: 1.5
+section: Server-side rendering (SSR)
+order: 3
 ---
 
-Embedded SSR runs the JavaScript that renders the initial HTML inside your .NET process. The [SSR gateway](/docs/server-side-rendering) still handles the deadline, concurrency, caching, health checks and fallback. Inertia visits after the first load continue to exchange page JSON.
+Embedded SSR runs the JavaScript that renders the initial HTML inside your .NET process. The same [page modes](/docs/ssr-modes), [cache](/docs/ssr-cache) and [health checks](/docs/ssr-diagnostics#health-check) apply. Inertia visits after the first load continue to exchange page JSON.
 
 ## Choose an engine
 
@@ -90,7 +90,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 
 ### Shared runtime helpers and BigInt
 
-The generated entry imports `ClientApp/embedded-globals.ts` before the framework. The file adds the supported URL, Base64, microtask and structured-clone APIs when needed. Embedded file and form classes support `instanceof` checks. Code that creates files or form bodies, performs network requests, or uses the DOM belongs in the browser or a renderer with those host APIs.
+The generated entry imports `ClientApp/embedded-globals.ts` before the framework. The file adds the supported URL, Base64, microtask and structured-clone APIs when needed. Embedded file and form classes support `instanceof` checks. QuickJS has no built-in `Intl`. Pass formatted values as props when the server and browser must agree. Code that creates files or form bodies, performs network requests, or uses the DOM belongs in the browser or a renderer with those host APIs.
 
 Use `registerEmbeddedRender` from `ClientApp/embedded-runtime.ts` to register a framework render function. The helper decodes the page and revives tagged integers when the page opts into `PreserveBigIntegers`. The renderer sees actual JavaScript `bigint` values, so values above JavaScript's safe integer range keep their precision. Existing embedded entries can adopt the same helper instead of passing the result of plain `JSON.parse` to the framework.
 

@@ -214,7 +214,7 @@ Node.js runs one request's JavaScript at a time, so a single Node.js server uses
 
 All the results above run each setup without page caching. The dashboard data is still cached as described earlier. The results measure the complete request path, not only the framework or adapter. A real app usually caches what it can. So we ran the .NET app once more, next to a copy of itself with Inertia.Net's optional caching features turned on:
 
-- **The SSR render cache** keeps the HTML of a server-rendered page. When the next visitor gets exactly the same page, Inertia.Net sends that HTML without asking Node to render it again. See [Server-side rendering](/docs/server-side-rendering).
+- **The SSR render cache** keeps the HTML of a server-rendered page. When the next visitor gets exactly the same page, Inertia.Net sends that HTML without asking Node to render it again. See [Caching and prewarming](/docs/ssr-cache).
 - **Two Node renderers** instead of one, so rendering can use both CPU cores.
 - **Cached props with stale-while-revalidate**: the dashboard totals and each page of the todo list are kept in memory for a few seconds and refreshed in the background. See [Props](/docs/props).
 
@@ -269,7 +269,7 @@ In the benchmark's tuned app, a todo list visit therefore reads the rows from th
 
 This is different from the other frameworks' caches, which store the whole response under its address. Those caches skip your code entirely on a hit. But they show the same response, possibly out of date, until it expires. They also need care so that one user's page isn't served to another. Inertia.Net always runs your code, so permissions and per-user data are checked on every request, and you decide which data may be a little old.
 
-See [Server-side rendering](/docs/server-side-rendering) for the render cache and [Props](/docs/props) for cached props.
+See [Caching and prewarming](/docs/ssr-cache) for the render cache and [Props](/docs/props) for cached props.
 
 ## What this means for you
 
