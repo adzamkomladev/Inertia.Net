@@ -1209,6 +1209,11 @@
       "order": 1,
       "headings": [
         {
+          "id": "does-my-saas-app-need-ssr",
+          "text": "Does my SaaS app need SSR?",
+          "depth": 2
+        },
+        {
           "id": "choose-where-javascript-runs",
           "text": "Choose where JavaScript runs",
           "depth": 2
@@ -1359,6 +1364,11 @@
       "order": 4,
       "headings": [
         {
+          "id": "use-different-policies-in-one-app",
+          "text": "Use different policies in one app",
+          "depth": 2
+        },
+        {
           "id": "which-setting-wins",
           "text": "Which setting wins?",
           "depth": 2
@@ -1384,13 +1394,18 @@
       "slug": "ssr-cache",
       "url": "/docs/ssr-cache",
       "title": "Caching and prewarming",
-      "description": "Reuse HTML, refresh stale pages and warm specific URLs after deployment.",
+      "description": "Save the HTML for a public page, decide how long to reuse it and prepare it before customers arrive.",
       "section": "Server-side rendering (SSR)",
       "order": 5,
       "headings": [
         {
           "id": "start-with-one-public-page",
           "text": "Start with one public page",
+          "depth": 2
+        },
+        {
+          "id": "who-should-wait-for-the-first-render",
+          "text": "Who should wait for the first render?",
           "depth": 2
         },
         {
@@ -1414,8 +1429,58 @@
           "depth": 2
         },
         {
+          "id": "why-did-the-first-customer-still-miss",
+          "text": "Why did the first customer still miss?",
+          "depth": 3
+        },
+        {
+          "id": "when-warmup-runs",
+          "text": "When warmup runs",
+          "depth": 3
+        },
+        {
           "id": "background-memory-budget",
           "text": "Background memory budget",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "render-behind",
+      "url": "/docs/render-behind",
+      "title": "Render-behind",
+      "description": "See what the first visitor gets when there’s no saved HTML, how Vue displays the price and when to leave RenderBehind off.",
+      "section": "Server-side rendering (SSR)",
+      "order": 6,
+      "headings": [
+        {
+          "id": "two-people-open-your-pricing-page",
+          "text": "Two people open your pricing page",
+          "depth": 2
+        },
+        {
+          "id": "what-time-does-it-save",
+          "text": "What time does it save?",
+          "depth": 2
+        },
+        {
+          "id": "try-it-on-one-route",
+          "text": "Try it on one route",
+          "depth": 2
+        },
+        {
+          "id": "what-if-i-also-set-stalefor",
+          "text": "What if I also set staleFor?",
+          "depth": 2
+        },
+        {
+          "id": "what-if-a-search-engine-gets-there-first",
+          "text": "What if a search engine gets there first?",
+          "depth": 2
+        },
+        {
+          "id": "check-it-in-your-browser",
+          "text": "Check it in your browser",
           "depth": 2
         }
       ]
@@ -1426,7 +1491,7 @@
       "title": "Failures and monitoring",
       "description": "Diagnose client fallbacks, queue pressure and renderer outages.",
       "section": "Server-side rendering (SSR)",
-      "order": 6,
+      "order": 7,
       "headings": [
         {
           "id": "start-with-the-symptom",
@@ -1461,7 +1526,7 @@
       "title": "SSR benchmarks",
       "description": "Compare latency, throughput and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes, with 1, 4, and 10 workers.",
       "section": "Server-side rendering (SSR)",
-      "order": 7,
+      "order": 8,
       "headings": [
         {
           "id": "results-by-route",

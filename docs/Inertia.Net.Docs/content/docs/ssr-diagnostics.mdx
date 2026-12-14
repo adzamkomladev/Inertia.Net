@@ -2,14 +2,14 @@
 title: Failures and monitoring
 description: Diagnose client fallbacks, queue pressure and renderer outages.
 section: Server-side rendering (SSR)
-order: 6
+order: 7
 ---
 
 ## Start with the symptom
 
 | Symptom | First check |
 |---|---|
-| Page works but source has no content | Reload directly. Check [mode and path rules](/docs/ssr-modes), then check for a [render-behind miss](/docs/ssr-cache#render-behind). Temporarily use `Required` locally to surface failures. |
+| Page works but source has no content | Reload directly. Check [mode and path rules](/docs/ssr-modes), then check for whether [render-behind](/docs/render-behind) intentionally left the first render to the browser. Temporarily use `Required` locally to surface failures. |
 | Works in Vite only | Stop Vite and check the published bundle, native library or [Node dependencies](/docs/ssr-node). Vite uses its own renderer. |
 | HTML appears but buttons do nothing | Check browser console errors. Deploy the client and server builds together. Hydrate rendered markup and mount from scratch after fallback. |
 | Hydration mismatch | Compare the first render on both sides. Pass dates and locale-sensitive text as props, and move `window` access to a client lifecycle hook. |
@@ -109,7 +109,18 @@ The check's data lists each server's state.
 
 ## Observability
 
-Inertia.Net reports page and SSR timings as OpenTelemetry metrics and traces:
+Start with the `inertia.ssr.outcomes` counter. Read the outcome and reason together. For example, on a pricing page with render-behind enabled, you might see:
+
+| Outcome / reason | What happened |
+|---|---|
+| `deferred` / `render-behind` | The browser drew the page because there was no saved HTML. This is expected. |
+| `rendered` / `cache` | A later request found fresh HTML. |
+| `rendered` / `stale` | The visitor received matching HTML that was due for a refresh. |
+| `fallback` / `timeout` | The server tried to render but took too long. The browser had to draw the page. |
+
+If you only see deferred responses, [check for changing page data](/docs/ssr-cache#why-a-request-misses) and dropped background jobs before increasing timeouts.
+
+To collect page and SSR timings with OpenTelemetry, register the meter and trace source:
 
 ```csharp
 builder.Services.AddOpenTelemetry()
@@ -129,6 +140,7 @@ builder.Services.AddOpenTelemetry()
 | `inertia.ssr.circuit.state` | gauge | `inertia.ssr.endpoint` |
 | `inertia.ssr.circuit.transitions` | counter | `inertia.ssr.endpoint`, `to` |
 | `inertia.ssr.process.restarts` | counter | `cause` |
+| `inertia.cache.refresh.dropped` | counter | `inertia.cache.kind` (`prop` or `ssr`) |
 | `inertia.props.rescued` | counter | |
 
 Tag values are bounded: they contain no URLs, component names or user data. The `inertia.render` activity carries `inertia.component`. Each loader that runs gets a child `inertia.prop` activity tagged `inertia.prop` with the prop's path, so a trace shows which loader is slow. `Parallel()` loaders overlap under the render. The `inertia.ssr` activity carries `inertia.ssr.endpoint`, `inertia.ssr.outcome` and `inertia.ssr.reason`. Nothing is recorded unless a listener is attached.

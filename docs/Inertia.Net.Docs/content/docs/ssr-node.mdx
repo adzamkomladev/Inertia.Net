@@ -5,7 +5,9 @@ section: Server-side rendering (SSR)
 order: 2
 ---
 
-ASP.NET Core posts the page JSON to `/render`. The renderer returns `{ "head": [...], "body": "..." }`. The root template inserts the head tags at `@inertiaHead` and the body at `@inertia`. You need one renderer owner:
+Your C# endpoint knows the price of each plan. Your Vue, React or Svelte component knows how to turn those prices into a pricing card. To send the card as HTML, ASP.NET Core needs somewhere to run that component.
+
+With Node.js or Bun, a second process runs your JavaScript. The customer still visits your ASP.NET Core app. Only your app talks to that second process. Choose who starts it:
 
 - **ASP.NET Core** starts a [managed process](#managed-process) on the same host. Do not also start the script yourself.
 - **Your deployment platform** starts an [external server](#external-servers). The app only needs its URL.
@@ -13,6 +15,8 @@ ASP.NET Core posts the page JSON to `/render`. The renderer returns `{ "head": [
 For a new app, [generate the Node template](/docs/server-side-rendering#try-a-new-app). To add SSR to an existing app, generate a reference project with `--ssr` for your framework and compare its entries, Vite config and publish items with yours.
 
 ## Build the server entry
+
+Your normal Vite build produces JavaScript for the browser. A second build produces the script that Node.js or Bun runs. That script accepts page data at `/render` and returns `{ "head": [...], "body": "..." }`. The root template places the head tags at `@inertiaHead` and the page HTML at `@inertia`.
 
 Choose the Vite plugin for a single fixed port. Write the entry manually if multiple processes must read different ports at runtime. In either case keep the browser build, set the SSR build's `outDir` to `ssr` and verify the output filename before configuring ASP.NET Core.
 

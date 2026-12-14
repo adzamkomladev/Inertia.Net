@@ -75,3 +75,14 @@ See the [package guide](https://inertia-dotnet.temtem.dev/docs/installation) for
 Choose one renderer. Build the browser assets and the matching server bundle together. Stop Vite and [verify a full page load](https://inertia-dotnet.temtem.dev/docs/server-side-rendering#verify-the-production-renderer) before enabling [caching and prewarming](https://inertia-dotnet.temtem.dev/docs/ssr-cache). The SSR templates already cache identical renders for one minute.
 
 Start with [Preferred mode](https://inertia-dotnet.temtem.dev/docs/ssr-modes) for browser fallback. If a page must return server HTML, use `.WithSsr(SsrMode.Required)` with SSR enabled. See [failures and monitoring](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics) to tell a fallback from a successful render.
+
+**Who waits when there’s no saved HTML?** With ordinary caching, the first visitor to `/pricing` waits for the server to build the pricing cards. With [render-behind](https://inertia-dotnet.temtem.dev/docs/render-behind), their browser gets the plan data and draws the cards. After sending the response, the server builds HTML for later visitors with matching data.
+
+```csharp
+return Render("Pricing", props).WithSsrCache(
+    duration: TimeSpan.FromMinutes(10),
+    staleFor: TimeSpan.Zero,
+    renderBehind: true);
+```
+
+Anyone arriving before that work finishes also renders in the browser. This can shorten server response time, but a slow device may take longer to show the price. Leave render-behind off for pages where the first visitor needs HTML. `Required` and prewarm requests wait on a miss even if `o.Ssr.Cache.RenderBehind` is on. A usable stale copy is served immediately in either mode.

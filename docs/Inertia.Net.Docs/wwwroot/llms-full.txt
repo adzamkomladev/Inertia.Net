@@ -4951,13 +4951,30 @@ URL: https://inertia-dotnet.temtem.dev/docs/server-side-rendering
 
 > Choose an SSR engine, run a starter app and check the first HTML response.
 
-A full page load can show your React, Vue or Svelte page before JavaScript downloads. The browser then **hydrates** that HTML, attaching state and event handlers. Later Inertia links fetch JSON and render in the browser. SSR changes the first response, not the cost of those visits.
+Someone clicks a link to your pricing page. Who turns the plan names and prices into the cards they see?
 
-Start with public pages where the initial HTML matters, such as articles, product pages and link previews. For a signed-in dashboard that mostly uses Inertia visits, client rendering may be enough. Each uncached server render adds CPU work and time before the response starts.
+- **Without server-side rendering**, ASP.NET Core sends the data and a page with an empty space for your app. The browser downloads your JavaScript and runs React, Vue or Svelte to draw the cards. This is client-side rendering (CSR).
+- **With server-side rendering (SSR)**, your server runs the same page component first. The response already contains the cards as HTML. The browser can show them while JavaScript downloads. When the framework takes over and makes the buttons work, that’s called **hydration**.
+
+Your C# endpoint supplies the data either way. This choice matters when someone opens a URL directly, reloads it or opens a new tab. Following an Inertia link inside the app still fetches data as JSON and updates the page in the browser.
+
+## Does my SaaS app need SSR?
+
+If you’re building a signed-in app and nobody needs to see content before JavaScript runs, **start without SSR**. You can add it later without rewriting your endpoints. If your app also has a public website, choose per page:
+
+| Page | A starting point | Why |
+|---|---|---|
+| Home and pricing | SSR with [ordinary caching and prewarming](/docs/ssr-cache) | Customers and search crawlers can read the plans in the first response. The server can reuse the same HTML. |
+| Public booking page | Start with ordinary SSR. Consider [render-behind](/docs/render-behind) if many visitors see the same data. | The first browser can draw the page while the server prepares HTML for later visitors. If availability changes on every request, there’s little to reuse. |
+| Account and billing dashboard | Browser rendering with `.WithoutSsr()` | Visitors are signed in, most navigation is already in the app and the data is personal. |
+
+Start with `Preferred`: if the server can’t build the HTML, the browser still can. Choose [Required](/docs/ssr-modes) only when you’d rather return an error than a page without its content in the HTML.
 
 ## Choose where JavaScript runs
 
-Pick **one** row. The template flags are alternatives for a new project. For an existing app, follow the guide in the first column and use the registration shown inside `AddInertia(o => { ... })`.
+If you already deploy Node.js, [try the Node starter](#try-a-new-app). ASP.NET Core starts the renderer for you. If you want to deploy just the .NET app, check [which embedded engines run on your host](/docs/embedded-ssr#choose-an-engine).
+
+Pick one row. Use the template flag for a new project. For an existing app, follow the linked setup guide before adding the registration inside `AddInertia(o => { ... })`.
 
 | Renderer | Choose it when | Template flag | Registration |
 |---|---|---|---|
@@ -4989,7 +5006,7 @@ Open the ASP.NET Core URL printed in the terminal. The SSR templates enable `Pre
 2. Reload a page directly. In **View Page Source**, look for `data-server-rendered="true"` and actual page content inside the app root. The Elements panel shows the DOM after JavaScript has run, so it can hide a fallback.
 3. Click an interactive control to check hydration. Follow an Inertia link and inspect the network response. JSON is expected here.
 
-If only the empty root arrives, check [modes and exclusions](/docs/ssr-modes), then [diagnose the failure](/docs/ssr-diagnostics). Once a cold render works, [cache and prewarm](/docs/ssr-cache) frequently requested pages.
+If only the empty root arrives, check [modes and exclusions](/docs/ssr-modes), then [diagnose the failure](/docs/ssr-diagnostics). Once you’ve seen the server render the page without a saved copy, [cache and prewarm](/docs/ssr-cache) frequently requested pages.
 
 ## How a full load differs from a visit
 
@@ -5021,7 +5038,9 @@ URL: https://inertia-dotnet.temtem.dev/docs/ssr-node
 
 > Build a React, Vue or Svelte renderer and decide who starts it.
 
-ASP.NET Core posts the page JSON to `/render`. The renderer returns `{ "head": [...], "body": "..." }`. The root template inserts the head tags at `@inertiaHead` and the body at `@inertia`. You need one renderer owner:
+Your C# endpoint knows the price of each plan. Your Vue, React or Svelte component knows how to turn those prices into a pricing card. To send the card as HTML, ASP.NET Core needs somewhere to run that component.
+
+With Node.js or Bun, a second process runs your JavaScript. The customer still visits your ASP.NET Core app. Only your app talks to that second process. Choose who starts it:
 
 - **ASP.NET Core** starts a [managed process](#managed-process) on the same host. Do not also start the script yourself.
 - **Your deployment platform** starts an [external server](#external-servers). The app only needs its URL.
@@ -5029,6 +5048,8 @@ ASP.NET Core posts the page JSON to `/render`. The renderer returns `{ "head": [
 For a new app, [generate the Node template](/docs/server-side-rendering#try-a-new-app). To add SSR to an existing app, generate a reference project with `--ssr` for your framework and compare its entries, Vite config and publish items with yours.
 
 ## Build the server entry
+
+Your normal Vite build produces JavaScript for the browser. A second build produces the script that Node.js or Bun runs. That script accepts page data at `/render` and returns `{ "head": [...], "body": "..." }`. The root template places the head tags at `@inertiaHead` and the page HTML at `@inertia`.
 
 Choose the Vite plugin for a single fixed port. Write the entry manually if multiple processes must read different ports at runtime. In either case keep the browser build, set the SSR build's `outDir` to `ssr` and verify the output filename before configuring ASP.NET Core.
 
@@ -5350,7 +5371,9 @@ URL: https://inertia-dotnet.temtem.dev/docs/embedded-ssr
 
 > Render React, Vue or Svelte inside ASP.NET Core with QuickJS or V8.
 
-Embedded SSR runs the JavaScript that renders the initial HTML inside your .NET process. The same [page modes](/docs/ssr-modes), [cache](/docs/ssr-cache) and [health checks](/docs/ssr-diagnostics#health-check) apply. Inertia visits after the first load continue to exchange page JSON.
+With embedded SSR, you publish one ASP.NET Core app. When someone opens `/pricing`, your app gives the plan data to QuickJS or V8. That engine runs your JavaScript component inside the .NET process and returns the pricing card as HTML. You still build your JavaScript before deployment, but you don’t need to run a Node.js server in production.
+
+Start with QuickJS if most pages can reuse saved HTML and you have limited memory. Consider V8 if you often build new HTML for every request. If your components rely on Node APIs, use a [Node.js renderer](/docs/ssr-node) instead. The same [page modes](/docs/ssr-modes), [cache](/docs/ssr-cache) and [health checks](/docs/ssr-diagnostics#health-check) apply.
 
 ## Choose an engine
 
@@ -5483,39 +5506,55 @@ URL: https://inertia-dotnet.temtem.dev/docs/ssr-modes
 
 > Choose a fallback policy, exclude routes and set time and size limits.
 
-A renderer determines **where** the page runs. The mode determines **whether** to render it and what to do if rendering fails.
+Imagine a customer opens `/pricing` just as your server renderer stops working. ASP.NET Core can still load the plans, but there’s no saved HTML. Should the customer still be able to see your prices?
 
-| Mode | What happens |
-|---|---|
-| `Disabled` | The default. No page is server-rendered. |
-| `Preferred` | Pages are server-rendered when possible. If a render fails, the page is sent without server HTML and the browser renders it. Use this almost always. |
-| `Required` | A page must be server-rendered. If the render fails, the request fails with an error before anything is sent. Use it only where client rendering is not acceptable. |
+| Mode | When the renderer works | When it fails |
+|---|---|---|
+| `Disabled` | The browser draws the page. The server never tries to render it. | No change. |
+| `Preferred` | The server sends the pricing cards as HTML. | The browser gets the plan data and draws the cards itself. |
+| `Required` | The server sends the cards as HTML. | Inertia.Net throws `InertiaSsrException` before sending the page. Your error handler decides what the visitor sees. |
 
-## Which setting wins?
+Start with `Preferred` for most public pages. `Required` trades availability for a guarantee about the HTML. It doesn’t make the page load faster.
 
-Inertia visits return JSON regardless of mode. For an HTML request, apply these rules in order:
+A [cached copy](/docs/ssr-cache) can satisfy either enabled mode without calling the renderer. With [render-behind](/docs/render-behind), `Preferred` can also send the browser the data on purpose when there’s no saved copy. That’s different from a renderer failure.
 
-1. Global `Disabled` wins over everything, including `.WithSsr(SsrMode.Required)`.
-2. An explicit response mode wins over an excluded path. `.WithoutSsr()` turns SSR off for that response.
-3. Otherwise an exact `ExcludePaths` match or a trailing `*` prefix match disables rendering. Everything else uses the global mode.
+## Use different policies in one app
 
-For example, render public pages when possible, skip the admin area, but require HTML on one shareable report:
+Suppose your public pages should try SSR, your dashboard doesn’t need it and your product listing must include HTML. In an app with a working Node renderer, put this in the existing service registration **before** `builder.Build()`:
 
 ```csharp
 builder.Services.AddInertia(o =>
 {
-    o.Ssr.UseNodeProcess();
+    o.Ssr.UseNodeProcess(); // Enables Preferred mode by default.
+    o.Ssr.ExcludePaths.Add("/admin");
     o.Ssr.ExcludePaths.Add("/admin/*");
 });
-
-app.MapGet("/admin/report", () => Render("Report").WithSsr(SsrMode.Required));
 ```
 
-`/admin/*` matches `/admin/users`. Add `/admin` separately for the bare path. The report still renders because it opts in explicitly. Exclusions control rendering only, not access to the route.
+If you already use QuickJS or V8, keep that registration in place of `UseNodeProcess()`. Then choose exceptions in your routes **after** `builder.Build()`:
+
+```csharp
+app.MapGet("/pricing", () => Render("Pricing"));
+app.MapGet("/dashboard", () => Render("Dashboard").WithoutSsr());
+app.MapGet("/products", () => Render("Products").WithSsr(SsrMode.Required));
+```
+
+These examples omit the page data for clarity. Keep passing your existing props. The pricing page inherits `Preferred`, the dashboard always renders in the browser, and a successful full load of `/products` includes the product listing.
+
+## Which setting wins?
+
+For a full page load, check these rules in order:
+
+1. **Is SSR disabled globally?** Then no page can turn it back on, even with `.WithSsr(SsrMode.Required)`. `Disabled` is the library default.
+2. **Did the endpoint choose a mode?** An explicit `.WithSsr(...)` or `.WithoutSsr()` wins over the path list. For example, `.WithSsr(SsrMode.Preferred)` on `/admin/report` opts it back in.
+3. **Is the path excluded?** `/admin/*` skips `/admin/users` but misses the bare `/admin`. That’s why the example lists both. These rules control rendering, not who can access the page.
+4. Otherwise, use the app’s global mode.
+
+An Inertia link still requests JSON in all three modes. Test your choice with a direct page load.
 
 ## Set the global mode last
 
-`UseNodeProcess()`, `UseQuickJs()` and `UseV8()` promote `Disabled` to `Preferred`. To disable SSR for an environment, skip the registration there or set `Mode` afterwards. External servers require an explicit mode. Enabling the cache alone never enables SSR.
+`UseNodeProcess()`, `UseQuickJs()` and `UseV8()` promote `Disabled` to `Preferred`. To disable SSR for an environment, skip the registration there or set `Mode` afterwards. If you run Node.js separately, set `o.Ssr.Mode = SsrMode.Preferred` yourself. Adding a URL doesn’t turn SSR on. Enabling the cache alone never enables SSR.
 
 ```csharp
 builder.Services.AddInertia(o =>
@@ -5552,83 +5591,223 @@ See [failures and capacity](/docs/ssr-diagnostics) for queue limits and [configu
 
 URL: https://inertia-dotnet.temtem.dev/docs/ssr-cache
 
-> Reuse HTML, refresh stale pages and warm specific URLs after deployment.
+> Save the HTML for a public page, decide how long to reuse it and prepare it before customers arrive.
 
-First [enable a renderer](/docs/server-side-rendering). Caching reuses the rendered head and body, not the entire HTTP response. Your route and prop loaders still run to produce the page JSON.
+Suppose 100 customers open `/pricing` today. Each time, your ASP.NET Core endpoint loads the plans and passes them to the `Pricing` component. If everyone sees the same plans, why ask Vue, React or Svelte to build the same HTML 100 times?
+
+The **SSR cache** saves the HTML the server built, including the head tags. When the next request produces exactly the same page data, Inertia.Net can reuse that HTML. Finding a usable copy is a **hit**. Having no usable copy is a **miss**.
+
+Your endpoint still runs on a hit. If loading the plans from the database is the slow part, look at [caching the props](/docs/props#cached-props) instead. If building the HTML is the slow part, start here.
 
 ## Start with one public page
 
-```csharp
-return Render("Pricing", props).WithSsrCache(TimeSpan.FromMinutes(5));
-```
-
-The library default is off. The SSR templates set a global one-minute duration. For a mix of private and public pages, remove the global duration and opt in on shared pages. For an anonymous site, configure all pages inside `AddInertia`:
+First [verify that SSR works](/docs/server-side-rendering#verify-the-production-renderer). Then change the return value of your existing pricing endpoint. `props` is the data you already pass to the page.
 
 ```csharp
-o.Ssr.Cache.Duration = TimeSpan.FromMinutes(5);
-o.Ssr.Cache.StaleFor = TimeSpan.FromMinutes(30);
-o.Ssr.Cache.MaxBytes = 64 * 1024 * 1024;
+return Render("Pricing", props)
+    .WithSsrCache(TimeSpan.FromMinutes(10));
 ```
+
+With the default cache options, the first visitor waits for the server to build the HTML. For the next ten minutes, anyone who requests the same page with the same data gets the saved HTML. After ten minutes, the next visitor waits for a new render. There’s no timer rendering pages that nobody visits.
+
+The library starts with caching off. The SSR starter templates set `o.Ssr.Cache.Duration` to one minute for the whole app. For a SaaS app, remove that global duration if you only want to cache selected routes. To turn off caching for just one response, use `.WithSsrCache(TimeSpan.Zero)`. That page still uses SSR. `.WithoutSsr()` turns off SSR itself.
+
+## Who should wait for the first render?
+
+| What you want | What to configure |
+|---|---|
+| The first visitor should get HTML, even if it takes longer. | Start with `WithSsrCache` alone. In `Preferred` mode the browser can still take over if the renderer fails. |
+| The first visitor can draw the page in their browser while the server prepares HTML for others. | Enable [render-behind](/docs/render-behind) on that page. |
+| A few important pages should be ready just after a deploy. | [Prewarm](#prewarm) those URLs so your app makes the first request. |
+| A successful response must always include the page content. | Choose [Required mode](/docs/ssr-modes) for that page. A renderer outage can then make the page unavailable. |
 
 ## What the visitor gets
 
-With these settings, the clock starts when the render is stored. Each row assumes the same page JSON and no intervening refresh.
+Imagine the server saves your pricing page at noon. You’d like to refresh it after ten minutes, but you don’t want the next visitor to wait if you still have a matching copy. Add a **stale period**:
 
-| Request | Response | Work |
-|---|---|---|
-| First request or after 35 minutes | Wait for HTML | Render and store it. A failure follows the [page mode](/docs/ssr-modes). |
-| First 5 minutes | Fresh HTML | No render. |
-| Next 30 minutes | Stale HTML | Schedule a background refresh. |
-| Changed props, URL or asset version | New cache key | Treat as a miss immediately, even during the stale window. |
+```csharp
+return Render("Pricing", props).WithSsrCache(
+    duration: TimeSpan.FromMinutes(10),
+    staleFor: TimeSpan.FromMinutes(30));
+```
 
-`StaleFor` extends the lifetime of a matching render. It cannot serve an old price after the price prop changes. Rendering should depend only on page data. Avoid request-specific values in shared pages, including timestamps and random IDs.
+- **12:05 — fresh.** A visitor gets the saved HTML. The server doesn’t render again.
+- **12:12 — stale.** A visitor still gets the saved HTML. After sending it, the server tries to build a new copy. If that succeeds at 12:13, the new copy is fresh until 12:23.
+- **12:41 — expired if nobody refreshed it.** Suppose nobody visited after noon, or every refresh failed. The original copy is now too old to serve. The next visitor waits for a render unless you enabled render-behind.
+
+The 30 minutes are **in addition to** the first ten. A failed refresh doesn’t extend the deadline.
 
 ## Why a request misses
 
-Inertia.Net builds the cache key from the mount and the SHA-256 of the full page JSON, including the component, props, URL and asset version. Changing the props or the asset version changes the key. If a deploy leaves the key unchanged, a cache that survives deploys (such as Redis) can still serve the old HTML: call `ClearSsrAsync()` after such a deploy. Pages with per-user props make one entry per user, so cache the pages that are shared. A cache hit is counted as `inertia.ssr.outcomes{inertia.ssr.outcome=rendered, inertia.ssr.reason=cache}` and bypasses the render slots and circuit breakers. Vite and embedded `ReloadBundleOnChange` bypass this cache.
+At 12:05 you raise the Pro plan from $20 to $25. As soon as your endpoint returns $25, the saved $20 page no longer matches. Inertia.Net can’t serve that old card, even during the stale period. If a separate database or prop cache still returns $20, update that data first.
 
-Concurrent misses for the same page share one fill per app instance. Waiting counts against `Ssr.Timeout`. Cancelling a waiting request does not cancel the request that fills the entry.
+The address alone isn’t enough to identify a page. Inertia.Net uses the app mount and a SHA-256 hash of the complete page JSON. The JSON must match byte for byte. If the same URL keeps missing, check:
 
-With `StaleFor`, a render past its `Duration` is still served. The bounded background worker refreshes it after the response completes, like stale props. The connection can accept its next request while the renderer runs. Refreshes cancel when the host stops. If the 64-entry queue is full, the refresh is dropped and logged. Monitor `inertia.cache.refresh.dropped` with `inertia.cache.kind=ssr`. `IInertiaCache.ClearSsrAsync()` removes every render.
+- **Props shared across pages.** A signed-in user’s name makes their page different from an anonymous visitor’s. A timestamp that changes every request can prevent any reuse. Keep data the page needs; skip caching if it rarely repeats.
+- **URL and query string.** `/pricing` and `/pricing?currency=EUR` need separate copies.
+- **Component and asset version.** A new client build can change the version. If you change only the SSR bundle and a shared store survives the deploy, call `IInertiaCache.ClearSsrAsync()` to remove old renders when the version hasn’t changed.
+- **Development settings.** Vite’s dev server and embedded `ReloadBundleOnChange` bypass the render cache. Test with built assets.
 
 ## Render-behind
 
-With render-behind, a `Preferred` request that misses the cache does not wait for a render. It gets the page without server HTML at once, and the app renders and caches the page after the response. Later matching requests can use the cached render:
+On a miss, `Preferred` normally waits for HTML. With `renderBehind: true`, the browser draws the page from the data instead. After the response, the server renders a copy for later visitors. Unlike `staleFor`, this works when there’s no saved copy at all.
+
+[Follow two visitors through the same pricing page](/docs/render-behind) to compare timings, combine both settings and check the result in your browser.
+
+## Prewarm
+
+Prewarming means **the app visits a URL so your first customer doesn’t have to be the first person to request it**. For a public pricing page, keep `WithSsrCache` on the endpoint and add these paths inside your existing `AddInertia` callback:
+
+```csharp
+o.Ssr.Cache.PrewarmPaths.Add("/pricing");
+o.Ssr.Cache.PrewarmPaths.Add("/pricing?currency=EUR");
+```
+
+When the app starts, it requests those two pages anonymously through your ASP.NET Core pipeline. Your endpoint runs, the server renders the page and the cache saves the result. A warmup request waits for a render on a miss even with render-behind enabled. It skips rendering if caching is off for that response.
+
+Use real URLs, not route patterns. Don’t prewarm a dashboard that redirects anonymous visitors to sign-in. Visitors can arrive before warmup finishes. If HTML is essential, use `Required` on the route as well.
+
+### Why did the first customer still miss?
+
+A warmup request uses the server’s own address, such as `http://[::]:8080`. It doesn’t pass through your public proxy. If you build a canonical URL from `Request.Host` or `Request.Scheme`, warmup and real visitors may get different head tags and therefore different page JSON. Nothing failed, so you won’t see an error.
+
+Use a configured public origin for canonical and social links. Then request the same URL anonymously after startup. Look for `inertia.ssr.reason=cache` in [SSR outcomes](/docs/ssr-diagnostics#observability). The default cache belongs to one app instance. Another instance needs its own warmup or a shared cache store.
+
+### When warmup runs
+
+Startup warmup runs two anonymous HTML requests at a time with `X-Inertia-Prewarm: 1`. It waits up to 60 seconds for managed Node.js or Bun processes and embedded engines. If you run an external renderer, have it ready before the app starts. Redirects and failed paths are logged.
+
+To warm pages again after clearing the cache, inject `IInertiaSsrPrewarmer` and call `WarmAsync(["/pricing", "/pricing?currency=EUR"], cancellationToken)`.
+
+## Background memory budget
+
+Most apps can keep the defaults. If you see refreshes being dropped, distinguish three limits:
+
+- `Ssr.Cache.MaxBytes` limits saved HTML in the default in-memory store (64 MiB). Eviction means a later visitor may get a miss.
+- `Ssr.Cache.RefreshMaxPendingBytes` limits page JSON waiting for or used by background renders (32 MiB across all mounts). Set it on the default mount. `null` removes the byte limit.
+- The background queue holds 64 pending jobs. When it’s full, the visitor still gets the stale page or the browser-rendered response. A later request can try again. Check `inertia.cache.refresh.dropped` with `inertia.cache.kind=ssr`.
+
+Concurrent requests waiting for the same new render share the work on one app instance. Waiting counts against `Ssr.Timeout`. Cancelling a waiting request doesn’t cancel the request doing the render.
+
+---
+
+# Render-behind
+
+URL: https://inertia-dotnet.temtem.dev/docs/render-behind
+
+> See what the first visitor gets when there’s no saved HTML, how Vue displays the price and when to leave RenderBehind off.
+
+**With render-behind, the first visitor’s browser draws the page. After sending that response, the server builds a copy of the HTML for later visitors.** The first visitor doesn’t receive a second response when that copy is ready.
+
+Leave this off if the first visitor needs the page content in the HTML. Turn it on for a page that many people see with the same data, where you’re happy for some visitors to wait for JavaScript instead.
+
+## Two people open your pricing page
+
+Imagine you sell a Pro plan for $20 a month. You use Vue, and you’ve enabled server-side rendering (SSR). You just deployed, so there’s no saved HTML for `/pricing` yet. That’s a **cache miss**.
+
+1. **Maya opens `/pricing` in a new tab.** Your C# endpoint loads the plan and price. With render-behind on, ASP.NET Core sends the page data and the scripts to run your app. The response contains the price as data, but no rendered pricing card. Vue draws the card in Maya’s browser.
+2. **After the response**, Inertia.Net gives the same page data to the server renderer. It runs your Vue component and saves the resulting HTML. It doesn’t call your endpoint or query the plans table a second time.
+3. **Sam opens `/pricing` after the HTML is saved.** The endpoint runs again. The page data matches, so Inertia.Net finds the saved HTML. That’s a **cache hit**. Sam’s browser can display the card before Vue loads. Vue then makes the buttons interactive.
+
+What if Sam arrives a moment earlier? He gets the same kind of response as Maya. **Everyone who arrives before the HTML is ready renders in the browser.** One app instance schedules only one background render at a time for that same page data.
+
+This example uses full page loads. If Maya follows an Inertia link from your home page, Vue already has the app running. That visit asks for JSON, so it neither uses nor fills the SSR cache. React and Svelte work the same way.
+
+## What time does it save?
+
+Suppose loading the plans takes 30 ms, rendering Vue on the server takes 150 ms and looking in the cache takes 5 ms. Here’s how long the server spends before it can send the page, counting the lookup on both misses and hits.
+
+| Setup | Maya, no saved HTML | Sam, after the render finishes |
+|---|---|---|
+| Browser rendering only | 30 ms | 30 ms |
+| SSR without caching | 180 ms | 180 ms |
+| SSR with ordinary caching | 185 ms, including the render | 35 ms, saved HTML |
+| SSR with render-behind | 35 ms, browser draws the card | 35 ms, saved HTML |
+
+These are illustrative numbers, not benchmarks. They leave out network time, cache writes and browser work. Render-behind moves 150 ms of work out of Maya’s request. The server still does that work.
+
+**A faster response can still mean a longer wait to see the price.** On a slow phone, downloading and running Vue might take longer than waiting for the server to render the card. Compare when the price becomes visible, not just when the response starts.
+
+## Try it on one route
+
+Start with a [working SSR app](/docs/server-side-rendering#try-a-new-app) in `Preferred` mode. If you’re following along with the Vue template, create `ClientApp/pages/Pricing.vue`:
+
+```vue
+<script setup lang="ts">
+defineProps<{ plan: string; monthlyPrice: number }>()
+</script>
+
+<template>
+  <h1>{{ plan }} plan</h1>
+  <p>${{ monthlyPrice }} per month</p>
+</template>
+```
+
+In `Program.cs`, add this Minimal API route after `builder.Build()` and before `app.Run()`. The same C# works with a React or Svelte `Pricing` component.
+
+```csharp
+app.MapGet("/pricing", () => Render("Pricing", new InertiaProps
+{
+    ["plan"] = "Pro",
+    ["monthlyPrice"] = 20
+}).WithSsrCache(
+    duration: TimeSpan.FromMinutes(10),
+    staleFor: TimeSpan.Zero,
+    renderBehind: true));
+```
+
+This saves the HTML for ten minutes. After that, the next full load starts the process again. To compare ordinary caching, change only `renderBehind` to `false`. Now the first visitor waits for the server to build the card.
+
+If you want the same behavior on **every cacheable page**, put these lines inside your existing `AddInertia` callback instead:
 
 ```csharp
 o.Ssr.Cache.Duration = TimeSpan.FromMinutes(10);
 o.Ssr.Cache.RenderBehind = true;
-
-// or per response
-return Render("Pricing", props).WithSsrCache(TimeSpan.FromHours(1), staleFor: TimeSpan.FromDays(1), renderBehind: true);
 ```
 
-The cost is a client-rendered page for the requests that arrive before the render is cached. `Required` requests and prewarm requests still wait for the render on a cache miss. A deferred render counts as `inertia.ssr.outcomes{inertia.ssr.outcome=deferred, inertia.ssr.reason=render-behind}`.
+`RenderBehind` defaults to `false`. It has no effect when the cache duration is zero. A route that sets only `.WithSsrCache(duration)` inherits the global render-behind setting. Use the three-argument form above to override it explicitly.
 
-## Prewarm
+## What if I also set staleFor?
 
-Choose the concrete URLs to warm. Enable caching on their responses with `.WithSsrCache(...)` or set a global `Ssr.Cache.Duration`.
+**Render-behind answers “What if we have no HTML?”** `staleFor` answers a different question: **“What if we still have matching HTML, but it’s due for a refresh?”**
+
+Replace the cache settings on the pricing route with these:
 
 ```csharp
-// Inside the existing AddInertia callback
-o.Ssr.Cache.PrewarmPaths.Add("/todos");
-o.Ssr.Cache.PrewarmPaths.Add("/todos?page=2");
-o.Ssr.Cache.PrewarmPaths.Add("/articles/getting-started");
+.WithSsrCache(
+    duration: TimeSpan.FromHours(1),
+    staleFor: TimeSpan.FromDays(1),
+    renderBehind: true)
 ```
 
-Use app-relative URLs with the actual route parameters and query string you expect visitors to use. Each URL and page JSON combination has its own cache entry. Matching the URL, props and asset version lets an anonymous visitor reuse the warmed render.
+Suppose the server saves the $20 card at **9 am Monday**. Each row below assumes no successful refresh since then.
 
-<Callout type="warning" title="Keep the request's host and scheme out of warmed pages">
-A prewarm request is addressed to the server's own listen address, such as `http://[::]:8080`. It does not go through forwarded headers, so it does not see your public domain. If a shared prop or a server-side head tag (`WithHead`) is built from `Request.Host` or `Request.Scheme`, the warmed page's JSON differs from a visitor's. The visitor then misses the cache, and nothing is logged. Build canonical, Open Graph and other absolute URLs from a configured public origin instead. To check, request a warmed path right after startup: a cache hit is counted as `inertia.ssr.outcomes{inertia.ssr.reason=cache}`.
-</Callout>
+| When someone opens the page | What they get | What the server does |
+|---|---|---|
+| Monday, 9:30 am | The saved card | Nothing more to render. The first hour is the fresh period. |
+| Monday, 11 am | The saved card, still showing $20 | Sends the card, then tries to refresh it. The extra 24 hours started at 10 am. |
+| Tuesday, 10:01 am | Vue draws the card | The saved copy has expired. Render-behind starts again. |
+| Any time the endpoint returns $25 instead | Vue draws the **$25** card, assuming no saved copy for $25 | The data changed. The $20 HTML cannot match, even during the stale period. |
 
-Startup prewarm waits up to 60 seconds for app-managed Node.js or Bun processes and embedded renderers. For external sidecars, make the renderer ready before starting the app. The app runs two anonymous HTML requests at a time through its pipeline, with `X-Inertia-Prewarm: 1`. Only cache-enabled responses render during warmup, including pages using render-behind. Redirects and failed paths are logged, and visitors can arrive while warmup is still running.
+A successful refresh starts a new clock. If you turn render-behind **off**, stale copies still work the same way. Only a request with no usable copy has to wait for a render.
 
-Inject `IInertiaSsrPrewarmer` and call `WarmAsync(["/todos", "/todos?page=2"], cancellationToken)` to warm URLs later, for example after `ClearSsrAsync()`. The default cache is per app instance. A shared cache store makes matching warmed entries available to other instances.
+## What if a search engine gets there first?
 
-## Background memory budget
+A crawler can be Maya. With `Preferred` and render-behind on, the first response might have no pricing card for it to read. Choose based on the promise you want to make:
 
-`o.Ssr.Cache.RefreshMaxPendingBytes`, set on the default mount, caps the total size of page JSON waiting for or used by background refreshes, across all mounts. The default is 32 MiB, and `null` keeps only the count limit. When the budget is full, a visit still gets its stale render, and a later visit can schedule the refresh. `Ssr.Cache.MaxBytes` is separate: it limits the cached HTML in the default in-memory store.
+- **“Try to send HTML, but keep the page available if SSR breaks.”** Use `Preferred` with render-behind off. A miss waits for SSR. If rendering fails, the browser can still draw the page.
+- **“Every successful full load must contain the card.”** Use `.WithSsr(SsrMode.Required)` on that route with SSR enabled. On a miss it waits for HTML, even if render-behind is on globally. A rendering failure fails the request.
+- **“I want the card ready before visitors arrive.”** [Prewarm `/pricing`](/docs/ssr-cache#prewarm). The warmup request waits for a render on a miss. Visitors can still arrive before it finishes, so prewarming alone doesn’t guarantee HTML.
+
+For a SaaS pricing page, start with ordinary caching and prewarming. A public booking page that customers reach from a direct link can be a better candidate for render-behind if its data repeats. A private dashboard with different data for every customer rarely benefits: you could render a copy in the background that nobody ever uses.
+
+## Check it in your browser
+
+1. Build the client and server bundles, stop Vite, and run the app. Use the ten-minute example above without prewarming. Open a new URL such as `/pricing?test=1` directly so there’s no saved copy for it.
+2. In browser developer tools, open **Network**, select the **document** request and inspect **Response**. The first response should contain the page data but no `data-server-rendered="true"`. The **Elements** panel already shows the card that Vue drew, so it can’t tell you who rendered it.
+3. After the background render finishes, reload the **same** URL. The response should now contain `data-server-rendered="true"` and the pricing card markup. Change the query to `?test=2` to try another miss.
+
+If every load looks like the first one, [check what changes between requests](/docs/ssr-cache#why-a-request-misses). Then check the [SSR metrics](/docs/ssr-diagnostics#observability). `deferred` with reason `render-behind` means the visitor didn’t wait. It doesn’t prove the job finished. Look for a subsequent `rendered` with reason `cache`. A full background queue or a failed render can leave the cache empty until a later visit tries again.
 
 ---
 
@@ -5642,7 +5821,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics
 
 | Symptom | First check |
 |---|---|
-| Page works but source has no content | Reload directly. Check [mode and path rules](/docs/ssr-modes), then check for a [render-behind miss](/docs/ssr-cache#render-behind). Temporarily use `Required` locally to surface failures. |
+| Page works but source has no content | Reload directly. Check [mode and path rules](/docs/ssr-modes), then check for whether [render-behind](/docs/render-behind) intentionally left the first render to the browser. Temporarily use `Required` locally to surface failures. |
 | Works in Vite only | Stop Vite and check the published bundle, native library or [Node dependencies](/docs/ssr-node). Vite uses its own renderer. |
 | HTML appears but buttons do nothing | Check browser console errors. Deploy the client and server builds together. Hydrate rendered markup and mount from scratch after fallback. |
 | Hydration mismatch | Compare the first render on both sides. Pass dates and locale-sensitive text as props, and move `window` access to a client lifecycle hook. |
@@ -5742,7 +5921,18 @@ The check's data lists each server's state.
 
 ## Observability
 
-Inertia.Net reports page and SSR timings as OpenTelemetry metrics and traces:
+Start with the `inertia.ssr.outcomes` counter. Read the outcome and reason together. For example, on a pricing page with render-behind enabled, you might see:
+
+| Outcome / reason | What happened |
+|---|---|
+| `deferred` / `render-behind` | The browser drew the page because there was no saved HTML. This is expected. |
+| `rendered` / `cache` | A later request found fresh HTML. |
+| `rendered` / `stale` | The visitor received matching HTML that was due for a refresh. |
+| `fallback` / `timeout` | The server tried to render but took too long. The browser had to draw the page. |
+
+If you only see deferred responses, [check for changing page data](/docs/ssr-cache#why-a-request-misses) and dropped background jobs before increasing timeouts.
+
+To collect page and SSR timings with OpenTelemetry, register the meter and trace source:
 
 ```csharp
 builder.Services.AddOpenTelemetry()
@@ -5762,6 +5952,7 @@ builder.Services.AddOpenTelemetry()
 | `inertia.ssr.circuit.state` | gauge | `inertia.ssr.endpoint` |
 | `inertia.ssr.circuit.transitions` | counter | `inertia.ssr.endpoint`, `to` |
 | `inertia.ssr.process.restarts` | counter | `cause` |
+| `inertia.cache.refresh.dropped` | counter | `inertia.cache.kind` (`prop` or `ssr`) |
 | `inertia.props.rescued` | counter | |
 
 Tag values are bounded: they contain no URLs, component names or user data. The `inertia.render` activity carries `inertia.component`. Each loader that runs gets a child `inertia.prop` activity tagged `inertia.prop` with the prop's path, so a trace shows which loader is slow. `Parallel()` loaders overlap under the render. The `inertia.ssr` activity carries `inertia.ssr.endpoint`, `inertia.ssr.outcome` and `inertia.ssr.reason`. Nothing is recorded unless a listener is attached.
@@ -9578,7 +9769,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `Cache.StaleFor` | `Zero` | Serve stale while re-rendering. |
 | `Cache.MaxBytes` | `64 MiB` | Size of the default store's render cache. |
 | `Cache.RefreshMaxPendingBytes` | `32 MiB` | Budget for page JSON in pending and running background renders across mounts. Set on the default mount. `null` removes the byte cap. |
-| `Cache.RenderBehind` | `false` | Serve a `Preferred` page without a cached render client-rendered, and render it after the response. |
+| `Cache.RenderBehind` | `false` | On a `Preferred` cache miss, let the browser draw the page and prepare HTML for later visitors. Requires a positive cache duration. [Pricing example](/docs/render-behind) |
 | `Cache.PrewarmPaths` | empty | Pages requested once the app has started, so their renders are cached first. |
 | `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes. Sets `Mode = Preferred` when the mode is `Disabled`. `Executable` defaults to `node` (use an absolute path in production). `ReadyOutput` (default `Inertia SSR server started.`) is the stdout line that marks an instance ready; `null` turns the check off. |
 | `UseQuickJs(configure?)` | off | [Embedded SSR](/docs/embedded-ssr): render in the app's process with QuickJS (`Inertia.Net.Ssr.QuickJs`). Sets `Mode = Preferred` when the mode is `Disabled`. |

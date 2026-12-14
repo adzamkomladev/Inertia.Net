@@ -5,13 +5,30 @@ section: Server-side rendering (SSR)
 order: 1
 ---
 
-A full page load can show your React, Vue or Svelte page before JavaScript downloads. The browser then **hydrates** that HTML, attaching state and event handlers. Later Inertia links fetch JSON and render in the browser. SSR changes the first response, not the cost of those visits.
+Someone clicks a link to your pricing page. Who turns the plan names and prices into the cards they see?
 
-Start with public pages where the initial HTML matters, such as articles, product pages and link previews. For a signed-in dashboard that mostly uses Inertia visits, client rendering may be enough. Each uncached server render adds CPU work and time before the response starts.
+- **Without server-side rendering**, ASP.NET Core sends the data and a page with an empty space for your app. The browser downloads your JavaScript and runs React, Vue or Svelte to draw the cards. This is client-side rendering (CSR).
+- **With server-side rendering (SSR)**, your server runs the same page component first. The response already contains the cards as HTML. The browser can show them while JavaScript downloads. When the framework takes over and makes the buttons work, that’s called **hydration**.
+
+Your C# endpoint supplies the data either way. This choice matters when someone opens a URL directly, reloads it or opens a new tab. Following an Inertia link inside the app still fetches data as JSON and updates the page in the browser.
+
+## Does my SaaS app need SSR?
+
+If you’re building a signed-in app and nobody needs to see content before JavaScript runs, **start without SSR**. You can add it later without rewriting your endpoints. If your app also has a public website, choose per page:
+
+| Page | A starting point | Why |
+|---|---|---|
+| Home and pricing | SSR with [ordinary caching and prewarming](/docs/ssr-cache) | Customers and search crawlers can read the plans in the first response. The server can reuse the same HTML. |
+| Public booking page | Start with ordinary SSR. Consider [render-behind](/docs/render-behind) if many visitors see the same data. | The first browser can draw the page while the server prepares HTML for later visitors. If availability changes on every request, there’s little to reuse. |
+| Account and billing dashboard | Browser rendering with `.WithoutSsr()` | Visitors are signed in, most navigation is already in the app and the data is personal. |
+
+Start with `Preferred`: if the server can’t build the HTML, the browser still can. Choose [Required](/docs/ssr-modes) only when you’d rather return an error than a page without its content in the HTML.
 
 ## Choose where JavaScript runs
 
-Pick **one** row. The template flags are alternatives for a new project. For an existing app, follow the guide in the first column and use the registration shown inside `AddInertia(o => { ... })`.
+If you already deploy Node.js, [try the Node starter](#try-a-new-app). ASP.NET Core starts the renderer for you. If you want to deploy just the .NET app, check [which embedded engines run on your host](/docs/embedded-ssr#choose-an-engine).
+
+Pick one row. Use the template flag for a new project. For an existing app, follow the linked setup guide before adding the registration inside `AddInertia(o => { ... })`.
 
 | Renderer | Choose it when | Template flag | Registration |
 |---|---|---|---|
@@ -43,7 +60,7 @@ Open the ASP.NET Core URL printed in the terminal. The SSR templates enable `Pre
 2. Reload a page directly. In **View Page Source**, look for `data-server-rendered="true"` and actual page content inside the app root. The Elements panel shows the DOM after JavaScript has run, so it can hide a fallback.
 3. Click an interactive control to check hydration. Follow an Inertia link and inspect the network response. JSON is expected here.
 
-If only the empty root arrives, check [modes and exclusions](/docs/ssr-modes), then [diagnose the failure](/docs/ssr-diagnostics). Once a cold render works, [cache and prewarm](/docs/ssr-cache) frequently requested pages.
+If only the empty root arrives, check [modes and exclusions](/docs/ssr-modes), then [diagnose the failure](/docs/ssr-diagnostics). Once you’ve seen the server render the page without a saved copy, [cache and prewarm](/docs/ssr-cache) frequently requested pages.
 
 ## How a full load differs from a visit
 

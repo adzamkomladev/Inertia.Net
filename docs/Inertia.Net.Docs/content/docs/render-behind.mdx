@@ -1,0 +1,118 @@
+---
+title: Render-behind
+description: See what the first visitor gets when there’s no saved HTML, how Vue displays the price and when to leave RenderBehind off.
+section: Server-side rendering (SSR)
+order: 6
+---
+
+**With render-behind, the first visitor’s browser draws the page. After sending that response, the server builds a copy of the HTML for later visitors.** The first visitor doesn’t receive a second response when that copy is ready.
+
+Leave this off if the first visitor needs the page content in the HTML. Turn it on for a page that many people see with the same data, where you’re happy for some visitors to wait for JavaScript instead.
+
+## Two people open your pricing page
+
+Imagine you sell a Pro plan for $20 a month. You use Vue, and you’ve enabled server-side rendering (SSR). You just deployed, so there’s no saved HTML for `/pricing` yet. That’s a **cache miss**.
+
+1. **Maya opens `/pricing` in a new tab.** Your C# endpoint loads the plan and price. With render-behind on, ASP.NET Core sends the page data and the scripts to run your app. The response contains the price as data, but no rendered pricing card. Vue draws the card in Maya’s browser.
+2. **After the response**, Inertia.Net gives the same page data to the server renderer. It runs your Vue component and saves the resulting HTML. It doesn’t call your endpoint or query the plans table a second time.
+3. **Sam opens `/pricing` after the HTML is saved.** The endpoint runs again. The page data matches, so Inertia.Net finds the saved HTML. That’s a **cache hit**. Sam’s browser can display the card before Vue loads. Vue then makes the buttons interactive.
+
+What if Sam arrives a moment earlier? He gets the same kind of response as Maya. **Everyone who arrives before the HTML is ready renders in the browser.** One app instance schedules only one background render at a time for that same page data.
+
+This example uses full page loads. If Maya follows an Inertia link from your home page, Vue already has the app running. That visit asks for JSON, so it neither uses nor fills the SSR cache. React and Svelte work the same way.
+
+## What time does it save?
+
+Suppose loading the plans takes 30 ms, rendering Vue on the server takes 150 ms and looking in the cache takes 5 ms. Here’s how long the server spends before it can send the page, counting the lookup on both misses and hits.
+
+| Setup | Maya, no saved HTML | Sam, after the render finishes |
+|---|---|---|
+| Browser rendering only | 30 ms | 30 ms |
+| SSR without caching | 180 ms | 180 ms |
+| SSR with ordinary caching | 185 ms, including the render | 35 ms, saved HTML |
+| SSR with render-behind | 35 ms, browser draws the card | 35 ms, saved HTML |
+
+These are illustrative numbers, not benchmarks. They leave out network time, cache writes and browser work. Render-behind moves 150 ms of work out of Maya’s request. The server still does that work.
+
+**A faster response can still mean a longer wait to see the price.** On a slow phone, downloading and running Vue might take longer than waiting for the server to render the card. Compare when the price becomes visible, not just when the response starts.
+
+## Try it on one route
+
+Start with a [working SSR app](/docs/server-side-rendering#try-a-new-app) in `Preferred` mode. If you’re following along with the Vue template, create `ClientApp/pages/Pricing.vue`:
+
+```vue
+<script setup lang="ts">
+defineProps<{ plan: string; monthlyPrice: number }>()
+</script>
+
+<template>
+  <h1>{{ plan }} plan</h1>
+  <p>${{ monthlyPrice }} per month</p>
+</template>
+```
+
+In `Program.cs`, add this Minimal API route after `builder.Build()` and before `app.Run()`. The same C# works with a React or Svelte `Pricing` component.
+
+```csharp
+app.MapGet("/pricing", () => Render("Pricing", new InertiaProps
+{
+    ["plan"] = "Pro",
+    ["monthlyPrice"] = 20
+}).WithSsrCache(
+    duration: TimeSpan.FromMinutes(10),
+    staleFor: TimeSpan.Zero,
+    renderBehind: true));
+```
+
+This saves the HTML for ten minutes. After that, the next full load starts the process again. To compare ordinary caching, change only `renderBehind` to `false`. Now the first visitor waits for the server to build the card.
+
+If you want the same behavior on **every cacheable page**, put these lines inside your existing `AddInertia` callback instead:
+
+```csharp
+o.Ssr.Cache.Duration = TimeSpan.FromMinutes(10);
+o.Ssr.Cache.RenderBehind = true;
+```
+
+`RenderBehind` defaults to `false`. It has no effect when the cache duration is zero. A route that sets only `.WithSsrCache(duration)` inherits the global render-behind setting. Use the three-argument form above to override it explicitly.
+
+## What if I also set staleFor?
+
+**Render-behind answers “What if we have no HTML?”** `staleFor` answers a different question: **“What if we still have matching HTML, but it’s due for a refresh?”**
+
+Replace the cache settings on the pricing route with these:
+
+```csharp
+.WithSsrCache(
+    duration: TimeSpan.FromHours(1),
+    staleFor: TimeSpan.FromDays(1),
+    renderBehind: true)
+```
+
+Suppose the server saves the $20 card at **9 am Monday**. Each row below assumes no successful refresh since then.
+
+| When someone opens the page | What they get | What the server does |
+|---|---|---|
+| Monday, 9:30 am | The saved card | Nothing more to render. The first hour is the fresh period. |
+| Monday, 11 am | The saved card, still showing $20 | Sends the card, then tries to refresh it. The extra 24 hours started at 10 am. |
+| Tuesday, 10:01 am | Vue draws the card | The saved copy has expired. Render-behind starts again. |
+| Any time the endpoint returns $25 instead | Vue draws the **$25** card, assuming no saved copy for $25 | The data changed. The $20 HTML cannot match, even during the stale period. |
+
+A successful refresh starts a new clock. If you turn render-behind **off**, stale copies still work the same way. Only a request with no usable copy has to wait for a render.
+
+## What if a search engine gets there first?
+
+A crawler can be Maya. With `Preferred` and render-behind on, the first response might have no pricing card for it to read. Choose based on the promise you want to make:
+
+- **“Try to send HTML, but keep the page available if SSR breaks.”** Use `Preferred` with render-behind off. A miss waits for SSR. If rendering fails, the browser can still draw the page.
+- **“Every successful full load must contain the card.”** Use `.WithSsr(SsrMode.Required)` on that route with SSR enabled. On a miss it waits for HTML, even if render-behind is on globally. A rendering failure fails the request.
+- **“I want the card ready before visitors arrive.”** [Prewarm `/pricing`](/docs/ssr-cache#prewarm). The warmup request waits for a render on a miss. Visitors can still arrive before it finishes, so prewarming alone doesn’t guarantee HTML.
+
+For a SaaS pricing page, start with ordinary caching and prewarming. A public booking page that customers reach from a direct link can be a better candidate for render-behind if its data repeats. A private dashboard with different data for every customer rarely benefits: you could render a copy in the background that nobody ever uses.
+
+## Check it in your browser
+
+1. Build the client and server bundles, stop Vite, and run the app. Use the ten-minute example above without prewarming. Open a new URL such as `/pricing?test=1` directly so there’s no saved copy for it.
+2. In browser developer tools, open **Network**, select the **document** request and inspect **Response**. The first response should contain the page data but no `data-server-rendered="true"`. The **Elements** panel already shows the card that Vue drew, so it can’t tell you who rendered it.
+3. After the background render finishes, reload the **same** URL. The response should now contain `data-server-rendered="true"` and the pricing card markup. Change the query to `?test=2` to try another miss.
+
+If every load looks like the first one, [check what changes between requests](/docs/ssr-cache#why-a-request-misses). Then check the [SSR metrics](/docs/ssr-diagnostics#observability). `deferred` with reason `render-behind` means the visitor didn’t wait. It doesn’t prove the job finished. Look for a subsequent `rendered` with reason `cache`. A full background queue or a failed render can leave the cache empty until a later visit tries again.

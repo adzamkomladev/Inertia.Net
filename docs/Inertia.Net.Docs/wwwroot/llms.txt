@@ -50,7 +50,8 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 - [Node.js and Bun](https://inertia-dotnet.temtem.dev/docs/ssr-node): Build a React, Vue or Svelte renderer and decide who starts it.
 - [Embedded SSR](https://inertia-dotnet.temtem.dev/docs/embedded-ssr): Render React, Vue or Svelte inside ASP.NET Core with QuickJS or V8.
 - [Modes and page overrides](https://inertia-dotnet.temtem.dev/docs/ssr-modes): Choose a fallback policy, exclude routes and set time and size limits.
-- [Caching and prewarming](https://inertia-dotnet.temtem.dev/docs/ssr-cache): Reuse HTML, refresh stale pages and warm specific URLs after deployment.
+- [Caching and prewarming](https://inertia-dotnet.temtem.dev/docs/ssr-cache): Save the HTML for a public page, decide how long to reuse it and prepare it before customers arrive.
+- [Render-behind](https://inertia-dotnet.temtem.dev/docs/render-behind): See what the first visitor gets when there’s no saved HTML, how Vue displays the price and when to leave RenderBehind off.
 - [Failures and monitoring](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics): Diagnose client fallbacks, queue pressure and renderer outages.
 - [SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks): Compare latency, throughput and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes, with 1, 4, and 10 workers.
 

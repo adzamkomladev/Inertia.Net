@@ -5,39 +5,55 @@ section: Server-side rendering (SSR)
 order: 4
 ---
 
-A renderer determines **where** the page runs. The mode determines **whether** to render it and what to do if rendering fails.
+Imagine a customer opens `/pricing` just as your server renderer stops working. ASP.NET Core can still load the plans, but there’s no saved HTML. Should the customer still be able to see your prices?
 
-| Mode | What happens |
-|---|---|
-| `Disabled` | The default. No page is server-rendered. |
-| `Preferred` | Pages are server-rendered when possible. If a render fails, the page is sent without server HTML and the browser renders it. Use this almost always. |
-| `Required` | A page must be server-rendered. If the render fails, the request fails with an error before anything is sent. Use it only where client rendering is not acceptable. |
+| Mode | When the renderer works | When it fails |
+|---|---|---|
+| `Disabled` | The browser draws the page. The server never tries to render it. | No change. |
+| `Preferred` | The server sends the pricing cards as HTML. | The browser gets the plan data and draws the cards itself. |
+| `Required` | The server sends the cards as HTML. | Inertia.Net throws `InertiaSsrException` before sending the page. Your error handler decides what the visitor sees. |
 
-## Which setting wins?
+Start with `Preferred` for most public pages. `Required` trades availability for a guarantee about the HTML. It doesn’t make the page load faster.
 
-Inertia visits return JSON regardless of mode. For an HTML request, apply these rules in order:
+A [cached copy](/docs/ssr-cache) can satisfy either enabled mode without calling the renderer. With [render-behind](/docs/render-behind), `Preferred` can also send the browser the data on purpose when there’s no saved copy. That’s different from a renderer failure.
 
-1. Global `Disabled` wins over everything, including `.WithSsr(SsrMode.Required)`.
-2. An explicit response mode wins over an excluded path. `.WithoutSsr()` turns SSR off for that response.
-3. Otherwise an exact `ExcludePaths` match or a trailing `*` prefix match disables rendering. Everything else uses the global mode.
+## Use different policies in one app
 
-For example, render public pages when possible, skip the admin area, but require HTML on one shareable report:
+Suppose your public pages should try SSR, your dashboard doesn’t need it and your product listing must include HTML. In an app with a working Node renderer, put this in the existing service registration **before** `builder.Build()`:
 
 ```csharp
 builder.Services.AddInertia(o =>
 {
-    o.Ssr.UseNodeProcess();
+    o.Ssr.UseNodeProcess(); // Enables Preferred mode by default.
+    o.Ssr.ExcludePaths.Add("/admin");
     o.Ssr.ExcludePaths.Add("/admin/*");
 });
-
-app.MapGet("/admin/report", () => Render("Report").WithSsr(SsrMode.Required));
 ```
 
-`/admin/*` matches `/admin/users`. Add `/admin` separately for the bare path. The report still renders because it opts in explicitly. Exclusions control rendering only, not access to the route.
+If you already use QuickJS or V8, keep that registration in place of `UseNodeProcess()`. Then choose exceptions in your routes **after** `builder.Build()`:
+
+```csharp
+app.MapGet("/pricing", () => Render("Pricing"));
+app.MapGet("/dashboard", () => Render("Dashboard").WithoutSsr());
+app.MapGet("/products", () => Render("Products").WithSsr(SsrMode.Required));
+```
+
+These examples omit the page data for clarity. Keep passing your existing props. The pricing page inherits `Preferred`, the dashboard always renders in the browser, and a successful full load of `/products` includes the product listing.
+
+## Which setting wins?
+
+For a full page load, check these rules in order:
+
+1. **Is SSR disabled globally?** Then no page can turn it back on, even with `.WithSsr(SsrMode.Required)`. `Disabled` is the library default.
+2. **Did the endpoint choose a mode?** An explicit `.WithSsr(...)` or `.WithoutSsr()` wins over the path list. For example, `.WithSsr(SsrMode.Preferred)` on `/admin/report` opts it back in.
+3. **Is the path excluded?** `/admin/*` skips `/admin/users` but misses the bare `/admin`. That’s why the example lists both. These rules control rendering, not who can access the page.
+4. Otherwise, use the app’s global mode.
+
+An Inertia link still requests JSON in all three modes. Test your choice with a direct page load.
 
 ## Set the global mode last
 
-`UseNodeProcess()`, `UseQuickJs()` and `UseV8()` promote `Disabled` to `Preferred`. To disable SSR for an environment, skip the registration there or set `Mode` afterwards. External servers require an explicit mode. Enabling the cache alone never enables SSR.
+`UseNodeProcess()`, `UseQuickJs()` and `UseV8()` promote `Disabled` to `Preferred`. To disable SSR for an environment, skip the registration there or set `Mode` afterwards. If you run Node.js separately, set `o.Ssr.Mode = SsrMode.Preferred` yourself. Adding a URL doesn’t turn SSR on. Enabling the cache alone never enables SSR.
 
 ```csharp
 builder.Services.AddInertia(o =>

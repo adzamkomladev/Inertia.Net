@@ -5,7 +5,9 @@ section: Server-side rendering (SSR)
 order: 3
 ---
 
-Embedded SSR runs the JavaScript that renders the initial HTML inside your .NET process. The same [page modes](/docs/ssr-modes), [cache](/docs/ssr-cache) and [health checks](/docs/ssr-diagnostics#health-check) apply. Inertia visits after the first load continue to exchange page JSON.
+With embedded SSR, you publish one ASP.NET Core app. When someone opens `/pricing`, your app gives the plan data to QuickJS or V8. That engine runs your JavaScript component inside the .NET process and returns the pricing card as HTML. You still build your JavaScript before deployment, but you don’t need to run a Node.js server in production.
+
+Start with QuickJS if most pages can reuse saved HTML and you have limited memory. Consider V8 if you often build new HTML for every request. If your components rely on Node APIs, use a [Node.js renderer](/docs/ssr-node) instead. The same [page modes](/docs/ssr-modes), [cache](/docs/ssr-cache) and [health checks](/docs/ssr-diagnostics#health-check) apply.
 
 ## Choose an engine
 

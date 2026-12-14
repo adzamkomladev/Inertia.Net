@@ -2748,7 +2748,7 @@ builder.Services.AddOpenTelemetry()
 | `inertia.ssr.duration` (s) | histogram | `inertia.ssr.outcome` (`rendered`, `fallback`) |
 | `inertia.ssr.queue.duration` (s) | histogram | |
 | `inertia.ssr.active` | up-down counter | |
-| `inertia.ssr.outcomes` | counter | `inertia.ssr.outcome` (`rendered`, `fallback`, `error`), `inertia.ssr.reason` (`ok`, `cache`, `stale` or a type from the table above) |
+| `inertia.ssr.outcomes` | counter | `inertia.ssr.outcome` (`rendered`, `deferred`, `fallback`, `error`), `inertia.ssr.reason` (`ok`, `cache`, `stale`, `render-behind` or a type from the table above) |
 | `inertia.ssr.response.size` (By) | histogram | |
 | `inertia.ssr.circuit.state` | gauge (0 closed, 1 half-open, 2 open) | `inertia.ssr.endpoint` (the index in `Urls` or of the instance, or `dev`) |
 | `inertia.ssr.circuit.transitions` | counter | `inertia.ssr.endpoint`, `to` |
@@ -2776,7 +2776,7 @@ return Render("Pricing", props).WithSsrCache(TimeSpan.FromHours(1));   // one pa
 return Render("Pricing", props).WithSsrCache(TimeSpan.FromHours(1), staleFor: TimeSpan.FromDays(1));
 ```
 
-The cache key is the SHA-256 of the page JSON: component, props, url, version and the rest. A new deploy (another asset version) or
+The endpoint still runs on each request. The cache key combines the mount with the SHA-256 of the page JSON: component, props, url, version and the rest. A new deploy (another asset version) or
 different props therefore never reuse a stale render. The cache is global across requests. Use it only for anonymous content, or
 for content that is otherwise safe to share. Pages with per-user props make one entry per user, so cache the pages that are shared.
 A cache hit is counted as `inertia.ssr.outcomes{inertia.ssr.outcome=rendered, inertia.ssr.reason=cache}`. A cache hit bypasses the
@@ -2792,10 +2792,16 @@ app instance at a time. A failed refresh keeps the stale render. `IInertiaCache.
 an SSR bundle deployed without a new asset version. Renders are kept in the same [`IInertiaCacheStore`](#cached-props) as props.
 `MaxBytes` bounds the default store only. Use the [Redis store](#redis) to share renders across app instances.
 
-**Render-behind.** With `o.Ssr.Cache.RenderBehind = true` (or `WithSsrCache(duration, staleFor, renderBehind: true)`), a `Preferred`
-page with no cached render is served client-rendered at once and rendered after its response, once per page and app instance; the
-next requests get the cached render. No visitor waits for a render. It is counted as `inertia.ssr.outcome=deferred`,
-`inertia.ssr.reason=render-behind`. `Required` pages still render during the request.
+**Who waits when there’s no saved HTML?** With ordinary caching, the first visitor to `/pricing` waits for the server to build the pricing cards. With [render-behind](https://inertia-dotnet.temtem.dev/docs/render-behind), their browser gets the plan data and draws the cards. After sending the response, the server builds HTML for later visitors with matching data.
+
+```csharp
+return Render("Pricing", props).WithSsrCache(
+    duration: TimeSpan.FromMinutes(10),
+    staleFor: TimeSpan.Zero,
+    renderBehind: true);
+```
+
+Anyone arriving before that work finishes also renders in the browser. This can shorten server response time, but a slow device may take longer to show the price. Leave render-behind off for pages where the first visitor needs HTML. `Required` and prewarm requests wait on a miss even if `o.Ssr.Cache.RenderBehind` is on. A usable stale copy is served immediately in either mode.
 
 **Prewarm.** Add each concrete URL you want to warm. This works with a global cache duration or with `.WithSsrCache(...)`
 on individual responses:
@@ -3753,7 +3759,7 @@ configuration too, because build-time generation cannot run an arbitrary runtime
 | `Cache.StaleFor` | `Zero` | After `Cache.Duration`, keep serving the cached render for this long, while the page renders again after the response. Per response: `WithSsrCache(duration, staleFor)`. |
 | `Cache.MaxBytes` | `64 MiB` | Size of the default store's render cache; least recently used renders are evicted. |
 | `Cache.RefreshMaxPendingBytes` | `32 MiB` | Budget for page JSON in pending and running background renders across mounts. Set on the default mount. `null` removes the byte cap. |
-| `Cache.RenderBehind` | `false` | Serve a `Preferred` page without a cached render client-rendered, then render it after the response. Per response: `WithSsrCache(duration, staleFor, renderBehind)`. |
+| `Cache.RenderBehind` | `false` | On a `Preferred` cache miss, let the browser draw the page and prepare HTML for later visitors. Requires a positive cache duration. [Pricing example](https://inertia-dotnet.temtem.dev/docs/render-behind) |
 | `Cache.PrewarmPaths` | empty | Pages the app requests once it has started, so their renders are cached first. |
 | `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes with the app. Sets `Mode = Preferred` when the mode is `Disabled`. The options are in the next table. |
 
