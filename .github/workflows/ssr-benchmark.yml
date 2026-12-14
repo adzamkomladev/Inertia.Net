@@ -96,18 +96,22 @@ jobs:
           dotnet publish tests/Inertia.Net.HostingProbe -c Release -warnaserror \
             -p:HostingProbeEmbeddedSsr=true -p:HostingProbeAot=true -r linux-x64 -o artifacts/ssr-matrix/aot
       - name: Run the route
+        # The input goes through env, never into the script text: a dispatched value cannot inject shell.
+        env:
+          ROUNDS: ${{ inputs.rounds }}
         run: |
           set -o pipefail
+          [[ "$ROUNDS" =~ ^[1-9][0-9]*$ ]] || { echo "rounds must be a positive integer"; exit 1; }
           python3 -u benchmarks/ssr-memory-results/render-cache.py \
             artifacts/ssr-matrix/jit/Inertia.Net.HostingProbe.dll \
             artifacts/ssr-matrix/aot/Inertia.Net.HostingProbe \
             artifacts/render-cache-${{ matrix.name }}.csv \
-            --rounds ${{ inputs.rounds }} --workers 1 4 10 --workload "${{ matrix.path }}" \
+            --rounds "$ROUNDS" --workers 1 4 10 --workload "${{ matrix.path }}" \
             > artifacts/render-cache-${{ matrix.name }}.log 2>&1 || {
               tail -n 80 artifacts/render-cache-${{ matrix.name }}.log >&2
               exit 1
             }
-          test "$(wc -l < artifacts/render-cache-${{ matrix.name }}.csv)" = "$((108 * ${{ inputs.rounds }} + 1))"
+          test "$(wc -l < artifacts/render-cache-${{ matrix.name }}.csv)" = "$((108 * ROUNDS + 1))"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -129,11 +133,14 @@ jobs:
           path: artifacts/rows
           merge-multiple: true
       - name: Merge the routes
+        env:
+          ROUNDS: ${{ inputs.rounds }}
         run: |
+          [[ "$ROUNDS" =~ ^[1-9][0-9]*$ ]] || { echo "rounds must be a positive integer"; exit 1; }
           python3 benchmarks/ssr-memory-results/merge-render-cache.py \
             artifacts/render-cache.csv artifacts/rows/*.csv \
-            --expected-rows "$((432 * ${{ inputs.rounds }}))"
-          test "$(wc -l < artifacts/render-cache.csv)" = "$((432 * ${{ inputs.rounds }} + 1))"
+            --expected-rows "$((432 * ROUNDS))"
+          test "$(wc -l < artifacts/render-cache.csv)" = "$((432 * ROUNDS + 1))"
           cat artifacts/rows/runner-*.txt > artifacts/runner.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

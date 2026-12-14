@@ -1367,6 +1367,114 @@ public sealed class CachedPropsTests
         Assert.Empty(store.Batches);
     }
 
+    private static (MeterListener Listener, List<string> Outcomes) ListenToPropLookups(Harness harness)
+    {
+        var meter = harness.Services.GetRequiredService<IMeterFactory>().Create(InertiaDiagnostics.MeterName);
+        var listener = new MeterListener();
+        var outcomes = new List<string>();
+        listener.InstrumentPublished = (instrument, active) =>
+        {
+            if (ReferenceEquals(instrument.Meter, meter) && instrument.Name == "inertia.cache.prop.lookups")
+                active.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+        {
+            Assert.Equal(1, value);
+            foreach (var tag in tags)
+                if (tag.Key == "outcome") outcomes.Add((string)tag.Value!);
+        });
+        listener.Start();
+        return (listener, outcomes);
+    }
+
+    [Fact]
+    public async Task A_duplicate_key_page_served_entirely_from_the_local_layer_records_one_lookup_per_distinct_key()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new BulkRecordingStore();
+        var harness = new Harness(configureServices: s =>
+        {
+            s.AddSingleton<IInertiaCacheStore>(store);
+            s.AddInertiaLocalCache();
+        });
+        var duration = TimeSpan.FromMinutes(5);
+        var cache = harness.Services.GetRequiredService<IInertiaCache>();
+        await cache.SetPropAsync("k", 1, duration, cancellationToken: ct);
+        await cache.SetPropAsync("m", 2, duration, cancellationToken: ct);
+        InertiaProps Props() => new()
+        {
+            ["a"] = Prop(() => 99).Cache("k", duration),
+            ["b"] = Prop(() => 99).Cache("k", duration),
+            ["c"] = Prop(() => 99).Cache("m", duration),
+            ["d"] = Prop(() => 99).Cache("k", duration),
+        };
+
+        var warm = await harness.PageAsync(Props()); // reads the store once, offers each distinct key to the local layer
+        Assert.Equal([1, 1, 2, 1], new[] { "a", "b", "c", "d" }.Select(name => (int)warm["props"]![name]!));
+        Assert.Equal(2, harness.Services.GetRequiredService<InertiaLocalCache>().Count);
+        store.Batches.Clear();
+        var reads = store.IndividualReads;
+
+        var (listener, outcomes) = ListenToPropLookups(harness);
+        using (listener)
+        {
+            var page = await harness.PageAsync(Props());
+            Assert.Equal([1, 1, 2, 1], new[] { "a", "b", "c", "d" }.Select(name => (int)page["props"]![name]!));
+        }
+
+        Assert.Empty(store.Batches);
+        Assert.Equal(reads, store.IndividualReads);
+        Assert.Equal(["fresh", "fresh"], outcomes); // keys k and m, once each, not four
+    }
+
+    [Theory]
+    [InlineData("a", "b,c")]
+    [InlineData("b", "a,c")]
+    [InlineData("c", "a,b")]
+    public async Task A_partly_local_page_reads_only_the_rest_from_the_store_by_position(string warmed, string asked)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new BulkRecordingStore();
+        var harness = new Harness(configureServices: s =>
+        {
+            s.AddSingleton<IInertiaCacheStore>(store);
+            s.AddInertiaLocalCache();
+        });
+        var duration = TimeSpan.FromMinutes(5);
+        var cache = harness.Services.GetRequiredService<IInertiaCache>();
+        var values = new Dictionary<string, int> { ["a"] = 10, ["b"] = 20, ["c"] = 30 };
+        foreach (var (name, value) in values) await cache.SetPropAsync("key-" + name, value, duration, cancellationToken: ct);
+        InertiaProps Props() => new()
+        {
+            ["a"] = Prop(() => -1).Cache("key-a", duration),
+            ["b"] = Prop(() => -1).Cache("key-b", duration),
+            ["c"] = Prop(() => -1).Cache("key-c", duration),
+        };
+
+        var local = harness.Services.GetRequiredService<InertiaLocalCache>();
+        await harness.PageAsync(Props()); // one batch read for all three, kept locally (and the component learns that it plans reads)
+        foreach (var name in values.Keys.Where(name => name != warmed)) local.Drop(PropKey("key-" + name));
+        Assert.Equal(1, local.Count);
+        store.Batches.Clear();
+
+        var (listener, outcomes) = ListenToPropLookups(harness);
+        using (listener)
+        {
+            var page = await harness.PageAsync(Props());
+            foreach (var (name, value) in values) Assert.Equal(value, (int)page["props"]![name]!);
+        }
+
+        var batch = Assert.Single(store.Batches);
+        Assert.Equal(asked.Split(',').Select(name => "key-" + name), batch.Select(key => key.Value)); // the unwarmed ones, in prop order
+        Assert.Equal(["fresh", "fresh", "fresh"], outcomes);
+        Assert.Equal(3, harness.Services.GetRequiredService<InertiaLocalCache>().Count);
+
+        store.Batches.Clear();
+        var again = await harness.PageAsync(Props());
+        Assert.Empty(store.Batches);
+        foreach (var (name, value) in values) Assert.Equal(value, (int)again["props"]![name]!);
+    }
+
     private sealed class BulkRecordingStore : IInertiaCacheStore, IInertiaBulkPropStore
     {
         private readonly RecordingStore _inner = new();
@@ -1375,7 +1483,7 @@ public sealed class CachedPropsTests
         public bool BatchCancelled { get; private set; }
         public int IndividualReads { get; private set; }
 
-        public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+        public async ValueTask<ReadOnlyMemory<byte>?[]> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
         {
             if (WaitForCancellation)
             {
@@ -1385,7 +1493,7 @@ public sealed class CachedPropsTests
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
             Batches.Add(keys);
-            return keys.Where(_inner.Values.ContainsKey).ToDictionary(key => key, key => (ReadOnlyMemory<byte>)_inner.Values[key]);
+            return keys.Select(key => _inner.Values.TryGetValue(key, out var value) ? (ReadOnlyMemory<byte>?)value : null).ToArray();
         }
 
         public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)

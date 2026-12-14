@@ -6,6 +6,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
+using StackExchange.Redis.Profiling;
 using static Inertia.Net.Inertia;
 
 namespace Inertia.Net.Redis.Tests;
@@ -67,6 +68,33 @@ public sealed class RedisCacheStoreTests
         }
 
         await redis.GetDatabase().PingAsync();
+    }
+
+    // The prefix is kept as prebuilt bytes in front of each key: the stored key names stay exactly the strings they were,
+    // with a non-ASCII prefix and key, and the scripts still find the member after the prefix.
+    [Fact]
+    public async Task Entries_keep_their_key_names_with_non_ascii_prefixes_and_keys()
+    {
+        var prefix = "inertia-test:é" + Guid.NewGuid().ToString("N") + ":";
+        await using var app = App(prefix: prefix);
+        var store = (RedisInertiaCacheStore)Store(app);
+        var prop = Key("über/€");
+        var ssr = new InertiaCacheKey(InertiaCacheEntryKind.Ssr, "ページ");
+        await store.SetAsync(prop, [1], Entry(tags: "t"), Ct);
+        Assert.True(await store.AddAsync(ssr, [2], Entry(), Ct));
+
+        using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
+        var db = redis.GetDatabase();
+        Assert.True(await db.KeyExistsAsync(prefix + "v2:inertia:prop:über/€"));
+        Assert.True(await db.KeyExistsAsync(prefix + "v2:inertia:ssr:ページ"));
+        Assert.True(await db.KeyExistsAsync(prefix + "v2:tags:inertia:prop:über/€"));
+        Assert.True(await db.SetContainsAsync(prefix + "v2:tag:t", "inertia:prop:über/€"));
+
+        await store.RemoveByTagAsync("t", Ct);
+        Assert.Null(await store.GetAsync(prop, Ct));
+        Assert.False(await db.KeyExistsAsync(prefix + "v2:tags:inertia:prop:über/€"));
+        await store.RemoveAsync(ssr, Ct);
+        Assert.False(await db.KeyExistsAsync(prefix + "v2:inertia:ssr:ページ"));
     }
 
     [Fact]
@@ -507,7 +535,7 @@ public sealed class RedisCacheStoreTests
         var second = await RenderAsync(app, Props());
         Assert.Equal(15, (int?)second["props"]!["w15"]);
         Assert.Equal(16, loads);
-        Assert.Equal(16, (await ((RedisInertiaCacheStore)Store(app)).GetManyAsync(Keys(16), Ct)).Count);
+        Assert.Equal(16, (await ((RedisInertiaCacheStore)Store(app)).GetManyAsync(Keys(16), Ct)).Count(value => value is not null));
     }
 
     // A fill stores in one script that leaves an entry another instance stored meanwhile, tagged or not, alone.
@@ -528,6 +556,71 @@ public sealed class RedisCacheStoreTests
         Assert.Null(await store.GetAsync(Key("add"), Ct));
     }
 
+    // A fill of an untagged entry is one SET .. NX, not the script: a profiler on the connection the store uses sees the commands.
+    [Fact]
+    public async Task An_untagged_fill_is_one_set_with_nx_and_never_runs_the_script()
+    {
+        Assert.SkipWhen(Url is null, "REDIS_URL is not set");
+        await using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
+        ProfilingSession? current = null;
+        redis.RegisterProfiler(() => current);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IHostEnvironment>(new TestEnvironment());
+        services.AddSingleton<IConnectionMultiplexer>(redis);
+        services.AddInertia();
+        services.AddInertiaRedisCache(o =>
+        {
+            o.KeyPrefix = _prefix;
+            o.MaxSsrEntries = null;
+        });
+        await using var app = services.BuildServiceProvider();
+        var store = (RedisInertiaCacheStore)Store(app);
+        var db = redis.GetDatabase();
+
+        async Task<(bool Result, string[] Commands)> FillAsync(string name, byte[] value, InertiaCacheEntryOptions options)
+        {
+            current = new ProfilingSession();
+            var result = await store.AddAsync(Key(name), value, options, Ct);
+            var commands = current.FinishProfiling().Select(command => command.Command.ToUpperInvariant()).ToArray();
+            current = null;
+            return (result, commands);
+        }
+
+        // An absent key: stored with one SET (PX, NX), no EVAL/EVALSHA.
+        var (stored, commands) = await FillAsync("nx", [1], Entry());
+        Assert.True(stored);
+        Assert.Equal(["SET"], commands);
+        Assert.Equal([1], await store.GetAsync(Key("nx"), Ct));
+        var ttl = await db.KeyTimeToLiveAsync(_prefix + "v2:" + Key("nx"));
+        Assert.InRange(ttl!.Value, TimeSpan.FromSeconds(50), TimeSpan.FromMinutes(1));
+
+        // Over an existing key: false, and the first value stays.
+        (stored, commands) = await FillAsync("nx", [2], Entry());
+        Assert.False(stored);
+        Assert.Equal(["SET"], commands);
+        Assert.Equal([1], await store.GetAsync(Key("nx"), Ct));
+
+        // A tagged fill still goes through the script (the tag index), and still refuses an existing key.
+        (stored, commands) = await FillAsync("nx", [3], Entry(null, "t"));
+        Assert.False(stored);
+        Assert.Contains(commands, command => command.StartsWith("EVAL", StringComparison.Ordinal));
+
+        // After the read of an unreadable value dropped it, the fill stores.
+        await db.StringSetAsync(_prefix + "v2:" + Key("bad"), new byte[] { 1, 0xff, 0xff, 0xff, 0x7f, 0 });
+        Assert.Null(await store.GetAsync(Key("bad"), Ct));
+        await WaitUntilAsync(async () => !await db.KeyExistsAsync(_prefix + "v2:" + Key("bad")));
+        (stored, commands) = await FillAsync("bad", [7], Entry());
+        Assert.True(stored);
+        Assert.Equal(["SET"], commands);
+        Assert.Equal([7], await store.GetAsync(Key("bad"), Ct));
+
+        // A value that is not yet dropped holds the key: the fill reports false (the drop is a background script).
+        await db.StringSetAsync(_prefix + "v2:" + Key("held"), new byte[] { 9, 1, 2 });
+        (stored, _) = await FillAsync("held", [5], Entry());
+        Assert.False(stored);
+    }
+
     // An unreadable value does not hold its key: the read that finds it removes it, so the next fill stores a fresh value.
     [Fact]
     public async Task An_unreadable_value_is_removed_so_a_fill_can_replace_it()
@@ -540,7 +633,7 @@ public sealed class RedisCacheStoreTests
         await db.StringSetAsync(_prefix + "v2:" + Key("bad-many"), new byte[] { 9, 1, 2 });
 
         Assert.Null(await store.GetAsync(Key("bad"), Ct));
-        Assert.Empty(await store.GetManyAsync([Key("bad-many")], Ct));
+        Assert.Null(Assert.Single(await store.GetManyAsync([Key("bad-many")], Ct)));
         await WaitUntilAsync(async () => !await db.KeyExistsAsync(_prefix + "v2:" + Key("bad")) && !await db.KeyExistsAsync(_prefix + "v2:" + Key("bad-many")));
         Assert.True(await store.AddAsync(Key("bad"), [7], Entry(), Ct));
         Assert.Equal([7], await store.GetAsync(Key("bad"), Ct));
@@ -565,8 +658,8 @@ public sealed class RedisCacheStoreTests
 
         // An MGET of keys in several slots fails with CROSSSLOT.
         var values = await ((RedisInertiaCacheStore)Store(app)).GetManyAsync(keys, Ct);
-        Assert.Equal(16, values.Count);
-        Assert.All(values.Values, value => Assert.Equal([7], value.ToArray()));
+        Assert.Equal(16, values.Length);
+        Assert.All(values, value => Assert.Equal([7], value!.Value.ToArray()));
     }
 
     [Theory]

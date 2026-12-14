@@ -82,8 +82,9 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
         {
             context.HttpContext.Response.Headers.ETag = string.Create(20, 0, static (chars, _) =>
             {
+                // A weak validator, not a secret: a guessed tag only gets a 304 for the copy it names.
                 Span<byte> bytes = stackalloc byte[8];
-                System.Security.Cryptography.RandomNumberGenerator.Fill(bytes);
+                Random.Shared.NextBytes(bytes);
                 "W/\"".CopyTo(chars);
                 Convert.TryToHexStringLower(bytes, chars[3..], out _);
                 chars[^1] = '"';

@@ -79,6 +79,57 @@ public sealed class SsrGatewayTests
 
     private const string SsrBody = "<script data-page=\"app\" type=\"application/json\">{\"component\":\"Home\"}</script><div data-server-rendered=\"true\" id=\"app\"><h1>Hi</h1></div>";
 
+    [Fact]
+    public async Task Renders_create_the_http_client_once_and_keep_its_configuration()
+    {
+        var tagged = 0;
+        var handler = new FakeHandler((request, _) =>
+        {
+            if (request.Headers.Contains("X-Tagged")) tagged++;
+            return Task.FromResult(Json(HttpStatusCode.OK, $$"""{"head":[],"body":{{SsrBodyJson}}}"""));
+        });
+        var created = new List<string>();
+        var harness = new Harness(options =>
+        {
+            options.Ssr.Mode = SsrMode.Preferred;
+            options.Ssr.Urls.Add("http://renderer.test:13714");
+        }, configureServices: services =>
+        {
+            services.AddTransient<TagHandler>();
+            services.AddHttpClient(InertiaSsr.HttpClientName, client => client.DefaultRequestHeaders.Add("X-Renderer", "custom"))
+                .AddHttpMessageHandler<TagHandler>()
+                .ConfigurePrimaryHttpMessageHandler(() => handler);
+            var original = services.Single(d => d.ServiceType == typeof(IHttpClientFactory));
+            services.Remove(original);
+            services.AddSingleton<IHttpClientFactory>(sp => new CountingFactory((IHttpClientFactory)original.ImplementationFactory!(sp), created));
+        });
+
+        for (var i = 0; i < 3; i++) Assert.Contains("data-server-rendered", await GetAsync(harness), StringComparison.Ordinal);
+
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.Equal(3, tagged); // the delegating handler and default header still apply to every render
+        Assert.Equal(1, created.Count(name => name == SsrGateway.HttpClientName));
+    }
+
+    private sealed class TagHandler : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal("custom", Assert.Single(request.Headers.GetValues("X-Renderer")));
+            request.Headers.Add("X-Tagged", "yes");
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class CountingFactory(IHttpClientFactory inner, List<string> created) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name)
+        {
+            lock (created) created.Add(name);
+            return inner.CreateClient(name);
+        }
+    }
+
     private sealed class FakeHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         public List<(HttpMethod Method, Uri Uri, string Body, string? ContentType)> Requests { get; } = [];

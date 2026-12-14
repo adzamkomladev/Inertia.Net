@@ -13,7 +13,7 @@ namespace Inertia.Net;
 /// seen). Removals and replacements made through <see cref="IInertiaCache"/> drop it here at once and, through the live backplane, on
 /// every other instance; a backplane gap clears it. Without a backplane an entry lives at most <see cref="MaxAge"/>.
 /// </summary>
-internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable
+internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable, IDisposable
 {
     internal const string Event = "inertia:cache";
     private static readonly LiveChannel Channel = LiveChannel.Private("inertia.cache");
@@ -41,7 +41,15 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable
 
     public int Count => _entries.Count;
 
+    /// <summary>The bytes charged against <see cref="MaxBytes"/>: each entry's value plus <see cref="Cost"/>'s overhead.</summary>
     public long Bytes => Volatile.Read(ref _bytes);
+
+    // The dictionary node, the entry record, the key and its string, measured on x64: small values would otherwise let the cache hold
+    // several times MaxBytes (50-byte values in 64 MiB took 310 MiB of heap).
+    internal const int EntryOverhead = 160;
+
+    /// <summary>What an entry is charged against <see cref="MaxBytes"/>.</summary>
+    internal static long Cost(InertiaCacheKey key, int valueLength) => valueLength + EntryOverhead + 2L * key.Value.Length;
 
     private sealed record Entry(byte[] Value, long FreshUntil, long Until, string[] Tags);
 
@@ -67,17 +75,17 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable
             if (generation != _generation) return;
             _entries.TryGetValue(key, out var old);
             _entries[key] = entry;
-            _bytes += bytes.Length - (old?.Value.Length ?? 0);
+            _bytes += Cost(key, bytes.Length) - (old is null ? 0 : Cost(key, old.Value.Length));
             if (_bytes > MaxBytes) Trim();
         }
     }
 
-    // Evict in dictionary order, keeping some headroom for subsequent admissions.
+    // Evict in dictionary order down to a little under the budget: a deep trim (to 90%) made the offer that ran it take far longer.
     private void Trim()
     {
         foreach (var pair in _entries)
         {
-            if (_bytes <= MaxBytes - MaxBytes / 10) return;
+            if (_bytes <= MaxBytes - MaxBytes / 64) return;
             Remove(pair.Key);
         }
     }
@@ -99,7 +107,7 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable
 
     private void Remove(InertiaCacheKey key)
     {
-        if (_entries.TryRemove(key, out var old)) _bytes -= old.Value.Length;
+        if (_entries.TryRemove(key, out var old)) _bytes -= Cost(key, old.Value.Length);
     }
 
     public void InvalidateTag(string tag)
@@ -177,13 +185,24 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable
         if (Interlocked.Exchange(ref _subscription, null) is { } subscription) await subscription.DisposeAsync();
     }
 
+    // A synchronous ServiceProvider.Dispose() throws for a singleton that is only IAsyncDisposable.
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _subscription, null) is not { } subscription) return;
+        if (subscription is IDisposable disposable) disposable.Dispose();
+        else subscription.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+
     internal long Now() => _time.GetUtcNow().ToUnixTimeMilliseconds();
 }
 
 /// <summary>Settings for the in-process cache that <see cref="InertiaLocalCacheServiceCollectionExtensions.AddInertiaLocalCache"/> adds.</summary>
 public sealed class InertiaLocalCacheOptions
 {
-    /// <summary>The most bytes of cached values kept in each process. Default 64 MiB; must be positive.</summary>
+    /// <summary>
+    /// The most bytes kept in each process: each entry's value plus about 160 bytes and twice its key's length for the entry itself.
+    /// Default 64 MiB; must be positive.
+    /// </summary>
     public long MaxBytes { get; set; } = 64L << 20;
 
     /// <summary>

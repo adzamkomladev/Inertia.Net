@@ -64,6 +64,13 @@ public abstract class InertiaProp
     /// <summary>The declared type of the value, used to pick the <see cref="System.Text.Json.Serialization.Metadata.JsonTypeInfo"/>.</summary>
     internal abstract Type ValueType { get; }
 
+    /// <summary>The value of a prop made from a value rather than a loader.</summary>
+    internal virtual bool TryGetValue(out object? value)
+    {
+        value = null;
+        return false;
+    }
+
     /// <summary>Whether the prop has a <see cref="Task{TResult}"/> or <see cref="ValueTask{TResult}"/> loader.</summary>
     internal abstract bool HasAsyncLoader { get; }
 
@@ -425,6 +432,12 @@ internal sealed class InertiaProp<T> : InertiaProp
     }
 
     internal override Type ValueType => typeof(T);
+
+    internal override bool TryGetValue(out object? value)
+    {
+        value = _value;
+        return _loader is null;
+    }
 
     // Exact type: delegate variance makes a Func<Task<object>> a Func<object> too.
     internal override bool HasAsyncLoader => _loader is not null && _loader.GetType() != typeof(Func<T>);

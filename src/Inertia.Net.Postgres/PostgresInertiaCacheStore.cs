@@ -223,7 +223,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         return builder.Build();
     }
 
-    public async ValueTask<IReadOnlyDictionary<InertiaCacheKey, ReadOnlyMemory<byte>>> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+    public async ValueTask<ReadOnlyMemory<byte>?[]> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
     {
         await EnsureTableAsync(cancellationToken);
         var names = new string[keys.Length];
@@ -231,9 +231,9 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         await using var command = _source.CreateCommand(_getMany);
         command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = names });
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var values = new Dictionary<InertiaCacheKey, ReadOnlyMemory<byte>>(keys.Length);
+        var values = new ReadOnlyMemory<byte>?[keys.Length];
         while (await reader.ReadAsync(cancellationToken))
-            values.Add(keys[reader.GetInt32(0) - 1], reader.GetFieldValue<byte[]>(1));
+            values[reader.GetInt32(0) - 1] = reader.GetFieldValue<byte[]>(1);
         return values;
     }
 

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Buffers;
 using System.Collections;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
@@ -66,6 +67,13 @@ internal sealed partial class PropsWriter
     private PropsPlanner? _planner;
     private readonly PendingStores _stores = new();
     private IServiceProvider? _services;
+    private HashSet<string>? _onlyTops; // the top-level segments of a long "only" list; kept across renders, cleared
+    private HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _onlyTopLookup;
+    private ulong _onlyTopMask; // one bit per indexed segment's length and first character: most absent keys skip the lookup
+    private bool _onlyIndexed;
+
+    /// <summary>The fewest "only" selectors indexed by top-level segment. Measured: indexing 2 selectors costs 4% on small pages.</summary>
+    internal const int OnlyIndexMinimum = 4;
 
     public PropsWriter(InertiaPageWriter owner) => _owner = owner;
 
@@ -76,6 +84,40 @@ internal sealed partial class PropsWriter
     public bool SawParallel { get; private set; }
 
     private ReadOnlySpan<char> Path => _path.AsSpan(0, _pathLength);
+
+    /// <summary>
+    /// Indexes the top-level segments of <paramref name="only"/> when it has <see cref="OnlyIndexMinimum"/> or more selectors, so an
+    /// undotted top-level key is tested with one lookup instead of a scan of every selector. Call before <see cref="Begin"/>; it lasts
+    /// until <see cref="Clear"/>. Returns whether the list was indexed.
+    /// </summary>
+    public bool IndexOnly(string[]? only)
+    {
+        if (only is not { Length: >= OnlyIndexMinimum }) return false;
+        var tops = _onlyTops ??= new HashSet<string>(StringComparer.Ordinal);
+        _onlyTopLookup = tops.GetAlternateLookup<ReadOnlySpan<char>>();
+        var mask = 0UL;
+        foreach (var filter in only)
+        {
+            var top = filter.AsSpan(0, filter.IndexOf('.') is var dot and >= 0 ? dot : filter.Length);
+            if (_onlyTopLookup.Add(top)) mask |= TopBit(top);
+        }
+
+        _onlyTopMask = mask;
+        _onlyIndexed = true;
+        return true;
+    }
+
+    /// <summary>
+    /// With an indexed "only" list: whether it names the undotted top-level <paramref name="key"/> or a path below it, the same answer
+    /// as <see cref="MatchesAny"/> or <see cref="LeadsToAny"/> for that key.
+    /// </summary>
+    public bool OnlyNamesTop(ReadOnlySpan<char> key)
+    {
+        Debug.Assert(_onlyIndexed && !key.Contains('.'));
+        return (_onlyTopMask & TopBit(key)) != 0 && _onlyTopLookup.Contains(key);
+    }
+
+    private static ulong TopBit(ReadOnlySpan<char> segment) => 1UL << ((segment.Length + (segment.IsEmpty ? 0 : segment[0] * 7)) & 63);
 
     /// <summary>
     /// Starts a render into <paramref name="buffer"/> and returns its JSON writer, kept for the next render with the same options. With
@@ -106,6 +148,10 @@ internal sealed partial class PropsWriter
     public void Clear()
     {
         _request = default;
+        _onlyIndexed = false;
+        _onlyTopMask = 0;
+        if (_onlyTops is { Count: > 256 }) _onlyTops = null;
+        else _onlyTops?.Clear();
         _capture = null;
         _services = null;
         _cancellationToken = default;
@@ -200,7 +246,20 @@ internal sealed partial class PropsWriter
         _writer.WriteStartObject();
         for (var index = 0; index < props.Count; index++)
         {
-            await WriteEntryAsync(props[index], parentWasResolved: false);
+            var entry = props[index];
+            // The errors prop when there are none: an Always prop holding an empty object, written without resolving it. A DevTools
+            // capture records it on the full path.
+            if (ReferenceEquals(entry.Value, InertiaPageWriter.NoErrors) && _capture is null)
+            {
+                _cancellationToken.ThrowIfCancellationRequested();
+                ThrowIfPlanFailed();
+                _writer.WritePropertyName(entry.Key);
+                _writer.WriteStartObject();
+                _writer.WriteEndObject();
+                continue;
+            }
+
+            await WriteEntryAsync(entry, parentWasResolved: false);
         }
 
         _writer.WriteEndObject();
@@ -349,6 +408,13 @@ internal sealed partial class PropsWriter
         if (_uncommon?.BulkCandidates is not { Count: > 1 } candidates) return;
 
         SawParallel = true;
+        // Every prop in the local layer: nothing to await, so no task to cancel either.
+        if (_owner.Caching.TryGetPropsLocally(candidates, _owner.Metrics, _owner.Options.Mount) is { } local)
+        {
+            _uncommon.BulkHits = Task.FromResult(local);
+            return;
+        }
+
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_planner?.Token ?? _cancellationToken);
         _uncommon.BulkCancellation = cancellation;
         _uncommon.BulkHits = _owner.Caching.GetPropsAsync((IInertiaBulkPropStore)_owner.Caching.Store, candidates,
@@ -420,9 +486,10 @@ internal sealed partial class PropsWriter
     /// Writes sharedProps through liveProps, in protocol order, omitting empty ones. The shared keys are the first
     /// <paramref name="sharedCount"/> of <paramref name="entries"/> (0 when they are not exposed).
     /// </summary>
-    public void WriteMetadata(List<PropEntry> entries, int sharedCount)
+    public void WriteMetadata(List<PropEntry> entries, int sharedCount, bool defaultShares = false)
     {
-        WriteSharedKeys(entries, sharedCount);
+        if (defaultShares && sharedCount > 0) WriteDefaultSharedKeys(entries, sharedCount);
+        else WriteSharedKeys(entries, sharedCount);
         WriteList(MergePropsName, _mergeProps);
         WriteList(PrependPropsName, _prependProps);
         WriteList(DeepMergePropsName, _deepMergeProps);
@@ -568,6 +635,41 @@ internal sealed partial class PropsWriter
 
             return false;
         }
+    }
+
+    // The shared keys are errors and the option shares: the same list on every render until Share() is called again, so it is encoded
+    // once per writer encoder. The list is built by the same rules as WriteSharedKeys (a dotted key lists its top-level key, once).
+    private void WriteDefaultSharedKeys(List<PropEntry> entries, int count)
+    {
+        var html = ReferenceEquals(_writer, _htmlWriter);
+        var version = Volatile.Read(ref _owner.Options.SharedPropsVersion);
+        var cached = html ? _owner.HtmlSharedKeys : _owner.JsonSharedKeys;
+        if (cached is null || cached.Version != version)
+        {
+            var encoder = _writer.Options.Encoder;
+            var keys = new List<JsonEncodedText>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var key = entries[i].Key;
+                var top = key.IndexOf('.', StringComparison.Ordinal) is var dot and >= 0 ? key[..dot] : key;
+                var listed = false;
+                for (var j = 0; j < i && !listed; j++)
+                {
+                    var earlier = entries[j].Key;
+                    listed = earlier.AsSpan(0, earlier.IndexOf('.', StringComparison.Ordinal) is var d and >= 0 ? d : earlier.Length).SequenceEqual(top);
+                }
+
+                if (!listed) keys.Add(JsonEncodedText.Encode(top, encoder));
+            }
+
+            cached = new InertiaPageWriter.SharedKeyList(version, [.. keys]);
+            if (html) _owner.HtmlSharedKeys = cached;
+            else _owner.JsonSharedKeys = cached;
+        }
+
+        _writer.WriteStartArray(SharedPropsName);
+        foreach (var key in cached.Keys) _writer.WriteStringValue(key);
+        _writer.WriteEndArray();
     }
 
     // Shared props come first in the entry list (they are set before page props, and an override keeps its position), so their keys
@@ -946,6 +1048,13 @@ internal sealed partial class PropsWriter
         return true;
     }
 
+    // The built-in converters, read once: the JsonMetadataServices properties are not free.
+    private static readonly System.Text.Json.Serialization.JsonConverter StringConverter = JsonMetadataServices.StringConverter,
+        Int32Converter = JsonMetadataServices.Int32Converter, Int64Converter = JsonMetadataServices.Int64Converter,
+        BooleanConverter = JsonMetadataServices.BooleanConverter, DoubleConverter = JsonMetadataServices.DoubleConverter,
+        DecimalConverter = JsonMetadataServices.DecimalConverter, DateTimeOffsetConverter = JsonMetadataServices.DateTimeOffsetConverter,
+        DateTimeConverter = JsonMetadataServices.DateTimeConverter, GuidConverter = JsonMetadataServices.GuidConverter;
+
     // Strings, integers and booleans that the built-in converters write (no custom converter, numbers not written as strings) go to the
     // writer directly: the same bytes, without Serialize's object dispatch and the flush it ends with.
     private void WritePlain(object value, JsonTypeInfo info)
@@ -957,35 +1066,56 @@ internal sealed partial class PropsWriter
             return;
         }
 
-        switch (value)
+        // The commonest leaves are tested by exact type first: one type comparison each instead of a chain of type tests.
+        var type = value.GetType();
+        var converter = info.Converter;
+        if (type == typeof(string))
         {
-            case string text when ReferenceEquals(info.Converter, JsonMetadataServices.StringConverter):
-                _writer.WriteStringValue(text);
+            if (ReferenceEquals(converter, StringConverter))
+            {
+                _writer.WriteStringValue(Unsafe.As<string>(value));
                 return;
-            case int number when ReferenceEquals(info.Converter, JsonMetadataServices.Int32Converter) && NumbersAsNumbers(info):
-                _writer.WriteNumberValue(number);
+            }
+        }
+        else if (type == typeof(int))
+        {
+            if (ReferenceEquals(converter, Int32Converter) && NumbersAsNumbers(info))
+            {
+                _writer.WriteNumberValue((int)value);
                 return;
-            case long number when ReferenceEquals(info.Converter, JsonMetadataServices.Int64Converter) && NumbersAsNumbers(info):
-                _writer.WriteNumberValue(number);
+            }
+        }
+        else if (type == typeof(bool))
+        {
+            if (ReferenceEquals(converter, BooleanConverter))
+            {
+                _writer.WriteBooleanValue((bool)value);
                 return;
-            case bool flag when ReferenceEquals(info.Converter, JsonMetadataServices.BooleanConverter):
-                _writer.WriteBooleanValue(flag);
-                return;
-            case double number when double.IsFinite(number) && ReferenceEquals(info.Converter, JsonMetadataServices.DoubleConverter) && NumbersAsNumbers(info):
-                _writer.WriteNumberValue(number);
-                return;
-            case decimal number when ReferenceEquals(info.Converter, JsonMetadataServices.DecimalConverter) && NumbersAsNumbers(info):
-                _writer.WriteNumberValue(number);
-                return;
-            case DateTimeOffset date when ReferenceEquals(info.Converter, JsonMetadataServices.DateTimeOffsetConverter):
-                _writer.WriteStringValue(date);
-                return;
-            case DateTime date when ReferenceEquals(info.Converter, JsonMetadataServices.DateTimeConverter):
-                _writer.WriteStringValue(date);
-                return;
-            case Guid guid when ReferenceEquals(info.Converter, JsonMetadataServices.GuidConverter):
-                _writer.WriteStringValue(guid);
-                return;
+            }
+        }
+        else
+        {
+            switch (value)
+            {
+                case long number when ReferenceEquals(converter, Int64Converter) && NumbersAsNumbers(info):
+                    _writer.WriteNumberValue(number);
+                    return;
+                case double number when double.IsFinite(number) && ReferenceEquals(converter, DoubleConverter) && NumbersAsNumbers(info):
+                    _writer.WriteNumberValue(number);
+                    return;
+                case decimal number when ReferenceEquals(converter, DecimalConverter) && NumbersAsNumbers(info):
+                    _writer.WriteNumberValue(number);
+                    return;
+                case DateTimeOffset date when ReferenceEquals(converter, DateTimeOffsetConverter):
+                    _writer.WriteStringValue(date);
+                    return;
+                case DateTime date when ReferenceEquals(converter, DateTimeConverter):
+                    _writer.WriteStringValue(date);
+                    return;
+                case Guid guid when ReferenceEquals(converter, GuidConverter):
+                    _writer.WriteStringValue(guid);
+                    return;
+            }
         }
 
         JsonSerializer.Serialize(_writer, value, info);
@@ -1386,7 +1516,9 @@ internal sealed partial class PropsWriter
     private bool PathMatchesPartialRequest()
     {
         var path = Path;
-        if (_request.Only is { } only && !MatchesAny(only, path) && !LeadsToAny(only, path))
+        if (_request.Only is { } only && (_onlyIndexed && !path.Contains('.')
+                ? !OnlyNamesTop(path)
+                : !MatchesAny(only, path) && !LeadsToAny(only, path)))
         {
             return false;
         }

@@ -38,6 +38,14 @@ public sealed class InertiaLiveSseOptions
     public TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromSeconds(15);
 
     /// <summary>
+    /// The longest one stream stays open. Channels are authorized when a stream opens, so a user who signs out or loses access keeps
+    /// receiving private events until the stream ends: set this (or close the user's streams on sign-out) to bound that. A stream past
+    /// it ends with a spread-out <c>retry:</c> delay, and the client reconnects with <c>Last-Event-ID</c>, resumes, and has its channels
+    /// authorized again. Null (the default) for no limit beyond the sign-in's own expiry; must be positive when set.
+    /// </summary>
+    public TimeSpan? MaxStreamLifetime { get; set; }
+
+    /// <summary>
     /// Origins (<c>https://app.example.com</c>) allowed to connect besides the app's own. A request with an <c>Origin</c> header that is
     /// neither is refused with 403.
     /// </summary>

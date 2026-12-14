@@ -90,6 +90,43 @@ public sealed class LiveSignalRTests
         Assert.Contains(option, exception.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1000)]
+    public async Task A_nonpositive_connection_lifetime_is_rejected_at_startup(int milliseconds)
+    {
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(() =>
+            LiveApp.StartAsync(options => options.MaxConnectionLifetime = TimeSpan.FromMilliseconds(milliseconds)));
+        Assert.Contains("MaxConnectionLifetime", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_connection_is_aborted_after_its_lifetime_and_stays_open_without_one()
+    {
+        await using (var unlimited = await LiveApp.StartAsync())
+        {
+            await using var open = await unlimited.ConnectAsync();
+            await Task.Delay(700, Ct);
+            Assert.Equal(HubConnectionState.Connected, open.Connection.State);
+        }
+
+        await using var app = await LiveApp.StartAsync(options => options.MaxConnectionLifetime = TimeSpan.FromMilliseconds(500));
+        await using var client = await app.ConnectAsync();
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Connection.Closed += _ =>
+        {
+            closed.TrySetResult();
+            return Task.CompletedTask;
+        };
+        Assert.True(await client.SubscribeAsync(StatsChanged.Channel));
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.Equal(HubConnectionState.Disconnected, client.Connection.State);
+
+        // The client reconnects and subscribes again, which authorizes its channels again.
+        await using var again = await app.ConnectAsync();
+        Assert.True(await again.SubscribeAsync(StatsChanged.Channel));
+    }
+
     [Fact]
     public async Task Refused_subscriptions_do_not_consume_a_slot()
     {

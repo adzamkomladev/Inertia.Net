@@ -73,6 +73,9 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     private readonly SsrOptions _ssr;
     private readonly ViteAssets _vite;
     private readonly IHttpClientFactory? _httpClients; // null when SsrHttp.IsSupported is off
+    // Created once: the library gives the SSR client an infinite handler lifetime, so the factory would hand out the same handler on
+    // every render anyway. An app that set a finite SetHandlerLifetime on this client name no longer gets rotation for renders.
+    private HttpClient? _httpClient;
     private readonly SsrNodeProcess _nodeProcess;
     private readonly TimeProvider _timeProvider;
     private readonly InertiaMetrics _metrics;
@@ -624,7 +627,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             HttpResponseMessage response;
             try
             {
-                response = await _httpClients!.CreateClient(HttpClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+                response = await (_httpClient ??= _httpClients!.CreateClient(HttpClientName)).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             }
             catch (HttpRequestException ex)
             {

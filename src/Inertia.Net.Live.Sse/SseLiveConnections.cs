@@ -281,16 +281,19 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     // The whole SSE frame as SseFormatter writes it, "event: inertia\ndata: {json}\n[id: X\n]\n": the stream writes it as is.
     internal static byte[] Event(string channel, JsonElement payload, string? id)
     {
+        var raw = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload);
         // Sized for the whole event: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out.
-        using var buffer = new PooledBufferWriter(System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload).Length + channel.Length * 6 + 80);
+        using var buffer = new PooledBufferWriter(raw.Length + channel.Length * 6 + 80);
         buffer.Write("event: inertia\ndata: "u8);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
             writer.WriteString("channel", channel);
             writer.WritePropertyName("payload");
-            // WriteTo, not the raw bytes: an SSE data line must not contain the newlines an indented payload would carry.
-            payload.WriteTo(writer);
+            // The parsed bytes as they are, unless they hold a line break (an indented payload): an SSE data line must not contain one,
+            // and WriteTo writes the value again without it. JSON strings escape CR and LF, so a break can only be whitespace.
+            if (raw.IndexOfAny((byte)'\r', (byte)'\n') < 0) writer.WriteRawValue(raw, skipInputValidation: true);
+            else payload.WriteTo(writer);
             writer.WriteEndObject();
         }
 

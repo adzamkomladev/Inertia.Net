@@ -31,7 +31,7 @@ internal sealed class InertiaPageWriter
         PreserveFragmentName = JsonEncodedText.Encode("preserveFragment");
 
     // The errors prop when there are none (the common case). Never mutated: the props walk only reads it.
-    private static readonly InertiaProp NoErrors = Inertia.Always(new InertiaProps());
+    internal static readonly InertiaProp NoErrors = Inertia.Always(new InertiaProps());
 
     private static readonly ObjectPool<List<PropEntry>> EntryLists = new DefaultObjectPool<List<PropEntry>>(new EntryListPolicy());
 
@@ -57,6 +57,12 @@ internal sealed class InertiaPageWriter
     private const int LinearScanLimit = 16;
     private const int MinPageCapacity = 4096, MaxPageCapacityHint = 8 * 1024 * 1024, MaxComponentHints = 1024;
     private readonly ConcurrentDictionary<string, ComponentHints> _hints = new(StringComparer.Ordinal);
+
+    /// <summary>The encoded sharedProps list of a page whose shared keys are errors and the option shares, for one encoder.</summary>
+    internal sealed record SharedKeyList(int Version, JsonEncodedText[] Keys);
+
+    // One per writer encoder: the HTML page writer's and the JSON writer's.
+    internal SharedKeyList? HtmlSharedKeys, JsonSharedKeys;
     private int _hintCount;
     private readonly ObjectPool<PropsWriter> _propsWriters;
     private readonly JsonWriterOptions _jsonWriterOptions;
@@ -224,8 +230,10 @@ internal sealed class InertiaPageWriter
                 ? SerializerOptions.GetTypeInfo(props.GetType()) : null;
             var feature = httpContext.Features.Get<InertiaFeature>();
             // The props writer filters on the partial headers alone (X-Inertia is not required), so skipping factories follows the same rule.
-            var entries = BuildProps(httpContext, feature, props, request, pooledEntries,
-                string.Equals(request.PartialComponent, component, StringComparison.Ordinal), out var sharedCount, out var hasDotKey);
+            var filtered = string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
+            var onlyIndexed = filtered && propsWriter.IndexOnly(request.Only);
+            var entries = BuildProps(httpContext, feature, props, request, pooledEntries, filtered, onlyIndexed ? propsWriter : null,
+                out var sharedCount, out var hasDotKey, out var defaultShares);
             if (hasDotKey)
             {
                 entries = UnpackDotProps(entries);
@@ -255,7 +263,7 @@ internal sealed class InertiaPageWriter
             }
 
             writer.WriteString(VersionName, _versionProvider.GetVersion(httpContext));
-            propsWriter.WriteMetadata(pooledEntries, Options.ExposeSharedPropKeys ? sharedCount : 0);
+            propsWriter.WriteMetadata(pooledEntries, Options.ExposeSharedPropKeys ? sharedCount : 0, defaultShares);
 
             if (PreserveBigIntegers)
             {
@@ -358,6 +366,9 @@ internal sealed class InertiaPageWriter
         var pathBase = request.PathBase.ToUriComponent();
         var path = request.Path.ToUriComponent();
         var query = request.QueryString.ToUriComponent();
+        // "GET //evil.example/x" would put a protocol-relative URL in the page: the client would treat it as another host's. One leading
+        // slash is kept (the absolute form the version 409 uses would put the Host header in a cacheable page instead).
+        if (pathBase.Length == 0 && path.StartsWith("//", StringComparison.Ordinal)) path = "/" + path.TrimStart('/');
         if (pathBase.Length == 0 && path.Length == 0 && query.Length == 0)
         {
             writer.WriteStringValue("/");
@@ -667,7 +678,8 @@ internal sealed class InertiaPageWriter
     // errors (always), then option shares, then request shares, then page props; later keys override earlier ones in place, so the
     // first sharedProps entries are the shared ones. Synchronous, so the Set local function captures its locals in a stack struct
     // instead of a heap closure.
-    private List<PropEntry> BuildProps(HttpContext httpContext, InertiaFeature? feature, object? props, InertiaRequest request, List<PropEntry> entries, bool partial, out int sharedProps, out bool dotKeys)
+    private List<PropEntry> BuildProps(HttpContext httpContext, InertiaFeature? feature, object? props, InertiaRequest request, List<PropEntry> entries, bool partial, PropsWriter? onlyIndex,
+        out int sharedProps, out bool dotKeys, out bool defaultShares)
     {
         var propCount = props switch
         {
@@ -686,8 +698,9 @@ internal sealed class InertiaPageWriter
         var sharedMask = 0UL; // one bit per shared key's length and end characters: most page keys skip the scan below
         // An "only" partial reload of a few props writes few page props: a plain value whose top-level key is not requested is never
         // written (only an InertiaProp can be Always), so it is not listed at all. Shared props stay, since sharedProps names them, and so
-        // does a page value that replaces a shared one. Above MaxOnlySkipKeys the per-key test costs more than listing the prop.
-        var skipOnly = partial && request.Only is { Length: > 0 and <= MaxOnlySkipKeys } ? request.Only : null;
+        // does a page value that replaces a shared one. Above MaxOnlySkipKeys a scan of the list costs more than listing the prop; a list
+        // indexed by top-level segment (onlyIndex) is tested with one lookup at any length.
+        var skipOnly = partial && request.Only is { Length: > 0 } only && (onlyIndex is not null || only.Length <= MaxOnlySkipKeys) ? only : null;
 
         Dictionary<string, object?>? optionKeys = null, requestKeys = null;
         void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null, bool unique = false)
@@ -718,8 +731,8 @@ internal sealed class InertiaPageWriter
             }
 
             // A dotted key can replace part of an Always parent when the page is unpacked: it is never skipped here.
-            if (position < 0 && skipOnly is not null && !shared && value is not InertiaProp { IsAlways: true } && !key.Contains('.', StringComparison.Ordinal)
-                && !OnlyRequests(skipOnly, key))
+            if (position < 0 && skipOnly is not null && !shared && value is not InertiaProp { IsAlways: true } && !key.AsSpan().Contains('.')
+                && !(onlyIndex?.OnlyNamesTop(key) ?? OnlyRequests(skipOnly, key)))
             {
                 return;
             }
@@ -739,7 +752,7 @@ internal sealed class InertiaPageWriter
                 }
             }
 
-            hasDotKey |= key.Contains('.', StringComparison.Ordinal);
+            hasDotKey |= key.AsSpan().Contains('.');
         }
 
         Set("errors", NoErrors, typeof(object), shared: true);
@@ -750,14 +763,19 @@ internal sealed class InertiaPageWriter
         {
             var skipUnrequested = partial && Options.Props.SkipUnrequestedSharedFactories;
             optionKeys = Options.SharedProps;
+            var aborted = httpContext.RequestAborted;
             foreach (var (key, value) in Options.SharedProps)
             {
-                httpContext.RequestAborted.ThrowIfCancellationRequested();
+                aborted.ThrowIfCancellationRequested();
                 // A skipped factory keeps its key, so sharedProps still lists it; the partial filter drops the null value.
                 Set(key, value is Func<HttpContext, object?> factory ? (skipUnrequested && !Requested(key, request) ? null : factory(httpContext)) : value,
                     typeof(object), shared: true, unique: true);
             }
         }
+
+        // The shared keys so far are errors and the option shares, in a fixed order: unless a request share or the head adds a key below,
+        // the sharedProps list can be written from a cache (an override keeps its key and position).
+        var optionShareCount = optionKeys is null ? -1 : sharedCount;
 
         // A configured factory can create request shares or errors while it runs.
         feature = httpContext.Features.Get<InertiaFeature>();
@@ -832,6 +850,7 @@ internal sealed class InertiaPageWriter
 
         sharedProps = sharedCount;
         dotKeys = hasDotKey;
+        defaultShares = sharedCount == optionShareCount;
         return entries;
     }
 
@@ -873,7 +892,7 @@ internal sealed class InertiaPageWriter
         var positions = entries.Count > LinearScanLimit ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
         foreach (var entry in entries)
         {
-            if (!entry.Key.Contains('.', StringComparison.Ordinal))
+            if (!entry.Key.AsSpan().Contains('.'))
             {
                 if (positions is not null) positions[entry.Key] = result.Count;
                 result.Add(entry);
@@ -883,7 +902,7 @@ internal sealed class InertiaPageWriter
         var owned = new HashSet<object>(ReferenceEqualityComparer.Instance);
         foreach (var entry in entries)
         {
-            if (!entry.Key.Contains('.', StringComparison.Ordinal))
+            if (!entry.Key.AsSpan().Contains('.'))
             {
                 continue;
             }
@@ -895,6 +914,16 @@ internal sealed class InertiaPageWriter
                 position = result.Count;
                 if (positions is not null) positions[segments[0]] = position;
                 result.Add(new PropEntry(segments[0], null, typeof(object)));
+            }
+
+            // The errors prop stays Always (props.errors is always present): dot keys below it are set on a copy of its errors,
+            // so a partial reload still sends errors and validation errors are kept (deviation 19). Other parents follow Laravel.
+            if (segments[0] == "errors" && result[position].Value is InertiaProp { IsAlways: true } errors && errors.TryGetValue(out var current))
+            {
+                var merged = ToTraversable(current, owned);
+                result[position] = new PropEntry(segments[0], ReferenceEquals(merged, current) ? errors : Inertia.Always(merged), typeof(object));
+                Assign(merged, segments, 1, DotValue(entry), owned);
+                continue;
             }
 
             var top = ToTraversable(DotValue(result[position]), owned);

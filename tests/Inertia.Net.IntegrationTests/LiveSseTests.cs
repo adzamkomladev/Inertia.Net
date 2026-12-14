@@ -372,6 +372,151 @@ public sealed class LiveSseTests
         Assert.Contains(("inertia.live.sse.closed", 1L, (string?)"resync"), measured);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1000)]
+    public async Task A_nonpositive_stream_lifetime_is_rejected_at_startup(int milliseconds)
+    {
+        var exception = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() =>
+            StartAsync(o => o.MaxStreamLifetime = TimeSpan.FromMilliseconds(milliseconds)));
+        Assert.Contains("MaxStreamLifetime", exception.Message, StringComparison.Ordinal);
+        await using var valid = await StartAsync(o => o.MaxStreamLifetime = TimeSpan.FromMinutes(5));
+    }
+
+    [Fact]
+    public async Task A_stream_past_its_lifetime_ends_with_a_retry_and_the_reconnect_is_authorized_again()
+    {
+        var clock = new FakeTimeProvider();
+        var lifetime = TimeSpan.FromMinutes(10);
+        var allowed = true;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton<TimeProvider>(clock);
+        builder.Services.AddInertia();
+        builder.Services.AddInertiaLive().AddSse(o =>
+        {
+            o.MaxStreamLifetime = lifetime;
+            o.Authorize((_, channel, _) => ValueTask.FromResult(allowed && channel == OrderUpdated.Channel));
+        });
+        await using var app = builder.Build();
+        app.MapInertiaLiveSse();
+        await app.StartAsync(Ct);
+
+        string? lastId;
+        await using (var stream = await OpenAsync(app, "?channel=private:orders.1"))
+        {
+            var connected = JsonNode.Parse((await stream.NextAsync()).Data)!;
+            Assert.Empty(connected["refused"]!.AsArray());
+            lastId = stream.LastEventId;
+
+            allowed = false; // the user lost access while the stream was open
+            clock.Advance(lifetime - TimeSpan.FromSeconds(1));
+            Assert.Equal("ping", (await stream.NextAsync(skipPings: false)).Event); // still open, only heartbeats
+            Assert.Null(stream.Retry);
+
+            clock.Advance(TimeSpan.FromSeconds(1));
+            while (stream.Retry is null) Assert.Equal("ping", (await stream.NextAsync(skipPings: false)).Event);
+            Assert.InRange(stream.Retry!.Value, 1_000, (int)SseLiveConnections.ResyncSpread.TotalMilliseconds);
+        }
+
+        await using var reconnected = await OpenAsync(app, "?channel=private:orders.1", lastEventId: lastId);
+        var again = JsonNode.Parse((await reconnected.NextAsync()).Data)!;
+        Assert.Equal(["private:orders.1"], again["refused"]!.AsArray().Select(n => n!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task A_stream_without_a_lifetime_is_not_closed_by_the_passage_of_time()
+    {
+        var clock = new FakeTimeProvider();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton<TimeProvider>(clock);
+        builder.Services.AddInertia();
+        builder.Services.AddInertiaLive().AddSse();
+        await using var app = builder.Build();
+        app.MapInertiaLiveSse();
+        await app.StartAsync(Ct);
+        await using var stream = await OpenAsync(app, "?channel=public:stats");
+        Assert.Equal("connected", (await stream.NextAsync()).Event);
+        clock.Advance(TimeSpan.FromDays(2));
+        Assert.Equal("ping", (await stream.NextAsync(skipPings: false)).Event);
+        Assert.Null(stream.Retry);
+    }
+
+    private sealed class CountingPipeWriter : System.IO.Pipelines.PipeWriter
+    {
+        private byte[] _buffer = new byte[256 * 1024];
+        public long Unflushed { get; private set; }
+        public long MaxUnflushed { get; private set; }
+        public long Total { get; private set; }
+        public int Flushes { get; private set; }
+
+        public override void Advance(int bytes)
+        {
+            Unflushed += bytes;
+            Total += bytes;
+            MaxUnflushed = Math.Max(MaxUnflushed, Unflushed);
+        }
+
+        public override Memory<byte> GetMemory(int sizeHint = 0) => EnsureBuffer(sizeHint);
+
+        public override Span<byte> GetSpan(int sizeHint = 0) => EnsureBuffer(sizeHint).Span;
+
+        private Memory<byte> EnsureBuffer(int sizeHint)
+        {
+            if (_buffer.Length < sizeHint) _buffer = new byte[sizeHint];
+            return _buffer;
+        }
+
+        public override ValueTask<System.IO.Pipelines.FlushResult> FlushAsync(CancellationToken cancellationToken = default)
+        {
+            Flushes++;
+            Unflushed = 0;
+            return default;
+        }
+
+        public override void CancelPendingFlush() { }
+
+        public override void Complete(Exception? exception = null) { }
+    }
+
+    [Theory]
+    [InlineData(64 * 1024, 256, 32)]
+    [InlineData(4 * 1024, 256, 100)]
+    [InlineData(1024, 1000, 0)]
+    public async Task Queued_frames_and_a_replay_never_leave_more_than_the_flush_threshold_plus_a_frame_unflushed(int frameSize, int queued, int replayed)
+    {
+        var connection = new SseConnection("big", ["public:feed"], queued + 1);
+        var frame = new byte[frameSize];
+        Array.Fill(frame, (byte)'x');
+        connection.Replay = [.. Enumerable.Range(0, replayed).Select(_ => frame)];
+        for (var i = 0; i < queued; i++) Assert.True(connection.TryEnqueue(frame));
+        connection.Close(); // the stream ends once the queue is drained
+        var writer = new CountingPipeWriter();
+
+        var items = InertiaLiveSseExtensions.StreamAsync(connection, "{}"u8.ToArray(), TimeSpan.FromMinutes(1), null, TimeProvider.System, Ct);
+        await InertiaLiveSseExtensions.WriteStreamAsync(writer, connection, items, Ct);
+
+        Assert.Equal(2L + (queued + replayed) * (long)frameSize + "event: connected\ndata: \n\n".Length, writer.Total);
+        Assert.Equal(0, writer.Unflushed); // the end flushes what is left
+        Assert.True(writer.MaxUnflushed <= InertiaLiveSseExtensions.FlushThreshold + frameSize, $"{writer.MaxUnflushed} unflushed");
+        var minimumFlushes = (queued + replayed) * (long)frameSize / (InertiaLiveSseExtensions.FlushThreshold + frameSize);
+        Assert.True(writer.Flushes >= minimumFlushes, $"{writer.Flushes} flushes");
+        Assert.True(writer.Flushes < queued + replayed + 2, "a flush per frame is no batching at all when frames are small");
+    }
+
+    [Fact]
+    public async Task A_run_of_small_queued_events_is_flushed_once_not_per_event()
+    {
+        var connection = new SseConnection("small", ["public:feed"], 100);
+        for (var i = 0; i < 50; i++) Assert.True(connection.TryEnqueue("event: inertia\ndata: {}\n\n"u8.ToArray()));
+        connection.Close();
+        var writer = new CountingPipeWriter();
+        var items = InertiaLiveSseExtensions.StreamAsync(connection, "{}"u8.ToArray(), TimeSpan.FromMinutes(1), null, TimeProvider.System, Ct);
+        await InertiaLiveSseExtensions.WriteStreamAsync(writer, connection, items, Ct);
+        Assert.True(writer.Flushes <= 3, $"{writer.Flushes} flushes");
+    }
+
     [Fact]
     public async Task A_stopping_app_ends_each_stream_with_a_spread_out_retry()
     {
@@ -732,6 +877,54 @@ public sealed class LiveSseWireTests
         await connections.DeliverAsync(new LiveMessage(new LiveEvent("E", LiveChannel.Public("feed")), payload), TestContext.Current.CancellationToken);
         Assert.True(connection.Queue.Reader.TryRead(out var data));
         Assert.Equal("event: inertia\ndata: {\"channel\":\"public:feed\",\"payload\":{\"n\":\"x\"}}\n\n", System.Text.Encoding.UTF8.GetString(data));
+    }
+
+    private static byte[] FrameWrittenWithWriteTo(string channel, JsonElement payload, string? id)
+    {
+        using var stream = new MemoryStream();
+        stream.Write("event: inertia\ndata: "u8);
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("channel", channel);
+            writer.WritePropertyName("payload");
+            payload.WriteTo(writer);
+            writer.WriteEndObject();
+        }
+
+        stream.Write("\n"u8);
+        if (id is not null) stream.Write(System.Text.Encoding.ASCII.GetBytes($"id: {id}\n"));
+        stream.Write("\n"u8);
+        return stream.ToArray();
+    }
+
+    [Theory]
+    [InlineData("""{"n":1,"s":"x\ny","a":[1,2.5,true,null],"o":{"k":"v"}}""", null)]
+    [InlineData("""[]""", "0a1b2c3d.7")]
+    [InlineData("\"plain text\"", null)]
+    [InlineData("""{"tab":"a\tb","nested":{"deep":[[],{}]},"n":-0.5e3}""", "e.1")]
+    public void A_compact_ascii_payload_frame_is_byte_equal_to_the_one_the_json_writer_makes(string json, string? id)
+    {
+        var payload = JsonDocument.Parse(json).RootElement;
+        Assert.Equal(FrameWrittenWithWriteTo("public:feed", payload, id), SseLiveConnections.Event("public:feed", payload, id));
+    }
+
+    [Theory]
+    [InlineData("{\n  \"n\": 1,\n  \"s\": \"x\\ny\"\n}")]
+    [InlineData("{\r\n\t\"a\" : [ 1,\r\n 2 ],\r\n\"b\":{\n\"c\":\"d\"}\r\n}")]
+    [InlineData("\n[1,\n2]\n")]
+    public void An_indented_payload_still_yields_a_single_data_line_with_the_same_content(string json)
+    {
+        var payload = JsonDocument.Parse(json).RootElement;
+        var frame = System.Text.Encoding.UTF8.GetString(SseLiveConnections.Event("public:feed", payload, "e.2"));
+        var lines = frame.Split('\n');
+        Assert.Equal(["event: inertia", lines[1], "id: e.2", "", ""], lines);
+        Assert.StartsWith("data: ", lines[1], StringComparison.Ordinal);
+        Assert.DoesNotContain('\r', frame);
+        var data = JsonNode.Parse(lines[1]["data: ".Length..])!;
+        Assert.Equal("public:feed", (string?)data["channel"]);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(json), data["payload"]));
+        Assert.Equal(FrameWrittenWithWriteTo("public:feed", payload, "e.2"), SseLiveConnections.Event("public:feed", payload, "e.2"));
     }
 
     private static async IAsyncEnumerable<T> ToAsync<T>(T item)

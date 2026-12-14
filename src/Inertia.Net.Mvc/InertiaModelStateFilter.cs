@@ -87,6 +87,36 @@ public sealed class InertiaModelStateFilter : IAsyncActionFilter, IAsyncPageFilt
     }
 }
 
+/// <summary>
+/// The global form of <see cref="InertiaModelStateFilter"/> that <c>AddInertiaMvc()</c> registers: the same responses, as synchronous
+/// filters, so a valid request does not allocate the async filter's state.
+/// </summary>
+internal sealed class InertiaSyncModelStateFilter : IActionFilter, IPageFilter
+{
+    public void OnActionExecuting(ActionExecutingContext context)
+    {
+        if (!context.ModelState.IsValid && InertiaModelStateFilter.Respond(context) is { } result) context.Result = result;
+    }
+
+    public void OnActionExecuted(ActionExecutedContext context)
+    {
+    }
+
+    public void OnPageHandlerSelected(PageHandlerSelectedContext context)
+    {
+    }
+
+    public void OnPageHandlerExecuting(PageHandlerExecutingContext context)
+    {
+        if (!context.ModelState.IsValid && InertiaModelStateFilter.Respond(context, context.HandlerMethod?.MethodInfo) is { } result)
+            context.Result = result;
+    }
+
+    public void OnPageHandlerExecuted(PageHandlerExecutedContext context)
+    {
+    }
+}
+
 /// <summary>Lets an <see cref="IResult"/> be used where MVC wants an <see cref="IActionResult"/>.</summary>
 internal sealed class ResultAdapter(IResult result) : IActionResult
 {

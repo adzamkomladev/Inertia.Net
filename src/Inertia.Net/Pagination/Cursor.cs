@@ -19,6 +19,21 @@ public readonly record struct Cursor<TKey>(CursorDirection Direction, TKey Value
 
 internal static class CursorCodec
 {
+    // One writer per thread, reset onto each encode's buffer: an encode allocates no writer. Encoding never re-enters itself.
+    [ThreadStatic]
+    private static Utf8JsonWriter? t_writer;
+
+    private static Utf8JsonWriter RentWriter(IBufferWriter<byte> buffer)
+    {
+        if (t_writer is { } writer)
+        {
+            writer.Reset(buffer); // also drops whatever a failed encode left unwritten
+            return writer;
+        }
+
+        return t_writer = new Utf8JsonWriter(buffer);
+    }
+
     internal static void ValidateType<T>()
     {
         var type = typeof(T);
@@ -34,11 +49,12 @@ internal static class CursorCodec
     {
         ValidateType<T>();
         using var buffer = new PooledBufferWriter(256);
-        using (var writer = new Utf8JsonWriter(buffer))
         {
+            var writer = RentWriter(buffer);
             WriteStart(writer, cursor.Direction);
             Write(writer, cursor.Value);
             writer.WriteEndArray();
+            writer.Flush();
         }
         return Base64Url.EncodeToString(buffer.WrittenMemory.Span);
     }
@@ -48,12 +64,13 @@ internal static class CursorCodec
         ValidateType<TKey>();
         ValidateType<TTie>();
         using var buffer = new PooledBufferWriter(256);
-        using (var writer = new Utf8JsonWriter(buffer))
         {
+            var writer = RentWriter(buffer);
             WriteStart(writer, cursor.Direction);
             Write(writer, cursor.Value);
             Write(writer, tieBreaker);
             writer.WriteEndArray();
+            writer.Flush();
         }
         return Base64Url.EncodeToString(buffer.WrittenMemory.Span);
     }
@@ -72,8 +89,8 @@ internal static class CursorCodec
     internal static string Encode(CursorDirection direction, ReadOnlySpan<object> values)
     {
         using var buffer = new PooledBufferWriter(256);
-        using (var writer = new Utf8JsonWriter(buffer))
         {
+            var writer = RentWriter(buffer);
             WriteStart(writer, direction);
             foreach (var value in values)
             {
@@ -93,6 +110,7 @@ internal static class CursorCodec
             }
 
             writer.WriteEndArray();
+            writer.Flush();
         }
 
         return Base64Url.EncodeToString(buffer.WrittenMemory.Span);

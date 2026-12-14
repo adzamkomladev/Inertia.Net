@@ -289,6 +289,28 @@ public abstract class ErrorPagesTests<THost> where THost : IConformanceHost
         Assert.Null(response.Header(InertiaHeaders.Inertia));
     }
 
+    [Theory]
+    [InlineData("//evil.example/page", true, "/evil.example/page")]
+    [InlineData("//evil.example/page", false, "/evil.example/page")]
+    [InlineData("//evil.example/page?next=%2F%2Fother.example&a=1", true, "/evil.example/page?next=%2F%2Fother.example&a=1")]
+    [InlineData("///three/slashes", true, "/three/slashes")]
+    [InlineData("//", true, "/")]
+    [InlineData("/ok//inner", true, "/ok//inner")]
+    public async Task A_protocol_relative_request_path_is_never_the_page_url(string path, bool inertia, string expectedUrl)
+    {
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("http://localhost" + path));
+        if (inertia) request.Headers.Add(InertiaHeaders.Inertia, "true");
+        request.Headers.Add("Accept", "text/html");
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        var page = await response.PageAsync();
+        Assert.Equal("Error", (string?)page["component"]);
+        var url = (string?)page["url"];
+        Assert.Equal(expectedUrl, url);
+        Assert.False(url!.StartsWith("//", StringComparison.Ordinal));
+    }
+
     private static async Task<HttpResponseMessage> SendAsync(HttpClient client, string path, bool inertia)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
