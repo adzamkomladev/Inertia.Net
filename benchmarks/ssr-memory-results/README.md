@@ -2,9 +2,36 @@
 
 ## React SSR and cache prewarm
 
-The [SSR benchmark charts](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) compare React Home (`/`) and Todos at 25 (`/todos`), 100 (`/todos?perPage=100`), and 1,000 rows (`/todos?perPage=1000`) on JIT and Native AOT. Each renderer loads the same classic JavaScript bundle. Node.js and Bun run the bundle through the same HTTP adapter whether launched separately or managed by the .NET app. The charts show uncached latency, uncached and cached throughput, cached and prewarmed first visits, and peak memory for 1, 4, and 10 workers.
+The [interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) compare the same React bundle on Home (`/`), `/todos` (25 rows), `/todos?perPage=100` and `/todos?perPage=1000`. Choose 1, 4 or 10 workers, .NET JIT or Native AOT, and any supported combination of the three checkboxes. The same settings apply to embedded V8 and QuickJS, managed Node.js and Bun, and separately launched Node.js and Bun sidecars.
 
-The [GitHub run](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48325784486) used GitHub-hosted Ubuntu 26.04 runners with four vCPUs. Home and 25 Todos ran on an AMD EPYC 9V45; 100 and 1,000 Todos ran on an AMD EPYC 7763. Each route had its own runner, so compare worker counts within a route.
+| CSV `cache` | HTML cache | Prewarm | Render-behind | First public response |
+|---|---|---|---|---|
+| `off` | Off | Off | Off | Fresh SSR HTML |
+| `cached` | On | Off | Off | Fresh SSR HTML |
+| `prewarmed` | On | On | Off | Cached HTML |
+| `behind` | On | Off | On | Client shell with page data |
+| `prewarmed-behind` | On | On | On | Cached HTML |
+
+All five use `SsrMode.Preferred`. `Required` would prevent render-behind on a miss. Caching uses the in-memory store for one hour with no stale period. Prewarm targets the exact measured URL. In the combined case it fills the cache before the first timed visit, so render-behind has nothing to do. These are independent measurements, not estimates.
+
+The [December 14, 2026 run](https://github.com/adzamkomladev/Inertia.Net/actions/runs/49328529766) used Ubuntu 26.04 x64 runners with four vCPUs, .NET 10, Node.js 26.15.0 and Bun 1.4.4. CPU models varied across runners.
+
+[Raw rounds](render-cache.csv) · [Chart medians](../../docs/Inertia.Net.Docs/ClientApp/lib/generated-ssr-benchmarks.json)
+
+### Refresh the site from GitHub Actions
+
+Dispatch the [SSR benchmark workflow](../../.github/workflows/ssr-benchmark.yml) on the branch you want to measure with **3 rounds**. Each route and round runs on its own Linux x64 runner. A job measures 180 configurations (6 renderers × 2 builds × 3 worker counts × 5 settings). The combined artifact contains 2,160 trials and a runner report. Use a new download directory for each run:
+
+```sh
+gh run download RUN_ID -n render-cache -D artifacts/ssr-RUN_ID
+cp artifacts/ssr-RUN_ID/render-cache.csv benchmarks/ssr-memory-results/render-cache.csv
+python3 benchmarks/ssr-memory-results/render-cache-docs.py
+(cd docs/Inertia.Net.Docs && bun install --frozen-lockfile && bun run build)
+```
+
+Check the run links and hardware notes against `runner.txt`. Commit the CSV and generated chart JSON with the updated guide, navigation, search and `llms` files. The generator rejects missing configurations, duplicate or incomplete rounds, invalid timings and inconsistent response sizes.
+
+### Run locally
 
 Run on Linux x64 with .NET 10 ASP.NET Core, the SDK from `global.json`, Python 3, Node.js, Bun and `taskset`. Stage the Linux x64 native libraries in `artifacts/native/linux-x64` using [the QuickJS build](../../eng/quickjs/build-native.sh) and [the V8 build](../../eng/v8/build-native.sh), or copy the shared libraries from the corresponding NuGet packages. From the repository root:
 
@@ -25,11 +52,15 @@ python3 benchmarks/ssr-memory-results/render-cache.py \
 python3 benchmarks/ssr-memory-results/render-cache-docs.py
 ```
 
-Use `--workload /todos?perPage=1000` to measure one route, for example in a matrix job. The [SSR benchmark workflow](../../.github/workflows/ssr-benchmark.yml) runs one job per route on GitHub-hosted runners, then merges the per-route CSV files with `merge-render-cache.py`.
+Use `--workload '/todos?perPage=1000'` to limit a local measurement to one route. GitHub Actions uses `--first-round N --rounds 1` to split the three rounds and `merge-render-cache.py` to combine them. The order reverses on even rounds. Keep all rounds for a chart refresh.
 
-The runner starts a fresh app for each renderer, .NET build, URL, worker count, and cache mode, then makes eight sequential full HTML requests. It then drives the same URL with sixteen keep-alive connections for two seconds of warmup and five measured seconds, extended for slow pages so about 40 requests complete, and records requests per second. The rate is end-to-end over loopback, so it includes the client's request and response handling. Uncached runs keep rendering; the cached runs serve the entry filled by the first visit or by startup prewarm. The cached throughput chart combines the cached and prewarmed trials, which measure the same steady state. Embedded engines use the requested worker count; managed Node.js and Bun start one process per worker; sidecars start one process per worker on consecutive ports. The app and its renderer share half of the runner's vCPUs, and the load client uses the other half. Each route runs on its own GitHub-hosted runner, so CPU models and host load vary between routes; compare worker counts within a route. The runner sets `Ssr.Concurrency.MaxActive` to the worker count and the gateway queue timeout to 30 seconds so queued requests wait for a render slot instead of falling back; the sequential visits make one request at a time and never queue. For startup prewarm it waits for the selected URL to finish warming before making the first public request. It checks the number of rendered HTML rows, the response body and the SSR counters. It samples RSS every 50 ms from app launch through the eighth visit, including the host and all worker processes. Sidecar startup precedes app launch. Ready RSS is a snapshot just before the first timed visit. The documentation generator writes chart data for the site’s existing animated bar component. The [CSV](render-cache.csv) contains all rounds.
+### What each trial measures
 
-Four workers were the best point on the two server vCPUs. Embedded V8 and QuickJS gained up to 1.8×, while ten workers added little throughput and 3.4–5.5× the peak memory. Bun sidecars and managed Bun lost about half their throughput at ten workers on most routes, and Node.js mostly stopped scaling. Cached throughput stayed flat across worker counts because the renderer no longer runs.
+1. Start a new app. Embedded engines use one thread per worker, managed HTTP renderers one child per worker, and external sidecars one prestarted process per worker. The app and renderer share half the available CPUs, and the load client gets the rest. Runner hardware can vary between routes and rounds.
+2. Record `ready_ms` and `ready_mib` after the metrics endpoint responds and any prewarm finishes. This includes managed startup but excludes launching external sidecars.
+3. Time the first public document request (`first_ms`, `first_bytes`). For render-behind alone, verify the shell and deferred outcome, wait for the asynchronous render and confirm the cache hit with an untimed request. This wait is outside `first_ms`. `bytes` always describes the full SSR document.
+4. Time seven repeat visits (`repeat_p50_ms`). Check for identical HTML, correct table row counts and the expected counts of renders, cache hits and deferred responses. Errors and unexpected fallbacks fail the job. `peak_mib` combines process RSS samples every 50 ms from app launch through these visits.
+5. Measure `rps` with sixteen keep-alive connections, two seconds of warmup and at least five measured seconds, extending slow trials to target 40 completions. The gateway allows as many active renders as workers and a 30-second queue wait. Every uncached request renders; every cached request must hit. The charts keep the four cached configurations separate. Small throughput differences between them are not evidence that different work happens on a hit.
 
 The [v1.13.2 fixed-rate results](https://github.com/adzamkomladev/Inertia.Net/blob/v1.13.2/benchmarks/ssr-memory-results/render-cache.csv) for Home and 25 Todos measured uncached SSR at 50 requests/s. The expanded run uses sequential visits on all four URLs so the slowest renderer can render all 1,000 rows without queueing, then measures throughput under load in the same app process.
 

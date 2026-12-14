@@ -141,6 +141,18 @@ const llmsIndex = [
     return [`## ${section}`, '', ...inSection.map((page) => `- [${page.title}](${siteUrl}/docs/${page.slug}): ${page.description}`), '']
   }),
 ].join('\n')
+// The text guide can't run the interactive comparison. Export the same medians as a compact CSV.
+const benchmarks = JSON.parse(await fs.readFile(path.join(output, 'generated-ssr-benchmarks.json'), 'utf8'))
+const benchmarkTable = [
+  'Median measurements. `behind` enables render-behind on an empty cache; `prewarmed-behind` enables both features.',
+  '',
+  '```csv',
+  Object.keys(benchmarks.samples[0]).join(','),
+  ...benchmarks.samples.map((row) => Object.values(row).join(',')),
+  '```',
+].join('\n')
+sourceBySlug.set('ssr-benchmarks', sourceBySlug.get('ssr-benchmarks').replace('<SsrBenchmarks />', benchmarkTable))
+
 const llmsFull = [
   '# Inertia.Net documentation',
   '',

@@ -36,6 +36,8 @@ order: 2
 
 `section` must be one of the sections in `scripts/generate-docs.mjs` (`Get started`, `Essentials`, `Loading data`, `Type safety`, `Server-side rendering (SSR)`, `Production`, `Reference`, `Tutorial`); `order` controls the position inside the section. The prebuild script writes the navigation manifest, the lazy search index, and `wwwroot/llms.txt` and `wwwroot/llms-full.txt` for coding agents, so adding a page only requires the MDX file. Commit the regenerated files with the content change.
 
+The SSR comparison reads `ClientApp/lib/generated-ssr-benchmarks.json`. The normal docs build uses the checked-in measurements. To refresh them, follow the [GitHub Actions instructions](../../benchmarks/ssr-memory-results/README.md#refresh-the-site-from-github-actions).
+
 MDX components available in content:
 
 | Component | Purpose |

@@ -454,7 +454,7 @@ export function Flow({ nodes, edges, height = 300, caption, narrow }: { nodes: F
 }
 
 export type BarDatum = { label: string; value: number; note?: string }
-type BarGroup = { label: string; values: number[] }
+type BarGroup = { label: string; values: number[]; note?: string }
 type BarSeries = { label: string; color: string }
 
 // Like Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }); the embedded QuickJS renderer has no Intl.
@@ -517,6 +517,7 @@ export function Bars({
               <span className="flex items-center gap-2 text-foreground" title={d.label}>
                 {brand && <BrandMark brand={brand} className="size-5" />}
                 <span>{d.label}</span>
+                {d.note && <span className="ml-auto font-mono tabular-nums text-muted-foreground">{d.note}</span>}
               </span>
               <div className="space-y-1">
                 {amounts.map((amount, j) => {

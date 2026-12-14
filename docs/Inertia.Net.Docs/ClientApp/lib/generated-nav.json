@@ -1524,13 +1524,28 @@
       "slug": "ssr-benchmarks",
       "url": "/docs/ssr-benchmarks",
       "title": "SSR benchmarks",
-      "description": "Compare latency, throughput and memory for uncached, cached, and prewarmed SSR on JIT and Native AOT across Home and three Todo page sizes, with 1, 4, and 10 workers.",
+      "description": "Compare caching, prewarming and render-behind on the same React page. See what the first visitor gets and what the server spends at startup.",
       "section": "Server-side rendering (SSR)",
       "order": 8,
       "headings": [
         {
           "id": "results-by-route",
           "text": "Results by route",
+          "depth": 2
+        },
+        {
+          "id": "where-did-the-time-go",
+          "text": "Where did the time go?",
+          "depth": 3
+        },
+        {
+          "id": "what-changes-for-the-visitor",
+          "text": "What changes for the visitor?",
+          "depth": 2
+        },
+        {
+          "id": "read-the-measurements",
+          "text": "Read the measurements",
           "depth": 2
         },
         {
