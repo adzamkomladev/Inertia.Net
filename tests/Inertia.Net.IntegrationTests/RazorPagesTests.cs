@@ -42,7 +42,8 @@ public sealed class RazorPagesTests
         Assert.Equal(["email"], json["errors"]!.AsObject().Select(p => p.Key));
 
         // Neither header: the handler runs with its invalid model, as before.
-        var plain = await client.PostAsync("/razor/signup", new FormUrlEncodedContent([]), TestContext.Current.CancellationToken);
+        using var empty = new FormUrlEncodedContent([]);
+        using var plain = await client.PostAsync("/razor/signup", empty, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, plain.StatusCode);
     }
 

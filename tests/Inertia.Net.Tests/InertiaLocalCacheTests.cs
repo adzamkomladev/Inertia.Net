@@ -185,15 +185,16 @@ public sealed class InertiaLocalCacheTests
     public async Task Disposing_the_provider_synchronously_does_not_throw_with_or_without_a_live_subscription()
     {
         var ct = TestContext.Current.CancellationToken;
-        var idle = new ServiceCollection().AddInertiaLocalCache().BuildServiceProvider();
-        _ = idle.GetRequiredService<InertiaLocalCache>();
-        idle.Dispose();
+        using (var idle = new ServiceCollection().AddInertiaLocalCache().BuildServiceProvider())
+        {
+            _ = idle.GetRequiredService<InertiaLocalCache>();
+        } // synchronous Dispose
 
-        var provider = new ServiceCollection().AddSingleton<IInertiaLiveBackplane>(new LoopbackBackplane()).AddInertiaLocalCache().BuildServiceProvider();
-        var local = provider.GetRequiredService<InertiaLocalCache>();
+        using var provider = new ServiceCollection().AddSingleton<IInertiaLiveBackplane>(new LoopbackBackplane()).AddInertiaLocalCache().BuildServiceProvider();
+        using var local = provider.GetRequiredService<InertiaLocalCache>();
         await local.StartAsync(ct);
         provider.Dispose();
-        local.Dispose(); // idempotent
+        local.Dispose(); // idempotent; the using declarations dispose both again
         Assert.IsAssignableFrom<IDisposable>(local);
     }
 
