@@ -42,9 +42,16 @@ jobs:
         run: bash eng/quickjs/build-native.sh ${{ matrix.rid }} ${{ matrix.options }}
       - name: Build in ${{ matrix.image }}
         if: matrix.image
-        run: >
-          docker run --rm -v "$PWD:/src" -w /src ${{ matrix.image }}
-          sh -c "${{ matrix.install }} && bash eng/quickjs/build-native.sh ${{ matrix.rid }} ${{ matrix.options }}"
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          # Keep the digest identical when Docker Hub throttles shared runners.
+          if ! docker pull "$IMAGE"; then
+            IMAGE="mirror.gcr.io/library/$IMAGE"
+            docker pull "$IMAGE"
+          fi
+          docker run --rm --pull=never -v "$PWD:/src" -w /src "$IMAGE" \
+            sh -c "${{ matrix.install }} && bash eng/quickjs/build-native.sh ${{ matrix.rid }} ${{ matrix.options }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quickjs-native-${{ matrix.rid }}
