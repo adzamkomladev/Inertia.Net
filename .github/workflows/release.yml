@@ -62,8 +62,8 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      # The same -p:Version for build and pack, so the assemblies and the packages agree.
-      - run: dotnet build Inertia.Net.slnx -c Release -warnaserror -p:Version=$VERSION
+      # Enable V8 during restore too, so --no-build packing has its API validation baseline.
+      - run: dotnet build Inertia.Net.slnx -c Release -warnaserror -p:Version="$VERSION" -p:PackV8=true
 
       # Pack the native engines only after verifying that their distributable assets are present.
       - name: Pack
