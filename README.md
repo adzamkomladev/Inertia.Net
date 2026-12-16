@@ -9,9 +9,9 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.13.8** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.14.0** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
-See the [changelog](CHANGELOG.md) for release history.
+Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find a task. For [v1.14.0](https://github.com/adzamkomladev/Inertia.Net/releases/tag/v1.14.0), see the [upgrade notes](CHANGELOG.md#1140---2026-12-16) and the [SSR cache guide](https://inertia-dotnet.temtem.dev/docs/ssr-cache). The examples use Inertia.js 3.11.0.
 
 <a id="implementation-tasks"></a>
 
@@ -34,7 +34,7 @@ See the [changelog](CHANGELOG.md) for release history.
 
 | Question | Answer |
 |---|---|
-| Which Inertia client? | v3: React, Vue or Svelte. v2 is not supported. |
+| Which Inertia client? | The samples use Inertia.js 3.11.0 for React, Vue and Svelte. Live props require 3.11.0 or later. v2 is not supported. |
 | Which .NET version? | Libraries target .NET 10 and 11. Repository samples and docs run on .NET 10. |
 | Which server style? | Minimal APIs, MVC or FastEndpoints. |
 | Can I publish Native AOT? | Minimal APIs: yes. FastEndpoints: with its source generator. MVC: no. |
@@ -47,7 +47,7 @@ See the [changelog](CHANGELOG.md) for release history.
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.8
+dotnet new install Inertia.Net.Templates@1.14.0
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -261,7 +261,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.13.8
+dotnet new install Inertia.Net.Templates@1.14.0
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -450,22 +450,22 @@ For Minimal APIs, install only `Inertia.Net` to get started. Add the MVC or Fast
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.13.8
-dotnet add package Inertia.Net.Mvc --version 1.13.8 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.13.8 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.8 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.13.8 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.13.8 # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.13.8 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.13.8 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.13.8 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.13.8 # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.13.8 # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.13.8      # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.13.8 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.14.0
+dotnet add package Inertia.Net.Mvc --version 1.14.0 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.14.0 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.0 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.14.0 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.14.0 # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.14.0 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.14.0 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.14.0 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.14.0 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.0 # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.14.0      # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.0 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.13.8` for all Inertia.Net packages. Inertia.Net 1.13.8 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.14.0` for all Inertia.Net packages. Inertia.Net 1.14.0 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 
@@ -696,9 +696,9 @@ Inertia.Net uses the v3 protocol. The initial page is the `<script data-page="ap
 
 | Framework | Packages |
 |---|---|
-| React | `react react-dom @vitejs/plugin-react @inertiajs/react@^3` |
-| Vue | `vue @vitejs/plugin-vue @inertiajs/vue3@^3` |
-| Svelte | `svelte @sveltejs/vite-plugin-svelte @inertiajs/svelte@^3` |
+| React | `react react-dom @vitejs/plugin-react @inertiajs/react@^3.11.0` |
+| Vue | `vue @vitejs/plugin-vue @inertiajs/vue3@^3.11.0` |
+| Svelte | `svelte @sveltejs/vite-plugin-svelte @inertiajs/svelte@^3.11.0` |
 
 Add `vite typescript @types/node` as development dependencies using your package manager's command above.
 For React, also add `@types/react @types/react-dom`. `@types/node` provides the types for `node:fs` and `process` used by
@@ -1149,8 +1149,8 @@ for it, so a loader that ignores the token does not hold the request either:
 
 ### Cached props
 
-`.Cache(key, duration)` keeps a prop's value as JSON in the cache. The default cache is the app's `IMemoryCache`. While the entry lives,
-the loader does not run and the stored JSON is written as it is. A cache hit therefore costs neither the query nor the serialization:
+`.Cache(key, duration)` keeps a prop's value as JSON in the cache. The default cache is the app's `IMemoryCache`. A fresh hit
+skips the loader and normally reuses the serialized bytes. The endpoint still runs. See [which cache layer to use](https://inertia-dotnet.temtem.dev/docs/performance#choose-a-cache-layer).
 
 ```csharp
 return Render("Dashboard", new InertiaProps
@@ -1166,7 +1166,8 @@ return Render("Dashboard", new InertiaProps
 - **Only loading changes.** Optional, deferred, merged, once and scroll props keep their behavior. Their metadata is written from the
   cache too. A parallel cached prop does not start its loader on a hit. A rescued failure is not cached.
 - **Plain values only.** The value must not contain `InertiaProp` values. A loader that returns a prop cannot be cached;
-  [INERTIA004](#compile-time-component-checks) reports `Prop(() => Defer(...)).Cache(...)` at build time. Cache the inner prop instead.
+  [INERTIA004](#compile-time-component-checks) reports `Prop(() => Defer(...)).Cache(...)` at build time. Use `Defer(...).Cache(...)`
+  directly. A loader that *returns* a cached prop now honors the inner prop's cache, including on partial reloads.
 - **Per instance.** With the default store each app instance has its own memory cache. Concurrent misses share one fill per key and
   app instance. If that fill fails or is cancelled, a waiting request retries with its own loader. Entries carry a `Size` (their byte
   length), so an `IMemoryCache` with a `SizeLimit` works.
@@ -1190,12 +1191,15 @@ from `IProvidesScrollMetadata`. With the default store a removal frees the entri
 
 A removal or a `SetPropAsync` call waits for in-flight writes to the affected key or tag on this app instance. A load or refresh of that
 key (or of a prop with that tag) that started before the removal or the `SetPropAsync` call neither stores nor shares its value
-afterwards. Later requests see the new value, or load again. Loads of other keys and tags are not affected. This guarantee is per app
-instance. With a shared store (Redis, MongoDB), a load on another instance that finishes after the removal can still store a value that
-it read before the removal.
+afterwards. Later requests see the new value, or load again. These local guarantees apply per instance. Coordinated Redis and
+PostgreSQL stores also reject conditional writes from a previous generation. Custom stores need `IInertiaCoordinatedCacheStore`
+to provide that guarantee across hosts.
+
+With `AddInertiaLocalCache()`, use the same tags on every read and write of a key. Only entries with matching tag identity
+are admitted locally. During a rolling upgrade, disable local copies on older readers until every host has been upgraded.
 
 The default store keeps cached props in the app's `IMemoryCache`, with no size limit of their own. To cap them, set
-`o.Props.CacheMaxBytes`. Cached props then go in a private cache, and the least recently used are evicted past the cap.
+`o.Props.CacheMaxBytes`. The private cache charges the stored payload; budget separately for keys, tags and indexing.
 
 **Stale-while-revalidate.** `staleFor` keeps serving a value after its `duration` has passed. The first request that reads a stale
 value gets the stale value at once. The loader runs after that response has been sent, and stores a fresh value. Requests in the
@@ -2817,7 +2821,23 @@ builder.Services.AddInertia(o =>
 
 Prewarm runs anonymous HTML requests in the background after startup. Each path and query is a separate cache entry when it produces
 different page JSON. The app skips SSR during warmup for responses with caching disabled. Inject `IInertiaSsrPrewarmer` and call
-`WarmAsync(paths, cancellationToken)` to warm a list on demand.
+`WarmAsync(paths, cancellationToken)` to warm a list on demand. Startup paths run once by default. To keep public URLs warm
+without visitor traffic, configure the same cache inside `AddInertia`:
+
+```csharp
+var cache = o.Ssr.Cache;
+cache.Duration = TimeSpan.FromMinutes(10);
+cache.PrewarmOrigin = new Uri("https://shop.example");
+cache.PrewarmPaths.Add("/pricing");
+cache.AutoPrewarm = true;
+cache.RefreshAhead = TimeSpan.FromMinutes(1);
+cache.RefreshJitter = TimeSpan.FromSeconds(10);
+cache.RewarmAfterClear = true;
+```
+
+Renewal executes the route again. Use only anonymous, side-effect-free URLs. `RenderRevision` isolates deployments.
+For coordinated scheduling across instances, use `AddInertiaDistributedPrewarm()` with a supported shared store.
+See [SSR cache configuration](https://inertia-dotnet.temtem.dev/docs/ssr-cache) for deadlines, retries and readiness.
 
 ### Embedded SSR
 
@@ -2844,8 +2864,10 @@ The same React bundle serves Home (`/`) and three Todos variants on .NET JIT and
 | Todos | `/todos?perPage=1000` | 1,000 |
 
 The interactive charts compare embedded V8 and QuickJS, Node.js and Bun sidecars, and managed Node.js and Bun child processes.
-Select a worker count, route and .NET build. Toggle HTML caching, prewarming and render-behind to compare first and repeat visits, throughput, startup, memory and response size. A render-behind miss sends page data without the rendered content, so a shorter first response does not guarantee a faster visible page.
-[Interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) · [Raw measurements](benchmarks/ssr-memory-results/render-cache.csv)
+Select a vCPU split, then a measured worker count, route and .NET build. The app and all renderers share the first CPU budget. The driver uses the second. The 2+2 run covers the full matrix; 6+2 covers 25 todos with four workers and Native AOT. The hosts and throughput accounting differ, so compare cache modes within one run.
+
+Toggle HTML caching, prewarming and render-behind to compare first and early repeat visits, throughput, startup, memory and response size. A render-behind miss sends page data without the rendered content, so a shorter first response does not guarantee a faster visible page.
+[Interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) · [2+2 trials](benchmarks/ssr-memory-results/render-cache.csv) · [6+2 trials](benchmarks/ssr-memory-results/render-cache-6-2.csv)
 
 ```csharp
 builder.Services.AddInertia(o => o.Ssr.UseQuickJs()); // ssr/embedded.js; Workers default to half the processor count, 1 to 8
@@ -3052,6 +3074,11 @@ With `UseInertiaAntiforgery()`, set `CookieRefresh = Lazy` or every GET sets the
 before `UseOutputCache()`: a cache hit skips the middleware after it, so a first-time visitor would get no token. Entries are also
 keyed on the server's asset version, so the reload after a deploy gets fresh HTML. Evict by tag with
 `IOutputCacheStore.EvictByTagAsync("pricing", ct)`.
+
+`ClearSsrAsync()` removes renders, not complete HTTP responses. The Inertia output policy skips temporary render-behind shells
+and SSR fallbacks. For ordinary output caching, keep `UseResponseCompression()` before `UseOutputCache()` to compress on delivery.
+To store negotiated representations of public, anonymous responses instead, see `CacheCompressedInertiaOutput` in the
+[configuration guide](https://inertia-dotnet.temtem.dev/docs/configuration).
 
 ### Compression and asset caching
 
@@ -3394,6 +3421,7 @@ Inertia.Net ships analyzers that check component names, loaders and paging calls
   at run time.
 - INERTIA006 reports `ToCursorPageAsync` on a query or find that is already ordered: the cursor keys set the order, so it throws.
 - INERTIA007 reports a cursor key that is nullable, or of a type the cursor cannot hold (such as `short` or `DateOnly`).
+- INERTIA008 flags eager EF reads beside reloadable props. Move the query inside a lazy prop when a partial visit can skip it.
 
 INERTIA003 and INERTIA004 check the prop built in the same expression (`Prop(...).Defer().Parallel()`); a prop passed around in a
 variable first is not followed. INERTIA005 and INERTIA006 follow the query back to the `DbSet` or `Find(...)` in the same expression.
@@ -3761,6 +3789,10 @@ configuration too, because build-time generation cannot run an arbitrary runtime
 | `Cache.RefreshMaxPendingBytes` | `32 MiB` | Budget for page JSON in pending and running background renders across mounts. Set on the default mount. `null` removes the byte cap. |
 | `Cache.RenderBehind` | `false` | On a `Preferred` cache miss, let the browser draw the page and prepare HTML for later visitors. Requires a positive cache duration. [Pricing example](https://inertia-dotnet.temtem.dev/docs/render-behind) |
 | `Cache.PrewarmPaths` | empty | Pages the app requests once it has started, so their renders are cached first. |
+| `Cache.AutoPrewarm` | `false` | Renew configured paths based on the stored freshness deadline. |
+| `Cache.RefreshAhead`, `Cache.RefreshJitter` | zero | How early to refresh and how much additional variation to allow. |
+| `Cache.RewarmAfterClear` | `false` | Queue configured paths after a successful SSR clear. |
+| `Cache.RenderRevision` | `null` | Stable bundle identifier for render and output cache isolation. |
 | `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes with the app. Sets `Mode = Preferred` when the mode is `Disabled`. The options are in the next table. |
 
 `UseQuickJs()` and `UseV8()` select an embedded engine instead of a managed process. Both promote `Disabled` to `Preferred`.
@@ -3790,7 +3822,7 @@ To set the SSR mode for one response, use `Render(...).WithSsr(SsrMode)` or `.Wi
 | Option | Default | Description |
 |---|---|---|
 | `MaxConcurrency` | `4` | Loaders marked `.Parallel()` that run at once per render. Must be positive. |
-| `CacheMaxBytes` | `null` | Size of the default store's cached props. When set, cached props go in a private cache and the least recently used are evicted. `null` keeps them in the app's `IMemoryCache` without a size limit of their own. |
+| `CacheMaxBytes` | `null` | Stored payload budget for a private prop cache. Keys and tag indexes need additional memory. `null` keeps props in the app's `IMemoryCache` without a separate limit. |
 | `SkipUnrequestedSharedFactories` | `false` | On a partial reload, skip the `Share(key, factory)` factories whose key is not requested. |
 
 ### `o.State`: `InertiaStateOptions`

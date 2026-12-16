@@ -1,9 +1,9 @@
 # Inertia.Net.Templates
 
-`dotnet new` templates for [Inertia.js](https://inertiajs.com) v3 apps on ASP.NET Core with [Inertia.Net](https://inertia-dotnet.temtem.dev/).
+`dotnet new` templates for ASP.NET Core apps with [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.0 and [Inertia.js](https://inertiajs.com) 3.11.0. The starter references NuGet packages at `1.14.0` and requests `^3.11.0` for the chosen client adapter.
 
 ```sh
-dotnet new install Inertia.Net.Templates
+dotnet new install Inertia.Net.Templates@1.14.0
 dotnet new inertia -n MyApp                       # React (default)
 cd MyApp
 npm install
@@ -33,6 +33,8 @@ The app is a Minimal API with a typed Todos page: validation that redirects back
 generated TypeScript types for the pages and shared props, CSRF protection, compression, immutable caching of the Vite assets,
 chunk prefetching and the Inertia DevTools in Development. Use your package manager to install dependencies and run the `build` script for production. In Development `dotnet watch` also starts
 the `dev` script (`o.Vite.StartDevServer = true`) and stops it with the app. npm, Bun, pnpm and Yarn are supported. See the [starter README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/Inertia.Net.Templates/content/common/README.md) for commands.
+
+On `/todos`, `Prop(todos.All)` loads the list for the initial visit. The deferred `stats` request skips that loader. With `--live`, `Live(todos.All, AppEvents.TodosChanged)` supplies the list instead. `InertiaPropType` on the page record tells the TypeScript generator what each loader returns.
 
 The client is linted with [oxlint](https://oxc.rs) and formatted with oxfmt (`lint`, `format` and `format:check` scripts). The
 React starter type-checks with TypeScript 7 (`tsc`). Svelte type-checks with TypeScript 7 through `svelte-check --tsgo`, which also

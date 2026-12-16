@@ -4,6 +4,8 @@ Inertia.Net targets the **Inertia.js v3** protocol. The official Laravel adapter
 The repository keeps intentional differences in [protocol.md](protocol.md). A framework-specific PHP test is not automatically
 a requirement for a .NET API with the same name.
 
+The 16 December 2026 compatibility check uses the [published 3.11.0 client](https://github.com/inertiajs/inertia/releases/tag/v3.11.0) for React, Vue and Svelte. It adds `liveProps`. The [client development branch](https://github.com/inertiajs/inertia/tree/528b219ab02dbbe193321d000af01826aeb73343) and [Laravel reference](https://github.com/inertiajs/inertia-laravel/tree/c62b763b87d8daa9f8f90789dd29ffdf21f33fc6) are pinned here for comparison. An unreleased branch change is not a client requirement.
+
 ## Reference applications
 
 The official v3 example is [Kitchen Sink](https://demo-v3.inertiajs.com), with [source](https://github.com/inertiajs/demo-v3).
@@ -50,7 +52,7 @@ best-effort symbol-backed diagnostics. These are optional ecosystem interfaces, 
 Artisan commands, Blade compiler caching, PHP callable-name ambiguity, facade identity, PHP conversion interfaces, reflection-based
 broadcast event discovery and Laravel HTTP-client configuration callbacks are ecosystem APIs rather than required .NET surfaces.
 Their meaningful outcomes are covered through managed SSR, Razor/templates, typed serialization, scoped delegates, explicit live
-listeners and ASP.NET request isolation. The thirteen page-protocol deviations remain documented in [protocol.md](protocol.md).
+listeners and ASP.NET request isolation. The [deliberate deviations](protocol.md#deliberate-deviations-from-laravel) are maintained with the protocol.
 No claim of byte-for-byte PHP API or assertion parity is implied.
 
 ## v1.9.6 changes

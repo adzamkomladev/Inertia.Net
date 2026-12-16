@@ -146,6 +146,8 @@ await check.post('/contacts/check')   // check.errors.email after a 422
 
 [Precognition](/docs/precognition) validates a request without running the handler. Minimal APIs use `.WithInertiaPrecognition()` instead of `.WithInertiaValidation()`. FastEndpoints enables Precognition with `ConfigureInertia()`. MVC does not support Precognition.
 
+To skip an expensive rule while the user edits another field, [check the rule's dependencies](/docs/precognition#skip-unrelated-rules) with `InertiaPrecognition.ShouldValidate`. Selecting fields alone only filters the errors in the response.
+
 ## Error bags in the client
 
 <Tabs>

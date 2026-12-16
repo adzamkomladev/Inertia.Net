@@ -13,28 +13,41 @@ const modes = {
 
 const metrics = {
   first_ms: ['First visit', 'ms'],
-  repeat_p50_ms: ['Repeat visit', 'ms'],
+  repeat_p50_ms: ['Early repeat visit', 'ms'],
   rps: ['Throughput', 'req/s'],
+  load_p50_ms: ['Latency under load · p50', 'ms'],
+  load_p95_ms: ['Latency under load · p95', 'ms'],
+  load_p99_ms: ['Latency under load · p99', 'ms'],
   ready_ms: ['Startup to ready', 'ms'],
-  peak_mib: ['Peak memory', 'MiB'],
+  peak_mib: ['Peak memory before load', 'MiB'],
   first_kib: ['First response size', 'KiB'],
 }
 
-function Choice<T extends string>({ label, options, value, onChange }: {
+type Sample = (typeof results.samples)[number]
+const split = (row: Sample) => `${row.app_vcpus}+${row.driver_vcpus}`
+const profiles: Record<string, string> = {}
+for (const row of results.samples) {
+  profiles[split(row)] ??= `${row.app_vcpus} app + ${row.driver_vcpus} driver`
+}
+
+function Choice<T extends string>({ label, options, value, onChange, available }: {
   label: string
   options: Record<T, string | string[]>
   value: T
   onChange: (value: T) => void
+  available?: (key: T) => boolean
 }) {
+  const keys = (Object.keys(options) as T[]).filter((key) => !available || available(key))
   return (
     <label className="grid min-w-0 gap-1.5 text-xs font-medium text-muted-foreground">
       {label}
       <select
-        className="h-10 w-full rounded-md border border-input bg-card px-2 text-sm text-foreground"
+        className="h-10 w-full rounded-md border border-input bg-card px-2 text-sm text-foreground disabled:cursor-default disabled:bg-muted"
+        disabled={keys.length === 1}
         value={value}
         onChange={(event) => onChange(event.target.value as T)}
       >
-        {(Object.keys(options) as T[]).map((key) => (
+        {keys.map((key) => (
           <option key={key} value={key}>{typeof options[key] === 'string' ? options[key] : options[key][0]}</option>
         ))}
       </select>
@@ -49,18 +62,31 @@ function cacheMode(cache: boolean, prewarm: boolean, behind: boolean): keyof typ
 }
 
 export function SsrBenchmarks() {
-  const [route, setRoute] = useState<keyof typeof results.routes>('/todos')
-  const [workers, setWorkers] = useState('1')
-  const [build, setBuild] = useState<keyof typeof results.builds>('jit')
+  const [profile, setProfile] = useState(split(results.samples[0]))
+  const [preferredRoute, setRoute] = useState('/todos')
+  const [preferredWorkers, setWorkers] = useState('1')
+  const [preferredBuild, setBuild] = useState('jit')
   const [cache, setCache] = useState(true)
   const [prewarm, setPrewarm] = useState(false)
   const [behind, setBehind] = useState(false)
   const [baseline, setBaseline] = useState<keyof typeof modes>('off')
-  const [metric, setMetric] = useState<keyof typeof metrics>('first_ms')
+  const [preferredMetric, setMetric] = useState<keyof typeof metrics>('first_ms')
 
   const mode = cacheMode(cache, prewarm, behind)
-  // The generator checks every route/build/worker combination has all five runs per renderer.
-  const rows = results.samples.filter((row) => row.path === route && row.workers === Number(workers) && row.build === build)
+  // Keep the user's choices when switching back from a more limited benchmark run.
+  const measured = results.samples.filter((row) => split(row) === profile)
+  const routes = Object.fromEntries(Object.entries(results.routes).filter(([path]) => measured.some((row) => row.path === path)))
+  const route = preferredRoute in routes ? preferredRoute : Object.keys(routes)[0]
+  const page = measured.filter((row) => row.path === route)
+  const counts = Object.fromEntries(page.map(({ workers }) => [workers, workers === 1 ? '1 worker' : `${workers} workers`]))
+  const workers = preferredWorkers in counts ? preferredWorkers : Object.keys(counts)[0]
+  const pool = page.filter((row) => row.workers === Number(workers))
+  const builds = Object.fromEntries(Object.entries(results.builds).filter(([key]) => pool.some((row) => row.build === key)))
+  const build = preferredBuild in builds ? preferredBuild : Object.keys(builds)[0]
+  // Each published combination has all six renderers and all five cache modes.
+  const rows = pool.filter((row) => row.build === build)
+  const hasMetric = (key: keyof typeof metrics) => rows[0][key] != null
+  const metric = hasMetric(preferredMetric) ? preferredMetric : 'first_ms'
   const comparison: (keyof typeof modes)[] = mode === baseline ? [mode] : [mode, baseline]
   const series = comparison.map((key, i) => ({
     label: key === 'behind' && (metric === 'first_ms' || metric === 'first_kib') ? 'Render-behind (browser draws page)' : modes[key],
@@ -68,7 +94,7 @@ export function SsrBenchmarks() {
   }))
   const data = Object.entries(results.renderers).map(([renderer, label]) => {
     const samples = rows.filter((row) => row.renderer === renderer)
-    const values = comparison.map((key) => samples.find((row) => row.cache === key)![metric])
+    const values = comparison.map((key) => samples.find((row) => row.cache === key)![metric]!)
     const change = values[1] ? Math.round((values[0] / values[1] - 1) * 1000) / 10 : null
     const note = change === null ? undefined : `${change > 0 ? '+' : ''}${change}%`
     return { label, values, note }
@@ -84,13 +110,16 @@ export function SsrBenchmarks() {
 
   return (
     <section className="not-prose my-6 text-sm" aria-label="SSR comparison">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1.3fr_1fr_1fr]">
-        <div className="col-span-2 sm:col-span-1">
-          <Choice label="Page" options={results.routes} value={route} onChange={setRoute} />
-        </div>
-        <Choice label="Workers" options={{ 1: '1 worker', 4: '4 workers', 10: '10 workers' }} value={workers} onChange={setWorkers} />
-        <Choice label=".NET build" options={results.builds} value={build} onChange={setBuild} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Choice label="vCPUs" options={profiles} value={profile} onChange={setProfile} />
+        <Choice label="Page" options={routes} value={route} onChange={setRoute} />
+        <Choice label="Workers" options={counts} value={workers} onChange={setWorkers} />
+        <Choice label=".NET build" options={builds} value={build} onChange={setBuild} />
       </div>
+      <p className="mt-2 text-xs leading-5 text-muted-foreground" role="status">
+        The app and all renderers share {rows[0].app_vcpus} vCPUs. The load driver uses {rows[0].driver_vcpus} separate vCPUs.
+        {measured.length === rows.length && ` This run covers ${routes[route]}, ${counts[workers]} and ${builds[build]} only.`}
+      </p>
       <fieldset className="mt-4 border-y border-border py-3">
         <legend className="sr-only">SSR features</legend>
         <div className="flex flex-wrap gap-x-3 gap-y-1 sm:gap-x-6">
@@ -115,7 +144,7 @@ export function SsrBenchmarks() {
         </p>
       </fieldset>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <Choice label="Measure" options={metrics} value={metric} onChange={setMetric} />
+        <Choice label="Measure" options={metrics} value={metric} onChange={setMetric} available={hasMetric} />
         <Choice label="Compare with" options={modes} value={baseline} onChange={setBaseline} />
       </div>
       <div aria-live="polite" aria-atomic="true">

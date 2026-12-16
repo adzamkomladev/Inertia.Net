@@ -4,6 +4,10 @@ A Redis store for [Inertia.Net](https://inertia-dotnet.temtem.dev/)'s cache: cac
 shared by every app instance, and `IInertiaCache.RemoveByTagAsync` removes them everywhere while the tag indexes are intact.
 Use a properly sized Redis instance with the `noeviction` policy when tag invalidation must be reliable. Redis eviction can discard a tag index while its cached value survives until expiration.
 
+```sh
+dotnet add package Inertia.Net.Redis --version 1.14.0
+```
+
 ```csharp
 builder.Services.AddInertia();
 builder.Services.AddInertiaRedisCache(o =>
@@ -14,13 +18,13 @@ builder.Services.AddInertiaRedisCache(o =>
 ```
 
 - Each entry is a Redis string with the entry's expiration. Each tag is a set of entry keys that lives as long as its longest
-  entry, and each entry keeps an index of its tags. Storing or removing an entry is one script, so a removal racing a store
+  entry, and each tagged entry keeps an index of its tags. Storing or removing a tagged entry is one script, so a removal racing a store
   leaves the entry either removed or whole and still tagged.
 - A page reads its cached props with one `MGET` (on Redis Cluster only when `KeyPrefix` has a hash tag, since the keys must share a
   slot; otherwise key by key). If an ACL denies `MGET` (`NOPERM`) or a proxy does not know it, the store reads key by key from then on.
 - Values of 1 KB or more are stored Brotli-compressed when that makes them smaller (`CompressionThreshold`, `null` to turn it off).
   SSR HTML and large JSON props typically shrink several times, in Redis memory and on the network.
-- The built-in `inertia:props` and `inertia:ssr` tags are not stored: an entry without tags of its own is a short script around one `SET`, and
+- The built-in `inertia:props` and `inertia:ssr` tags are not stored. An untagged prop can be filled with `SET NX`, and
   clearing all props or all SSR renders scans their keys (`SCAN` + `UNLINK`), a rare admin operation.
 - Keys live under `{KeyPrefix}v2:`. 1.11 changed the stored format, so during a rolling deploy older instances and 1.11
   instances do not read each other's entries; the old ones expire on their own. Invalidation does not cross versions either: an entry that
@@ -36,6 +40,12 @@ builder.Services.AddInertiaRedisCache(o =>
 - Failures are not swallowed. While a page renders, Inertia.Net logs a failing store (rate-limited) and renders without the cache;
   `IInertiaCache` calls throw, so a failed invalidation is not silent.
 - The cache store is not verified under Native AOT.
+
+## Coordinate SSR renewal across replicas
+
+With the Redis cache registered, add `builder.Services.AddInertiaDistributedPrewarm()` to coordinate scheduled visits. Set `o.Ssr.Cache.AutoPrewarm = true` to renew `PrewarmPaths` without traffic. Use the same public `PrewarmOrigin` and `RenderRevision` across replicas of a build.
+
+Redis stores a lease (30 seconds by default) and the last confirmed render for each target. Publication checks that the lease still belongs to the worker. Redis Cluster requires a shared hash tag in `KeyPrefix` (for example `"{myapp}:v1:"`) so the coordination script can access all keys in one slot. See [SSR caching](https://inertia-dotnet.temtem.dev/docs/ssr-cache).
 
 ## Live backplane
 

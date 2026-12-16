@@ -300,6 +300,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.4
+      - name: Verify the recorded SSR benchmark matrices and chart medians
+        run: |
+          python3 benchmarks/ssr-memory-results/render-cache-docs.py
+          git diff --exit-code -- docs/Inertia.Net.Docs/ClientApp/lib/generated-ssr-benchmarks.json
       - name: Build the documentation client and SSR bundle
         working-directory: docs/Inertia.Net.Docs
         run: |

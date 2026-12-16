@@ -7,6 +7,8 @@ This is the reference that Inertia.Net follows. It was compiled from:
 
 When this document and the Laravel adapter disagree, Laravel wins. The exceptions are the deliberate deviations listed at the end.
 
+The [client release used by the samples](https://github.com/inertiajs/inertia/releases/tag/v3.11.0) is **3.11.0**, which introduced live props. The [conformance map](adapter-conformance.md) records the source revisions used for comparison. The .NET adapter has its own package version.
+
 ## 1. Page object
 
 | JSON name | Type | When it is emitted |

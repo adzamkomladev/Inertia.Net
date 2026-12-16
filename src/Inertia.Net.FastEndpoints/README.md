@@ -1,10 +1,10 @@
 # Inertia.Net.FastEndpoints
 
-FastEndpoints integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/), a .NET 10 and .NET 11 server adapter for the Inertia.js v3 protocol. Install it next to `Inertia.Net`:
+FastEndpoints integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.0 on .NET 10 and .NET 11 with Inertia.js 3.11.0. Install it next to `Inertia.Net`:
 
 ```sh
-dotnet add package Inertia.Net
-dotnet add package Inertia.Net.FastEndpoints
+dotnet add package Inertia.Net --version 1.14.0
+dotnet add package Inertia.Net.FastEndpoints --version 1.14.0
 ```
 
 ```csharp
@@ -32,6 +32,18 @@ public sealed class UsersEndpoint : EndpointWithoutRequest
 - `c.ConfigureInertia()` turns validation failures of Inertia requests (not GET) into a redirect back with the errors (JSON names, `X-Inertia-Error-Bag` honoured). A `useHttp` request (`X-Requested-With: XMLHttpRequest` without `X-Inertia`) gets a `422` `{ message, errors }`. Other requests keep the normal 400. An existing `c.Endpoints.Configurator` runs first, followed by the Inertia setup and the optional callback.
 - It also answers Precognition requests (`Precognition: true`) with 204 or 422 `{ message, errors }`, without running the handler.
 - Native AOT: register endpoints with the FastEndpoints source generator, `AddFastEndpoints(new[] { DiscoveredTypes.All })`.
+
+## Skip unrelated validation rules
+
+`ConfigureInertia()` filters the errors returned to the browser. To skip the work of running unrelated rules too, add `Options(b => b.WithMetadata(new InertiaPrecognitionMetadata()))` in the endpoint's `Configure()`. Register `builder.Services.AddHttpContextAccessor()` and inject `IHttpContextAccessor accessor` into the validator:
+
+```csharp
+RuleFor(x => x.Email).NotEmpty().EmailAddress()
+    .When(_ => accessor.HttpContext is not { } http ||
+        InertiaPrecognition.ShouldValidate(http.Request, "email"));
+```
+
+Pass every field a cross-field rule depends on. Full submissions still run all rules. See the [login validator and endpoint](https://github.com/adzamkomladev/Inertia.Net/blob/main/samples/FastEndpoints.Svelte/LoginDemo.cs).
 
 Documentation:
 - [Quick start (FastEndpoints)](https://github.com/adzamkomladev/Inertia.Net#fastendpoints)

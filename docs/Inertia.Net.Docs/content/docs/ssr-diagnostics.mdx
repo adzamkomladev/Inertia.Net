@@ -15,6 +15,8 @@ order: 7
 | Hydration mismatch | Compare the first render on both sides. Pass dates and locale-sensitive text as props, and move `window` access to a client lifecycle hook. |
 | Healthy but still falling back | The health check is passive. Inspect `inertia.ssr.outcomes` by reason and the `Inertia.Net.Ssr` logs. Component errors do not open the circuit. |
 | First requests are slow after deploy | Check [prewarm paths and cache keys](/docs/ssr-cache#prewarm). For a busy renderer, compare queue time with total render time before adding workers. |
+| The renderer reports cache hits but the page is slow | Check [which work the cache saves](/docs/performance#choose-a-cache-layer). The handler can still query the database and serialize the result on every hit. |
+| Every visitor gets the render-behind shell | The [Inertia output policies](/docs/deploying#output-caching) skip temporary shells. Check custom caches, proxies and failed background fills. |
 
 ## Send failures to monitoring
 
@@ -107,6 +109,26 @@ The health check reports what the renders have already shown. It does not call t
 
 The check's data lists each server's state.
 
+## Prewarm readiness
+
+Renderer health and [configured page warmup](/docs/ssr-cache#prewarm) answer different questions. To wait for the first confirmed render or fresh hit for every configured URL, add a separate readiness check:
+
+```csharp
+builder.Services.AddHealthChecks()
+    .AddCheck<InertiaSsrPrewarmHealthCheck>("ssr-prewarm", tags: ["ready"]);
+```
+
+Use the [readiness endpoint](/docs/deploying#check-published-frontend-assets) for this tag. An unconfirmed target returns the registration’s failure status (default unhealthy). A failed renewal after confirmation reports degraded. With no targets the check is healthy. This is a record of successful warming, not a live check for eviction. A startup-only target that fails won’t retry automatically; enable `AutoPrewarm` when readiness depends on recovery.
+
+Inject `IInertiaSsrPrewarmDiagnostics` and call `GetStatus()` for a snapshot. Each item reports `Mount`, `Origin`, `Path` (including query), `Confirmed`, `LastResult` and `NextAttempt` (null while running or unscheduled). Keep these details private. Manual `WarmAsync` calls don’t update the snapshot.
+
+| Last result | What to check |
+|---|---|
+| `pending`, `stored`, `fresh` | The first attempt is pending, the store confirmed a write, or the scheduler found a usable fresh entry. |
+| `redirect`, `wrong-mount`, `disabled`, `non-ssr`, `skipped` | Check anonymous access, public origin, mount prefix, SSR mode and positive cache duration. |
+| `shell`, `failed`, `timeout`, `unconfirmed` | Check renderer failures and storage limits. HTTP `200` alone doesn’t prove the store accepted a render. |
+| `contention`, `dropped` | Another fill or lease may own the work, or the pending render budget may be exhausted. Check the next attempt and scheduling lag. |
+
 ## Observability
 
 Start with the `inertia.ssr.outcomes` counter. Read the outcome and reason together. For example, on a pricing page with render-behind enabled, you might see:
@@ -124,7 +146,7 @@ To collect page and SSR timings with OpenTelemetry, register the meter and trace
 
 ```csharp
 builder.Services.AddOpenTelemetry()
-    .WithMetrics(m => m.AddMeter(InertiaDiagnostics.MeterName))
+    .WithMetrics(m => m.AddMeter(InertiaDiagnostics.MeterName, "Inertia.Net.Ssr.Workers"))
     .WithTracing(t => t.AddSource(InertiaDiagnostics.ActivitySourceName));
 ```
 
@@ -140,7 +162,17 @@ builder.Services.AddOpenTelemetry()
 | `inertia.ssr.circuit.state` | gauge | `inertia.ssr.endpoint` |
 | `inertia.ssr.circuit.transitions` | counter | `inertia.ssr.endpoint`, `to` |
 | `inertia.ssr.process.restarts` | counter | `cause` |
+| `inertia.ssr.prewarm.events` | counter | `inertia.ssr.prewarm.outcome` (`attempt`, `retry` and results above) |
+| `inertia.ssr.prewarm.active` | up-down counter | |
+| `inertia.ssr.prewarm.duration` (s) | histogram | |
+| `inertia.ssr.prewarm.lag` (s) | histogram | |
+| `inertia.ssr.workers` | up-down counter | `mount`, `engine`, `state` |
+| `inertia.ssr.worker.events` | counter | `mount`, `engine`, `outcome` |
+| `inertia.ssr.worker.warmup.duration` (s) | histogram | `mount`, `engine`, `outcome` |
+| `inertia.ssr.worker.queue.duration` (s) | histogram | `mount`, `engine`, `work` |
 | `inertia.cache.refresh.dropped` | counter | `inertia.cache.kind` (`prop` or `ssr`) |
 | `inertia.props.rescued` | counter | |
+
+Prewarm lag measures how late an attempt started; duration measures the work itself. Count `attempt` events for total visits attempted, since a retry also emits `retry` and a final outcome. Compare worker queue time by work class with `warm`, `failed`, `replacement`, `grow` and `retire` events before changing pool size.
 
 Tag values are bounded: they contain no URLs, component names or user data. The `inertia.render` activity carries `inertia.component`. Each loader that runs gets a child `inertia.prop` activity tagged `inertia.prop` with the prop's path, so a trace shows which loader is slow. `Parallel()` loaders overlap under the render. The `inertia.ssr` activity carries `inertia.ssr.endpoint`, `inertia.ssr.outcome` and `inertia.ssr.reason`. Nothing is recorded unless a listener is attached.

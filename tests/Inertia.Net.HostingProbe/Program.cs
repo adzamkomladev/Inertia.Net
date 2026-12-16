@@ -211,7 +211,8 @@ namespace Inertia.Net.HostingProbe
     public sealed record TodoRow(int Id, string Title, string Note, bool Done, string[] Tags, string Assignee, DateTime DueAt, int Priority, int Progress);
 
     /// <summary>One <c>load</c> run: latency in ms, server CPU µs per request and peak memory in MB (0 without --cgroup).</summary>
-    public sealed record LoadReport(double Rps, double P50Ms, double P95Ms, double P99Ms, double P999Ms, long Errors, double CpuMicrosPerRequest, double PeakMb);
+    public sealed record LoadReport(double Rps, double P50Ms, double P95Ms, double P99Ms, double P999Ms, long Errors, double CpuMicrosPerRequest, double PeakMb,
+        long Completed, double Seconds, long TotalResponses);
 
     public sealed record PageInfo(int Page, int PerPage, int Total);
 

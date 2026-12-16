@@ -5,11 +5,27 @@ section: Production
 order: 7
 ---
 
-The benchmarks cover page rendering, partial reloads, deferred props, SSR, caching and state storage. They are controlled microbenchmarks, not estimates of production throughput.
+Start with the visit that feels slow. Opening a URL directly requests HTML. An Inertia link normally requests JSON. A poll or deferred group can ask for just a few props. Each path does different work.
 
 To compare a whole app with Next.js, TanStack Start, Nuxt and Laravel, see [Framework comparison](/docs/framework-comparison).
 
-See [SSR benchmarks](/docs/ssr-benchmarks) for QuickJS, V8, Node.js and Bun measurements with .NET JIT and Native AOT.
+See [SSR benchmarks](/docs/ssr-benchmarks) to select a vCPU budget, worker count and cache settings for QuickJS, V8, Node.js and Bun.
+
+## Choose a cache layer
+
+| Where the time goes | Start with | What still runs on a hit |
+|---|---|---|
+| A query for data the browser didn't ask for | [Put the query inside `Prop`](/docs/partial-reloads#skip-the-query-too) | No cache needed. Only included loaders run. |
+| Repeating a query for data the visitor needs | [Cache the prop](/docs/props#cached-props) | The endpoint, cache read, page composition and response. |
+| Repeatedly reading and decoding the same Redis or PostgreSQL value | [Keep a fresh local copy](/docs/props#cached-props) | Expiry and invalidation checks. Each process needs memory for the decoded value. |
+| JavaScript building identical HTML | [Cache the SSR render](/docs/ssr-cache) | The endpoint, data loading, page JSON, cache key and root template. |
+| The whole response is identical for anonymous visitors | [ASP.NET Core output caching](/docs/deploying#output-caching) | Earlier middleware, variant lookup and sending the bytes. A matching revalidation can return `304`. |
+
+**Example: a slow dashboard.** The browser asks for `stats`, yet SQL logs show a list query too. Make the list lazy before adding a cache. In an authenticated [SQLite experiment](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/evidence/perf-2026-12-16/README.md#deferred-stats-with-an-authenticated-ef-core-query), both handlers returned the same 131 bytes. Only the lazy one ran just the count query. The eager handler loaded all 25 rows as well.
+
+**Example: a slow public catalog.** An SSR hit can still rebuild every row. In an earlier [1,000-row React test](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/evidence/perf-2026-12-16/cache.csv), caching the list as well as the render reduced median managed allocation from 349,918 to 15,547 bytes per HTML request. The server still wrote an 861,081-byte response. Check transfer size and compression too.
+
+These are local .NET 10 measurements with six vCPUs for the app and two for the driver, 16 connections and three short rounds. They illustrate the work avoided. Measure your own query counts, response bytes, allocations and latency at the same request rate before deciding whether another cache is worthwhile.
 
 ## Measuring prop caches
 

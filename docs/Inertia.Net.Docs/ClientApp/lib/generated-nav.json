@@ -144,6 +144,11 @@
       "order": 4,
       "headings": [
         {
+          "id": "upgrading-to-1140",
+          "text": "Upgrading to 1.14.0",
+          "depth": 2
+        },
+        {
           "id": "choose-packages-by-feature",
           "text": "Choose packages by feature",
           "depth": 2
@@ -216,6 +221,11 @@
         {
           "id": "client-entry",
           "text": "Client entry",
+          "depth": 2
+        },
+        {
+          "id": "load-page-chunks-on-demand",
+          "text": "Load page chunks on demand",
           "depth": 2
         },
         {
@@ -331,6 +341,46 @@
       ]
     },
     {
+      "slug": "features",
+      "url": "/docs/features",
+      "title": "Feature guide",
+      "description": "Find the right Inertia.Net feature for a page, a form, a slow query, a live dashboard or a public site.",
+      "section": "Get started",
+      "order": 8,
+      "headings": [
+        {
+          "id": "whats-new-in-inertianet-1140",
+          "text": "What's new in Inertia.Net 1.14.0",
+          "depth": 2
+        },
+        {
+          "id": "what-changed-in-inertiajs-311",
+          "text": "What changed in Inertia.js 3.11?",
+          "depth": 2
+        },
+        {
+          "id": "choose-how-a-page-gets-its-data",
+          "text": "Choose how a page gets its data",
+          "depth": 2
+        },
+        {
+          "id": "handle-a-visit-or-a-form",
+          "text": "Handle a visit or a form",
+          "depth": 2
+        },
+        {
+          "id": "choose-where-rendering-runs",
+          "text": "Choose where rendering runs",
+          "depth": 2
+        },
+        {
+          "id": "build-test-and-deploy",
+          "text": "Build, test and deploy",
+          "depth": 2
+        }
+      ]
+    },
+    {
       "slug": "pages-and-responses",
       "url": "/docs/pages-and-responses",
       "title": "Pages and responses",
@@ -432,6 +482,26 @@
           "id": "cached-props",
           "text": "Cached props",
           "depth": 2
+        },
+        {
+          "id": "reuse-a-cache-key-and-policy",
+          "text": "Reuse a cache key and policy",
+          "depth": 3
+        },
+        {
+          "id": "remove-or-replace-values",
+          "text": "Remove or replace values",
+          "depth": 3
+        },
+        {
+          "id": "refresh-cached-props",
+          "text": "Refresh cached props",
+          "depth": 3
+        },
+        {
+          "id": "storage-and-concurrent-reads",
+          "text": "Storage and concurrent reads",
+          "depth": 3
         },
         {
           "id": "typed-page-props",
@@ -764,6 +834,16 @@
           "depth": 2
         },
         {
+          "id": "skip-the-query-too",
+          "text": "Skip the query too",
+          "depth": 2
+        },
+        {
+          "id": "check-selectors-and-skipped-work",
+          "text": "Check selectors and skipped work",
+          "depth": 2
+        },
+        {
           "id": "what-the-client-keeps",
           "text": "What the client keeps",
           "depth": 2
@@ -929,6 +1009,11 @@
           "depth": 3
         },
         {
+          "id": "compiled-cursor-feeds",
+          "text": "Compiled cursor feeds",
+          "depth": 3
+        },
+        {
           "id": "capped-totals",
           "text": "Capped totals",
           "depth": 3
@@ -1029,6 +1114,11 @@
           "depth": 2
         },
         {
+          "id": "bound-slow-streams-and-replay",
+          "text": "Bound slow streams and replay",
+          "depth": 3
+        },
+        {
           "id": "choose-a-transport",
           "text": "Choose a transport",
           "depth": 2
@@ -1071,6 +1161,11 @@
         {
           "id": "client-setup",
           "text": "Client setup",
+          "depth": 2
+        },
+        {
+          "id": "skip-unrelated-rules",
+          "text": "Skip unrelated rules",
           "depth": 2
         },
         {
@@ -1141,6 +1236,11 @@
         {
           "id": "generate-in-ci",
           "text": "Generate in CI",
+          "depth": 2
+        },
+        {
+          "id": "type-check-reload-paths",
+          "text": "Type-check reload paths",
           "depth": 2
         },
         {
@@ -1349,6 +1449,16 @@
           "depth": 2
         },
         {
+          "id": "worker-warmup",
+          "text": "Worker warmup",
+          "depth": 2
+        },
+        {
+          "id": "experimental-adaptive-pools",
+          "text": "Experimental adaptive pools",
+          "depth": 2
+        },
+        {
           "id": "troubleshooting",
           "text": "Troubleshooting",
           "depth": 2
@@ -1439,6 +1549,26 @@
           "depth": 3
         },
         {
+          "id": "renew-without-visitor-traffic",
+          "text": "Renew without visitor traffic",
+          "depth": 3
+        },
+        {
+          "id": "after-a-clear-or-a-data-change",
+          "text": "After a clear or a data change",
+          "depth": 3
+        },
+        {
+          "id": "coordinate-multiple-instances",
+          "text": "Coordinate multiple instances",
+          "depth": 3
+        },
+        {
+          "id": "one-off-urls",
+          "text": "One-off URLs",
+          "depth": 2
+        },
+        {
           "id": "background-memory-budget",
           "text": "Background memory budget",
           "depth": 2
@@ -1479,6 +1609,11 @@
           "depth": 2
         },
         {
+          "id": "combining-with-output-caching",
+          "text": "Combining with output caching",
+          "depth": 2
+        },
+        {
           "id": "check-it-in-your-browser",
           "text": "Check it in your browser",
           "depth": 2
@@ -1514,6 +1649,11 @@
           "depth": 2
         },
         {
+          "id": "prewarm-readiness",
+          "text": "Prewarm readiness",
+          "depth": 2
+        },
+        {
           "id": "observability",
           "text": "Observability",
           "depth": 2
@@ -1524,7 +1664,7 @@
       "slug": "ssr-benchmarks",
       "url": "/docs/ssr-benchmarks",
       "title": "SSR benchmarks",
-      "description": "Compare caching, prewarming and render-behind on the same React page. See what the first visitor gets and what the server spends at startup.",
+      "description": "Select app and load-driver vCPUs, then compare caching, prewarming and render-behind on the same React page.",
       "section": "Server-side rendering (SSR)",
       "order": 8,
       "headings": [
@@ -1532,6 +1672,16 @@
           "id": "results-by-route",
           "text": "Results by route",
           "depth": 2
+        },
+        {
+          "id": "choose-the-cpu-budget",
+          "text": "Choose the CPU budget",
+          "depth": 3
+        },
+        {
+          "id": "what-changed-on-the-first-visit",
+          "text": "What changed on the first visit?",
+          "depth": 3
         },
         {
           "id": "where-did-the-time-go",
@@ -1699,6 +1849,11 @@
           "depth": 2
         },
         {
+          "id": "rolling-deployments",
+          "text": "Rolling deployments",
+          "depth": 2
+        },
+        {
           "id": "compression",
           "text": "Compression",
           "depth": 2
@@ -1707,6 +1862,16 @@
           "id": "output-caching",
           "text": "Output caching",
           "depth": 2
+        },
+        {
+          "id": "cache-compressed-output",
+          "text": "Cache compressed output",
+          "depth": 3
+        },
+        {
+          "id": "invalidate-related-entries",
+          "text": "Invalidate related entries",
+          "depth": 3
         },
         {
           "id": "asset-caching",
@@ -1803,6 +1968,11 @@
       "section": "Production",
       "order": 7,
       "headings": [
+        {
+          "id": "choose-a-cache-layer",
+          "text": "Choose a cache layer",
+          "depth": 2
+        },
         {
           "id": "measuring-prop-caches",
           "text": "Measuring prop caches",
@@ -2344,6 +2514,16 @@
           "depth": 2
         },
         {
+          "id": "measure-a-whole-visit",
+          "text": "Measure a whole visit",
+          "depth": 2
+        },
+        {
+          "id": "diagnose-large-responses",
+          "text": "Diagnose large responses",
+          "depth": 2
+        },
+        {
           "id": "test-a-visit-with-retained-once-props",
           "text": "Test a visit with retained once props",
           "depth": 2
@@ -2361,6 +2541,11 @@
         {
           "id": "try-it-in-the-starter",
           "text": "Try it in the starter",
+          "depth": 2
+        },
+        {
+          "id": "find-unnecessary-work",
+          "text": "Find unnecessary work",
           "depth": 2
         },
         {
@@ -2536,6 +2721,11 @@
         {
           "id": "location-is-a-type-but-is-used-like-a-variable",
           "text": "'Location' is a type but is used like a variable",
+          "depth": 2
+        },
+        {
+          "id": "prewarm-succeeded-but-the-public-page-still-misses",
+          "text": "Prewarm succeeded but the public page still misses",
           "depth": 2
         },
         {

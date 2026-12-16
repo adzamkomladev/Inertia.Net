@@ -2,7 +2,11 @@
 
 Embedded V8 renders [Inertia.Net](https://inertia-dotnet.temtem.dev/) pages inside an ASP.NET Core app. It targets .NET 10 and .NET 11 on Linux x64 with glibc 2.39 or newer and on Windows x64 and arm64, with JIT and Native AOT host builds. Ubuntu 24.04 and Windows Server 2025 (x64) and Windows 11 (arm64) are the verified baselines. On Windows the library needs the Microsoft Visual C++ 2015–2022 runtime (`vcruntime140.dll`), which most machines already have; install the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) on a minimal image or Windows container.
 
-`dotnet new inertia --ssr-engine v8` prepares the registration and the shared Vite build for React, Vue or Svelte. Run `npm run build` to produce the browser assets and `ssr/embedded.js` before publishing.
+`dotnet new inertia --ssr-engine v8` prepares the registration and the shared Vite build for React, Vue or Svelte. Run `npm run build` to produce the browser assets and `ssr/embedded.js` before publishing. For an existing app with Inertia.Net 1.14.0 and Inertia.js 3.11.0:
+
+```sh
+dotnet add package Inertia.Net.Ssr.V8 --version 1.14.0
+```
 
 The example sets one worker explicitly. The default is half the available processors, bounded to 1–8 workers. Check [worker sizing](https://inertia-dotnet.temtem.dev/docs/embedded-ssr#workers-and-failures), [page modes](https://inertia-dotnet.temtem.dev/docs/ssr-modes) and [render metrics](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics#observability) before tuning.
 
@@ -27,6 +31,12 @@ The gateway applies the existing SSR timeout, queue, cache, circuit breaker and 
 Start with one worker per mount. Monitor process memory, p99, SSR outcomes, queue wait and the `inertia.ssr.v8.worker.replacements` counter on the `Inertia.Net.Ssr.V8` meter. Keep a tested QuickJS or Node configuration for rollback.
 
 See the [V8 guide](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/embedded-v8-preview.md) for bundle and deployment guidance.
+
+## Warm and size workers
+
+Set `options.Ssr.WorkerWarmupPath = "/"` inside `AddInertia` to exercise each new isolate with an anonymous page. The warmup discards its HTML. Use [SSR cache prewarming](https://inertia-dotnet.temtem.dev/docs/ssr-cache) to save rendered pages for visitors.
+
+For experimental adaptive sizing, replace the fixed `v8.Workers` setting with `options.Ssr.ExperimentalAdaptivePool = new SsrAdaptivePoolOptions { MinWorkers = 1, MaxWorkers = 4 }` outside the `UseV8` callback. The pool can grow when requests queue and retire idle extras. A positive `options.Ssr.Concurrency.MaxActive` also caps growth. Size memory for the maximum number of isolates.
 
 ## Set up an existing app
 

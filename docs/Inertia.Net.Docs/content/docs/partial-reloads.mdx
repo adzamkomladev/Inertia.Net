@@ -42,7 +42,7 @@ router.reload({ except: ['permissions'] })
   </Tab>
 </Tabs>
 
-`router.visit('/users', { only: ['users'] })` works for a new page too. The client sends these headers:
+You can change the URL with `router.visit('/users', { only: ['users'] })`. The server applies the filter only if the destination renders the same component. The client sends these headers:
 
 | Header | Meaning |
 |---|---|
@@ -50,7 +50,7 @@ router.reload({ except: ['permissions'] })
 | `X-Inertia-Partial-Data` | The `only` list |
 | `X-Inertia-Partial-Except` | The `except` list |
 
-Filtering applies only when the partial component equals the component being rendered.
+If the component changes, the server sends the new page's full initial props.
 
 ## Server behavior
 
@@ -70,6 +70,34 @@ Filtering applies only when the partial component equals the component being ren
 <Callout type="warning" title="Always wins">
 `Always(...)` is sent even when a partial reload does not ask for it. Use it for props the page cannot render without. Do not use it for expensive data.
 </Callout>
+
+## Skip the query too
+
+A partial reload filters the **response**. It cannot undo work your handler already did. Suppose the first visit shows a list and a [deferred](/docs/deferred-props) count:
+
+```csharp
+return Render("Todos/Index", new InertiaProps
+{
+    ["todos"] = Prop(ct => store.ListAsync(ct)),
+    ["stats"] = Defer(ct => store.StatsAsync(ct)),
+});
+```
+
+| Visit | List query | Stats query |
+|---|---:|---:|
+| Open the page | 1 | 0 |
+| Client requests the deferred `stats` group | 0 | 1 |
+| `router.reload({ only: ['todos'] })` | 1 | 0 |
+
+This assumes each store call runs one query and neither result is cached. Keep `ListAsync` **inside** `Prop`. With `var list = await store.ListAsync(ct)` before `Render`, even the stats request loads the list. Starting a task early and returning it from a loader has the same problem.
+
+In 1.14.0, the informational diagnostic `INERTIA008` spots a directly awaited EF Core `ToListAsync` or `ToArrayAsync` next to a `Prop`, `Defer`, `Optional` or `Once` in `Render`. It doesn't follow local variables or helper calls. Check your SQL log or [count calls across the visit](/docs/testing#measure-a-whole-visit). For shared values, see [lazy shared data](/docs/shared-data).
+
+## Check selectors and skipped work
+
+Use [generated reload paths](/docs/typescript#type-check-reload-paths) to catch misspelled `only`, `except` and `reset` names. At runtime, open the individual [DevTools](/docs/devtools) entry for the deferred request. Its `propWork` object records each observed path's inclusion reason, eager or loader input, loader count, cache layer and outcome, duration in milliseconds and, when available, serialized bytes.
+
+For the example above, look for `todos` with `included: false` and zero loaders on the stats request. A prop can also be **included** with zero loaders on a cache hit. Work done before `Render` is outside those counts. The recorder omits sensitive paths, tracks up to 512 paths of at most 256 characters and sets `propWorkTruncated` when the inspection is incomplete.
 
 ## What the client keeps
 

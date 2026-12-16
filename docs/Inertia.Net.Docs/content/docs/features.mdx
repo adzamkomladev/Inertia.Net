@@ -1,0 +1,70 @@
+---
+title: Feature guide
+description: Find the right Inertia.Net feature for a page, a form, a slow query, a live dashboard or a public site.
+section: Get started
+order: 8
+---
+
+**Inertia.Net 1.14.0** runs on .NET 10 and 11. The examples use **Inertia.js 3.11.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
+
+Starting a new app? Follow the [first 10 minutes](/docs/first-10-minutes). Adding Inertia to an existing app? Choose the [server packages](/docs/installation), follow the [quick start](/docs/quick-start) and connect [your client](/docs/client-setup).
+
+## What's new in Inertia.Net 1.14.0
+
+- **Navigation:** [load split page chunks](/docs/client-setup#load-page-chunks-on-demand), [type-check reload selectors](/docs/typescript#type-check-reload-paths) and [compile an EF Core cursor feed](/docs/pagination#compiled-cursor-feeds).
+- **Forms:** [skip unrelated validation rules](/docs/precognition#skip-unrelated-rules) during field-level Precognition requests.
+- **Caching:** [reuse a cache recipe](/docs/props#reuse-a-cache-key-and-policy) and [renew active entries](/docs/props#refresh-cached-props) without rerunning the loader when the revision matches.
+- **Diagnostics:** [inspect skipped loaders](/docs/partial-reloads#check-selectors-and-skipped-work) and [test the combined cost of a page and its deferred groups](/docs/testing#measure-a-whole-visit).
+- **Live updates:** [bound queued SSE bytes independently of replay](/docs/live-props#bound-slow-streams-and-replay).
+
+## What changed in Inertia.js 3.11?
+
+[Inertia.js 3.11.0](https://github.com/inertiajs/inertia/releases/tag/v3.11.0) added **live props**. Suppose a worker finishes processing an order while the customer is looking at it. Mark the order prop with `.Live(...)`, publish the matching event and connect the client to a transport. The client can reload just the order or apply values sent with the event. Older clients ignore `liveProps`.
+
+1. Follow [Live props](/docs/live-props) to define the event, authorize access and choose SSE, SignalR or your own broadcaster.
+2. With multiple app instances, add a [Redis or PostgreSQL backplane](/docs/live-props-at-scale). Publish after the database commit so a reload sees the new value.
+3. If another process does the work, see [Background jobs](/docs/background-jobs). Test delivery with the [live assertions and recorder](/docs/testing#redirects-and-live-publishes).
+
+## Choose how a page gets its data
+
+| I need to… | Use | When the work happens |
+|---|---|---|
+| Show data immediately and skip it on unrelated reloads | [Lazy `Prop`](/docs/partial-reloads#skip-the-query-too) | On visits that include the prop. Put the query inside the loader. |
+| Keep a value even on a narrow reload | [`Always`](/docs/props#the-prop-factories) | Every matching render. Validation errors already work this way. |
+| Open the page before a slow chart is ready | [Deferred groups](/docs/deferred-props) | The client asks for each group after the first render. |
+| Fetch a list only when a drawer opens | [`Optional` and `router.reload`](/docs/partial-reloads) | Only when requested. A deferred group would load it automatically. |
+| Run independent queries together, limit a slow call or tolerate a missing widget | [Parallel loaders, timeouts and rescue](/docs/props#resolution-order) | During prop resolution. Give concurrent EF queries separate contexts. |
+| Send account details and permissions across pages | [Shared data, lazy shares and abilities](/docs/shared-data) | Globally, for one request or for a route group. Enforce permissions on the server too. |
+| Reuse data that the browser already has | [Once props](/docs/once-props) | Until the key expires or a reload explicitly asks for it. |
+| Reuse expensive data on the server | [Cached props](/docs/props#cached-props) | On a miss. Scope the key to everyone allowed to see the same value. |
+| Update part of an object or append, prepend, match or reset items | [Merge props](/docs/merging-props) | The client combines new values with existing ones. |
+| Load a feed in both directions | [Infinite scroll](/docs/infinite-scroll) and [pagination](/docs/pagination) | Fetch numbered or cursor pages with EF Core, MongoDB or your own query. |
+| Keep large integer IDs exact | [Preserve big integers](/docs/props#large-integer-ids) | The client decodes unsafe integer values as `BigInt`. |
+
+## Handle a visit or a form
+
+- **Pages:** [Render a page, set response options or change the root view](/docs/pages-and-responses). Use [head tags](/docs/head-tags) for titles, canonical links and social previews. [Asset versioning](/docs/asset-versioning) refreshes a tab after a deployment.
+- **Writes:** [Validate and return errors](/docs/validation-and-errors) for forms, uploads and `useHttp`. [Precognition](/docs/precognition) validates before submission on Minimal APIs and FastEndpoints. MVC uses its model-state filter for submitted forms.
+- **Navigation:** [Redirect back or to another site, preserve a fragment or protect browser history](/docs/redirects-and-history). Send a one-visit confirmation with [flash data](/docs/flash-data).
+- **Access and failures:** configure [cookie sign-in and rate limiting](/docs/authentication), [CSRF protection](/docs/csrf-and-antiforgery) and [error pages](/docs/error-pages). Use the [backend feature matrix](/docs/introduction#feature-matrix) to check differences between adapters.
+
+## Choose where rendering runs
+
+The browser can draw the entire page. A normal Inertia link visit still requests JSON even if you enable SSR for direct visits. Start with [server-side rendering](/docs/server-side-rendering) if a first load needs rendered content.
+
+| Decision | Guide |
+|---|---|
+| Run a managed or separate JavaScript process | [Node.js or Bun](/docs/ssr-node) |
+| Run JavaScript inside ASP.NET Core | [Embedded QuickJS or V8](/docs/embedded-ssr) |
+| Decide whether the browser can take over on failure | [Disabled, Preferred and Required](/docs/ssr-modes) |
+| Reuse matching HTML or prepare a public page at startup | [Caching, stale responses and prewarming](/docs/ssr-cache) |
+| Let the browser draw the first miss while the server saves HTML | [Render-behind](/docs/render-behind) |
+| Investigate a fallback, a busy queue or a slow first visit | [SSR diagnostics](/docs/ssr-diagnostics) and [benchmarks by vCPU budget](/docs/ssr-benchmarks) |
+
+## Build, test and deploy
+
+- **Contracts:** [Page records and analyzers](/docs/page-records), [generated TypeScript](/docs/typescript) and [typed routes and request bodies](/docs/typed-routes). Check the generated contracts in CI.
+- **Assets:** [Vite, Aspire, preloading, prefetching, integrity and CSP](/docs/vite-integration). Use [mounts](/docs/mounts) for independently configured frontends.
+- **Verification:** [DevTools](/docs/devtools), [response and payload assertions](/docs/testing), [troubleshooting](/docs/troubleshooting) and the [configuration reference](/docs/configuration).
+- **Hosting:** [Native AOT](/docs/native-aot), [proxies, compression and output caching](/docs/deploying), [Redis](/docs/redis) or [PostgreSQL](/docs/postgres-cache). [Choose a cache layer](/docs/performance#choose-a-cache-layer) by the work you need to avoid.
+- **Examples:** [Why Inertia?](/docs/why-inertia), the [Kitchen Sink walkthrough](/docs/kitchen-sink), the [Forget Me Not tutorial](/docs/forget-me-not), [framework benchmarks](/docs/framework-comparison) and [documentation for coding agents](/docs/ai-agents).

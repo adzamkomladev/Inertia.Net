@@ -20,6 +20,8 @@ builder.Services.AddInertiaPostgresCache(o =>
 });
 ```
 
+Hosts sharing a table can also [coordinate scheduled SSR visits](/docs/ssr-cache#coordinate-multiple-instances) with `builder.Services.AddInertiaDistributedPrewarm();`. Before mixing old and new readers with `AddInertiaLocalCache()`, follow the [rolling deployment steps](/docs/deploying#rolling-deployments).
+
 ## How entries are stored
 
 - One `UNLOGGED` table holds a row per entry: the key, the value (`bytea`), its expiry and its tags (`text[]` with a GIN index). A cache needs no crash safety, so the table skips the write-ahead log. After a crash or a replica promotion, the cache starts empty.

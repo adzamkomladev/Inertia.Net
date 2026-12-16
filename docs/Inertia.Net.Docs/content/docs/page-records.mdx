@@ -103,6 +103,7 @@ The `Inertia.Net` package includes analyzers with these rules:
 | `INERTIA005` | `ToPageAsync` on a `DbSet` or a MongoDB `Find(...)` with no `OrderBy`/`SortBy` in the same chain, which throws at run time. |
 | `INERTIA006` | `ToCursorPageAsync` on a query or find that is already ordered, which throws at run time: the cursor keys set the order. |
 | `INERTIA007` | A cursor key that is nullable, or of a type the cursor cannot hold (such as `short` or `DateOnly`). |
+| `INERTIA008` | An eager EF Core query beside a reloadable prop. A [partial reload](/docs/partial-reloads) cannot skip work that already ran. |
 
 `INERTIA003` and `INERTIA004` check the prop built in the same expression (`Prop(...).Defer().Parallel()`). A prop stored in a variable first is not followed. Likewise, `INERTIA005` and `INERTIA006` follow the query from `ToPageAsync` back to the `DbSet` or `Find(...)` in the same expression; a query passed in a variable or through a method of your own is not checked.
 

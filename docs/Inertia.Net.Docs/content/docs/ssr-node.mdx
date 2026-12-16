@@ -269,6 +269,8 @@ o.Ssr.UseNodeProcess(n =>
 
 The Vite plugin fixes the port at build time. Keep `Instances = 1` and match `BasePort` to that port, or switch to the [manual entry](#without-the-plugin) before adding instances. Each process gets `INERTIA_SSR_PORT` set to `BasePort` plus its zero-based index.
 
+To exercise each ready managed instance at startup and after a restart, set `o.Ssr.WorkerWarmupPath = "/pricing";` in `AddInertia`. Use a public SSR page. The default batch deadline is ten seconds. [Worker warmup](/docs/embedded-ssr#worker-warmup) discards the HTML and targets each managed process directly. It can’t target individual workers behind an external URL or inside a process cluster. Use [URL prewarming](/docs/ssr-cache#prewarm) to populate the render cache.
+
 ### Restart behavior
 
 - With `RestartOnExit` enabled, an instance that exits is restarted after 1 second. The delay doubles up to 30 seconds.

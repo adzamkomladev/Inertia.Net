@@ -145,7 +145,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.13.8
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.0
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -178,6 +178,25 @@ static readonly CompiledPager<AppDb, int, Post> PostsByAuthor =
 
 var page = await PostsByAuthor.ToPageAsync(db, authorId, (await PageRequest.BindAsync(http))!, ct: ct);
 ```
+
+### Compiled cursor feeds
+
+For a feed filtered by one scalar parameter, `CreateCursor` compiles the first, next and previous queries. Give it an **unordered** query and two non-null keys that are unique together. Each direction defaults to ascending. This example sorts newest first, then by ascending ID:
+
+```csharp
+static readonly CompiledCursorPager<AppDb, int, Post> AuthorFeed =
+    InertiaCompiledPager.CreateCursor(
+        (AppDb db, int author) => db.Posts.Where(p => p.AuthorId == author),
+        p => p.CreatedAt, p => p.Id, descending: true, tieBreakerDescending: false);
+```
+
+Pass the current context and filter value on each call. The pager runs one query and fetches one extra row to detect another page:
+
+```csharp
+var feed = await AuthorFeed.ToCursorPageAsync(db, authorId, cursorRequest, ct: ct);
+```
+
+Keep the filter and ordering consistent across requests. If the author changes, start again without a cursor.
 
 ### Capped totals
 
@@ -213,7 +232,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.13.8
+dotnet add package Inertia.Net.MongoDB --version 1.14.0
 ```
 
 ```csharp

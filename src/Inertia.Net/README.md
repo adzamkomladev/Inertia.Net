@@ -4,12 +4,14 @@ Build React, Vue or Svelte pages with ASP.NET Core and [Inertia.js v3](https://i
 
 [Documentation](https://inertia-dotnet.temtem.dev/) · [First 10 minutes](https://inertia-dotnet.temtem.dev/docs/first-10-minutes) · [Samples](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples) · [Changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANGELOG.md)
 
+Current release: **Inertia.Net 1.14.0** for **Inertia.js 3.11.0**. Keep the adapter packages at the same version.
+
 ## Start a new app
 
 With the .NET 10 SDK and Node.js 22.12 or later, run the following commands to create a working React app.
 
 ```sh
-dotnet new install Inertia.Net.Templates
+dotnet new install Inertia.Net.Templates@1.14.0
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -20,10 +22,10 @@ Open [the Todos page](http://localhost:5180/todos). The app starts Vite for you.
 
 ## Add Inertia to an existing app
 
-Install the core package in your .NET 10 or .NET 11 ASP.NET Core project. Minimal APIs are included. For controllers, add [Inertia.Net.Mvc](https://www.nuget.org/packages/Inertia.Net.Mvc). For FastEndpoints, add [Inertia.Net.FastEndpoints](https://www.nuget.org/packages/Inertia.Net.FastEndpoints). Keep all Inertia.Net packages at the same version.
+Install the core package in your .NET 10 or .NET 11 ASP.NET Core project. Minimal APIs are included. For controllers, add [Inertia.Net.Mvc](https://www.nuget.org/packages/Inertia.Net.Mvc). For FastEndpoints, add [Inertia.Net.FastEndpoints](https://www.nuget.org/packages/Inertia.Net.FastEndpoints).
 
 ```sh
-dotnet add package Inertia.Net
+dotnet add package Inertia.Net --version 1.14.0
 ```
 
 In a Minimal API project, register the middleware and return a page from an endpoint in `Program.cs`.
@@ -63,6 +65,22 @@ To display this page, follow the [quick start](https://inertia-dotnet.temtem.dev
 
 See the [package guide](https://inertia-dotnet.temtem.dev/docs/installation) for optional integrations, including EF Core, MongoDB, Redis, PostgreSQL and Aspire.
 
+## Reduce work on repeat visits
+
+- Put queries inside `Prop(...)` or `Scroll(...)` loaders so a partial reload skips unrequested data. The `INERTIA008` diagnostic flags eager EF reads alongside reloadable props. Set `o.TypeScript.ReloadPaths = true` to generate `ReloadPath<'Users/Index'>` for `only`, `except` and `reset` on a registered page.
+- In Development, set `FullPageBudgetBytes` and `PartialPageBudgetBytes` in the DevTools options. In tests, `Inertia.Net.Testing` can measure the initial response and all deferred groups together with `page.MeasureVisitAsync(client)`.
+- For built Vite assets, use `o.Vite.PrefetchEntriesForPage` to choose likely next pages and `o.Vite.PrefetchMaxFiles` to cap the number of files. `o.Vite.PreloadPageImports` preloads static JavaScript imports of the current `PageModule`.
+
+### Cache data or a whole public response
+
+Use an `InertiaPropCache` to share a key, lifetime and tags between `.Cache(recipe)`, `cache.SetPropAsync(recipe, value)` and `cache.RemovePropAsync(recipe)`. Include every input that changes the result in `InertiaPropCache.ScopedKey(...)`, including tenant and permissions. Pass a factory such as `.Cache(() => BuildRecipe())` to construct the key only when the visit includes the prop.
+
+After `.Cache(...)`, `.RefreshAhead(TimeSpan.FromSeconds(30))` lets a hit near expiry queue a refresh after the response. Choose a window shorter than the fresh lifetime. `.RefreshIfChanged(...)` can renew the cached JSON when its revision still matches. Background loaders must work without request state.
+
+For pages identical for all anonymous visitors, `.CacheCompressedInertiaOutput()` caches the negotiated representation. Register output caching and response compression, then call `UseInertia()`, `UseOutputCache()` and `UseResponseCompression()` in that order. Requests with cookies or ranges bypass this policy.
+
+To refresh related data together, register `builder.Services.AddInertiaCacheDependency("plans", "/pricing")` with output caching enabled. Tag cached props with `plans` and add `.WithInertiaCacheDependency("plans")` to the output-cached endpoint. After committing a change, call `await dependencies.InvalidateAsync("plans")` on `IInertiaCacheDependencies`. Check the returned dictionary for failed steps. Queuing `/pricing` for SSR does not guarantee a successful render.
+
 ## Server-side rendering
 
 | Where JavaScript runs | New app | Inside `AddInertia(o => { ... })` |
@@ -86,3 +104,22 @@ return Render("Pricing", props).WithSsrCache(
 ```
 
 Anyone arriving before that work finishes also renders in the browser. This can shorten server response time, but a slow device may take longer to show the price. Leave render-behind off for pages where the first visitor needs HTML. `Required` and prewarm requests wait on a miss even if `o.Ssr.Cache.RenderBehind` is on. A usable stale copy is served immediately in either mode.
+
+### Renew public pages before expiry
+
+With a renderer configured, add this inside `AddInertia(o => { ... })` for a public route that accepts anonymous requests:
+
+```csharp
+var cache = o.Ssr.Cache;
+cache.Duration = TimeSpan.FromMinutes(10);
+cache.PrewarmPaths.Add("/pricing");
+cache.PrewarmOrigin = new Uri("https://example.com"); // use your public origin
+cache.AutoPrewarm = true;
+cache.RefreshAhead = TimeSpan.FromMinutes(1);
+cache.RefreshJitter = TimeSpan.FromSeconds(15);
+cache.RewarmAfterClear = true;
+```
+
+By default, configured paths warm only at startup. `AutoPrewarm` renews them even without traffic. Inspect `IInertiaSsrPrewarmDiagnostics.GetStatus()` for the last result and next attempt. With Redis or PostgreSQL, `builder.Services.AddInertiaDistributedPrewarm()` coordinates scheduled visits across replicas. Use the same `RenderRevision` for replicas of one build and change it when the renderer changes.
+
+To exercise each new managed process or embedded worker without saving HTML, set `o.Ssr.WorkerWarmupPath` to an anonymous route. To render a particular response without using the render cache, return `Render(...).WithoutSsrCache()`.

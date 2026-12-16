@@ -4,16 +4,17 @@ Pagination for [Inertia.Net](https://inertia-dotnet.temtem.dev/) on MongoDB find
 values as `Inertia.Net.EntityFrameworkCore`, built from `IFindFluent<T, T>`.
 
 ```sh
-dotnet add package Inertia.Net.MongoDB
+dotnet add package Inertia.Net.MongoDB --version 1.14.0
 ```
 
 ```csharp
 ["users"] = await users.Find(u => u.Active).SortBy(u => u.Name).ThenBy(u => u.Id)
     .ToPageAsync((await PageRequest.BindAsync(http))!, ct: ct),
-["feed"] = Scroll(await posts.Find(p => p.Published)
-    .ToCursorPageAsync(p => p.CreatedAt, p => p.Id, CursorRequest.From(http), descending: true, ct: ct)),
+["feed"] = Scroll(token => posts.Find(p => p.Published)
+    .ToCursorPageAsync(p => p.CreatedAt, p => p.Id, CursorRequest.From(http), descending: true, ct: token)),
 ```
 
+- The `Scroll` loader creates the find only when the visit requests `feed`, so unrelated partial reloads skip the query.
 - `ToPageAsync` needs a sorted find (skip and limit are replaced) and counts the filter with `CountDocuments` unless
   `countTotal: false`, or the page already gives the total (a first page with no more rows, a last page with rows). `ToCappedPageAsync(request,
   countLimit: 1000)` stops the count after 1,000 documents and marks the total as a lower bound.

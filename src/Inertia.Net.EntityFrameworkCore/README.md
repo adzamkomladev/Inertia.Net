@@ -3,7 +3,7 @@
 Page EF Core queries with [Inertia.Net](https://inertia-dotnet.temtem.dev/docs/pagination). Install this package alongside an EF Core provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.0
 ```
 
 The following uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token.
@@ -27,6 +27,28 @@ Choose a stable, fully unique ordering, adding a unique tie-breaker for duplicat
 
 This package is not marked Native AOT compatible. EF Core has its own compiled-model requirements; Native AOT apps can instead use the core delegate paginators with an AOT-compatible data source. See [Pagination](https://github.com/adzamkomladev/Inertia.Net#with-ef-core).
 
+## Compile a frequently used cursor feed
+
+For a feed with one scalar filter and two non-null keys that are unique together, keep one pager per EF model in a static field:
+
+```csharp
+private static readonly CompiledCursorPager<AppDb, int, Post> Feed =
+    InertiaCompiledPager.CreateCursor(
+        (AppDb db, int tenantId) => db.Posts.Where(p => p.TenantId == tenantId),
+        p => p.CreatedAt, p => p.Id, descending: true, tieBreakerDescending: true);
+```
+
+In the endpoint, use the current context and authorized tenant ID:
+
+```csharp
+return Render("Feed", new InertiaProps
+{
+    ["posts"] = Scroll(ct => Feed.ToCursorPageAsync(db, tenantId, cursorRequest, ct: ct))
+});
+```
+
+The pager compiles separate first, next and previous queries. Leave the input unordered; each key defaults independently to ascending. The `Scroll` loader skips the query when a partial reload excludes `posts`.
+
 ## Count limits and PostgreSQL cursors
 
 `ToCappedPageAsync` skips the count when the rows and lookahead already prove there are strictly more matches than the cap.
@@ -35,7 +57,7 @@ For Npgsql, use a row-value comparison when both keys use the same direction and
 
 ```csharp
 var page = await db.Posts.Where(p => p.Published).ToCursorPageWithComparisonAsync(
-    p => p.Priority, p => p.Id, request,
+    p => p.Priority, p => p.Id, cursorRequest,
     (left, leftId, right, rightId) => EF.Functions.GreaterThan(
         ValueTuple.Create(left, leftId), ValueTuple.Create(right, rightId)),
     ct: ct);

@@ -7,7 +7,7 @@ your app. Native AOT compatible.
 [Live props](https://inertia-dotnet.temtem.dev/docs/live-props) need the Inertia client 3.11.0 or later.
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR
+dotnet add package Inertia.Net.Live.SignalR --version 1.14.0
 ```
 
 ## Server

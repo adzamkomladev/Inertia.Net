@@ -94,6 +94,21 @@ const { users, stats } = defineProps<InertiaPages['Users/Index']>()
   </Tab>
 </Tabs>
 
+## Type-check reload paths
+
+With Inertia.Net 1.14.0, set `o.TypeScript.ReloadPaths = true` alongside `OutputPath` and regenerate the declarations. Use `satisfies` where you build the selector list:
+
+```ts
+import { router } from '@inertiajs/react'
+import type { ReloadPath } from '../../types/inertia'
+
+type UsersPath = ReloadPath<'Users/Index'>
+const only = ['users'] satisfies UsersPath[]
+router.reload({ only })
+```
+
+The same type works for `except` and `reset`. It uses page and shared JSON names up to three segments deep, stopping at arrays and dictionary keys. For a runtime key that you have checked separately, import `DynamicReloadPath` and use `key as DynamicReloadPath`. The assertion skips the compile-time check. Types don't change how the server [filters nested props](/docs/partial-reloads#server-behavior).
+
 ## Shared props
 
 Inertia.Net infers shared props from the values passed to `o.Share(...)`. Dot keys nest. A factory is typed by what it returns. For example, `o.Share("user", ctx => new UserDto(...))` gives `user: UserDto`. A factory cast to `Func<HttpContext, object?>` is `unknown`. Shares added per request (middleware, `HttpContext.Inertia().Share(...)`) are not known at startup. Type them with `o.TypeScript.SharedProps<T>()`, which replaces the inference with an explicit type. The `InertiaConfig` augmentation types `usePage().props` and `flash`.

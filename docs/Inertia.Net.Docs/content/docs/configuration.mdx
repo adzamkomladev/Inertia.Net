@@ -24,6 +24,8 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `PreserveBigIntegers` | `false` | Emit integers beyond ±(2^53−1) as `{"$bigint":"..."}`. |
 | `ExposeSharedPropKeys` | `true` | List top-level shared keys in `sharedProps`. |
 | `CompactHtmlPageJson` | `false` | Escape only `<` in the first visit's page JSON ([payload size](/docs/performance#payload-size)). |
+| `SegmentLargeStrings` | `false` | Write plain string props longer than 256 Ki UTF-16 code units in smaller segments. |
+| `SharePendingCacheReads` | `false` | Share overlapping remote reads of the same immutable entry on this instance. Set on the default mount. |
 | `CspNonce` | `null` | `Func<HttpContext, string?>`: the request's CSP nonce. |
 | `ConvertExternalRedirects` | `true` | Turn an Inertia redirect to another origin into `409` + `X-Inertia-Location`. |
 | `UrlResolver` | `null` | `Func<HttpContext, string>`: the page `url`. |
@@ -59,6 +61,9 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `PrefetchConcurrency` | `3` | Chunks `Waterfall` downloads at a time. |
 | `Integrity` | `false` | Add `integrity` from the manifest's `integrity` members to the asset tags. |
 | `PrefetchEntries` | `null` | When prefetch is enabled, limits it to selected reachable manifest keys and their static dependencies. `null` selects all; `[]` selects none. |
+| `PrefetchEntriesForPage` | `null` | Further restrict prefetch by component. Results are cached by component; a null or empty selection skips prefetch. |
+| `PrefetchMaxFiles` | `int.MaxValue` | Maximum files per prefetch tag set, including stylesheets. Zero disables prefetch. |
+| `PageModule` / `PreloadPageImports` | `null` / `false` | Map a component to its manifest key for module preload. Optionally include static JavaScript imports. |
 | `StartDevServer` | `false` | In Development, run the package's `dev` script with the app and stop it with the app. See [Vite](/docs/vite-integration#one-command). |
 
 ## `o.Ssr`: `SsrOptions`
@@ -83,10 +88,21 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `CircuitBreaker.BreakDuration` | `10 s` | How long an open circuit skips the server before one probe. |
 | `Cache.Duration` | `Zero` (off) | Reuse a render for this long when the page JSON is the same. |
 | `Cache.StaleFor` | `Zero` | Serve stale while re-rendering. |
-| `Cache.MaxBytes` | `64 MiB` | Size of the default store's render cache. |
+| `Cache.MaxBytes` | `64 MiB` | Stored render payload budget in the default memory store. Separate from worker heaps and pending refreshes. |
 | `Cache.RefreshMaxPendingBytes` | `32 MiB` | Budget for page JSON in pending and running background renders across mounts. Set on the default mount. `null` removes the byte cap. |
 | `Cache.RenderBehind` | `false` | On a `Preferred` cache miss, let the browser draw the page and prepare HTML for later visitors. Requires a positive cache duration. [Pricing example](/docs/render-behind) |
-| `Cache.PrewarmPaths` | empty | Pages requested once the app has started, so their renders are cached first. |
+| `Cache.RenderRevision` | `null` | Stable renderer build ID for [rolling deployments](/docs/deploying#rolling-deployments). Separates SSR and output entries. |
+| `Cache.MaxEntries` / `Cache.AccountForOverhead` | `null` / `false` | Cap private render entries and optionally charge estimated entry, key and tag costs against `MaxBytes`. |
+| `Cache.AdmitOnRepeat` | `null` | Predicate selecting [second-visit admission](/docs/ssr-cache#one-off-urls). Default stores the first fill. |
+| `Cache.ShareRecovery` | `false` | Share one retry after a failed render fill within the original deadlines. |
+| `Cache.PrewarmPaths` | empty | App-relative URLs with optional query, visited after startup. For a manual pass, call [`IInertiaSsrPrewarmer.WarmAsync`](/docs/ssr-cache#when-warmup-runs). |
+| `Cache.PrewarmOrigin` | `null` | Public HTTP(S) origin for internal visits; defaults to a server listener. No credentials, path, query or fragment. |
+| `Cache.AutoPrewarm` | `false` | [Renew configured pages](/docs/ssr-cache#renew-without-visitor-traffic) without waiting for visitors. |
+| `Cache.RefreshAhead` / `Cache.RefreshJitter` | `Zero` / `Zero` | Nonnegative lead and extra random lead, together capped at half the lifetime. Zero lead renews at expiry without jitter. |
+| `Cache.RewarmAfterClear` | `false` | Queue configured paths after a successful SSR clear, independently of recurring visits. |
+| `Cache.PrewarmConcurrency` | `2` | Positive limit on concurrent configured visits across mounts. Set on the default mount. |
+| `WorkerWarmupPath` / `WorkerWarmupTimeout` | `null` / `10 s` | [Warm each new embedded worker or managed instance](/docs/embedded-ssr#worker-warmup) with an anonymous page. No HTML is cached. |
+| `ExperimentalAdaptivePool` | `null` | Fixed workers by default. [Experimental adaptive sizing](/docs/embedded-ssr#experimental-adaptive-pools) is embedded-only. |
 | `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes. Sets `Mode = Preferred` when the mode is `Disabled`. `Executable` defaults to `node` (use an absolute path in production). `ReadyOutput` (default `Inertia SSR server started.`) is the stdout line that marks an instance ready; `null` turns the check off. |
 | `UseQuickJs(configure?)` | off | [Embedded SSR](/docs/embedded-ssr): render in the app's process with QuickJS (`Inertia.Net.Ssr.QuickJs`). Sets `Mode = Preferred` when the mode is `Disabled`. |
 | `UseV8(configure?)` | off | Render in the app process with `Inertia.Net.Ssr.V8` on Windows x64 or arm64, or Linux x64 with glibc 2.39 or newer. The default heap budget is 128 MiB per isolate. Sets `Mode = Preferred` when the mode is `Disabled`. |
@@ -98,7 +114,10 @@ To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr(
 | Option | Default | Description |
 |---|---|---|
 | `MaxConcurrency` | `4` | Loaders marked `.Parallel()` that run at once per render. Must be positive. |
-| `CacheMaxBytes` | `null` | Size of the default store's cached props. When set, cached props go in a private cache and the least recently used are evicted. `null` keeps them in the app's `IMemoryCache` without a bound of their own. |
+| `CacheMaxBytes` | `null` | Stored prop payload budget in a private memory cache. Keys and tag indexes need additional memory. `null` keeps props in the app's `IMemoryCache` without a separate limit. |
+| `CacheMaxEntries` / `CacheAccountForOverhead` | `null` / `false` | Cap private entries and optionally charge estimated key, entry and tag costs. Both require `CacheMaxBytes`. |
+| `ShareCacheRecovery` | `false` | Share one retry after a failed prop fill. Waiters can fail or use rescue values together. |
+| `ReuseCachedIntegerJson` | `false` | Reuse matching integer conversions for privately owned memory or local cache entries. |
 | `SkipUnrequestedSharedFactories` | `false` | On a partial reload, skip the shared factories whose key is not requested. |
 
 ## `o.State`: `InertiaStateOptions`
@@ -141,9 +160,13 @@ See [Error pages](/docs/error-pages) for setup, shared props and existing except
 | `endpoint.WithInertiaValidation()` | Minimal API: validation failures redirect back with errors. |
 | `endpoint.WithInertiaPrecognition()` | Minimal API: `WithInertiaValidation()` plus Precognition. |
 | `healthChecks.AddInertiaSsr(...)` | SSR health check from the gateway's state. |
+| `healthChecks.AddCheck<InertiaSsrPrewarmHealthCheck>("ssr-prewarm")` | [Readiness for configured URLs](/docs/ssr-diagnostics#prewarm-readiness). |
+| `services.AddInertiaDistributedPrewarm()` | [Coordinate configured visits](/docs/ssr-cache#coordinate-multiple-instances) with a shared store. Default lease: 30 seconds. |
+| `endpoint.CacheInertiaOutput()` / `endpoint.CacheCompressedInertiaOutput()` | Cache public responses [before or after compression](/docs/deploying#cache-compressed-output). |
+| `services.AddInertiaCacheDependency(tag, paths)` / `endpoint.WithInertiaCacheDependency(tag)` | [Invalidate tagged props and output](/docs/deploying#invalidate-related-entries) and optionally queue SSR visits. |
 | `mvc.AddInertiaMvc(o => o.UseRazorRootView("App"))` | MVC filter, optional Razor root view and component resolver. |
 | `config.ConfigureInertia(configure?)` | FastEndpoints: validation redirect and Precognition. |
-| `Render(component, props?)` | `InertiaResult`: `.WithStatusCode`, `.WithRootView`, `.WithViewData`, `.WithSsr`, `.WithoutSsr`, `.WithSsrCache`. |
+| `Render(component, props?)` | `InertiaResult`: `.WithStatusCode`, `.WithRootView`, `.WithViewData`, `.WithSsr`, `.WithoutSsr`, `.WithSsrCache`, `.WithoutSsrCache`. |
 | `Location(url)` | `InertiaLocationResult`. |
 | `Back(fallback = "~/")` | `InertiaBackResult`: `.WithErrors`, `.WithFlash`. |
 | `httpContext.Inertia()` | `InertiaFeature`: `Share`, `Flash`, `WithErrors`, `ClearHistory`, `EncryptHistory`, `PreserveFragment`. |

@@ -13,7 +13,7 @@ every instance delivers every event, including events published by a worker, wit
 backplane loses messages, every stream closes and the clients reconnect and reload. See [Live props at scale](https://inertia-dotnet.temtem.dev/docs/live-props-at-scale).
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse
+dotnet add package Inertia.Net.Live.Sse --version 1.14.0
 ```
 
 ## Server
@@ -98,6 +98,7 @@ the `connected` event, and the client logs a warning for it. The other channels 
 | `MaxSubscriptionsPerConnection` | `64` | More channels on one stream get 400. |
 | `MaxChannelNameLength` | `200` | A longer channel name is refused. |
 | `MaxQueuedEvents` | `256` | Events waiting for a slow client. When the queue is full, the stream closes, and the client reconnects and resumes (or reloads its live props past the replay buffer). |
+| `MaxQueuedBytes` | 4 MiB | Encoded bytes waiting in one stream's live queue, separate from `ReplayBufferBytes`. Exceeding either queue limit closes the stream, even for one oversized frame. |
 | `HeartbeatInterval` | 15 seconds | How often an idle stream gets `ping`. |
 | `MaxStreamLifetime` | `null` | The longest one stream stays open. Past it the stream ends with a `retry:` delay, and the client reconnects, resumes and has its channels authorized again. |
 | `ReplayBufferBytes` | 4 MiB | The latest events this instance keeps for streams that reconnect with `Last-Event-ID`. 0 turns event ids and replay off. |
