@@ -1,4 +1,7 @@
 #nullable enable
+Inertia.Net.CompiledCursorPager<TContext, TParam, T>
+Inertia.Net.CompiledCursorPager<TContext, TParam, T>.ToCursorPageAsync(TContext! db, TParam value, Inertia.Net.CursorRequest! request, string? cursorName = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.CursorPage<T>!>!
+static Inertia.Net.InertiaCompiledPager.CreateCursor<TContext, TParam, T, TKey, TTie>(System.Linq.Expressions.Expression<System.Func<TContext!, TParam, System.Linq.IQueryable<T>!>!>! query, System.Linq.Expressions.Expression<System.Func<T, TKey>!>! key, System.Linq.Expressions.Expression<System.Func<T, TTie>!>! tieBreaker, bool descending = false, bool tieBreakerDescending = false) -> Inertia.Net.CompiledCursorPager<TContext!, TParam, T>!
 static Inertia.Net.InertiaQueryableExtensions.ToCappedPageAsync<T>(this System.Linq.IQueryable<T>! query, Inertia.Net.PageRequest! request, long countLimit, string? pageName = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.Page<T>!>!
 static Inertia.Net.InertiaQueryableExtensions.ToCursorPageAsync<T>(this System.Linq.IQueryable<T>! query, Inertia.Net.CursorOrder<T>! order, Inertia.Net.CursorRequest! request, string? cursorName = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.CursorPage<T>!>!
 Inertia.Net.CompiledPager<TContext, T>

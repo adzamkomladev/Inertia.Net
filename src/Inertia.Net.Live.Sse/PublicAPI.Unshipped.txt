@@ -11,6 +11,8 @@ Inertia.Net.Live.Sse.InertiaLiveSseOptions.HeartbeatInterval.set -> void
 Inertia.Net.Live.Sse.InertiaLiveSseOptions.InertiaLiveSseOptions() -> void
 Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxChannelNameLength.get -> int
 Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxChannelNameLength.set -> void
+Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxQueuedBytes.get -> long
+Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxQueuedBytes.set -> void
 Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxQueuedEvents.get -> int
 Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxQueuedEvents.set -> void
 Inertia.Net.Live.Sse.InertiaLiveSseOptions.MaxSubscriptionsPerConnection.get -> int

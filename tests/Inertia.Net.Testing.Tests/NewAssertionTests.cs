@@ -5,6 +5,39 @@ namespace Inertia.Net.Testing.Tests;
 
 public class NewAssertionTests
 {
+    [Fact]
+    public async Task Moving_data_to_deferred_groups_cannot_hide_a_total_payload_regression()
+    {
+        const string initial = """{"component":"A","url":"/","props":{"shared":"é"},"deferredProps":{"one":["a"],"two":["b"]}}""";
+        const string first = """{"component":"A","url":"/","props":{"shared":"é","a":42}}""";
+        const string second = """{"component":"A","url":"/","props":{"shared":"é","b":"private-value"}}""";
+        using var visit = ParsingTests.JsonResponse(initial);
+        var page = await visit.GetInertiaPageAsync(TestContext.Current.CancellationToken);
+        var paths = new List<string>();
+        using var client = new HttpClient(new Handler(request =>
+        {
+            var path = request.Headers.GetValues("X-Inertia-Partial-Data").Single();
+            paths.Add(path);
+            return ParsingTests.JsonResponse(path == "a" ? first : second);
+        })) { BaseAddress = new Uri("https://example.test") };
+        var report = await page.MeasureVisitAsync(client, group => group is null ? 2 : 1, group => group is null ? 0 : 1,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(["a", "b"], paths);
+        Assert.Equal(new string?[] { null, "one", "two" }, report.Responses.Select(r => r.Group));
+        Assert.Equal(4, report.Queries);
+        Assert.Equal(2, report.Loaders);
+        Assert.Equal(["shared"], report.Responses[2].RepeatedProps);
+        var total = System.Text.Encoding.UTF8.GetByteCount(initial + first + second);
+        Assert.Equal(total, report.PageJsonBytes);
+        report.PageJsonAtMost(total).PropJsonAtMost("shared", 12).PropJsonAtMost("a", 2);
+        new AssertableInertia(page).PageJsonAtMost(100);
+        var failure = Assert.Throws<InertiaAssertionException>(() => report.PageJsonAtMost(100));
+        Assert.Contains("two:", failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-value", failure.Message, StringComparison.Ordinal);
+        Assert.Throws<InertiaAssertionException>(() => report.PropJsonAtMost("shared", 11));
+    }
+
     private static AssertableInertia Make() => new(ParsingTests.JsonResponse("""
         {"component":"A","url":"/","props":{"items":[],"feed":[],"tree":{}},
          "mergeProps":["items"],"prependProps":["feed"],"deepMergeProps":["tree"],"matchPropsOn":["items.id"],

@@ -1,5 +1,3 @@
-using System.Threading.RateLimiting;
-
 namespace Inertia.Net;
 
 /// <summary>Why a server-side render did not produce a page. Maps to <see cref="InertiaSsrException.Type"/>.</summary>
@@ -62,20 +60,15 @@ internal sealed class SsrEndpoint : IDisposable
         Breaker = new SsrCircuitBreaker(ssr.CircuitBreaker, timeProvider, state => metrics.RecordTransition(name, state));
         // An engine (instance 0 without a server) runs no more renders at once than its capacity, even when MaxActive is 0, so renders
         // beyond its workers wait here, within the queue timeout and the render deadline, and never in the engine.
-        var capacity = ssr.EngineFactory is not null && instance is not null ? ssr.EngineCapacity : null;
-        Limiter = ssr.Concurrency.MaxActive > 0 || capacity is not null
-            ? new ConcurrencyLimiter(new ConcurrencyLimiterOptions
-            {
-                PermitLimit = (ssr.Concurrency.MaxActive, capacity) switch
-                {
-                    (> 0, { } cap) => Math.Min(ssr.Concurrency.MaxActive, cap),
-                    (_, { } cap) => cap,
-                    _ => ssr.Concurrency.MaxActive,
-                },
-                QueueLimit = ssr.Concurrency.MaxActive > 0 ? ssr.Concurrency.MaxQueued : int.MaxValue,
-                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-            })
-            : null;
+        var embedded = ssr.EngineFactory is not null && instance is not null;
+        var capacity = embedded ? ssr.ExperimentalAdaptivePool?.MinWorkers ?? ssr.EngineCapacity : null;
+        if (ssr.Concurrency.MaxActive > 0 || capacity is not null)
+        {
+            var limit = ssr.Concurrency.MaxActive > 0 ? ssr.Concurrency.MaxActive : int.MaxValue;
+            Limiter = new SsrWorkerLimiter(ssr, Math.Min(limit, capacity ?? limit),
+                ssr.Concurrency.MaxActive > 0 ? ssr.Concurrency.MaxQueued : int.MaxValue);
+            if (embedded) ssr.WorkerLimiter = Limiter;
+        }
     }
 
     /// <summary>The metrics name: the index in <see cref="SsrOptions.Urls"/> (or of the managed instance), or <c>dev</c>.</summary>
@@ -95,7 +88,7 @@ internal sealed class SsrEndpoint : IDisposable
     public SsrCircuitBreaker Breaker { get; }
 
     /// <summary>Render slots; null when <see cref="SsrConcurrencyOptions.MaxActive"/> is 0 and no engine capacity applies.</summary>
-    public ConcurrencyLimiter? Limiter { get; }
+    public SsrWorkerLimiter? Limiter { get; }
 
     /// <summary>Renders queued or running on this server; used to pick the least busy one.</summary>
     public int InFlight;

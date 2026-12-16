@@ -1281,7 +1281,10 @@ public sealed class CachedPropsTests
         }
 
         Assert.Single(harness.Logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("cache store failed", StringComparison.Ordinal));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => harness.Services.GetRequiredService<IInertiaCache>().RemovePropAsync("stats", TestContext.Current.CancellationToken).AsTask());
+        var api = harness.Services.GetRequiredService<IInertiaCache>();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.RemovePropAsync("stats", TestContext.Current.CancellationToken).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.ClearPropsAsync(TestContext.Current.CancellationToken).AsTask());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.ClearSsrAsync(TestContext.Current.CancellationToken).AsTask());
     }
 
     [Fact]
@@ -1388,6 +1391,39 @@ public sealed class CachedPropsTests
     }
 
     [Fact]
+    public async Task Batch_admission_checks_the_stored_tag_set_even_when_duplicate_readers_agree()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new BulkRecordingStore();
+        var harness = new Harness(configureServices: s =>
+        {
+            s.AddSingleton<IInertiaCacheStore>(store);
+            s.AddInertiaLocalCache();
+        });
+        var duration = TimeSpan.FromMinutes(5);
+        var cache = harness.Services.GetRequiredService<IInertiaCache>();
+        await cache.SetPropAsync("k", 1, duration, tags: ["tenant:7", "feed", "feed"], cancellationToken: ct);
+        await cache.SetPropAsync("m", 2, duration, tags: ["tenant:8", "feed"], cancellationToken: ct);
+        InertiaProps Props() => new()
+        {
+            ["a"] = Prop(() => 99).Cache("k", duration, tags: ["feed"]),
+            ["b"] = Prop(() => 99).Cache("k", duration, tags: ["feed"]),
+            ["c"] = Prop(() => 99).Cache("m", duration, tags: ["feed", "tenant:8", InertiaCacheTags.Props]),
+            ["d"] = Prop(() => 99).Cache("m", duration, tags: ["tenant:8", "feed", "feed"]),
+        };
+        var page = await harness.PageAsync(Props());
+        Assert.Equal([1, 1, 2, 2], new[] { "a", "b", "c", "d" }.Select(name => (int)page["props"]![name]!));
+        Assert.Single(store.Batches);
+        var local = harness.Services.GetRequiredService<InertiaLocalCache>();
+        Assert.Null(local.TryGet(PropKey("k"), local.Now()));
+        Assert.NotNull(local.TryGet(PropKey("m"), local.Now()));
+        await cache.RemoveByTagAsync("tenant:7", ct);
+        page = await harness.PageAsync(Props());
+        Assert.Equal(99, (int)page["props"]!["a"]!);
+        Assert.Equal(2, (int)page["props"]!["c"]!);
+    }
+
+    [Fact]
     public async Task A_duplicate_key_page_served_entirely_from_the_local_layer_records_one_lookup_per_distinct_key()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -1475,6 +1511,117 @@ public sealed class CachedPropsTests
         foreach (var (name, value) in values) Assert.Equal(value, (int)again["props"]![name]!);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_failed_remote_read_preserves_duplicate_local_hits_without_running_their_loader(bool batch)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new BulkRecordingStore();
+        var harness = new Harness(configureServices: s =>
+        {
+            s.AddSingleton<IInertiaCacheStore>(store);
+            s.AddInertiaLocalCache();
+        });
+        var duration = TimeSpan.FromMinutes(5);
+        var cache = harness.Services.GetRequiredService<IInertiaCache>();
+        await cache.SetPropAsync("local", 42, duration, cancellationToken: ct);
+        InertiaProp Local() => Prop(() => { _loads++; return 71; }).Cache("local", duration);
+        var props = new InertiaProps
+        {
+            ["first"] = Local(),
+            ["remote"] = Prop(() => 11).Cache("remote", duration),
+            ["again"] = Local(),
+        };
+        if (batch) props["other"] = Prop(() => 12).Cache("other", duration);
+        await harness.Services.GetRequiredService<InertiaCaching>().GetPropAsync(Local().Caching!, ct);
+        store.ReadGate = Task.FromException(new InvalidOperationException("store down"));
+        var page = await harness.PageAsync(props);
+        Assert.Equal(42, (int)page["props"]!["first"]!);
+        Assert.Equal(42, (int)page["props"]!["again"]!);
+        Assert.Equal(11, (int)page["props"]!["remote"]!);
+        if (batch) Assert.Equal(12, (int)page["props"]!["other"]!);
+        Assert.Equal(0, _loads);
+    }
+
+    [Theory]
+    [InlineData("expiry")]
+    [InlineData("max-age")]
+    [InlineData("replace")]
+    [InlineData("remove")]
+    [InlineData("unrelated")]
+    [InlineData("single")]
+    [InlineData("cancel")]
+    public async Task A_mixed_batch_rechecks_local_slots_when_the_store_fails(string change)
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var ct = cancellation.Token;
+        var time = new FakeTimeProvider();
+        var store = new BulkRecordingStore();
+        var harness = new Harness(timeProvider: time, configureServices: s =>
+        {
+            s.AddSingleton<IInertiaCacheStore>(store);
+            s.AddInertiaLocalCache();
+        });
+        var cache = harness.Services.GetRequiredService<IInertiaCache>();
+        var reader = harness.Services.GetRequiredService<InertiaCaching>();
+        var metrics = harness.Services.GetRequiredService<InertiaMetrics>();
+        var duration = change == "expiry" ? TimeSpan.FromSeconds(10) : TimeSpan.FromMinutes(5);
+        InertiaProp Cached(string key) => Prop(() => 71).Cache(key, duration);
+        var local = Cached("local");
+        await cache.SetPropAsync("local", 42, duration, staleFor: duration, cancellationToken: ct);
+        Assert.NotNull(await reader.GetPropAsync(local.Caching!, ct));
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.ReadGate = gate.Task;
+        var single = change == "single";
+        var pending = reader.GetPropsAsync(store, [Cached("z"), local, Cached(single ? "z" : "a"), local, Cached("z")], metrics, null, ct);
+        Assert.False(pending.IsCompleted);
+        store.ReadGate = Task.CompletedTask;
+        switch (change)
+        {
+            case "expiry":
+                time.Advance(duration);
+                break;
+            case "max-age":
+                time.Advance(TimeSpan.FromMinutes(1));
+                break;
+            case "single":
+                break;
+            case "replace":
+                await cache.SetPropAsync("local", 99, duration, cancellationToken: ct);
+                var newer = await reader.GetPropsAsync(store, [Cached("a"), local, Cached("z")], metrics, null, ct);
+                Assert.True(newer[1]!.Value.Json.Span.SequenceEqual("99"u8));
+                break;
+            case "cancel":
+                await cancellation.CancelAsync();
+                break;
+            default:
+                await cache.RemovePropAsync(change == "remove" ? "local" : "other", ct);
+                break;
+        }
+        var (listener, outcomes) = ListenToPropLookups(harness);
+        using (listener)
+        {
+            gate.SetException(new InvalidOperationException("store down"));
+            if (change == "cancel")
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+                Assert.Empty(outcomes);
+                return;
+            }
+            var hits = await pending;
+            Assert.Null(hits[0]);
+            Assert.Null(hits[2]);
+            Assert.Null(hits[4]);
+            Assert.Equal(hits[1], hits[3]);
+            if (change == "replace") Assert.True(hits[1]!.Value.Json.Span.SequenceEqual("99"u8));
+            else if (change is "unrelated" or "single") Assert.True(hits[1]!.Value.Json.Span.SequenceEqual("42"u8));
+            else Assert.Null(hits[1]);
+            if (single) Assert.Equal(["error", "fresh"], outcomes);
+            else Assert.Equal(["error", hits[1] is null ? "miss" : "fresh", "error"], outcomes);
+        }
+    }
+
     private sealed class BulkRecordingStore : IInertiaCacheStore, IInertiaBulkPropStore
     {
         private readonly RecordingStore _inner = new();
@@ -1482,6 +1629,7 @@ public sealed class CachedPropsTests
         public bool WaitForCancellation { get; init; }
         public bool BatchCancelled { get; private set; }
         public int IndividualReads { get; private set; }
+        public Task ReadGate { get; set; } = Task.CompletedTask;
 
         public async ValueTask<ReadOnlyMemory<byte>?[]> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
         {
@@ -1490,16 +1638,18 @@ public sealed class CachedPropsTests
                 try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); }
                 finally { BatchCancelled = cancellationToken.IsCancellationRequested; }
             }
+            await ReadGate;
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
             Batches.Add(keys);
             return keys.Select(key => _inner.Values.TryGetValue(key, out var value) ? (ReadOnlyMemory<byte>?)value : null).ToArray();
         }
 
-        public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+        public async ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
         {
             IndividualReads++;
-            return _inner.GetAsync(key, cancellationToken);
+            await ReadGate;
+            return await _inner.GetAsync(key, cancellationToken);
         }
         public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
             _inner.SetAsync(key, value, options, cancellationToken);

@@ -21,6 +21,7 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable, IDis
     private readonly ConcurrentDictionary<InertiaCacheKey, Entry> _entries = new();
     private readonly IInertiaLiveBackplane? _backplane;
     private readonly TimeProvider _time;
+    private readonly InertiaMetrics? _metrics;
     // Readers stay lock-free. Publish an entry and account for it in the same critical section as invalidations.
     private readonly Lock _writes = new();
     private long _generation; // bumped by every invalidation: a read that started before one is not kept
@@ -30,12 +31,15 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable, IDis
     public InertiaLocalCache(IServiceProvider services, TimeProvider time, long maxBytes, TimeSpan maxAge)
     {
         _backplane = services.GetService<IInertiaLiveBackplane>();
+        _metrics = services.GetService<InertiaMetrics>();
+        OwnPropCopies = services.GetService<Microsoft.Extensions.Options.IOptions<InertiaOptions>>()?.Value.Props.ReuseCachedIntegerJson == true;
         _time = time;
         MaxBytes = maxBytes;
         MaxAge = maxAge;
     }
 
     public long MaxBytes { get; }
+    internal bool OwnPropCopies { get; }
 
     public TimeSpan MaxAge { get; }
 
@@ -51,38 +55,69 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable, IDis
     /// <summary>What an entry is charged against <see cref="MaxBytes"/>.</summary>
     internal static long Cost(InertiaCacheKey key, int valueLength) => valueLength + EntryOverhead + 2L * key.Value.Length;
 
-    private sealed record Entry(byte[] Value, long FreshUntil, long Until, string[] Tags);
+    private record Entry(byte[] Value, long FreshUntil, long Until, string[] Tags);
+    private sealed record Observed(byte[] Value, long FreshUntil, long Until, string[] Tags) : Entry(Value, FreshUntil, Until, Tags)
+    {
+        internal volatile bool Reused;
+    }
 
     /// <summary>Read before a store read; pass to <see cref="Offer"/>.</summary>
     public long Generation => Volatile.Read(ref _generation);
+    internal event Action<InertiaCacheKey?, string?>? Invalidated;
 
-    public byte[]? TryGet(InertiaCacheKey key, long now) =>
-        _entries.TryGetValue(key, out var entry) && now < entry.FreshUntil && now < entry.Until ? entry.Value : null;
+    public byte[]? TryGet(InertiaCacheKey key, long now)
+    {
+        if (!_entries.TryGetValue(key, out var entry) || now >= entry.FreshUntil || now >= entry.Until) return null;
+        if (entry is Observed observed) observed.Reused = true;
+        return entry.Value;
+    }
 
     /// <summary>Keeps a value just read from the store, when it is fresh and no invalidation came since <paramref name="generation"/>.</summary>
     public void Offer(InertiaCacheKey key, string[] tags, ReadOnlyMemory<byte> value, long generation, long now)
     {
-        if (value.Length < 18 || value.Length > MaxBytes / 16 || generation != Generation) return;
+        var measuring = _metrics?.StorageEnabled == true;
+        if (measuring) _metrics!.Store(key.Kind, "local", "attempt");
+        var admitted = TryOffer(key, tags, value, generation, now);
+        if (measuring) _metrics!.Store(key.Kind, "local", admitted ? "admitted" : "rejected", value.Length);
+    }
+
+    private bool TryOffer(InertiaCacheKey key, string[] tags, ReadOnlyMemory<byte> value, long generation, long now)
+    {
+        if (value.Length < 18 || value.Length > MaxBytes / 16 || Cost(key, value.Length) > MaxBytes || generation != Generation) return false;
         var freshUntil = BinaryPrimitives.ReadInt64LittleEndian(value.Span[2..]);
-        if (now >= freshUntil) return;
+        if (now >= freshUntil || !CacheEntry.MatchesTags(key.Kind, value.Span, tags)) return false;
 
         // A raw Redis hit can be a slice of a larger reply. Only copy slices that qualify for admission.
-        var bytes = MemoryMarshal.TryGetArray(value, out var segment) && segment.Count == segment.Array!.Length
+        var bytes = !(OwnPropCopies && key.Kind == InertiaCacheEntryKind.Prop)
+            && MemoryMarshal.TryGetArray(value, out var segment) && segment.Count == segment.Array!.Length
             ? segment.Array : value.ToArray();
-        var entry = new Entry(bytes, freshUntil, now + (long)MaxAge.TotalMilliseconds, tags);
+        var until = now + (long)MaxAge.TotalMilliseconds;
+        var entry = _metrics?.RetentionEnabled == true
+            ? new Observed(bytes, freshUntil, until, tags) : new Entry(bytes, freshUntil, until, tags);
         lock (_writes)
         {
-            if (generation != _generation) return;
+            if (generation != _generation) return false;
             _entries.TryGetValue(key, out var old);
             _entries[key] = entry;
             _bytes += Cost(key, bytes.Length) - (old is null ? 0 : Cost(key, old.Value.Length));
-            if (_bytes > MaxBytes) Trim();
+            if (old is Observed previous) Evicted(key, previous);
+            if (entry is Observed) _metrics!.Retain(key.Kind, "local", Cost(key, bytes.Length));
+            if (_bytes > MaxBytes) Trim(now);
+            return true;
         }
     }
 
     // Evict in dictionary order down to a little under the budget: a deep trim (to 90%) made the offer that ran it take far longer.
-    private void Trim()
+    private void Trim(long now)
     {
+        // Bound time under the write lock even if most entries are live.
+        var probes = 64;
+        foreach (var pair in _entries)
+        {
+            if (now >= pair.Value.FreshUntil || now >= pair.Value.Until) Remove(pair.Key);
+            if (_bytes <= MaxBytes) return;
+            if (--probes == 0) break;
+        }
         foreach (var pair in _entries)
         {
             if (_bytes <= MaxBytes - MaxBytes / 64) return;
@@ -92,6 +127,7 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable, IDis
 
     public void InvalidateKey(InertiaCacheKey key)
     {
+        Invalidated?.Invoke(key, null);
         lock (_writes)
         {
             Interlocked.Increment(ref _generation);
@@ -99,19 +135,29 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable, IDis
         }
     }
 
-    /// <summary>Drops this instance's copy without failing reads in flight (a fill or refresh of this instance stored the key).</summary>
+    /// <summary>A completed fill or refresh supersedes a pending local offer. Its readers may finish without repopulating the old copy.</summary>
     public void Drop(InertiaCacheKey key)
     {
-        lock (_writes) Remove(key);
+        lock (_writes)
+        {
+            Interlocked.Increment(ref _generation);
+            Remove(key);
+        }
     }
 
     private void Remove(InertiaCacheKey key)
     {
-        if (_entries.TryRemove(key, out var old)) _bytes -= Cost(key, old.Value.Length);
+        if (!_entries.TryRemove(key, out var old)) return;
+        _bytes -= Cost(key, old.Value.Length);
+        if (old is Observed previous) Evicted(key, previous);
     }
+
+    private void Evicted(InertiaCacheKey key, Observed entry) =>
+        _metrics!.Retain(key.Kind, "local", -Cost(key, entry.Value.Length), !entry.Reused);
 
     public void InvalidateTag(string tag)
     {
+        Invalidated?.Invoke(null, tag);
         lock (_writes) Interlocked.Increment(ref _generation);
         // Scan outside the write lock. Remove only the exact entry observed by this scan.
         foreach (var pair in _entries)
@@ -126,9 +172,13 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable, IDis
 
     public void Clear()
     {
+        Invalidated?.Invoke(null, null);
         lock (_writes)
         {
             Interlocked.Increment(ref _generation);
+            if (_metrics?.RetentionEnabled == true)
+                foreach (var pair in _entries)
+                    if (pair.Value is Observed previous) Evicted(pair.Key, previous);
             _entries.Clear();
             _bytes = 0;
         }

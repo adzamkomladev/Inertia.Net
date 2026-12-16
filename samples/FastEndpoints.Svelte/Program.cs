@@ -25,6 +25,7 @@ builder.Services.AddSingleton(_ =>
     return connection;
 });
 builder.Services.AddDbContext<FeedDbContext>(options => options.UseSqlite(feedConnectionString));
+builder.Services.AddHttpContextAccessor();
 // CSRF: the Inertia client sends the XSRF-TOKEN cookie back as X-XSRF-TOKEN; UseInertiaAntiforgery() issues and validates it.
 builder.Services.AddAntiforgery(o => o.HeaderName = InertiaHeaders.XsrfToken);
 builder.Services.AddInertia(o =>

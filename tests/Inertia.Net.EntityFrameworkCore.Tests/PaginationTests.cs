@@ -17,6 +17,70 @@ public sealed class PaginationTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Fact]
+    public async Task Precognition_can_skip_an_unrelated_uniqueness_query_but_not_on_submit()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var http = new DefaultHttpContext();
+        http.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(new InertiaPrecognitionMetadata()), "test"));
+        http.Request.Headers[InertiaPrecognition.Header] = "true";
+        http.Request.Headers[InertiaPrecognition.ValidateOnlyHeader] = "email";
+        async Task<bool> Taken() => InertiaPrecognition.ShouldValidate(http.Request, "name", "tenant")
+            && await fixture.Db.Rows.AnyAsync(row => row.Name == "row01", Ct);
+        Assert.False(await Taken());
+        Assert.Empty(fixture.Sql.Commands);
+        http.Request.Headers[InertiaPrecognition.ValidateOnlyHeader] = "tenant";
+        Assert.True(await Taken());
+        Assert.Single(fixture.Sql.Commands);
+        http.Request.Headers.Remove(InertiaPrecognition.Header);
+        http.Request.Headers[InertiaPrecognition.ValidateOnlyHeader] = "email";
+        Assert.True(await Taken());
+        Assert.Equal(2, fixture.Sql.Commands.Count);
+    }
+
+    [Fact]
+    public async Task Compiled_cursor_matches_mixed_order_across_ties_directions_and_filters()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var db = fixture.Db;
+        var pager = InertiaCompiledPager.CreateCursor((Database context, bool __inertia_key) =>
+            context.Rows.AsNoTracking().Where(row => row.Flag == __inertia_key),
+            row => row.CreatedAt, row => row.Id, descending: true);
+        var order = new CursorOrder<Row>().Descending(row => row.CreatedAt).Ascending(row => row.Id);
+        async Task<CursorPage<Row>> Compare(bool flag, string? cursor)
+        {
+            var request = new CursorRequest(cursor, 3);
+            fixture.Sql.Commands.Clear();
+            var expected = await db.Rows.AsNoTracking().Where(row => row.Flag == flag).ToCursorPageAsync(order, request, "feed", Ct);
+            Assert.Single(fixture.Sql.Commands);
+            var actual = await pager.ToCursorPageAsync(db, flag, request, "feed", Ct);
+            Assert.Equal(2, fixture.Sql.Commands.Count);
+            Assert.Equal(expected.Data.Select(row => row.Id), actual.Data.Select(row => row.Id));
+            Assert.Equal(expected.GetScrollMetadata(), actual.GetScrollMetadata());
+            Assert.Equal(expected.HasMore, actual.HasMore);
+            Assert.All(actual.Data, row => Assert.Equal(flag, row.Flag));
+            return actual;
+        }
+
+        foreach (var flag in new[] { false, true })
+        {
+            var first = await Compare(flag, "malformed");
+            var second = await Compare(flag, first.NextCursor);
+            var previous = await Compare(flag, second.PreviousCursor);
+            Assert.Equal(first.Data.Select(row => row.Id), previous.Data.Select(row => row.Id));
+            var page = second;
+            while (page.NextCursor is { } cursor) page = await Compare(flag, cursor);
+        }
+        fixture.Sql.Commands.Clear();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            pager.ToCursorPageAsync(db, true, new CursorRequest(), ct: new CancellationToken(true)));
+        Assert.Empty(fixture.Sql.Commands);
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        fixture.Sql.OnReader = source.Cancel;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            pager.ToCursorPageAsync(db, true, new CursorRequest(), ct: source.Token));
+    }
+
     [Theory]
     [InlineData(1, 1, 10, true)]
     [InlineData(2, 11, 10, true)]

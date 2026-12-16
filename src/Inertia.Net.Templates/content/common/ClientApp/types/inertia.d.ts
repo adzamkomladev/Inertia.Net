@@ -18,7 +18,7 @@ export interface HomePage {
 }
 
 export interface TodosPage {
-  todos: Todo[]
+  todos?: Todo[]
   stats?: TodoStats
 }
 

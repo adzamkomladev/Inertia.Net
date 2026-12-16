@@ -3,11 +3,124 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Inertia.Net.Tests;
 
 public sealed class DevToolsRecorderTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Poll_and_live_refresh_explain_filtered_work_even_without_a_body(bool poll)
+    {
+        var harness = Recording(o =>
+        {
+            o.MaxResponseBytes = 0;
+            o.PartialPageBudgetBytes = 1;
+        });
+        var recorder = harness.Services.GetRequiredService<DevToolsRecorder>();
+        var context = harness.Context().AsPartial("stats,ignored", "ignored");
+        if (poll) context.Request.Headers["X-Inertia-Devtools-Poll"] = "true";
+        var capture = recorder.Begin(context)!;
+        var calls = 0;
+        var stats = Inertia.Prop(() => ++calls);
+        if (!poll) stats.Live(LiveChannel.Public("updates"), "Updated");
+        await Harness.ExecuteAsync(context, Inertia.Render("TestComponent", new InertiaProps
+        {
+            ["stats"] = stats,
+            ["unselected"] = Inertia.Prop(() => ++calls),
+            ["ignored"] = Inertia.Prop(() => ++calls),
+            ["eager"] = 42,
+        }));
+        await recorder.CompleteAsync(context, capture, false);
+        var entry = await ReadEntryAsync(harness, capture.Id);
+        Assert.Null(capture.PageJson);
+        Assert.Equal(1, calls);
+        var work = entry["propWork"]!;
+        Assert.Equal("only", (string?)work["unselected"]!["reason"]);
+        Assert.Equal("except", (string?)work["ignored"]!["reason"]);
+        Assert.Equal("eager", (string?)work["eager"]!["input"]);
+        Assert.Equal(0, (int?)work["unselected"]!["loaders"]);
+        Assert.Equal(1, (int?)work["stats"]!["loaders"]);
+        Assert.Equal(1, (int?)work["stats"]!["bytes"]);
+        Assert.Equal("bypass", (string?)work["stats"]!["outcome"]);
+        Assert.Contains(harness.Logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("partial page", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Cached_loader_and_initial_skips_are_measured_without_private_cache_identity()
+    {
+        var clock = new FakeTimeProvider();
+        var harness = new Harness(timeProvider: clock, environment: "Development",
+            configureServices: services => services.AddInertiaDevTools(o => o.FullPageBudgetBytes = 0));
+        var recorder = harness.Services.GetRequiredService<DevToolsRecorder>();
+        var calls = 0;
+        for (var i = 0; i < 3; i++)
+        {
+            if (i == 2) clock.Advance(TimeSpan.FromSeconds(65));
+            var context = harness.Context().AsInertia();
+            var capture = recorder.Begin(context)!;
+            await Harness.ExecuteAsync(context, Inertia.Render("Page", new InertiaProps
+            {
+                ["stats"] = Inertia.Prop(() => ++calls).Cache("tenant:private", TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)),
+                ["later"] = Inertia.Defer(() => ++calls),
+                ["extra"] = Inertia.Optional(() => ++calls),
+            }));
+            await recorder.CompleteAsync(context, capture, false);
+            var work = (await ReadEntryAsync(harness, capture.Id))["propWork"]!;
+            Assert.Equal(i switch { 0 => "miss", 1 => "fresh", _ => "stale" }, (string?)work["stats"]!["outcome"]);
+            Assert.Equal(i == 0 ? "loader" : "memory", (string?)work["stats"]!["layer"]);
+            Assert.Equal(i == 0 ? 1 : 0, (int?)work["stats"]!["loaders"]);
+            Assert.Equal("deferred", (string?)work["later"]!["reason"]);
+            Assert.Equal("optional", (string?)work["extra"]!["reason"]);
+            Assert.DoesNotContain("tenant:private", work.ToJsonString(), StringComparison.Ordinal);
+        }
+        Assert.Equal(1, calls);
+        Assert.Equal(3, harness.Logs.Entries.Count(e => e.Message.Contains("full page", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Reusing_a_sibling_after_a_refused_write_counts_one_loader()
+    {
+        var store = new CachedPropsTests.RecordingStore { FailWrites = true };
+        var harness = new Harness(environment: "Development", configureServices: services =>
+        {
+            services.AddSingleton<IInertiaCacheStore>(store);
+            services.AddInertiaDevTools();
+        });
+        var recorder = harness.Services.GetRequiredService<DevToolsRecorder>();
+        var context = harness.Context().AsInertia();
+        var capture = recorder.Begin(context)!;
+        var calls = 0;
+        InertiaProp Value() => Inertia.Prop(() => ++calls).Cache("shared", TimeSpan.FromMinutes(1));
+        await Harness.ExecuteAsync(context, Inertia.Render("Page", new InertiaProps { ["a"] = Value(), ["b"] = Value() }));
+        await recorder.CompleteAsync(context, capture, false);
+        var work = (await ReadEntryAsync(harness, capture.Id))["propWork"]!;
+        Assert.Equal(1, calls);
+        Assert.Equal(1, (int?)work["a"]!["loaders"]);
+        Assert.Equal(0, (int?)work["b"]!["loaders"]);
+        Assert.Equal("joined", (string?)work["b"]!["layer"]);
+    }
+
+    [Fact]
+    public async Task Wide_skipped_input_has_bounded_paths_and_records()
+    {
+        var harness = Recording();
+        var recorder = harness.Services.GetRequiredService<DevToolsRecorder>();
+        var context = harness.Context().AsPartial("selected");
+        var capture = recorder.Begin(context)!;
+        var wide = new InertiaProps { [new string('x', 1000)] = 1 };
+        for (var i = 0; i < 2000; i++) wide["key" + i] = i;
+        await Harness.ExecuteAsync(context, Inertia.Render("TestComponent", wide));
+        await recorder.CompleteAsync(context, capture, false);
+        var entry = await ReadEntryAsync(harness, capture.Id);
+        Assert.True((bool?)entry["propWorkTruncated"]);
+        var work = entry["propWork"]!.AsObject();
+        Assert.Equal(DevToolsCapture.MaxPaths, work.Count);
+        Assert.All(work, pair => Assert.True(pair.Key.Length <= DevToolsCapture.MaxPathLength));
+    }
+
     [Theory]
     [InlineData("always", "", false)]
     [InlineData("optional", "", false)]
@@ -175,6 +288,11 @@ public sealed class DevToolsRecorderTests
         entry["http"]!.AsObject().Remove("requestHeaders");
         entry["http"]!.AsObject().Remove("responseHeaders");
         entry.Remove("renderSource");
+        var work = entry["propWork"]!;
+        Assert.Null(work["user"]!["bytes"]);
+        Assert.Null(work["user.password"]);
+        Assert.Equal(5, (int?)work["user.name"]!["bytes"]);
+        entry.Remove("propWork");
 
         // The browser got the real values; the entry has each sensitive value replaced and nothing else changed.
         Assert.Contains("hunter2", body, StringComparison.Ordinal);

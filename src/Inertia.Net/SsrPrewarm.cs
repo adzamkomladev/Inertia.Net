@@ -36,6 +36,8 @@ public interface IInertiaSsrPrewarmer
 internal sealed class InertiaPrewarmFeature
 {
     public static readonly InertiaPrewarmFeature Instance = new();
+
+    internal SsrPrewarmAttempt? Attempt { get; init; }
 }
 
 /// <summary>
@@ -44,7 +46,7 @@ internal sealed class InertiaPrewarmFeature
 /// and serves <see cref="IInertiaSsrPrewarmer"/>.
 /// </summary>
 internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMonitor<InertiaOptions> options, ILogger<SsrPrewarmer> logger)
-    : IInertiaSsrPrewarmer, IStartupFilter, IHostedService, IDisposable
+    : IInertiaSsrPrewarmer, IInertiaSsrPrewarmDiagnostics, IStartupFilter, IHostedService, IDisposable
 {
     internal const string Header = "X-Inertia-Prewarm";
     private static readonly TimeSpan ReadyWait = TimeSpan.FromSeconds(60);
@@ -52,6 +54,10 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
     private readonly CancellationTokenSource _stopping = new();
     private RequestDelegate? _pipeline;
     private Task? _warming;
+    private SsrPrewarmScheduler? _scheduler;
+    private int _disposed;
+
+    public IReadOnlyList<SsrPrewarmStatus> GetStatus() => _scheduler?.GetStatus() ?? [];
 
     // shortcut: startup filters registered before AddInertia (the host's host filtering and forwarded headers among them) wrap this one,
     // so prewarm requests skip them; being outermost would make host filtering reject prewarm on apps that restrict AllowedHosts. Send
@@ -69,9 +75,22 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
     public Task StartAsync(CancellationToken cancellationToken)
     {
         if (InertiaTypeScriptWriter.IsGenerateOnly) return Task.CompletedTask;
-        var paths = Mounts().SelectMany(name => options.Get(name).Ssr.Cache.PrewarmPaths).Distinct(StringComparer.Ordinal).ToArray();
-        if (paths.Length == 0) return Task.CompletedTask;
-        services.GetRequiredService<IHostApplicationLifetime>().ApplicationStarted.Register(() => _warming = Task.Run(() => RunAsync(paths)));
+        var mounts = Mounts().Where(name => options.Get(name).Ssr is { Mode: not SsrMode.Disabled, Cache.PrewarmPaths.Count: > 0 }).ToArray();
+        if (mounts.Length == 0) return Task.CompletedTask;
+        services.GetRequiredService<IHostApplicationLifetime>().ApplicationStarted.Register(() =>
+        {
+            var (scheme, host) = Origin();
+            var origin = new Uri($"{scheme}://{host}");
+            var targets = mounts.SelectMany(name =>
+            {
+                var cache = options.Get(name).Ssr.Cache;
+                return cache.PrewarmPaths.Distinct(StringComparer.Ordinal)
+                    .Select(path => new SsrPrewarmScheduler.Target(name, cache.PrewarmOrigin ?? origin, path, cache));
+            }).ToArray();
+            _scheduler = new SsrPrewarmScheduler(services, targets, options.CurrentValue.Ssr.Cache.PrewarmConcurrency, VisitAsync);
+            var stopping = _stopping.Token;
+            _warming = Task.Run(() => RunAsync(_scheduler, stopping));
+        });
         return Task.CompletedTask;
     }
 
@@ -85,19 +104,23 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
     }
 
     /// <summary>The startup warm-up of <see cref="SsrCacheOptions.PrewarmPaths"/>; completed when there is none.</summary>
-    internal Task Warming => _warming ?? Task.CompletedTask;
+    internal Task Warming => _scheduler?.InitialPass.Task ?? Task.CompletedTask;
 
     private HashSet<string> Mounts() => services.GetService<InertiaMounts>()?.Names ?? [Options.DefaultName];
 
-    public void Dispose() => _stopping.Dispose();
-
-    private async Task RunAsync(string[] paths)
+    public void Dispose()
     {
-        var stopping = _stopping.Token;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _stopping.Cancel();
+        _stopping.Dispose();
+    }
+
+    private async Task RunAsync(SsrPrewarmScheduler scheduler, CancellationToken stopping)
+    {
         try
         {
             await WaitForSsrAsync(stopping);
-            await WarmAsync(paths, stopping);
+            await scheduler.RunAsync(stopping);
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
@@ -106,20 +129,43 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
         {
             LogWarmFailed(logger, ex, "(all)", null);
         }
+        finally
+        {
+            scheduler.InitialPass.TrySetResult();
+        }
+    }
+
+    private async Task VisitAsync(SsrPrewarmScheduler.Target target, SsrPrewarmAttempt attempt, CancellationToken token)
+    {
+        var status = await RequestAsync(_pipeline!, services.GetRequiredService<IHttpContextFactory>(),
+            target.Origin.Scheme, target.Origin.Authority, target.Path, token, new InertiaPrewarmFeature { Attempt = attempt });
+        if (status is >= 200 and < 300)
+        {
+            if (attempt.Publish is { } publish && attempt.IsCurrent) await publish();
+            return;
+        }
+        attempt.Result = status switch
+        {
+            >= 300 and < 400 => "redirect",
+            >= 400 and < 500 and not (408 or 429) => "skipped",
+            _ => "failed",
+        };
+        LogWarmFailed(logger, null, target.Path, status);
     }
 
     // A managed Node process starts with the app: warming before it is ready would only cache nothing.
     private async Task WaitForSsrAsync(CancellationToken cancellationToken)
     {
-        var started = TimeProvider.System.GetTimestamp();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var started = clock.GetTimestamp();
         foreach (var name in Mounts())
         {
             var ssr = options.Get(name).Ssr;
-            if (ssr.Mode == SsrMode.Disabled || (ssr.NodeProcess is null && ssr.EngineFactory is null)) continue;
+            if (ssr.Mode == SsrMode.Disabled || ssr.Cache.PrewarmPaths.Count == 0 || (ssr.NodeProcess is null && ssr.EngineFactory is null)) continue;
             var process = name.Length == 0 ? services.GetRequiredService<SsrNodeProcess>() : services.GetRequiredKeyedService<SsrNodeProcess>(name);
-            while (!process.IsReady && !process.RendersThroughDevServer && TimeProvider.System.GetElapsedTime(started) < ReadyWait)
+            while (!process.IsReady && !process.RendersThroughDevServer && clock.GetElapsedTime(started) < ReadyWait)
             {
-                await Task.Delay(100, cancellationToken);
+                await Task.Delay(TimeSpan.FromMilliseconds(100), clock, cancellationToken);
             }
         }
     }
@@ -139,7 +185,7 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
 
         var pipeline = _pipeline ?? throw new InvalidOperationException("The app has not built its request pipeline yet: warm pages once it has started.");
         var contexts = services.GetRequiredService<IHttpContextFactory>();
-        var (scheme, host) = Origin();
+        var (scheme, host) = options.CurrentValue.Ssr.Cache.PrewarmOrigin is { } origin ? (origin.Scheme, origin.Authority) : Origin();
 
         // Not in the caller's execution context: creating a request context would replace the caller's IHttpContextAccessor.HttpContext.
         using (ExecutionContext.SuppressFlow())
@@ -161,8 +207,7 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
     }
 
     // An address the server listens on, HTTPS first (HTTPS redirection would redirect an HTTP request), so host filtering and absolute
-    // URLs see the app's own origin. shortcut: behind a TLS-terminating proxy with HTTPS redirection and no HTTPS listener, prewarm
-    // requests are redirected (and logged); add an origin option if that comes up.
+    // URLs see the app's own origin. PrewarmOrigin overrides this behind a proxy.
     private (string Scheme, string Host) Origin()
     {
         var addresses = services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses ?? [];
@@ -175,7 +220,7 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
     }
 
     internal static async Task<int> RequestAsync(RequestDelegate pipeline, IHttpContextFactory contexts, string scheme, string host, string path,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, InertiaPrewarmFeature? feature = null)
     {
         var query = path.IndexOf('?', StringComparison.Ordinal);
         var request = new HttpRequestFeature
@@ -196,7 +241,7 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
         features.Set<IHttpResponseFeature>(response);
         features.Set<IHttpResponseBodyFeature>(new StreamResponseBodyFeature(Stream.Null));
         features.Set<IHttpRequestLifetimeFeature>(new HttpRequestLifetimeFeature { RequestAborted = cancellationToken });
-        features.Set(InertiaPrewarmFeature.Instance);
+        features.Set(feature ?? InertiaPrewarmFeature.Instance);
         var context = contexts.Create(features);
         try
         {

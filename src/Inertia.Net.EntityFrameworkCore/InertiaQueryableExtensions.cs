@@ -150,7 +150,7 @@ public static class InertiaQueryableExtensions
             throw new InvalidOperationException("Cursor pagination applies its own ordering; remove OrderBy before calling ToCursorPageAsync.");
     }
 
-    private readonly struct CompositeEncoder<T, TKey, TTie>(Func<T, TKey> key, Func<T, TTie> tieBreaker) : ICursorEncoder<T>
+    internal readonly struct CompositeEncoder<T, TKey, TTie>(Func<T, TKey> key, Func<T, TTie> tieBreaker) : ICursorEncoder<T>
     {
         public string Encode(T row, CursorDirection direction) => CursorCodec.Encode(new Cursor<TKey>(direction, key(row)), tieBreaker(row));
     }

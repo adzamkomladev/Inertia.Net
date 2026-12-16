@@ -46,6 +46,17 @@ grep -qF 'preview?: boolean | null | undefined' "$T/routes.ts" || fail "generate
 # A rendered page varies on every header that selects its content (InertiaHeaders.PageVary).
 PAGE_VARY='X-Inertia, X-Inertia-Version, X-Inertia-Partial-Component, X-Inertia-Partial-Data, X-Inertia-Partial-Except, X-Inertia-Reset, X-Inertia-Except-Once-Props, X-Inertia-Error-Bag, X-Inertia-Infinite-Scroll-Merge-Intent, Purpose'
 
+# The first gzip visit fills a compressed entry; identity must have its own fill.
+for _ in 1 2; do
+  req GET /public-output/ --compressed -H 'Accept-Encoding: gzip' -H 'X-Inertia: true' -H 'X-Inertia-Version: admin-1'
+  status_is 200
+  header_is Content-Encoding gzip
+  has '"visit":1'
+done
+req GET /public-output/ -H 'X-Inertia: true' -H 'X-Inertia-Version: admin-1'
+status_is 200
+has '"visit":2'
+
 # 1. First visit: HTML with the page script, Vite tags and view data.
 req GET /
 status_is 200

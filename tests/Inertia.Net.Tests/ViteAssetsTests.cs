@@ -152,6 +152,57 @@ public sealed class ViteAssetsTests : IDisposable
     }
 
     [Fact]
+    public void Page_import_hints_only_follow_static_javascript_once_and_leave_styles_to_vite()
+    {
+        Manifest("""
+            {
+              "app": {"file":"app.js","imports":["vendor"],"dynamicImports":["Home","Admin"]},
+              "vendor": {"file":"vendor.js"},
+              "Home": {"file":"home.js","isDynamicEntry":true,"imports":["app","missing","layout","style","vendor","alias"],"css":["home.css"]},
+              "layout": {"file":"layout.mjs","imports":["nested","vendor"],"dynamicImports":["Admin"],"integrity":"sha384-layout","css":["layout.css"]},
+              "alias": {"file":"layout.mjs"},
+              "nested": {"file":"nested.js","imports":["Home","layout"]},
+              "style": {"file":"style.css","imports":["Admin"]},
+              "Admin": {"file":"admin.js","isDynamicEntry":true}
+            }
+            """);
+        var options = new InertiaOptions { CspNonce = _ => "abc" };
+        options.Vite.AssetBaseUrl = "https://cdn.example/site/";
+        options.Vite.Integrity = true;
+        options.Vite.PageModule = static c => c;
+        var environment = new TestHostEnvironment(_root.Path, "Production");
+        string[] Tags() => Lines(System.Text.Encoding.UTF8.GetString(new ViteAssets(Options.Create(options), environment, _time)
+            .RenderTagsUtf8(Ctx(), ["app"], "app", "Home")));
+
+        var original = Tags();
+        Assert.Equal(3, original.Length);
+        options.Vite.PreloadPageImports = true;
+        Assert.Equal([
+            .. original,
+            """<link rel="modulepreload" nonce="abc" href="https://cdn.example/site/layout.mjs" integrity="sha384-layout">""",
+            """<link rel="modulepreload" nonce="abc" href="https://cdn.example/site/nested.js">"""
+        ], Tags());
+    }
+
+    [Fact]
+    public void Page_import_walk_is_bounded_even_on_a_deep_chain_and_skips_unsplit_builds()
+    {
+        var imports = Enumerable.Range(0, 300).Select(i => $$""" "{{i}}":{"file":"{{i}}.js","imports":["{{i + 1}}"]}""");
+        Manifest("""{"app":{"file":"app.js","dynamicImports":["Home"]},"Home":{"file":"home.js","isDynamicEntry":true,"imports":["0"]},"""
+            + string.Join(',', imports) + "}");
+        var vite = Create(o =>
+        {
+            o.PageModule = static c => c;
+            o.PreloadPageImports = true;
+        });
+        string Tags(string component) => System.Text.Encoding.UTF8.GetString(vite.RenderTagsUtf8(Ctx("/site"), ["app"], "app", component));
+
+        Assert.Contains("/site/build/255.js", Tags("Home"), StringComparison.Ordinal);
+        Assert.DoesNotContain("/site/build/256.js", Tags("Home"), StringComparison.Ordinal);
+        Assert.DoesNotContain("modulepreload", Tags("app"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Current_page_module_preloads_once_and_other_dynamic_entries_still_prefetch()
     {
         Manifest("""

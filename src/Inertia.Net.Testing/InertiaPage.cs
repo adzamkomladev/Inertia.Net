@@ -221,14 +221,14 @@ public sealed partial class InertiaPage
         return ReloadAsync(client, "X-Inertia-Partial-Data", paths);
     }
 
-    private async Task<InertiaPage> ReloadAsync(HttpClient client, string header, string[] paths)
+    private async Task<InertiaPage> ReloadAsync(HttpClient client, string header, string[] paths, CancellationToken cancellationToken = default)
     {
         using var response = await client.InertiaGetAsync(Url, Version, r =>
         {
             r.Headers.TryAddWithoutValidation("X-Inertia-Partial-Component", Component);
             r.Headers.TryAddWithoutValidation(header, string.Join(',', paths));
-        });
-        return await ParseAsync(response);
+        }, cancellationToken);
+        return await ParseAsync(response, cancellationToken);
     }
 
     [GeneratedRegex(@"<script\b([^>]*)>(.*?)</script>", RegexOptions.Singleline | RegexOptions.IgnoreCase)]

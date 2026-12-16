@@ -9,6 +9,39 @@ namespace Inertia.Net.Tests;
 /// <summary>The SSR response cache (<see cref="SsrCacheOptions"/>, <see cref="InertiaResult.WithSsrCache"/>).</summary>
 public sealed class SsrCacheTests
 {
+    [Fact]
+    public async Task A_slow_loader_is_still_visible_on_a_fresh_render_hit()
+    {
+        var handler = new CountingHandler();
+        var harness = new Harness(o =>
+        {
+            o.Ssr.Mode = SsrMode.Preferred;
+            o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1);
+        }, configureServices: services =>
+        {
+            services.AddInertiaDevTools(o => o.Enabled = true);
+            services.AddHttpClient(SsrGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+        });
+        var recorder = harness.Services.GetRequiredService<DevToolsRecorder>();
+        var calls = 0;
+        for (var i = 0; i < 2; i++)
+        {
+            var context = harness.Context();
+            var capture = recorder.Begin(context)!;
+            await Harness.ExecuteAsync(context, Render("Home", new InertiaProps
+            {
+                ["stats"] = Prop(async ct => { calls++; await Task.Delay(20, ct); return 42; }),
+            }));
+            if (i == 1)
+            {
+                Assert.Equal("fresh", capture.RenderOutcome);
+                Assert.True((double)capture.PropMetadata["stats"]["durationMs"]! >= 10);
+            }
+        }
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(2, calls);
+    }
+
     private sealed class CountingHandler : HttpMessageHandler
     {
         public int Calls;
@@ -78,6 +111,39 @@ public sealed class SsrCacheTests
             return key;
         })));
         Assert.All(keys, key => Assert.Equal(expected, key));
+    }
+
+    [Fact]
+    public async Task A_mixed_rollout_can_restore_each_render_revision_without_reusing_another_bundles_html()
+    {
+        var (original, originalRenderer) = Create(c => c.Duration = TimeSpan.FromMinutes(1));
+        var shared = original.Services.GetRequiredService<IInertiaCacheStore>();
+        var renderer = new CountingHandler();
+        Harness Deploy(string revision) => new(o =>
+        {
+            o.Ssr.Mode = SsrMode.Preferred;
+            o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1);
+            o.Ssr.Cache.RenderRevision = revision;
+        }, null, s =>
+        {
+            s.AddSingleton(shared);
+            s.AddHttpClient(SsrGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => renderer);
+        });
+        Assert.Contains("render 1", await RenderAsync(original), StringComparison.Ordinal);
+        Assert.Contains("render 1", await RenderAsync(Deploy("blue")), StringComparison.Ordinal);
+        Assert.Contains("render 2", await RenderAsync(Deploy("green")), StringComparison.Ordinal);
+        Assert.Contains("render 1", await RenderAsync(Deploy("blue")), StringComparison.Ordinal);
+        Assert.Contains("render 1", await RenderAsync(original), StringComparison.Ordinal);
+        Assert.Equal(1, originalRenderer.Calls);
+        Assert.Equal(2, renderer.Calls);
+        var request = original.Context().Request;
+        request.QueryString = new("?x=1&x=2");
+        var key = InertiaCaching.SsrKey(null, "{}"u8, "blue", request);
+        request.QueryString = new("?x=2&x=1");
+        Assert.NotEqual(key, InertiaCaching.SsrKey(null, "{}"u8, "blue", request));
+        request.QueryString = new("?x=1&x=2");
+        request.Host = new("tenant.example");
+        Assert.NotEqual(key, InertiaCaching.SsrKey(null, "{}"u8, "blue", request));
     }
 
     [Fact]

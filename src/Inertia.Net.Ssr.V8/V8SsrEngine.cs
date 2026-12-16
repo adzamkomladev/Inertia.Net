@@ -11,7 +11,10 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
 {
     private static readonly Meter Meter = new("Inertia.Net.Ssr.V8");
     private static readonly Counter<long> Replacements = Meter.CreateCounter<long>("inertia.ssr.v8.worker.replacements");
-    private readonly BlockingCollection<Job> _jobs = new(options.Workers);
+    private readonly BlockingCollection<Job> _jobs = new(ssr.ExperimentalAdaptivePool?.MaxWorkers ?? options.Workers);
+    private SsrAdaptivePool<Worker>? _adaptive;
+    private byte[]? _warmPage;
+    internal int WarmWorkers => _workers.Count(w => w.Warm) + (_adaptive?.Snapshot().Count(w => w.Warm) ?? 0);
     private readonly Lock _lifecycle = new();
     private Worker[] _workers = [];
     private byte[] _source = [];
@@ -32,7 +35,8 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
         }
 
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        startup.CancelAfter(options.StartupTimeout);
+        startup.CancelAfter(ssr.Warmup is not null && ssr.WorkerWarmupTimeout < options.StartupTimeout
+            ? ssr.WorkerWarmupTimeout : options.StartupTimeout);
         try
         {
             if (V8Native.AbiVersion() != V8Native.Abi)
@@ -40,11 +44,15 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
 
             var source = await File.ReadAllBytesAsync(Path.GetFullPath(options.BundlePath, contentRoot), startup.Token)
                 .ConfigureAwait(false);
+            if (ssr.Warmup is { } warmup)
+            {
+                _warmPage = await warmup.CaptureAsync(startup.Token).ConfigureAwait(false);
+            }
             lock (_lifecycle)
             {
                 if (_stopping) return;
                 _source = source;
-                _workers = new Worker[options.Workers];
+                _workers = new Worker[ssr.ExperimentalAdaptivePool?.MinWorkers ?? options.Workers];
                 for (var i = 0; i < _workers.Length; i++) _workers[i] = new Worker(this, i, startup.Token);
                 foreach (var worker in _workers) worker.Start();
             }
@@ -53,7 +61,15 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
             startup.Token.ThrowIfCancellationRequested();
             lock (_lifecycle)
             {
-                if (!_stopping) _ready = true;
+                if (_stopping) return;
+                if (ssr.ExperimentalAdaptivePool is not null)
+                    _adaptive = new(ssr, Name, options.StartupTimeout, token =>
+                    {
+                        var worker = new Worker(this, -1, token);
+                        worker.Start();
+                        return worker;
+                    }, static worker => worker.Started, () => _jobs.Count > 0);
+                _ready = true;
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -69,6 +85,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
             LogStartupFailure(logger, startup.IsCancellationRequested ? "The V8 bundle startup deadline elapsed."
                 : "The V8 native library or bundle could not be initialized.", error);
         }
+        finally { _warmPage = null; }
     }
 
     public ValueTask<SsrEngineResult> RenderAsync(ReadOnlyMemory<byte> pageJson, CancellationToken cancellationToken)
@@ -99,6 +116,8 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
             if (_stopping) return;
             _ready = false;
             _stopping = true;
+            _adaptive?.Dispose();
+            if (_adaptive is not null) _workers = [.. _workers, .. _adaptive.Snapshot()];
             _jobs.CompleteAdding();
             foreach (var worker in _workers) worker.Stop();
             while (_jobs.TryTake(out var job))
@@ -155,10 +174,13 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
         private readonly Lock _nativeLock = new();
         private nint _native;
         private volatile bool _stopping;
+        private readonly bool _extra;
+        public volatile bool Warm;
 
         public Worker(V8SsrEngine engine, int index, CancellationToken startup)
         {
             _engine = engine;
+            _extra = index < 0;
             _startup = startup;
             _thread = new Thread(Run, 8 * 1024 * 1024) { Name = $"Inertia V8 {index}", IsBackground = true };
         }
@@ -186,12 +208,15 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
 
         private void Run()
         {
+            var ssr = _engine.Settings;
             try
             {
                 Create(_startup);
+                WarmGeneration(!_extra, _startup);
+                SsrWorkerMetrics.State(ssr, _engine.Name, "ready", 1);
                 _started.SetResult();
 
-                foreach (var job in _engine._jobs.GetConsumingEnumerable())
+                foreach (var job in _extra ? _engine._adaptive!.Consume(this, _engine._jobs) : _engine._jobs.GetConsumingEnumerable())
                 {
                     if (!job.TryTake()) continue;
                     if (_stopping)
@@ -202,6 +227,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
 
                     SsrEngineResult result;
                     bool replace;
+                    SsrWorkerMetrics.State(ssr, _engine.Name, "busy", 1);
                     try
                     {
                         result = Render(job, out replace);
@@ -213,14 +239,21 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
                     }
 
                     // Native code no longer uses the input buffer or the render's cancellation callback.
+                    SsrWorkerMetrics.State(ssr, _engine.Name, "busy", -1);
+                    var recovering = replace && ssr.Warmup is not null ? ssr.WorkerLimiter : null;
+                    recovering?.Recovering(1);
                     job.Completion.SetResult(result);
-                    if (replace && !_stopping)
+                    try
                     {
+                        if (!replace || _stopping) continue;
                         Release();
                         using var timeout = new CancellationTokenSource(_engine.StartupTimeout);
                         Create(timeout.Token);
+                        WarmGeneration(false, timeout.Token);
                         Replacements.Add(1);
+                        SsrWorkerMetrics.Event(ssr, _engine.Name, "replacement");
                     }
+                    finally { recovering?.Recovering(-1); }
                 }
             }
             catch (Exception error)
@@ -233,7 +266,22 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
             }
             finally
             {
+                if (Started.IsCompletedSuccessfully) SsrWorkerMetrics.State(ssr, _engine.Name, "ready", -1);
+                SsrWorkerMetrics.State(ssr, _engine.Name, "retiring", 1);
                 Release();
+                SsrWorkerMetrics.State(ssr, _engine.Name, "retiring", -1);
+            }
+        }
+
+        private void WarmGeneration(bool initial, CancellationToken token)
+        {
+            var ssr = _engine.Settings;
+            if (ssr.Warmup is not { } warmup) return;
+            Warm = warmup.Run(_engine.Name, _engine._warmPage, initial, (bytes, ct) => Render(new Job(bytes, ct), out _), token);
+            if (!Warm)
+            {
+                Release();
+                Create(token);
             }
         }
 
@@ -261,6 +309,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
 
         private void Release()
         {
+            Warm = false;
             nint worker;
             lock (_nativeLock)
             {
@@ -311,6 +360,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
     }
 
     private TimeSpan StartupTimeout => options.StartupTimeout;
+    private SsrOptions Settings => ssr;
     private long HeapLimitBytes => options.HeapLimitBytes;
     private int MaxResponseBytes => (int)Math.Min(ssr.MaxResponseBytes, int.MaxValue);
     private bool LogJavaScriptConsole => options.LogJavaScriptConsole;

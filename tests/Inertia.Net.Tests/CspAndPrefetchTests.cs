@@ -125,7 +125,65 @@ public sealed class CspAndPrefetchTests : IDisposable
             StringComparison.Ordinal);
         Assert.Contains("for(let i=0;i<2;i++)next()", script, StringComparison.Ordinal);
         Assert.Contains("l.rel='prefetch'", script, StringComparison.Ordinal);
+        Assert.Contains("if(navigator.connection?.saveData)return", script, StringComparison.Ordinal);
         Assert.EndsWith("</script>\n", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Page_allowlists_are_isolated_without_page_modules_and_cannot_widen_the_global_selection()
+    {
+        var vite = Create(o =>
+        {
+            o.Vite.Prefetch = VitePrefetch.Waterfall;
+            o.Vite.PrefetchEntries = ["src/pages/Home.tsx", "src/pages/Users.tsx"];
+            o.Vite.PrefetchEntriesForPage = page => page switch
+            {
+                "Dashboard" => ["src/pages/Users.tsx", "src/pages/Deep.tsx"],
+                "Users" => ["src/pages/Home.tsx"],
+                "Empty" => [],
+                _ => null
+            };
+        });
+        string Tags(string? page) => System.Text.Encoding.UTF8.GetString(vite.RenderTagsUtf8(Context(), ["src/app.tsx"], "src/app.tsx", page));
+
+        Assert.Contains("""q=["/build/assets/Users-4.js","/build/assets/Users-4.css"]""", Tags("Dashboard"), StringComparison.Ordinal);
+        Assert.Contains("""q=["/build/assets/Home-3.js","/build/assets/chart-6.js"]""", Tags("Users"), StringComparison.Ordinal);
+        Assert.DoesNotContain("prefetch", Tags("Empty"), StringComparison.Ordinal);
+        Assert.DoesNotContain("prefetch", Tags("Unknown"), StringComparison.Ordinal);
+        Assert.DoesNotContain("prefetch", Tags(null), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(VitePrefetch.Waterfall, 1)]
+    [InlineData(VitePrefetch.Aggressive, 2)]
+    public void Prefetch_budget_counts_styles_but_not_current_page_preloads(VitePrefetch mode, int parallel)
+    {
+        var vite = Create(o =>
+        {
+            o.Vite.PageModule = _ => "src/pages/Home.tsx";
+            o.Vite.PreloadPageImports = true;
+            o.Vite.Prefetch = mode;
+            o.Vite.PrefetchConcurrency = 1;
+            o.Vite.PrefetchMaxFiles = 2;
+        });
+        var tags = System.Text.Encoding.UTF8.GetString(vite.RenderTagsUtf8(Context(), ["src/app.tsx"], "src/app.tsx", "Home"));
+        Assert.Contains("""rel="modulepreload" href="/build/assets/chart-6.js""", tags, StringComparison.Ordinal);
+        Assert.Contains("""q=["/build/assets/Users-4.js","/build/assets/Users-4.css"]""", tags, StringComparison.Ordinal);
+        Assert.Contains($"for(let i=0;i<{parallel};i++)next()", tags, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Zero_budget_disables_prefetch_and_negative_budgets_are_invalid()
+    {
+        var vite = Create(o =>
+        {
+            o.Vite.Prefetch = VitePrefetch.Aggressive;
+            o.Vite.PrefetchMaxFiles = 0;
+        });
+        Assert.DoesNotContain("prefetch", vite.RenderTags(Context(), "src/app.tsx"), StringComparison.Ordinal);
+        var options = new InertiaOptions();
+        options.Vite.PrefetchMaxFiles = -1;
+        Assert.Contains("Vite.PrefetchMaxFiles must be non-negative.", new InertiaOptionsValidator().Validate(null, options).Failures!);
     }
 
     [Fact]

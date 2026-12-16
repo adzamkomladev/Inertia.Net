@@ -19,7 +19,7 @@ using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 namespace Inertia.Net;
 
 /// <summary>Writes the page object (protocol §1) into a pooled buffer. Singleton; holds no per-request state.</summary>
-internal sealed class InertiaPageWriter
+internal sealed partial class InertiaPageWriter
 {
     private static readonly JavaScriptEncoder HtmlSafeEncoder = CreateHtmlSafeEncoder();
 
@@ -232,7 +232,9 @@ internal sealed class InertiaPageWriter
             // The props writer filters on the partial headers alone (X-Inertia is not required), so skipping factories follows the same rule.
             var filtered = string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
             var onlyIndexed = filtered && propsWriter.IndexOnly(request.Only);
-            var entries = BuildProps(httpContext, feature, props, request, pooledEntries, filtered, onlyIndexed ? propsWriter : null,
+            var capture = DevToolsRecorder.Recording ? httpContext.Features.Get<DevToolsCapture>() : null;
+            if (capture is null && Metrics.PropWorkEnabled) capture = new DevToolsCapture("", 0, 0) { MetricsOnly = true };
+            var entries = BuildProps(httpContext, feature, props, request, pooledEntries, filtered, onlyIndexed ? propsWriter : null, capture,
                 out var sharedCount, out var hasDotKey, out var defaultShares);
             if (hasDotKey)
             {
@@ -243,7 +245,7 @@ internal sealed class InertiaPageWriter
             // answers later, and again once a render meets one.
             var plan = (InertiaProp.ParallelUsed || Caching.SawPendingRead || Caching.Store is IInertiaBulkPropStore) && hints?.UsesParallel != false;
             var writer = propsWriter.Begin(buffer, htmlSafe, request, component, plan, httpContext.RequestServices, httpContext.RequestAborted,
-                capture: DevToolsRecorder.Recording ? httpContext.Features.Get<DevToolsCapture>() : null);
+                capture: capture);
 
             writer.WriteStartObject();
             writer.WriteString(ComponentName, component);
@@ -300,6 +302,12 @@ internal sealed class InertiaPageWriter
             writer.WriteEndObject();
             writer.Flush();
             if (htmlSafe) buffer.EscapeHtmlScriptData();
+            if (capture is not null)
+            {
+                capture.Partial = filtered;
+                capture.Measure(buffer.WrittenMemory.Span);
+                if (Metrics.PropWorkEnabled) capture.RecordMetrics(Metrics, Options.Mount);
+            }
             RecordHints(component, hints, buffer, partial, propsWriter.SawParallel);
             return buffer;
         }
@@ -679,7 +687,7 @@ internal sealed class InertiaPageWriter
     // first sharedProps entries are the shared ones. Synchronous, so the Set local function captures its locals in a stack struct
     // instead of a heap closure.
     private List<PropEntry> BuildProps(HttpContext httpContext, InertiaFeature? feature, object? props, InertiaRequest request, List<PropEntry> entries, bool partial, PropsWriter? onlyIndex,
-        out int sharedProps, out bool dotKeys, out bool defaultShares)
+        DevToolsCapture? capture, out int sharedProps, out bool dotKeys, out bool defaultShares)
     {
         var propCount = props switch
         {
@@ -688,7 +696,6 @@ internal sealed class InertiaPageWriter
             _ => 16,
         };
         var sharedCapacity = 1 + Options.SharedProps.Count + (feature?.SharedProps?.Count ?? 0);
-        entries.EnsureCapacity(sharedCapacity + propCount);
 
         // Page props come from one dictionary or object, so their keys are unique: a key can only collide with an earlier
         // errors/shared entry. Measurements favor indexing only for large pages with dozens of shared keys.
@@ -701,6 +708,8 @@ internal sealed class InertiaPageWriter
         // does a page value that replaces a shared one. Above MaxOnlySkipKeys a scan of the list costs more than listing the prop; a list
         // indexed by top-level segment (onlyIndex) is tested with one lookup at any length.
         var skipOnly = partial && request.Only is { Length: > 0 } only && (onlyIndex is not null || only.Length <= MaxOnlySkipKeys) ? only : null;
+        // Reserve for the keys we expect to list; extra Always and dotted entries can grow the list as needed.
+        entries.EnsureCapacity(sharedCapacity + (skipOnly is null ? propCount : Math.Min(propCount, skipOnly.Length)));
 
         Dictionary<string, object?>? optionKeys = null, requestKeys = null;
         void Set(string key, object? value, Type type, bool shared, JsonTypeInfo? serializer = null, bool unique = false)
@@ -734,6 +743,7 @@ internal sealed class InertiaPageWriter
             if (position < 0 && skipOnly is not null && !shared && value is not InertiaProp { IsAlways: true } && !key.AsSpan().Contains('.')
                 && !(onlyIndex?.OnlyNamesTop(key) ?? OnlyRequests(skipOnly, key)))
             {
+                capture?.Skip(key, value as InertiaProp, "only");
                 return;
             }
 
@@ -757,6 +767,9 @@ internal sealed class InertiaPageWriter
 
         Set("errors", NoErrors, typeof(object), shared: true);
 
+        object? SharedFactory(string key, Func<HttpContext, object?> factory, bool skip) =>
+            capture is null ? skip ? null : factory(httpContext) : capture.Shared(key, factory, httpContext, skip);
+
         feature = httpContext.Features.Get<InertiaFeature>();
         if (feature is { OmitSharedData: true }) feature.HeadHtml = null;
         if (feature is not { SharedDefaultsCleared: true } and not { OmitSharedData: true })
@@ -768,7 +781,7 @@ internal sealed class InertiaPageWriter
             {
                 aborted.ThrowIfCancellationRequested();
                 // A skipped factory keeps its key, so sharedProps still lists it; the partial filter drops the null value.
-                Set(key, value is Func<HttpContext, object?> factory ? (skipUnrequested && !Requested(key, request) ? null : factory(httpContext)) : value,
+                Set(key, value is Func<HttpContext, object?> factory ? SharedFactory(key, factory, skipUnrequested && !Requested(key, request)) : value,
                     typeof(object), shared: true, unique: true);
             }
         }
@@ -787,7 +800,7 @@ internal sealed class InertiaPageWriter
             foreach (var (key, value) in requestShared)
             {
                 var resolved = value is InertiaLazyEndpointShare lazy
-                    ? (partial && !Requested(key, request) ? null : lazy.Factory(httpContext))
+                    ? SharedFactory(key, lazy.Factory, partial && !Requested(key, request))
                     : value;
                 Set(key, resolved, typeof(object), shared: true);
             }
@@ -1093,7 +1106,7 @@ internal sealed class InertiaPageWriter
         }
 
         var (freshUntil, expiresAt) = Caching.Times(caching.Duration, caching.Expiration);
-        return CacheEntry.EndProp(buffer, scroll, scrollLength, freshUntil, expiresAt, out prop);
+        return CacheEntry.EndProp(buffer, scroll, scrollLength, freshUntil, expiresAt, caching.Tags, out prop);
 
         void WriteValue(Utf8JsonWriter writer)
         {
@@ -1109,14 +1122,28 @@ internal sealed class InertiaPageWriter
     internal async ValueTask<object?> LoadCachedPropAsync(InertiaProp prop, IServiceProvider? services, PendingStores stores, CancellationToken cancellationToken)
     {
         var caching = prop.Caching!;
+        var retry = false;
         if (!Caching.TryBeginFill(caching.StoreKey, caching.Tags, out var completion))
         {
-            var shared = await completion.Task.WaitAsync(cancellationToken);
-            if (shared is not null && CacheEntry.TryReadProp(shared, TimeProvider.GetUtcNow().ToUnixTimeMilliseconds(), out var filled)) return filled;
-            if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } stored) return stored;
-
-            // The fill stored nothing (it failed, was rescued or cancelled): load at once rather than queue behind the other waiters.
-            return (await LoadAndStoreAsync(prop, services, null, stores, checkStore: false, cancellationToken)).Value;
+            var shared = await Metrics.WaitAsync(completion.Task, "prop", cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (shared is not null && caching.Accepts(shared.Length) && CacheEntry.TryReadProp(shared, TimeProvider.GetUtcNow().ToUnixTimeMilliseconds(), out var filled)) return filled with { Source = PropSource.Joined };
+            if (!Options.Props.ShareCacheRecovery)
+            {
+                if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } stored) return stored;
+                Metrics.Retry("prop");
+                return (await LoadAndStoreAsync(prop, services, null, stores, checkStore: false, cancellationToken)).Value;
+            }
+            if (!Caching.TryRecover(caching.StoreKey, caching.Tags, ref completion))
+            {
+                shared = await Metrics.WaitAsync(completion.Task, "prop", cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (shared is not null && caching.Accepts(shared.Length) && CacheEntry.TryReadProp(shared, TimeProvider.GetUtcNow().ToUnixTimeMilliseconds(), out var recovered)) return recovered with { Source = PropSource.Joined };
+                if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } stored) return stored;
+                var failure = new InvalidOperationException("The shared prop fill and its replacement produced no value.");
+                return prop.ShouldRescue ? new RescuedCachedProp(failure) : throw failure;
+            }
+            retry = true;
         }
 
         var handedOff = false;
@@ -1124,8 +1151,10 @@ internal sealed class InertiaPageWriter
         {
             // A write of this app instance since the caller's lookup is read before loading, so one page never shows two values of a
             // key. Otherwise the loader runs at once and its store looks first (another instance may have written the key meanwhile).
+            if (retry) await InertiaCaching.BackoffAsync(cancellationToken);
             var recheck = Caching.WrittenSince(caching.StoreKey, stores.WriteSequence);
             if (recheck && await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } hit) return hit;
+            if (retry) Metrics.Retry("prop");
             object? value;
             (value, handedOff) = await LoadAndStoreAsync(prop, services, completion, stores, checkStore: !recheck, cancellationToken);
             return value;
@@ -1144,6 +1173,7 @@ internal sealed class InertiaPageWriter
         var caching = prop.Caching!;
         cancellationToken.ThrowIfCancellationRequested();
         var stamp = Caching.InvalidationStamp(caching.StoreKey, caching.Tags);
+        var observed = await Caching.ObserveAsync(caching.StoreKey, cancellationToken);
         object? value;
         try
         {
@@ -1155,15 +1185,23 @@ internal sealed class InertiaPageWriter
         }
 
         var entry = CreateCacheEntry(prop.ValueType, value, PropsWriter.ScrollOf(prop, value), caching, caching.Key, out var stored);
+        if (!caching.Accepts(entry.Length))
+        {
+            Metrics.Store(InertiaCacheEntryKind.Prop, "policy", "attempt");
+            Metrics.Store(InertiaCacheEntryKind.Prop, "policy", "rejected", entry.Length);
+            return (stored, false);
+        }
         if (completion is null)
         {
-            await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
+            await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp,
+                ifAbsent: observed is not null, observed: observed);
             return (stored, false);
         }
 
-        var storing = checkStore
+        var storing = observed is null && checkStore
             ? StoreIfAbsentAsync(caching, entry, stamp, cancellationToken)
-            : Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
+            : Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp,
+                ifAbsent: observed is not null, observed: observed);
         if (!storing.IsCompleted)
         {
             stores.Add(PublishAsync(storing, stores, completion, entry, caching.StoreKey));
@@ -1179,7 +1217,13 @@ internal sealed class InertiaPageWriter
     {
         if (Caching.Store is IInertiaAddStore)
             return await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp, ifAbsent: true);
-        if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is not null) return false;
+        if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is not null)
+        {
+            // A different instance won. Any still-planned miss predating this observation needs the same
+            // post-claim recheck as a miss predating a write by this instance.
+            Caching.MarkWritten(caching.StoreKey);
+            return false;
+        }
         return await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
     }
 

@@ -33,6 +33,20 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
 
     private static InertiaCacheKey Prop(string key) => new(InertiaCacheEntryKind.Prop, key);
 
+    [Fact]
+    public async Task Shared_coordination_fences_clears_and_owner_takeover()
+    {
+        var first = Store();
+        ServiceProvider Connect() => new ServiceCollection().AddInertiaPostgresCache(o =>
+        {
+            o.ConnectionString = Url;
+            o.TableName = _table;
+        }).BuildServiceProvider();
+        await using var second = Connect();
+        await CacheCoordinationContract.VerifyAsync(first, second.GetRequiredService<IInertiaCacheStore>(), Connect, Ct);
+        await PrewarmHostContract.VerifyAsync(first, second.GetRequiredService<IInertiaCacheStore>(), Ct);
+    }
+
     private static InertiaCacheKey Ssr(string key) => new(InertiaCacheEntryKind.Ssr, key);
 
     private static InertiaCacheEntryOptions Entry(TimeSpan? ttl = null, params string[] tags) => new(ttl ?? TimeSpan.FromMinutes(1), tags);

@@ -11,17 +11,22 @@ namespace Inertia.Net.IntegrationTests;
 /// <summary>Stale-while-revalidate through the real request pipeline: the refresh runs after the response with an independently owned service scope.</summary>
 public sealed class CacheRefreshTests
 {
-    [Fact]
-    public async Task A_stale_prop_is_refreshed_after_its_response_with_an_independent_service_scope()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_stale_prop_is_refreshed_after_its_response_with_an_independent_service_scope(bool outputCache)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
         builder.WebHost.UseTestServer();
         var time = new FakeTimeProvider();
         builder.Services.AddSingleton<TimeProvider>(time);
         builder.Services.AddInertia();
+        builder.Services.AddOutputCache();
         builder.Services.AddSingleton<Loads>();
         builder.Services.AddScoped<RequestDb>();
         await using var app = builder.Build();
+        app.UseInertia();
+        if (outputCache) app.UseOutputCache();
         app.MapGet("/stats", (IServiceScopeFactory scopes) => Render("Stats", new InertiaProps
         {
             ["n"] = Prop(async ct =>
@@ -29,23 +34,25 @@ public sealed class CacheRefreshTests
                 await using var scope = scopes.CreateAsyncScope();
                 return await scope.ServiceProvider.GetRequiredService<RequestDb>().LoadAsync(ct);
             }).Cache("stats", TimeSpan.FromMinutes(1), staleFor: TimeSpan.FromMinutes(5)),
-        }));
+        })).CacheInertiaOutput();
         await app.StartAsync(TestContext.Current.CancellationToken);
         var client = app.GetTestClient();
         var loads = app.Services.GetRequiredService<Loads>();
 
-        async Task<int?> GetAsync()
+        async Task<int?> GetAsync(string url = "/stats")
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, "/stats") { Headers = { { InertiaHeaders.Inertia, "true" } } };
+            using var request = new HttpRequestMessage(HttpMethod.Get, url) { Headers = { { InertiaHeaders.Inertia, "true" } } };
             using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
             var page = JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
             return (int?)page["props"]!["n"];
         }
 
-        Assert.Equal(1, await GetAsync());
+        // Populate only the inner prop for /stats; the first output candidate at that URL is stale.
+        Assert.Equal(1, await GetAsync("/stats?seed=1"));
         time.Advance(TimeSpan.FromMinutes(2));
 
         // The refresh's loader waits on the gate, so this response arriving at all shows the loader runs after it.
+        Assert.Equal(1, await GetAsync());
         Assert.Equal(1, await GetAsync());
         loads.Gate.SetResult();
         await loads.Refreshed.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);

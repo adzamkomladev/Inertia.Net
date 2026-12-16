@@ -89,6 +89,7 @@ public static class InertiaServiceCollectionExtensions
         {
             // One for the app: it warms the paths of every mount through the whole pipeline.
             services.TryAddSingleton<SsrPrewarmer>();
+            services.TryAddSingleton<IInertiaSsrPrewarmDiagnostics>(static sp => sp.GetRequiredService<SsrPrewarmer>());
             services.TryAddSingleton<IInertiaSsrPrewarmer>(static sp => sp.GetRequiredService<SsrPrewarmer>());
             services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(static sp => sp.GetRequiredService<SsrPrewarmer>());
             services.AddSingleton<IHostedService>(static sp => sp.GetRequiredService<SsrPrewarmer>());

@@ -5,6 +5,23 @@ test.beforeEach(async ({ request }) => {
   await request.post('/__e2e/reset')
 })
 
+test('validate-only cannot bypass antiforgery or limit validation on a real submit', async ({ page }) => {
+  const request = page.request
+  const headers = { 'Precognition-Validate-Only': 'email', 'X-Inertia': 'true' }
+  const data = { email: 'valid@example.test', password: '' }
+  const denied = await request.post('/login', { headers: { ...headers, Precognition: 'true' }, data })
+  expect(denied.status()).toBe(419)
+  await page.goto('/login')
+  const token = (await page.context().cookies()).find(cookie => cookie.name === 'XSRF-TOKEN')!
+  const submit = await request.post('/login', {
+    headers: { ...headers, Referer: page.url(), 'X-XSRF-TOKEN': decodeURIComponent(token.value), 'X-Inertia-Error-Bag': 'profile' },
+    data, maxRedirects: 0,
+  })
+  expect(submit.status()).toBe(302)
+  const response = await page.reload()
+  expect(await response!.text()).toContain('"profile":{"password":')
+})
+
 test('blur validation has its own bounded bucket and real submissions remain limited', async ({ page }) => {
   test.setTimeout(60_000)
   await page.goto('/login')

@@ -1,4 +1,20 @@
 #nullable enable
+Inertia.Net.Testing.InertiaPage.MeasureVisitAsync(System.Net.Http.HttpClient! client, System.Func<string?, int>? queries = null, System.Func<string?, int>? loaders = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.Testing.InertiaVisitReport!>!
+Inertia.Net.Testing.InertiaResponseCost
+Inertia.Net.Testing.InertiaResponseCost.Group.get -> string?
+Inertia.Net.Testing.InertiaResponseCost.PageJsonBytes.get -> int
+Inertia.Net.Testing.InertiaResponseCost.PropJsonBytes.get -> System.Collections.Generic.IReadOnlyDictionary<string!, int>!
+Inertia.Net.Testing.InertiaResponseCost.RepeatedProps.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Inertia.Net.Testing.InertiaResponseCost.Queries.get -> int?
+Inertia.Net.Testing.InertiaResponseCost.Loaders.get -> int?
+Inertia.Net.Testing.InertiaVisitReport
+Inertia.Net.Testing.InertiaVisitReport.Responses.get -> System.Collections.Generic.IReadOnlyList<Inertia.Net.Testing.InertiaResponseCost!>!
+Inertia.Net.Testing.InertiaVisitReport.PageJsonBytes.get -> long
+Inertia.Net.Testing.InertiaVisitReport.Queries.get -> long?
+Inertia.Net.Testing.InertiaVisitReport.Loaders.get -> long?
+Inertia.Net.Testing.InertiaVisitReport.PageJsonAtMost(long maxBytes) -> Inertia.Net.Testing.InertiaVisitReport!
+Inertia.Net.Testing.InertiaVisitReport.PropJsonAtMost(string! name, long maxBytes) -> Inertia.Net.Testing.InertiaVisitReport!
+override Inertia.Net.Testing.InertiaVisitReport.ToString() -> string!
 Inertia.Net.Testing.AssertableInertia.PropJsonAtMost(string! name, int maxBytes) -> Inertia.Net.Testing.AssertableInertia!
 Inertia.Net.Testing.InertiaTestingOptions
 Inertia.Net.Testing.InertiaTestingOptions.InertiaTestingOptions() -> void

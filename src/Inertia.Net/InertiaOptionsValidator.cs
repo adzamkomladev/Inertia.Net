@@ -13,9 +13,14 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
         Check(options.Pagination.MaxPage is null or > 0, "Pagination.MaxPage must be positive.");
         Check(options.Props.MaxConcurrency > 0, "Props.MaxConcurrency must be positive.");
         Check(options.Props.CacheMaxBytes is null or > 0, "Props.CacheMaxBytes must be positive.");
+        Check(options.Props.CacheMaxEntries is null or > 0, "Props.CacheMaxEntries must be positive.");
+        Check(options.Props.CacheMaxBytes.HasValue || (options.Props.CacheMaxEntries is null && !options.Props.CacheAccountForOverhead),
+            "Private prop cache sizing requires Props.CacheMaxBytes.");
+        Check(options.Ssr.Cache.MaxEntries is null or > 0, "Ssr.Cache.MaxEntries must be positive.");
         Check(!string.IsNullOrEmpty(options.Head.PropName), "Head.PropName must not be empty.");
         Check(options.Head.TitleTemplate is null || options.Head.TitleTemplate.Contains("{0}", StringComparison.Ordinal), "Head.TitleTemplate must contain {0}.");
         Check(options.Vite.PrefetchConcurrency > 0, "Vite.PrefetchConcurrency must be positive.");
+        Check(options.Vite.PrefetchMaxFiles >= 0, "Vite.PrefetchMaxFiles must be non-negative.");
         Check(options.Pages.Extensions.All(e => e is ['.', _, ..]), "Pages.Extensions entries must start with '.', e.g. \".tsx\".");
         Check(!string.IsNullOrWhiteSpace(options.State.PreviousUrlCookieName), "State.PreviousUrlCookieName must not be empty.");
         Check(!string.Equals(options.State.PreviousUrlCookieName, options.State.CookieName, StringComparison.Ordinal),
@@ -38,6 +43,11 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
         Check(ssr.Cache.Duration >= TimeSpan.Zero, "Ssr.Cache.Duration must not be negative.");
         Check(ssr.Cache.StaleFor >= TimeSpan.Zero, "Ssr.Cache.StaleFor must not be negative.");
         Check(ssr.Cache.MaxBytes > 0, "Ssr.Cache.MaxBytes must be positive.");
+        Check(ssr.Cache.RefreshAhead >= TimeSpan.Zero, "Ssr.Cache.RefreshAhead must not be negative.");
+        Check(ssr.Cache.RefreshJitter >= TimeSpan.Zero, "Ssr.Cache.RefreshJitter must not be negative.");
+        Check(ssr.Cache.PrewarmConcurrency > 0, "Ssr.Cache.PrewarmConcurrency must be positive.");
+        Check(ssr.Cache.PrewarmOrigin is null or { IsAbsoluteUri: true, Scheme: "http" or "https", UserInfo: "", PathAndQuery: "/", Fragment: "" },
+            "Ssr.Cache.PrewarmOrigin must be an HTTP or HTTPS origin without credentials, path, query or fragment.");
         Check(ssr.Cache.RefreshMaxPendingBytes is null or > 0, "Ssr.Cache.RefreshMaxPendingBytes must be positive or null.");
         foreach (var path in ssr.Cache.PrewarmPaths)
         {
@@ -56,6 +66,18 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
             Check(path is ['/', ..], $"Ssr.ExcludePaths entries must start with '/': '{path}'.");
         }
 
+        Check(ssr.WorkerWarmupPath is null || SsrPrewarmer.IsPath(ssr.WorkerWarmupPath), "Ssr.WorkerWarmupPath must be an app-relative path with an optional query and no fragment.");
+        Check(ssr.WorkerWarmupTimeout > TimeSpan.Zero && IsDeadline(ssr.WorkerWarmupTimeout, allowZero: false), "Ssr.WorkerWarmupTimeout must be a positive finite deadline.");
+        if (ssr.ExperimentalAdaptivePool is { } pool)
+        {
+            Check(ssr.EngineFactory is not null, "Ssr.ExperimentalAdaptivePool requires an embedded engine.");
+            Check(pool.MinWorkers >= 1 && pool.MinWorkers <= pool.MaxWorkers && pool.MaxWorkers <= 64,
+                "Ssr.ExperimentalAdaptivePool requires 1 <= MinWorkers <= MaxWorkers <= 64.");
+            Check(ssr.Concurrency.MaxActive == 0 || pool.MinWorkers <= ssr.Concurrency.MaxActive,
+                "Ssr.ExperimentalAdaptivePool.MinWorkers must not exceed MaxActive.");
+            Check(pool.IdleTimeout > TimeSpan.Zero && pool.Cooldown > TimeSpan.Zero,
+                "Ssr.ExperimentalAdaptivePool.IdleTimeout and Cooldown must be positive.");
+        }
         Check(ssr.Concurrency.MaxActive >= 0, "Ssr.Concurrency.MaxActive must be 0 (unlimited) or positive.");
         Check(ssr.Concurrency.MaxQueued >= 0, "Ssr.Concurrency.MaxQueued must not be negative.");
         Check(IsDeadline(ssr.Concurrency.QueueTimeout, allowZero: true),

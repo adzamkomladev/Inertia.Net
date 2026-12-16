@@ -144,7 +144,7 @@ app.MapGet("/todos", (TodoStore todos) => Render(new TodosPage(
 #if (liveProps)
     Live(todos.All, AppEvents.TodosChanged), // reloaded in every open tab when another tab publishes TodosChanged
 #else
-    todos.All(),
+    Prop(todos.All), // skip the list when the client requests only the deferred stats
 #endif
     Defer(async ct =>
     {
@@ -232,8 +232,7 @@ namespace InertiaStarter
 
     public sealed record TodoStats(int Total, int Done);
 
-#if (liveProps)
-    /// <summary>The Todos/Index props. Todos is live and Stats deferred; the attributes give them types in the generated TypeScript.</summary>
+    /// <summary>The Todos/Index props. The attributes give both loaders result types in the generated TypeScript.</summary>
     public sealed record TodosPage(
         [property: InertiaPropType(typeof(List<Todo>))] InertiaProp Todos,
         [property: InertiaPropType(typeof(TodoStats))] InertiaProp Stats) : IInertiaPage
@@ -241,6 +240,7 @@ namespace InertiaStarter
         public static string Component => "Todos/Index";
     }
 
+#if (liveProps)
     public static class AppEvents
     {
         /// <summary>Published when the todo list changes. The Todos page's live <c>todos</c> prop listens for it.</summary>
@@ -255,12 +255,6 @@ namespace InertiaStarter
                 .PublishAsync(TodosChanged, exceptSocketId: http.InertiaRequest().SocketId, cancellationToken: http.RequestAborted);
             return result;
         }
-    }
-#else
-    /// <summary>The Todos/Index props. Stats is deferred; the attribute gives it a type in the generated TypeScript.</summary>
-    public sealed record TodosPage(List<Todo> Todos, [property: InertiaPropType(typeof(TodoStats))] InertiaProp Stats) : IInertiaPage
-    {
-        public static string Component => "Todos/Index";
     }
 #endif
 
@@ -387,9 +381,7 @@ namespace InertiaStarter
     [JsonSerializable(typeof(HomePage))]
     [JsonSerializable(typeof(TodosPage))]
     [JsonSerializable(typeof(TodoStats))]
-#if (liveProps)
     [JsonSerializable(typeof(List<Todo>))]
-#endif
     [JsonSerializable(typeof(Flash))]
     [JsonSerializable(typeof(NewTodo))]
 #if (auth)

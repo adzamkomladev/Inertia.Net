@@ -52,15 +52,14 @@ public sealed class PagesController : Controller
     [HttpGet("/feed", Name = "feed.index")]
     public IResult Feed() => Render("Feed/Index", new InertiaProps
     {
-        ["posts"] = Scroll(Pagination.Paginate(AppState.Posts,
+        ["posts"] = Scroll(() => Pagination.Paginate(AppState.Posts,
             PageRequest.From(Request.Query, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
     });
 
     [HttpGet("/feed/cursor", Name = "feed.cursor")]
-    public async Task<IResult> FeedCursor([FromServices] FeedDbContext feed, CancellationToken ct)
+    public IResult FeedCursor([FromServices] FeedDbContext feed) => Render("Feed/Cursor", new InertiaProps
     {
-        var request = CursorRequest.From(HttpContext, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize);
-        var posts = await feed.Posts.AsNoTracking().ToCursorPageAsync(post => post.Id, request, descending: true, ct: ct);
-        return Render("Feed/Cursor", new InertiaProps { ["posts"] = Scroll(posts) });
-    }
+        ["posts"] = Scroll(ct => feed.Posts.AsNoTracking().ToCursorPageAsync(post => post.Id,
+            CursorRequest.From(HttpContext, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize), descending: true, ct: ct)),
+    });
 }

@@ -6,6 +6,8 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <Using Include="Xunit" />
+    <Compile Include="../CacheCoordinationContract.cs" Link="CacheCoordinationContract.cs" />
+    <Compile Include="../PrewarmHostContract.cs" Link="PrewarmHostContract.cs" />
     <ProjectReference Include="../../src/Inertia.Net.Postgres/Inertia.Net.Postgres.csproj" />
   </ItemGroup>
   <!-- The EF Core publish-on-commit test: the Npgsql EF provider has a .NET 10 build only (and only this test project uses it). -->

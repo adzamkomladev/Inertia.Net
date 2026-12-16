@@ -16,6 +16,8 @@ public sealed class InertiaFeature
 {
     internal HttpContext? Context { get; set; }
 
+    internal string? OutputCacheBypass { get; set; }
+
     /// <summary>
     /// The remembered previous page URL, or null when disabled, missing or invalid. User-controlled input, validated only as a relative path.
     /// </summary>

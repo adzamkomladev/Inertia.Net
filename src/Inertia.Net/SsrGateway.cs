@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -133,6 +134,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             return;
         }
 
+        if (_ssr.Cache.AdmitOnRepeat is not null) _admission = new(_ssr.Cache.MaxBytes, timeProvider);
         _endpoints = [.. EndpointUrls(_ssr).Select((url, i) => new SsrEndpoint(
             i.ToString(System.Globalization.CultureInfo.InvariantCulture), url, "/render", _managed ? i : null, _ssr, timeProvider, metrics))];
         nodeProcess.InstanceReady += instance =>
@@ -175,6 +177,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             var mode = ResolveMode(_ssr.Mode, context.SsrMode, IsExcluded(_ssr.ExcludePaths, http.Request.Path.Value));
             if (mode == SsrMode.Disabled)
             {
+                if (http.Features.Get<InertiaPrewarmFeature>()?.Attempt is { } disabled) disabled.Result = "disabled";
                 return default;
             }
 
@@ -185,7 +188,22 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             var cacheDuration = devOrigin is null && _nodeProcess.Engine?.ReloadsBundle != true
                 ? settings?.Duration ?? _ssr.Cache.Duration
                 : TimeSpan.Zero;
-            if (cacheDuration <= TimeSpan.Zero && http.Features.Get<InertiaPrewarmFeature>() is not null)
+            var prewarm = http.Features.Get<InertiaPrewarmFeature>();
+            if (prewarm is not null && http.Features.Get<SsrWorkerCapture>() is { } capture)
+            {
+                capture.Set(_ssr, context.PageJson);
+                return default;
+            }
+            if (prewarm?.Attempt is { } attempt)
+            {
+                if (attempt.Mount != (_mount ?? "") || !attempt.IsCurrent)
+                {
+                    attempt.Result = "wrong-mount";
+                    return default;
+                }
+                attempt.Result = cacheDuration > TimeSpan.Zero ? "failed" : "disabled";
+            }
+            if (cacheDuration <= TimeSpan.Zero && prewarm is not null)
             {
                 return default;
             }
@@ -193,32 +211,55 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             var endpoints = devOrigin is null ? _endpoints : DevEndpoints(devOrigin);
             if (devOrigin is null && _bundlePath is not null && _bundles.Get(_bundlePath) is null)
             {
+                http.Inertia().OutputCacheBypass = "ssr-fallback";
                 return new(Skip(mode, SsrFailure.BundleMissing, "The SSR bundle does not exist.", log: false));
             }
 
             if (context.PageJson.Length > _ssr.MaxPageBytes)
             {
+                http.Inertia().OutputCacheBypass = "ssr-fallback";
                 return new(Skip(mode, SsrFailure.PageTooLarge, $"The page JSON is larger than Ssr.MaxPageBytes ({_ssr.MaxPageBytes} bytes)."));
             }
 
-            return cacheDuration <= TimeSpan.Zero
+            using var work = prewarm is not null ? SsrWorkerWork.Background() : default;
+            if (DevToolsRecorder.Recording && http.Features.Get<DevToolsCapture>() is { } inspection)
+                inspection.RenderOutcome = cacheDuration <= TimeSpan.Zero ? "bypass" : "miss";
+            var pending = cacheDuration <= TimeSpan.Zero
                 ? RenderOnServersAsync(mode, context.PageJson, endpoints, managed: devOrigin is null && _managed, http.RequestAborted)
                 : RenderCachedAsync(mode, context, cacheDuration, settings?.StaleFor ?? _ssr.Cache.StaleFor, settings?.RenderBehind ?? _ssr.Cache.RenderBehind);
+            return http.Features.Get<IOutputCacheFeature>()?.Context.AllowCacheStorage == true
+                ? CheckOutputAsync(http, pending) : pending;
         }
         catch (Exception ex)
         {
             return ValueTask.FromException<SsrRender?>(ex);
+        }
+
+        static async ValueTask<SsrRender?> CheckOutputAsync(HttpContext http, ValueTask<SsrRender?> pending)
+        {
+            var render = await pending;
+            if (render is null) http.Inertia().OutputCacheBypass ??= "ssr-fallback";
+            return render;
         }
     }
 
     private async ValueTask<SsrRender?> RenderCachedAsync(SsrMode mode, InertiaRootViewContext context, TimeSpan duration, TimeSpan staleFor, bool renderBehind)
     {
         var http = context.HttpContext;
-        var key = InertiaCaching.SsrKey(_mount, context.PageJson.Span);
+        var revision = _ssr.Cache.RenderRevision ?? (_ssr.Cache.PrewarmOrigin is not null ? "" : null);
+        var key = InertiaCaching.SsrKey(_mount, context.PageJson.Span, revision, http.Request);
+        if (http.Features.Get<InertiaPrewarmFeature>()?.Attempt is { } attempt)
+        {
+            return await PrewarmAsync(mode, context, key, duration, staleFor, attempt);
+        }
         if (await _caching.GetRenderAsync(key, http.RequestAborted) is { } hit)
         {
+            if (DevToolsRecorder.Recording && http.Features.Get<DevToolsCapture>() is { } capture)
+                capture.RenderOutcome = hit.IsStale ? "stale" : "fresh";
+            _admission?.Hit(key);
             if (hit.IsStale)
             {
+                http.Inertia().OutputCacheBypass = "stale-render";
                 ScheduleRefresh(http, key, context.PageJson, duration, staleFor, hit.Stamp, behind: false);
             }
 
@@ -232,6 +273,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             // scheduled for the page, or a full refresh budget, leaves it to a later request.
             ScheduleRefresh(http, key, context.PageJson, duration, staleFor, _caching.InvalidationStamp(key, InertiaCaching.SsrTags), behind: true);
             _metrics.RecordOutcome("deferred", "render-behind", _mount);
+            http.Inertia().OutputCacheBypass = "render-behind";
             return null;
         }
 
@@ -244,21 +286,36 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         var started = Stopwatch.GetTimestamp();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
         deadline.CancelAfter(_ssr.Timeout);
+        var retry = false;
         try
         {
-            if (!_caching.TryBeginFill(key, InertiaCaching.SsrTags, out var completion))
+            if (!BeginRenderFill(key, out var completion))
             {
-                var shared = await completion.Task.WaitAsync(deadline.Token);
+                var shared = await _metrics.WaitAsync(completion.Task, "ssr", deadline.Token);
+                deadline.Token.ThrowIfCancellationRequested();
                 if (shared is not null && CacheEntry.TryReadRender(shared, _timeProvider.GetUtcNow().ToUnixTimeMilliseconds(), out var filled)) return Cached(filled, scheduleRefresh: false);
-                if (await _caching.GetRenderAsync(key, deadline.Token) is { } stored) return Cached(stored);
-
-                // The fill stored nothing (it failed or was cancelled): render at once rather than queue behind the other waiters.
-                return await RenderAndStoreAsync(null);
+                if (!_ssr.Cache.ShareRecovery)
+                {
+                    if (await _caching.GetRenderAsync(key, deadline.Token) is { } stored) return Cached(stored);
+                    _metrics.Retry("ssr");
+                    return await RenderAndStoreAsync(null);
+                }
+                if (!_caching.TryRecover(key, InertiaCaching.SsrTags, ref completion, _admission))
+                {
+                    shared = await _metrics.WaitAsync(completion.Task, "ssr", deadline.Token);
+                    deadline.Token.ThrowIfCancellationRequested();
+                    if (shared is not null && CacheEntry.TryReadRender(shared, _timeProvider.GetUtcNow().ToUnixTimeMilliseconds(), out var recovered)) return Cached(recovered, scheduleRefresh: false);
+                    if (await _caching.GetRenderAsync(key, deadline.Token) is { } stored) return Cached(stored);
+                    return Fail(mode, SsrFailure.RenderError, "render", "The shared SSR fill and its replacement produced no render.", null, null);
+                }
+                retry = true;
             }
 
             try
             {
+                if (retry) await InertiaCaching.BackoffAsync(deadline.Token);
                 if (await _caching.GetRenderAsync(key, deadline.Token) is { } hit) return Cached(hit);
+                if (retry) _metrics.Retry("ssr");
                 return await RenderAndStoreAsync(completion);
             }
             finally
@@ -273,7 +330,13 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
         SsrRender Cached(CachedRender hit, bool scheduleRefresh = true)
         {
-            if (scheduleRefresh && hit.IsStale) ScheduleRefresh(http, key, context.PageJson, duration, staleFor, hit.Stamp, behind: false);
+            if (DevToolsRecorder.Recording && http.Features.Get<DevToolsCapture>() is { } capture)
+                capture.RenderOutcome = hit.IsStale ? "stale" : "fresh";
+            if (hit.IsStale)
+            {
+                http.Inertia().OutputCacheBypass = "stale-render";
+                if (scheduleRefresh) ScheduleRefresh(http, key, context.PageJson, duration, staleFor, hit.Stamp, behind: false);
+            }
             _metrics.RecordOutcome("rendered", hit.IsStale ? "stale" : "cache", _mount);
             return new SsrRender(hit.Head, hit.Body);
         }
@@ -281,6 +344,8 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         async ValueTask<SsrRender?> RenderAndStoreAsync(TaskCompletionSource<byte[]?>? fill)
         {
             deadline.Token.ThrowIfCancellationRequested();
+            var stamp = _caching.InvalidationStamp(key, InertiaCaching.SsrTags);
+            var observed = await _caching.ObserveAsync(key, deadline.Token);
             var remaining = _ssr.Timeout;
             if (remaining != Timeout.InfiniteTimeSpan)
             {
@@ -288,9 +353,16 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
                 if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
             }
 
-            var stamp = _caching.InvalidationStamp(key, InertiaCaching.SsrTags);
+            var selective = _admission is not null && !retry && fill is not null && http.Features.Get<InertiaPrewarmFeature>() is null
+                && _ssr.Cache.AdmitOnRepeat!(http);
             var render = await RenderOnServersAsync(mode, context.PageJson, _endpoints, _managed, http.RequestAborted, remaining);
-            return render is null ? null : await StoreAsync(key, duration, staleFor, render, http.RequestAborted, fill, stamp);
+            if (selective && render is not null && !_admission!.Admit(_caching, key, fill!))
+            {
+                _metrics.Store(key.Kind, "policy", "attempt");
+                _metrics.Store(key.Kind, "policy", "rejected", CacheEntry.RenderSize(render.Head.Length, render.Body.Length));
+                return render;
+            }
+            return render is null ? null : await StoreAsync(key, duration, staleFor, render, http.RequestAborted, fill, stamp, observed);
         }
     }
 
@@ -389,14 +461,16 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     private async Task RefreshAsync(InertiaCacheKey key, byte[] pageJson, TimeSpan duration, TimeSpan staleFor, long stamp, bool behind,
         CancellationToken cancellationToken)
     {
+        using var work = SsrWorkerWork.Background();
         // Render-behind fills the key as a request would: a request that misses meanwhile (Required, prewarm) waits for this render, and
         // one already filling it is left to store its own.
         TaskCompletionSource<byte[]?>? fill = null;
-        if (behind && !_caching.TryBeginFill(key, InertiaCaching.SsrTags, out fill)) return;
+        if (behind && !BeginRenderFill(key, out fill)) return;
         try
         {
             // As for props: a render stored fresh since this response read it stale needs no second render. Render-behind: a render
             // stored since the miss (a Required request, another instance) needs none either; a removal since then is caught by the stamp.
+            var observed = await _caching.ObserveAsync(key, cancellationToken);
             var stored = await _caching.GetRenderAsync(key, cancellationToken);
             if (behind
                     ? stored is not null || stamp != _caching.InvalidationStamp(key, InertiaCaching.SsrTags)
@@ -408,7 +482,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             // Preferred: a failed refresh is logged like any fallback, and the stale render stays until it expires.
             if (await RenderOnServersAsync(SsrMode.Preferred, pageJson, _endpoints, _managed, cancellationToken) is { } render)
             {
-                (await StoreAsync(key, duration, staleFor, render, cancellationToken, fill, stamp)).Dispose();
+                (await StoreAsync(key, duration, staleFor, render, cancellationToken, fill, stamp, observed)).Dispose();
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -540,6 +614,8 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             }
 
             _metrics.SsrStarted();
+            var managedInstance = _ssr.NodeProcess is not null && endpoint.Instance is not null;
+            if (managedInstance) SsrWorkerMetrics.State(_ssr, "managed", "busy", 1);
             Attempt attempt;
             try
             {
@@ -552,6 +628,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             }
             finally
             {
+                if (managedInstance) SsrWorkerMetrics.State(_ssr, "managed", "busy", -1);
                 _metrics.SsrEnded();
             }
 
@@ -582,35 +659,23 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         }
     }
 
-    // Waits for a render slot until the queue timeout or the render deadline; null when none was free in time (or the queue is full).
-    private async ValueTask<RateLimitLease?> WaitForSlotAsync(ConcurrencyLimiter limiter, CancellationToken deadline, CancellationToken aborted)
+    // Wait for a slot within both the queue timeout and the render deadline.
+    private async ValueTask<RateLimitLease?> WaitForSlotAsync(SsrWorkerLimiter limiter, CancellationToken deadline, CancellationToken aborted)
     {
         var queued = Stopwatch.GetTimestamp();
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(deadline);
         wait.CancelAfter(_ssr.Concurrency.QueueTimeout);
-        RateLimitLease? lease = null;
         try
         {
-            lease = await limiter.AcquireAsync(1, wait.Token);
+            var lease = await limiter.AcquireAsync(1, wait.Token);
+            if (lease.IsAcquired) return lease;
+            lease.Dispose();
         }
-        catch (OperationCanceledException) when (!aborted.IsCancellationRequested)
-        {
-            // The queue timeout or the render deadline elapsed first: no slot, which the caller reports as overloaded.
-        }
+        catch (OperationCanceledException) when (!aborted.IsCancellationRequested) { }
         finally
         {
-            if (_metrics.QueueDurationEnabled)
-            {
-                _metrics.RecordQueue(Stopwatch.GetElapsedTime(queued).TotalSeconds);
-            }
+            if (_metrics.QueueDurationEnabled) _metrics.RecordQueue(Stopwatch.GetElapsedTime(queued).TotalSeconds);
         }
-
-        if (lease is { IsAcquired: true })
-        {
-            return lease;
-        }
-
-        lease?.Dispose();
         return null;
     }
 
@@ -1156,13 +1221,20 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
     // Keeps a copy of the render in a cache entry of its own and hands out the copy, so the pooled array goes back at once.
     private async ValueTask<SsrRender> StoreAsync(InertiaCacheKey key, TimeSpan duration, TimeSpan staleFor, SsrRender render, CancellationToken cancellationToken,
-        TaskCompletionSource<byte[]?>? fill = null, long? stamp = null)
+        TaskCompletionSource<byte[]?>? fill = null, long? stamp = null, InertiaCacheObservation? observed = null)
     {
+        // A claimed fill still needs an owned copy for its waiters even when the store cannot retain it.
+        if (fill is null && _caching.Store is MemoryInertiaCacheStore memory && !memory.Fits(key, CacheEntry.RenderSize(render.Head.Length, render.Body.Length), InertiaCaching.SsrTags))
+        {
+            _metrics.Store(key.Kind, "memory", "attempt");
+            _metrics.Store(key.Kind, "memory", "rejected", CacheEntry.RenderSize(render.Head.Length, render.Body.Length));
+            return render;
+        }
         var expiration = InertiaCaching.Expiration(duration, staleFor);
         var (freshUntil, expiresAt) = _caching.Times(duration, expiration);
         var entry = CacheEntry.CreateRender(render.Head.Span, render.Body.Span, freshUntil, expiresAt, out var stored);
         render.Dispose();
-        if (await _caching.SetAsync(key, entry, expiration, InertiaCaching.SsrTags, cancellationToken, stamp))
+        if (await _caching.SetAsync(key, entry, expiration, InertiaCaching.SsrTags, cancellationToken, stamp, observed: observed))
         {
             fill?.SetResult(entry);
         }

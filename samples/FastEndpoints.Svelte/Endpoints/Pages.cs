@@ -59,7 +59,7 @@ public sealed class FeedEndpoint : EndpointWithoutRequest
 
     public override Task HandleAsync(CancellationToken ct) => Send.InertiaAsync("Feed/Index", new InertiaProps
     {
-        ["posts"] = Scroll(Pagination.Paginate(AppState.Posts,
+        ["posts"] = Scroll(() => Pagination.Paginate(AppState.Posts,
             PageRequest.From(HttpContext.Request.Query, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
     });
 }
@@ -72,12 +72,11 @@ public sealed class FeedCursorEndpoint(FeedDbContext database) : EndpointWithout
         Description(b => b.WithName("feed.cursor"));
     }
 
-    public override async Task HandleAsync(CancellationToken ct)
+    public override Task HandleAsync(CancellationToken ct) => Send.InertiaAsync("Feed/Cursor", new InertiaProps
     {
-        var request = CursorRequest.From(HttpContext, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize);
-        var posts = await database.Posts.AsNoTracking().ToCursorPageAsync(post => post.Id, request, descending: true, ct: ct);
-        await Send.InertiaAsync("Feed/Cursor", new InertiaProps { ["posts"] = Scroll(posts) });
-    }
+        ["posts"] = Scroll(token => database.Posts.AsNoTracking().ToCursorPageAsync(post => post.Id,
+            CursorRequest.From(HttpContext, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize), descending: true, ct: token)),
+    });
 }
 
 public sealed class LiveEndpoint : EndpointWithoutRequest
@@ -92,7 +91,7 @@ public sealed class LiveEndpoint : EndpointWithoutRequest
     {
         ["counter"] = Live(() => new Counter(AppState.Counter), SampleEvents.CounterChanged),
         // A scroll prop cannot be Live(): the page reloads it with liveReload() when PostCreated arrives.
-        ["posts"] = Scroll(Pagination.Paginate(AppState.LivePosts(),
+        ["posts"] = Scroll(() => Pagination.Paginate(AppState.LivePosts(),
             PageRequest.From(HttpContext.Request.Query, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
     });
 }

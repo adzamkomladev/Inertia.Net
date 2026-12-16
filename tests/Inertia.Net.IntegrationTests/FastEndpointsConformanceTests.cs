@@ -188,11 +188,13 @@ public sealed class FastEndpointsTests
         Assert.Equal("true", ok.Header("Precognition-Success"));
 
         Assert.Equal(0, app.App.Services.GetRequiredService<HandlerCalls>().Count); // the handler never ran
+        Assert.Equal(1, app.App.Services.GetRequiredService<HandlerCalls>().NameChecks);
 
         // A normal request still runs the handler.
         var normal = await client.SendAsync(Json(HttpMethod.Post, "/fe/precog", new { name = "x", email = "a@b.c" }), TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, normal.StatusCode);
         Assert.Equal(1, app.App.Services.GetRequiredService<HandlerCalls>().Count);
+        Assert.Equal(2, app.App.Services.GetRequiredService<HandlerCalls>().NameChecks);
     }
 
     private static HttpRequestMessage Json(HttpMethod method, string url, object body, Action<HttpRequestMessage>? configure = null)
@@ -204,6 +206,7 @@ public sealed class FastEndpointsTests
 
     public sealed class HandlerCalls
     {
+        public int NameChecks { get; set; }
         private int _count;
 
         public int Count => Volatile.Read(ref _count);
@@ -309,14 +312,24 @@ public sealed class FastEndpointsTests
     {
         public PrecogValidator()
         {
-            RuleFor(x => x.Name).NotEmpty();
+            RuleFor(x => x.Name).NotEmpty().When(_ =>
+            {
+                var http = Resolve<IHttpContextAccessor>().HttpContext!;
+                if (!InertiaPrecognition.ShouldValidate(http.Request, "name")) return false;
+                http.RequestServices.GetRequiredService<HandlerCalls>().NameChecks++;
+                return true;
+            });
             RuleFor(x => x.Email).NotEmpty();
         }
     }
 
     public sealed class PrecogEndpoint(HandlerCalls calls) : Endpoint<PrecogRequest>
     {
-        public override void Configure() => Post("/fe/precog");
+        public override void Configure()
+        {
+            Post("/fe/precog");
+            Options(builder => builder.WithMetadata(new InertiaPrecognitionMetadata()));
+        }
 
         public override Task HandleAsync(PrecogRequest req, CancellationToken ct)
         {

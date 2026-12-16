@@ -6,6 +6,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -25,7 +26,7 @@ internal sealed partial class SsrNodeProcess(
     InertiaMetrics metrics,
     ILoggerFactory loggers,
     IServiceProvider services,
-    IHttpClientFactory? httpClients = null) : IHostedService, IDisposable
+    IHttpClientFactory? httpClients = null) : IHostedLifecycleService, IDisposable
 {
     private static readonly string[] BundleCandidates = ["ssr/ssr.js", "ssr/ssr.mjs", "bootstrap/ssr/ssr.js", "bootstrap/ssr/ssr.mjs", "dist/ssr.js", "dist/ssr.mjs"];
     private static readonly TimeSpan MinRestartDelay = TimeSpan.FromSeconds(1);
@@ -42,6 +43,7 @@ internal sealed partial class SsrNodeProcess(
     private bool _stopRequested;
     private bool _disposed;
     private ISsrEngine? _engine;
+    private SsrWorkerWarmup? _warmup;
 
     /// <summary>Whether the Vite dev server was running at startup, so nothing was started: renders go through it.</summary>
     internal bool RendersThroughDevServer { get; private set; }
@@ -97,12 +99,98 @@ internal sealed partial class SsrNodeProcess(
     public Task StartAsync(CancellationToken cancellationToken)
     {
         var ssr = options.Value.Ssr;
+        ssr.WorkerMount = options.Value.Mount;
+        if (ssr.Mode != SsrMode.Disabled && ssr.WorkerWarmupPath is not null && !InertiaTypeScriptWriter.IsGenerateOnly)
+        {
+            if (ssr.NodeProcess is null && ssr.EngineFactory is null)
+                StartupFailure(ssr, "Worker warmup cannot target individual workers behind external SSR URLs.");
+            else if (!vite.IsDevServerRunning)
+            {
+                ssr.Warmup = _warmup = new(ssr, token => services.GetRequiredService<SsrPrewarmer>().CaptureWorkerPageAsync(ssr, token), _logger, _stopping.Token);
+                // Only StartedAsync has both a built pipeline and the server's actual listening addresses.
+                if (ssr.EngineFactory is not null) return Task.CompletedTask;
+            }
+        }
         if (ssr.Mode != SsrMode.Disabled && ssr.NodeProcess is null && ssr.EngineFactory is null)
         {
             WarnAboutPlainHttpRemotes(ssr);
         }
 
         return ssr.Mode == SsrMode.Disabled || (ssr.NodeProcess is null && ssr.EngineFactory is null) ? Task.CompletedTask : StartCoreAsync(cancellationToken);
+    }
+
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async Task StartedAsync(CancellationToken cancellationToken)
+    {
+        var ssr = options.Value.Ssr;
+        if (ssr.Warmup is null) return;
+        if (ssr.EngineFactory is not null)
+        {
+            await StartCoreAsync(cancellationToken);
+            return;
+        }
+
+        (Instance, Process?)[] ready;
+        lock (_gate)
+        {
+            _warmRestarts = true;
+            ready = _instances.Where(IsReadyLocked).Select(static instance => (instance, instance.Process)).ToArray();
+        }
+        if (ready.Length > 0 && !await WarmManagedAsync(ready, cancellationToken))
+            StartupFailure(ssr, "Managed SSR worker warmup failed.");
+    }
+
+    private bool _warmRestarts;
+
+    private async Task<bool> WarmManagedAsync((Instance, Process?)[] targets, CancellationToken token)
+    {
+        var ssr = options.Value.Ssr;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, _stopping.Token);
+        deadline.CancelAfter(ssr.WorkerWarmupTimeout);
+        try
+        {
+            if (await ssr.Warmup!.CaptureAsync(deadline.Token) is not { } page) return false;
+            var gateway = options.Value.Mount is { } mount
+                ? services.GetRequiredKeyedService<SsrGateway>(mount) : services.GetRequiredService<SsrGateway>();
+            var results = await Task.WhenAll(targets.Select(async target =>
+            {
+                var (instance, process) = target;
+                var start = Stopwatch.GetTimestamp();
+                if (process is null) return false;
+                SsrWorkerMetrics.State(ssr, "managed", "warming", 1);
+                try
+                {
+                    var ok = await gateway.WarmInstanceAsync(instance.Index, process, page, deadline);
+                    lock (_gate)
+                    {
+                        if (!ReferenceEquals(process, instance.Process)) return false;
+                        instance.Warm = ok && IsReadyLocked(instance);
+                        SsrWorkerMetrics.Warmed(ssr, "managed", start, instance.Warm);
+                        return instance.Warm;
+                    }
+                }
+                finally { SsrWorkerMetrics.State(ssr, "managed", "warming", -1); }
+            }));
+            return results.All(static ok => ok);
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            LogStartFailed(_logger, error, "worker warmup");
+            return false;
+        }
+    }
+
+    internal bool IsInstanceWarm(int index)
+    {
+        lock (_gate) return index < _instances.Length && _instances[index].Warm && IsReadyLocked(_instances[index]);
+    }
+
+    internal bool IsGenerationReady(int index, Process process)
+    {
+        lock (_gate) return index < _instances.Length && ReferenceEquals(process, _instances[index].Process) && IsReadyLocked(_instances[index]);
     }
 
     private async Task StartCoreAsync(CancellationToken cancellationToken)
@@ -331,10 +419,10 @@ internal sealed partial class SsrNodeProcess(
         Instance[] instances;
         ISsrEngine? engine;
         lock (_gate) (instances, engine) = (_instances, _engine);
-        engine?.Dispose(); // the server has stopped taking requests; an engine finishes or cancels the renders it still has
         try
         {
             await _stopping.CancelAsync().ConfigureAwait(false);
+            engine?.Dispose(); // wake worker warmups before joining their native threads
             await Task.WhenAll(instances.Select(i => i.Supervisor)).ConfigureAwait(false);
         }
         finally
@@ -385,6 +473,7 @@ internal sealed partial class SsrNodeProcess(
                 }
 
                 _stopping.Dispose();
+                _warmup?.Dispose();
             }
         }
     }
@@ -402,7 +491,15 @@ internal sealed partial class SsrNodeProcess(
                 var cause = "exit";
                 if (process is not null)
                 {
-                    cause = await RunAsync(instance, process, node, stopping).ConfigureAwait(false);
+                    try { cause = await RunAsync(instance, process, node, stopping).ConfigureAwait(false); }
+                    finally
+                    {
+                        if (instance.ReportedReady)
+                        {
+                            instance.ReportedReady = false;
+                            SsrWorkerMetrics.State(options.Value.Ssr, "managed", "ready", -1);
+                        }
+                    }
                     lock (_gate) instance.Ready = false;
                     if (cause == "exit") LogExited(_logger, process.ExitCode);
                     if (cause == "exposure") return; // restarting would expose it again
@@ -437,6 +534,7 @@ internal sealed partial class SsrNodeProcess(
                 if (process is not null)
                 {
                     metrics.RecordRestart(cause);
+                    SsrWorkerMetrics.Event(options.Value.Ssr, "managed", "replacement");
                 }
             }
         }
@@ -496,15 +594,21 @@ internal sealed partial class SsrNodeProcess(
                     continue;
                 }
 
+                bool warm;
                 lock (_gate)
                 {
                     if (!_disposed && !_stopRequested && !process.HasExited && ReferenceEquals(process, instance.Process)) instance.Ready = true;
+                    warm = _warmRestarts;
                 }
 
                 if (IsInstanceReady(instance.Index))
                 {
+                    instance.ReportedReady = true;
+                    SsrWorkerMetrics.State(options.Value.Ssr, "managed", "ready", 1);
                     LogHealthy(_logger, url);
                     InstanceReady?.Invoke(instance.Index);
+                    if (warm && !await WarmManagedAsync([(instance, process)], stopping))
+                        LogStartupFailure(_logger, "The new managed SSR instance could not be warmed.");
                 }
             }
 
@@ -591,6 +695,7 @@ internal sealed partial class SsrNodeProcess(
         instance.Process = process;
         instance.Announced = announced;
         instance.Ready = false;
+        instance.Warm = false;
         if (_logger.IsEnabled(LogLevel.Information))
         {
             var arguments = string.Join(' ', startInfo.ArgumentList);
@@ -725,6 +830,8 @@ internal sealed partial class SsrNodeProcess(
         public ProcessStartInfo StartInfo { get; } = startInfo;
         public Process? Process { get; set; }
         public bool Ready { get; set; }
+        public bool ReportedReady { get; set; }
+        public bool Warm { get; set; }
         public StrongBox<bool> Announced { get; set; } = new();
         public Task Supervisor { get; set; } = Task.CompletedTask;
     }

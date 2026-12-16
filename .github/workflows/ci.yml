@@ -51,13 +51,13 @@ jobs:
     runs-on: ubuntu-latest
     services:
       redis:
-        image: redis:8.2-alpine
+        image: public.ecr.aws/docker/library/redis:8.2-alpine
         ports: ["6379:6379"]
       mongo:
-        image: mongo:8.0
+        image: public.ecr.aws/docker/library/mongo:8.0
         ports: ["27017:27017"]
       postgres:
-        image: postgres:18-alpine
+        image: public.ecr.aws/docker/library/postgres:18-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
@@ -111,10 +111,10 @@ jobs:
         backplane: [postgres, redis]
     services:
       redis:
-        image: redis:8.2-alpine
+        image: public.ecr.aws/docker/library/redis:8.2-alpine
         ports: ["6379:6379"]
       postgres:
-        image: postgres:18-alpine
+        image: public.ecr.aws/docker/library/postgres:18-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
@@ -231,10 +231,10 @@ jobs:
             quickjs: true
     services:
       redis:
-        image: redis:8.2-alpine
+        image: public.ecr.aws/docker/library/redis:8.2-alpine
         ports: ["6379:6379"]
       postgres:
-        image: postgres:18-alpine
+        image: public.ecr.aws/docker/library/postgres:18-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
@@ -369,9 +369,9 @@ jobs:
         run: |
           dotnet new install "$RUNNER_TEMP/packages/Inertia.Net.Templates.$VERSION.nupkg"
           dotnet new inertia -n Starter -o "$RUNNER_TEMP/Starter" --framework ${{ matrix.framework }} ${{ matrix.options }}
-          cd "$RUNNER_TEMP/Starter"
-          dotnet new nugetconfig
-          dotnet nuget add source "$RUNNER_TEMP/packages" -n local
+          cp eng/NuGet.Packed.Config "$RUNNER_TEMP/Starter/NuGet.Config"
+          echo "INERTIA_PACKAGE_FEED=$RUNNER_TEMP/packages" >> "$GITHUB_ENV"
+          echo "NUGET_PACKAGES=$RUNNER_TEMP/consumer" >> "$GITHUB_ENV"
       - name: Build the app with regenerated types
         working-directory: ${{ runner.temp }}/Starter
         run: dotnet build -warnaserror -p:InertiaGenerateTypesOnBuild=true
@@ -440,9 +440,9 @@ jobs:
         run: |
           dotnet new install "$RUNNER_TEMP/packages/Inertia.Net.Templates.$VERSION.nupkg"
           dotnet new inertia -n Starter -o "$RUNNER_TEMP/Starter" --framework ${{ matrix.framework }} --tfm ${{ matrix.tfm }} --auth ${{ matrix.auth }}
-          cd "$RUNNER_TEMP/Starter"
-          dotnet new nugetconfig
-          dotnet nuget add source "$RUNNER_TEMP/packages" -n local
+          cp eng/NuGet.Packed.Config "$RUNNER_TEMP/Starter/NuGet.Config"
+          echo "INERTIA_PACKAGE_FEED=$RUNNER_TEMP/packages" >> "$GITHUB_ENV"
+          echo "NUGET_PACKAGES=$RUNNER_TEMP/consumer" >> "$GITHUB_ENV"
       - name: Build the app
         working-directory: ${{ runner.temp }}/Starter
         run: dotnet build -warnaserror
@@ -487,8 +487,8 @@ jobs:
         run: |
           dotnet publish -c Release --no-restore -o "$RUNNER_TEMP/published" -warnaserror
           test -f "$RUNNER_TEMP/published/wwwroot/build/.vite/manifest.json"
-      - name: Sign-in smoke test
-        if: matrix.auth && matrix.tfm == 'net10.0'
+      - name: Starter browser smoke test
+        if: matrix.tfm == 'net10.0'
         working-directory: tests/e2e
         timeout-minutes: 5
         env:
@@ -500,4 +500,4 @@ jobs:
           if ! node --input-type=module -e "import { chromium } from '@playwright/test'; const browser = await chromium.launch(); await browser.close();"; then
             timeout 120s npx playwright install-deps chromium
           fi
-          npx playwright test -c template/playwright.config.ts
+          npx playwright test -c template/playwright.config.ts ${{ matrix.auth && 'auth.spec.ts' || 'todos.spec.ts' }}

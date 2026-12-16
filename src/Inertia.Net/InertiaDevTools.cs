@@ -57,6 +57,12 @@ public sealed class InertiaDevToolsOptions
     /// </summary>
     public int MaxResponseBytes { get; set; } = 1024 * 1024;
 
+    /// <summary>Warn in Development when full page JSON exceeds this many UTF-8 bytes. Null disables the warning.</summary>
+    public int? FullPageBudgetBytes { get; set; }
+
+    /// <summary>Warn in Development when partial page JSON exceeds this many UTF-8 bytes. Null disables the warning.</summary>
+    public int? PartialPageBudgetBytes { get; set; }
+
     /// <summary>
     /// The serialized size of all kept entries; the oldest are dropped past it, and an entry larger than it is not kept. Applies together
     /// with <see cref="MaxEntriesPerTab"/>, <see cref="MaxEntries"/> and <see cref="MaxAge"/>. Default 64 MiB.
@@ -93,7 +99,7 @@ public static class InertiaDevToolsExtensions
         }
 
         options.Validate(o => o.MaxEntriesPerTab > 0 && o.MaxEntries > 0 && o.MaxAge > TimeSpan.Zero && o.MaxBodyBytes >= 0
-            && o.MaxResponseBytes >= 0 && o.MaxTotalBytes > 0,
+            && o.MaxResponseBytes >= 0 && o.MaxTotalBytes > 0 && o.FullPageBudgetBytes is not < 0 && o.PartialPageBudgetBytes is not < 0,
             "InertiaDevToolsOptions limits must be positive.").ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<DevToolsRecorder>();
@@ -118,13 +124,15 @@ public static class InertiaDevToolsExtensions
 }
 
 /// <summary>Per-request recording state, on <see cref="HttpContext.Features"/> while a request is recorded.</summary>
-internal sealed class DevToolsCapture(string id, long started, int maxPageBytes = int.MaxValue)
+internal sealed partial class DevToolsCapture(string id, long started, int maxPageBytes = int.MaxValue)
 {
     internal Dictionary<string, Dictionary<string, JsonNode?>> PropMetadata { get; } = new(StringComparer.Ordinal);
     internal bool DeferredRequest { get; init; }
 
-    internal void RecordProp(string path, InertiaProp? prop, InertiaRequest request)
+    internal void RecordProp(ReadOnlySpan<char> name, InertiaProp? prop, InertiaRequest request)
     {
+        if (Track(name, prop) is not { } work || MetricsOnly) return;
+        var path = work.Path;
         var type = prop?.IsAlways == true ? "always" : prop?.ScrollWrapper is not null ? "scroll"
             : prop?.Load == PropLoad.Deferred ? DeferredRequest ? "defer" : null
             : prop?.Load == PropLoad.Optional ? "optional"
@@ -166,8 +174,12 @@ internal sealed class DevToolsCapture(string id, long started, int maxPageBytes 
     };
 
     /// <summary>How long the prop's loader (or its cache lookup) took, as <c>durationMs</c> in the entry's prop metadata.</summary>
-    internal void RecordDuration(string path, TimeSpan elapsed)
+    internal void RecordDuration(ReadOnlySpan<char> name, TimeSpan elapsed)
     {
+        if (Find(name) is not { } work) return;
+        work.Duration += elapsed.TotalMilliseconds;
+        if (MetricsOnly) return;
+        var path = work.Path;
         if (!PropMetadata.TryGetValue(path, out var meta)) PropMetadata[path] = meta = [];
         else if (ReferenceEquals(meta, PlainMetadata)) PropMetadata[path] = meta = new(meta);
         meta["durationMs"] = Math.Round(elapsed.TotalMilliseconds, 2);
@@ -279,6 +291,7 @@ internal sealed partial class DevToolsRecorder
 
         var capture = new DevToolsCapture(Guid.CreateVersion7().ToString("N"), Stopwatch.GetTimestamp(), _options.MaxResponseBytes)
         {
+            Recorder = this,
             DeferredRequest = !StringValues.IsNullOrEmpty(request.Headers["X-Inertia-Devtools-Deferred"]),
         };
         httpContext.Features.Set(capture);
@@ -308,7 +321,12 @@ internal sealed partial class DevToolsRecorder
     {
         try
         {
+            if (_development && (capture.Partial ? _options.PartialPageBudgetBytes : _options.FullPageBudgetBytes) is { } budget
+                && capture.PageBytes > budget)
+                LogBudget(_logger, capture.Partial ? "partial" : "full", capture.PageBytes, budget);
             var requestBody = await ReadRequestBodyAsync(httpContext.Request);
+            var bypass = httpContext.Features.Get<InertiaFeature>()?.OutputCacheBypass;
+            if (bypass is "ssr-fallback" or "render-behind") capture.RenderOutcome = bypass;
             var now = _time.GetUtcNow();
             var tab = RecordedHeader(httpContext.Request.Headers, "X-Inertia-Devtools-Tab");
             var requestType = RequestType(httpContext.Request, capture.PageBytes > 0);
@@ -525,7 +543,7 @@ internal sealed partial class DevToolsRecorder
         request.ContentType is { } type
         && (type.Contains("json", StringComparison.OrdinalIgnoreCase) || type.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase));
 
-    private bool IsSensitive(string name)
+    internal bool IsSensitive(string name)
     {
         if (_options.RedactedKeys.Contains(name))
         {
@@ -740,6 +758,7 @@ internal sealed partial class DevToolsRecorder
 
             WriteProps(writer, page, capture);
             WritePropValueBytes(writer, capture.PageJson);
+            capture.WriteWork(writer);
 
             writer.WriteStartObject("route");
             var endpoint = httpContext.GetEndpoint();
@@ -801,6 +820,7 @@ internal sealed partial class DevToolsRecorder
 
         writer.WriteStartObject("propValueBytes");
         var reader = new Utf8JsonReader(page);
+        var remaining = DevToolsCapture.MaxPaths;
         while (reader.Read())
         {
             if (reader.CurrentDepth != 1 || reader.TokenType != JsonTokenType.PropertyName || !reader.ValueTextEquals("props"u8)) continue;
@@ -821,7 +841,11 @@ internal sealed partial class DevToolsRecorder
                     }
                 }
 
-                if (!sensitive) writer.WriteNumber(name, reader.BytesConsumed - start);
+                if (!sensitive && name.Length <= DevToolsCapture.MaxPathLength)
+                {
+                    writer.WriteNumber(name, reader.BytesConsumed - start);
+                    if (--remaining == 0) break;
+                }
             }
 
             break;
@@ -835,7 +859,14 @@ internal sealed partial class DevToolsRecorder
     {
         var props = page?["props"] as JsonObject;
         var meta = new Dictionary<string, Dictionary<string, JsonNode?>>(StringComparer.Ordinal);
-        Dictionary<string, JsonNode?> At(string path) => meta.TryGetValue(path, out var entry) ? entry : meta[path] = [];
+        Dictionary<string, JsonNode?>? ignored = null;
+        Dictionary<string, JsonNode?> At(string path)
+        {
+            if (meta.TryGetValue(path, out var entry)) return entry;
+            if (meta.Count >= DevToolsCapture.MaxPaths || path.Length > DevToolsCapture.MaxPathLength)
+                return ignored ??= [];
+            return meta[path] = [];
+        }
         string MergeOwner(string path) => capture.PropMetadata
             .Where(pair => pair.Value.GetValueOrDefault("mergeDirection") is not null
                 && (path == pair.Key || path.StartsWith(pair.Key + ".", StringComparison.Ordinal)))
@@ -942,9 +973,13 @@ internal sealed partial class DevToolsRecorder
 
         writer.WriteStartObject("props");
         foreach (var (path, entry) in meta) WritePropMetadata(writer, path, entry);
+        var remaining = DevToolsCapture.MaxPaths - meta.Count;
         foreach (var (path, recorded) in capture.PropMetadata)
         {
-            if (!meta.ContainsKey(path)) WritePropMetadata(writer, path, recorded);
+            if (remaining == 0) break;
+            if (meta.ContainsKey(path)) continue;
+            WritePropMetadata(writer, path, recorded);
+            remaining--;
         }
 
         writer.WriteEndObject();

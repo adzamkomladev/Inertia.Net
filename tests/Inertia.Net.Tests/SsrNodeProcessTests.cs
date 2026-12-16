@@ -2,6 +2,9 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -165,6 +168,80 @@ public sealed class SsrNodeProcessTests
             Assert.True(Stopwatch.GetElapsedTime(started) < (timeout ?? TimeSpan.FromSeconds(15)), "Timed out.");
             await Task.Delay(100, TestContext.Current.CancellationToken);
         }
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Worker_warmup_targets_each_instance_independently_of_html_warming(bool workers, bool html)
+    {
+        Assert.SkipUnless(NodeAvailable, "node is not on PATH");
+        var root = Directory.CreateTempSubdirectory("inertia-node-warm-");
+        var port = FreePorts(2);
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            File.Copy(Path.Join(Harness.DefaultContentRoot, "app.html"), Path.Join(root.FullName, "app.html"));
+            File.WriteAllText(Path.Join(root.FullName, "ssr.mjs"), "import fs from 'node:fs'\n" + Fixture.Replace(
+                "const page = JSON.parse(body)", "const page = JSON.parse(body); fs.appendFileSync(process.env.INERTIA_SSR_PORT, page.url + '\\n')",
+                StringComparison.Ordinal));
+            var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = root.FullName });
+            builder.WebHost.UseTestServer();
+            builder.Services.AddInertia(o =>
+            {
+                o.Version = "1";
+                o.Ssr.Mode = SsrMode.Required;
+                o.Ssr.UseNodeProcess(node =>
+                {
+                    node.BundlePath = "ssr.mjs";
+                    node.BasePort = port;
+                    node.Instances = 2;
+                });
+                o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1);
+                if (workers) o.Ssr.WorkerWarmupPath = "/page?q=1";
+                if (html) o.Ssr.Cache.PrewarmPaths.Add("/page?q=1");
+            });
+            await using var app = builder.Build();
+            var requests = 0;
+            app.UseInertia();
+            app.MapGet("/page", (HttpContext http) =>
+            {
+                Assert.Empty(http.Request.Cookies);
+                Interlocked.Increment(ref requests);
+                return Render("WorkerProbe");
+            });
+            await app.StartAsync(token);
+            await app.Services.GetRequiredService<SsrPrewarmer>().Warming.WaitAsync(token);
+            var process = app.Services.GetRequiredService<SsrNodeProcess>();
+            string[] Calls(int i)
+            {
+                var file = Path.Join(root.FullName, (port + i).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                return File.Exists(file) ? File.ReadAllLines(file) : [];
+            }
+            Assert.Equal((workers ? 1 : 0) + (html ? 1 : 0), requests);
+            for (var i = 0; i < 2; i++)
+            {
+                Assert.Equal(workers, process.IsInstanceWarm(i));
+                if (workers) Assert.Contains("/page?q=1", Calls(i));
+            }
+            var before = workers ? 2 : 0;
+            Assert.Equal(before + (html ? 1 : 0), Calls(0).Length + Calls(1).Length);
+            using var client = app.GetTestClient();
+            Assert.Contains("WorkerProbe", await client.GetStringAsync("/page?q=1", token), StringComparison.Ordinal);
+            Assert.Equal(before + 1, Calls(0).Length + Calls(1).Length);
+            if (workers && html)
+            {
+                var old = process.ProcessId;
+                var count = Calls(0).Length;
+                await CrashAsync(SsrNodeProcess.InstanceUrl(port));
+                await WaitUntilAsync(() => Task.FromResult(process.ProcessId != old && process.IsInstanceWarm(0)));
+                Assert.Equal(count + 1, Calls(0).Length);
+            }
+            await app.StopAsync(token);
+        }
+        finally { root.Delete(recursive: true); }
     }
 
     [Fact]

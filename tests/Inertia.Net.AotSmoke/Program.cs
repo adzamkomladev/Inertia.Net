@@ -18,6 +18,8 @@ builder.Services.AddValidation();
 builder.Services.AddFastEndpoints(new[] { DiscoveredTypes.All });
 // Registers the ProblemDetails JSON metadata: without it (reflection off) the 400 for non-Inertia clients cannot be serialized.
 builder.Services.AddProblemDetails();
+builder.Services.AddOutputCache();
+builder.Services.AddResponseCompression();
 builder.Services.AddInertia(o =>
 {
     o.PreserveBigIntegers = true;
@@ -83,6 +85,17 @@ builder.Services.AddInertia("quickjs", o => o.Ssr.UseQuickJs(q => q.Workers = 1)
 
 var app = builder.Build();
 app.UseInertiaErrorPages();
+var compressedCalls = 0;
+app.Map("/public-output", branch =>
+{
+    branch.UseInertia("admin");
+    branch.UseRouting();
+    branch.UseOutputCache();
+    branch.UseResponseCompression();
+    branch.UseEndpoints(e => e.MapGet("/", () =>
+        Render("Public", new InertiaProps { ["visit"] = Interlocked.Increment(ref compressedCalls) }))
+        .CacheCompressedInertiaOutput());
+});
 app.Map("/admin", admin =>
 {
     admin.UseInertia("admin");
