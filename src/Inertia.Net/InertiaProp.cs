@@ -9,7 +9,7 @@ namespace Inertia.Net;
 /// Do not share prop instances across requests.
 /// </summary>
 [JsonConverter(typeof(InertiaPropJsonConverter))]
-public abstract class InertiaProp
+public abstract partial class InertiaProp
 {
     private protected InertiaProp()
     {
@@ -28,6 +28,7 @@ public abstract class InertiaProp
     private Extras? _extras; // settings few props use, allocated by the first of them that is set
 
     private Extras More => _extras ??= new();
+    internal PropRefreshSettings? Refresh => _extras?.Refresh;
 
     internal string? OnceKey { get => _extras?.OnceKey; set => More.OnceKey = value; }
     internal long? OnceExpiryMilliseconds { get => _extras?.OnceExpiryMilliseconds; set => More.OnceExpiryMilliseconds = value; }
@@ -44,6 +45,7 @@ public abstract class InertiaProp
 
     private sealed class Extras
     {
+        public PropRefreshSettings? Refresh;
         public string? OnceKey;
         public long? OnceExpiryMilliseconds;
         public bool OnceExpiryIsAbsolute;
@@ -73,6 +75,7 @@ public abstract class InertiaProp
 
     /// <summary>Whether the prop has a <see cref="Task{TResult}"/> or <see cref="ValueTask{TResult}"/> loader.</summary>
     internal abstract bool HasAsyncLoader { get; }
+    internal virtual bool HasLoader => HasAsyncLoader;
 
     /// <summary>Whether the loader resolves a service (<c>Prop&lt;TService, T&gt;</c>), so a resolve outside the request needs a scope.</summary>
     internal virtual bool UsesServices => false;
@@ -250,8 +253,47 @@ public abstract class InertiaProp
     /// <param name="tags">Tags that remove the value with <see cref="IInertiaCache.RemoveByTagAsync"/>, e.g. <c>[$"user:{userId}"]</c>.</param>
     public InertiaProp Cache(string key, TimeSpan duration, TimeSpan? staleFor = null, IEnumerable<string>? tags = null)
     {
-        Caching = PropCaching.Create(key, duration, staleFor, tags);
+        return SetCaching(PropCaching.Create(key, duration, staleFor, tags));
+    }
+
+    /// <summary>
+    /// After Cache(), refresh on an included hit during the last <paramref name="beforeExpiry"/> of freshness.
+    /// The window is shortened by up to 20% per key and deadline to spread work. It must be positive and shorter
+    /// than the fresh duration. The loader runs after the response, without request state; scoped loaders get a new scope.
+    /// </summary>
+    public InertiaProp RefreshAhead(TimeSpan beforeExpiry)
+    {
+        var refresh = RefreshSettings();
+        ArgumentOutOfRangeException.ThrowIfLessThan(beforeExpiry, TimeSpan.FromMilliseconds(1));
+        PropRefreshSettings.Validate(Caching!, beforeExpiry, refresh.Validation?.Tags);
+        refresh.BeforeExpiry = beforeExpiry;
         return this;
+    }
+
+    /// <summary>
+    /// On background refresh, compare a top-level JSON string or number at <paramref name="revisionProperty"/> with
+    /// the authoritative revision returned by <paramref name="readRevision"/> in a fresh scope. Equal revisions renew
+    /// the cached JSON without loading. A change reloads and verifies the new revision, then evicts dependent cache tags
+    /// (distinct from this prop's own tags). Missing or invalid revisions leave freshness unchanged.
+    /// Use after Cache() with a stale window or RefreshAhead(). Do not capture request services.
+    /// </summary>
+    public InertiaProp RefreshIfChanged(string revisionProperty, Func<IServiceProvider, CancellationToken, ValueTask<string?>> readRevision,
+        IEnumerable<string>? invalidateTags = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(revisionProperty);
+        ArgumentNullException.ThrowIfNull(readRevision);
+        var refresh = RefreshSettings();
+        var tags = invalidateTags?.Distinct(StringComparer.Ordinal).ToArray() ?? [];
+        foreach (var tag in tags) ArgumentException.ThrowIfNullOrWhiteSpace(tag, nameof(invalidateTags));
+        PropRefreshSettings.Validate(Caching!, refresh.BeforeExpiry, tags);
+        refresh.Validation = new(revisionProperty, readRevision, tags);
+        return this;
+    }
+
+    private PropRefreshSettings RefreshSettings()
+    {
+        if (Caching is null) throw new InvalidOperationException("Call Cache() before configuring refresh.");
+        return More.Refresh ??= new();
     }
 
     /// <summary>Excludes the prop from the initial load; the client fetches it afterwards with its group.</summary>
@@ -441,6 +483,7 @@ internal sealed class InertiaProp<T> : InertiaProp
 
     // Exact type: delegate variance makes a Func<Task<object>> a Func<object> too.
     internal override bool HasAsyncLoader => _loader is not null && _loader.GetType() != typeof(Func<T>);
+    internal override bool HasLoader => _loader is not null;
 
     internal override bool UsesServices => _loader is Func<IServiceProvider?, CancellationToken, ValueTask<T>>;
 

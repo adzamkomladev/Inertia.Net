@@ -17,12 +17,15 @@ internal sealed partial class InertiaRefreshQueue(InertiaMetrics metrics, TimePr
     internal static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DropLogInterval = TimeSpan.FromSeconds(30);
 
-    private readonly Channel<RefreshWork> _work = Channel.CreateBounded<RefreshWork>(new BoundedChannelOptions(Capacity)
-    {
-        SingleReader = false,
-        FullMode = BoundedChannelFullMode.Wait,
-        AllowSynchronousContinuations = false,
-    });
+    // Shared budget and workers. Each signal corresponds to exactly one queued job.
+    private readonly Channel<byte> _ready = Channel.CreateBounded<byte>(Capacity);
+    private readonly Lock _gate = new();
+    private readonly Queue<RefreshWork> _props = new();
+    private readonly Queue<RefreshWork> _ssr = new();
+    private bool _preferSsr;
+    private bool _closed;
+    private int _reservedProps;
+    private readonly (int Identity, long RetryAt)[] _backoff = new (int, long)[256];
     private int _pending;
     private int _reservedSsr;
     private long _reservedSsrBytes;
@@ -83,21 +86,74 @@ internal sealed partial class InertiaRefreshQueue(InertiaMetrics metrics, TimePr
 
     internal int PendingCount => Volatile.Read(ref _pending);
 
+    // Count identities, not batches. Include claimed responses whose completion callback has not run yet.
+    internal bool TryReserveProp()
+    {
+        if (Interlocked.Increment(ref _reservedProps) <= Capacity) return true;
+        ReleaseProp();
+        metrics.RecordDroppedRefresh("prop");
+        LogDrop("prop");
+        return false;
+    }
+
+    internal void ReleaseProp() => Interlocked.Decrement(ref _reservedProps);
+
+    internal bool CoolingDown(int identity)
+    {
+        lock (_gate)
+        {
+            var slot = _backoff[(uint)identity % _backoff.Length];
+            return slot.Identity == identity && slot.RetryAt > timeProvider.GetTimestamp();
+        }
+    }
+
+    internal void BackOff(int identity)
+    {
+        lock (_gate)
+        {
+            _backoff[(uint)identity % _backoff.Length] = (identity, timeProvider.GetTimestamp() + 5 * timeProvider.TimestampFrequency);
+        }
+    }
+
     public void Enqueue(RefreshWork work)
     {
-        Interlocked.Increment(ref _pending);
-        if (!_work.Writer.TryWrite(work))
+        if (metrics.RefreshLagEnabled) work.Enqueued = timeProvider.GetTimestamp();
+        lock (_gate)
         {
-            try
+            var queue = work.Kind == "prop" ? _props : _ssr;
+            if (_props.Count + _ssr.Count < Capacity && _ready.Writer.TryWrite(0))
             {
-                metrics.RecordDroppedRefresh(work.Kind);
-                LogDrop(work.Kind);
+                Interlocked.Increment(ref _pending);
+                queue.Enqueue(work);
+                return;
             }
-            finally
+            // Either kind can borrow the whole queue while the other is idle. Reclaim a borrowed
+            // slot for the minority without issuing a second signal or changing the pending count.
+            if (!_closed && queue.Count < Capacity / 2)
             {
-                work.Release();
-                Interlocked.Decrement(ref _pending);
+                queue.Enqueue(work);
+                work = (queue == _props ? _ssr : _props).Dequeue();
             }
+        }
+
+        try
+        {
+            metrics.RecordDroppedRefresh(work.Kind);
+            LogDrop(work.Kind);
+        }
+        finally
+        {
+            work.Release();
+        }
+    }
+
+    private RefreshWork Take()
+    {
+        lock (_gate)
+        {
+            var ssr = _props.Count == 0 || (_preferSsr && _ssr.Count > 0);
+            _preferSsr = !ssr;
+            return (ssr ? _ssr : _props).Dequeue();
         }
     }
 
@@ -115,10 +171,10 @@ internal sealed partial class InertiaRefreshQueue(InertiaMetrics metrics, TimePr
         }
         finally
         {
-            _work.Writer.TryComplete();
-            while (_work.Reader.TryRead(out var work))
+            Close();
+            while (_ready.Reader.TryRead(out _))
             {
-                work.Release();
+                Take().Release();
                 Interlocked.Decrement(ref _pending);
             }
         }
@@ -128,10 +184,13 @@ internal sealed partial class InertiaRefreshQueue(InertiaMetrics metrics, TimePr
     {
         try
         {
-            await foreach (var work in _work.Reader.ReadAllAsync(stoppingToken))
+            await foreach (var _ in _ready.Reader.ReadAllAsync(stoppingToken))
             {
+                var work = Take();
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 deadline.CancelAfter(RefreshTimeout);
+                if (work.Enqueued is { } start) metrics.RefreshLag(work.Kind, timeProvider.GetElapsedTime(start));
+                metrics.RefreshActive(work.Kind, 1);
                 try
                 {
                     stoppingToken.ThrowIfCancellationRequested();
@@ -152,6 +211,7 @@ internal sealed partial class InertiaRefreshQueue(InertiaMetrics metrics, TimePr
                 }
                 finally
                 {
+                    metrics.RefreshActive(work.Kind, -1);
                     work.Release();
                     Interlocked.Decrement(ref _pending);
                 }
@@ -179,8 +239,17 @@ internal sealed partial class InertiaRefreshQueue(InertiaMetrics metrics, TimePr
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        _work.Writer.TryComplete();
+        Close();
         await base.StopAsync(cancellationToken);
+    }
+
+    private void Close()
+    {
+        lock (_gate)
+        {
+            _closed = true;
+            _ready.Writer.TryComplete();
+        }
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Dropped an Inertia {Kind} cache refresh because the background queue is full or stopping ({Suppressed} similar drops not logged since the last message).")]
@@ -193,4 +262,7 @@ internal sealed partial class InertiaRefreshQueue(InertiaMetrics metrics, TimePr
     private static partial void LogFailed(ILogger logger, Exception exception, string kind);
 }
 
-internal sealed record RefreshWork(Func<CancellationToken, Task> Run, Action Release, string Kind);
+internal sealed record RefreshWork(Func<CancellationToken, Task> Run, Action Release, string Kind)
+{
+    internal long? Enqueued { get; set; }
+}

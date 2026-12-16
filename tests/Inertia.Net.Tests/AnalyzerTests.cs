@@ -279,9 +279,75 @@ public sealed class AnalyzerTests
         Assert.Equal(expected.Order(StringComparer.Ordinal), actual.Order(StringComparer.Ordinal));
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> AnalyzeLoadersAsync(string source)
+    private const string EagerReads = """
+        using System.Linq;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Microsoft.EntityFrameworkCore;
+        using Pages = Inertia.Net.Inertia;
+        using Queries = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions;
+
+        namespace Microsoft.EntityFrameworkCore
+        {
+            public static class EntityFrameworkQueryableExtensions
+            {
+                public static Task<int[]> ToArrayAsync(this IQueryable<int> query, CancellationToken ct = default) => null!;
+                public static Task<System.Collections.Generic.List<int>> ToListAsync(this IQueryable<int> query, CancellationToken ct = default) => null!;
+            }
+        }
+
+        record Index(int[] Rows, InertiaProp Stats) : IInertiaPage
+        {
+            public static string Component => "Index";
+        }
+
+        class Handler
+        {
+            static Task<int[]> ToArrayAsync() => null!;
+            static object Other(string name, object props) => props;
+            static async Task Run(IQueryable<int> query, CancellationToken token)
+            {
+                Pages.Render("Index", new { Rows = await Queries.ToListAsync(query, token), Stats = Pages.Defer(() => 1) });
+                Render(new Index(await query.ToArrayAsync(), Prop(() => 2).Defer()));
+                Render("Index", new InertiaProps { ["rows"] = await query.ToListAsync(), ["stats"] = Optional(() => 3) });
+        #pragma warning disable INERTIA008
+                Render("Index", new { Rows = await query.ToListAsync(), Stats = Defer(() => 1) });
+        #pragma warning restore INERTIA008
+                Render("Index", new { Rows = await query.ToListAsync(), Stats = Always(1) });
+                Render("Index", new { Rows = await ToArrayAsync(), Stats = Defer(() => 1) });
+                Render("Index", new { Rows = Prop(ct => query.ToListAsync(ct)), Stats = Defer(() => 1) });
+                var rows = await query.ToListAsync();
+                Render("Index", new { rows, Stats = Defer(() => 1) });
+                Other("Index", new { Rows = await query.ToListAsync(), Stats = Defer(() => 1) });
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task Only_direct_eager_EF_reads_beside_reloadable_props_suggest_a_loader()
+    {
+        var diagnostics = await AnalyzeLoadersAsync(EagerReads);
+        Assert.All(diagnostics, diagnostic =>
+        {
+            Assert.Equal("INERTIA008", diagnostic.Id);
+            Assert.Equal(DiagnosticSeverity.Info, diagnostic.Severity);
+            Assert.Contains("Prop(ct => query.", diagnostic.GetMessage());
+        });
+        Assert.Equal(["await Queries.ToListAsync(query, token)", "await query.ToArrayAsync()", "await query.ToListAsync()"],
+            diagnostics.OrderBy(d => d.Location.SourceSpan.Start).Select(d => (Usings + EagerReads).Substring(d.Location.SourceSpan.Start, d.Location.SourceSpan.Length)));
+    }
+
+    [Fact]
+    public async Task Generated_handlers_do_not_suggest_loaders()
+    {
+        Assert.Empty(await AnalyzeLoadersAsync(EagerReads, "Handlers.g.cs"));
+    }
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeLoadersAsync(string source, string path = "")
     {
         var compilation = Compile(source);
+        var tree = compilation.SyntaxTrees.Single();
+        compilation = compilation.ReplaceSyntaxTree(tree, tree.WithFilePath(path));
         Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         return await compilation.WithAnalyzers([new LoaderAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
     }

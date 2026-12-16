@@ -31,6 +31,60 @@ public static class InertiaPrecognition
         return string.Equals(request.Headers[Header], "true", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Whether to run an opt-in validation rule for the supplied client paths, including every field the rule depends on.
+    /// An empty list (an undeclared cross-field rule), a full submit or an endpoint without
+    /// <see cref="InertiaPrecognitionMetadata"/> always runs the rule. Never use this for authorization.
+    /// </summary>
+    public static bool ShouldValidate(HttpRequest request, params string[] fields) =>
+        ShouldValidate(request, null, fields);
+
+    /// <summary>
+    /// Like <see cref="ShouldValidate(HttpRequest,string[])"/>, resolving CLR paths such as <c>Items[0].Email</c>
+    /// through the request JSON contract, including member aliases. Pass all dependencies of a cross-field rule.
+    /// </summary>
+    public static bool ShouldValidate(HttpRequest request, JsonTypeInfo? schema, params string[] fields)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(fields);
+        if (fields.Length == 0 || !IsPrecognitive(request)
+            || request.HttpContext.GetEndpoint()?.Metadata.GetMetadata<InertiaPrecognitionMetadata>() is null)
+            return true;
+
+        var only = RequestedFields(request, remember: true);
+        if (only is null) return true;
+        var lookup = only.GetAlternateLookup<ReadOnlySpan<char>>();
+        foreach (var field in fields)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(field);
+            var path = schema is null && !field.Contains('[') ? field
+                : InertiaValidationFilter.ToClientPath(field, schema?.Options.PropertyNamingPolicy, schema);
+            if (Matches(path, lookup)) return true;
+            // A rule declared on a whole collection may contribute errors to a requested child.
+            foreach (var requested in only)
+                if (requested.Length > path.Length && requested[path.Length] is '.' or '['
+                    && requested.StartsWith(path, StringComparison.Ordinal)) return true;
+        }
+
+        return false;
+    }
+
+    private sealed record Selection(string Header, HashSet<string> Fields);
+
+    private static HashSet<string>? RequestedFields(HttpRequest request, bool remember = false)
+    {
+        var only = request.Headers[ValidateOnlyHeader].ToString();
+        if (only.Length == 0) return null;
+        // Multiple rules and the final error filter share one parse, scoped to this request.
+        if (request.HttpContext.Features.Get<Selection>() is { } cached && cached.Header == only)
+            return cached.Fields;
+        var fields = only.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(f => InertiaValidationFilter.ToClientPath(f, null)).ToHashSet(StringComparer.Ordinal);
+        if (fields.Count == 0) return null;
+        if (remember) request.HttpContext.Features.Set(new Selection(only, fields));
+        return fields;
+    }
+
     internal static void AppendVary(IHeaderDictionary headers) => headers.Vary = StringValues.Concat(headers.Vary, Header);
 
     /// <summary>The response for a precognitive request; <paramref name="errors"/> use CLR member paths, keyed to JSON names here.</summary>
@@ -42,11 +96,8 @@ public static class InertiaPrecognition
         }
 
         errors = InertiaValidationFilter.ToClientKeys(errors, naming, schema);
-        var only = httpContext.Request.Headers[ValidateOnlyHeader].ToString();
-        if (only.Length > 0)
+        if (RequestedFields(httpContext.Request) is { } fields)
         {
-            var fields = only.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                .Select(f => InertiaValidationFilter.ToClientPath(f, null)).ToHashSet(StringComparer.Ordinal);
             var lookup = fields.GetAlternateLookup<ReadOnlySpan<char>>();
             errors = errors
                 .Where(e => Matches(e.Key, lookup))

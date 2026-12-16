@@ -88,7 +88,7 @@ public static class InertiaPostgresCacheExtensions
             "InertiaPostgresCacheOptions.TableName must be an identifier, optionally schema-qualified.").ValidateOnStart();
         services.Replace(ServiceDescriptor.Singleton<IInertiaCacheStore>(static sp => new PostgresInertiaCacheStore(
             sp.GetRequiredService<IOptions<InertiaPostgresCacheOptions>>().Value, sp.GetService<NpgsqlDataSource>(),
-            sp.GetService<ILogger<PostgresInertiaCacheStore>>())));
+            sp.GetService<ILogger<PostgresInertiaCacheStore>>(), sp.GetService<InertiaMetrics>())));
         return services;
     }
 }
@@ -99,7 +99,7 @@ public static class InertiaPostgresCacheExtensions
 /// (<see cref="InertiaCacheTags.Props"/>, <see cref="InertiaCacheTags.Ssr"/>) are implied by the key, so clearing a kind matches the key prefix.
 /// Large values are compressed by PostgreSQL itself (TOAST).
 /// </summary>
-internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IInertiaAddStore, IDisposable, IAsyncDisposable
+internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCacheStore, IInertiaBulkPropStore, IInertiaAddStore, IDisposable, IAsyncDisposable
 {
     private const int SweepEvery = 1024;
     private const int SweepBatch = 4 * SweepEvery; // more than one cadence of writes, so a backlog of expired rows shrinks
@@ -121,8 +121,11 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
     private readonly ILogger<PostgresInertiaCacheStore>? _logger;
     private readonly string _table;
 
-    public PostgresInertiaCacheStore(InertiaPostgresCacheOptions options, NpgsqlDataSource? registered, ILogger<PostgresInertiaCacheStore>? logger)
+    private readonly InertiaMetrics? _metrics;
+
+    public PostgresInertiaCacheStore(InertiaPostgresCacheOptions options, NpgsqlDataSource? registered, ILogger<PostgresInertiaCacheStore>? logger, InertiaMetrics? metrics = null)
     {
+        _metrics = metrics;
         _options = options;
         _logger = logger;
         var table = PostgresLiveBackplane.ValidTableName(options.TableName, nameof(options.TableName));
@@ -208,7 +211,9 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         await EnsureTableAsync(cancellationToken);
         await using var command = _source.CreateCommand(_get);
         command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = key.ToString() });
-        return await command.ExecuteScalarAsync(cancellationToken) as byte[];
+        var bytes = await command.ExecuteScalarAsync(cancellationToken) as byte[];
+        if (bytes is not null) _metrics?.Transfer(key.Kind, "postgres", bytes.Length, bytes.Length);
+        return bytes;
     }
 
     // A handful of fixed statements on a pool only this store uses, which never changes session state: prepare them once per connection
@@ -233,7 +238,12 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var values = new ReadOnlyMemory<byte>?[keys.Length];
         while (await reader.ReadAsync(cancellationToken))
-            values[reader.GetInt32(0) - 1] = reader.GetFieldValue<byte[]>(1);
+        {
+            var slot = reader.GetInt32(0) - 1;
+            var bytes = reader.GetFieldValue<byte[]>(1);
+            _metrics?.Transfer(keys[slot].Kind, "postgres", bytes.Length, bytes.Length);
+            values[slot] = bytes;
+        }
         return values;
     }
 
@@ -445,9 +455,9 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
     public async ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
     {
         await EnsureTableAsync(cancellationToken);
-        await using var command = _source.CreateCommand(_remove);
+        var command = new NpgsqlBatchCommand(_remove);
         command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = key.ToString() });
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        await InvalidateAsync(command, Fence(key.Kind), cancellationToken);
     }
 
     public async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
@@ -455,10 +465,20 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCacheStore, II
         ArgumentNullException.ThrowIfNull(tag);
         await EnsureTableAsync(cancellationToken);
         var kind = tag switch { InertiaCacheTags.Props => "inertia:prop:", InertiaCacheTags.Ssr => "inertia:ssr:", _ => null };
-        await using var command = _source.CreateCommand(kind is null ? _removeTag : _clearKind);
+        var command = new NpgsqlBatchCommand(kind is null ? _removeTag : _clearKind);
         if (kind is not null) command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = kind });
         command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = tag });
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        await InvalidateAsync(command, tag switch { InertiaCacheTags.Props => "epoch:prop", InertiaCacheTags.Ssr => "epoch:ssr", _ => null }, cancellationToken);
+    }
+
+    private async ValueTask InvalidateAsync(NpgsqlBatchCommand command, string? fence, CancellationToken cancellationToken)
+    {
+        await using var batch = _source.CreateBatch();
+        var invalidate = new NpgsqlBatchCommand(fence is null ? $"DELETE FROM {_table} WHERE key IN ('epoch:prop','epoch:ssr')" : _remove);
+        if (fence is not null) invalidate.Parameters.Add(new NpgsqlParameter<string> { TypedValue = fence });
+        batch.BatchCommands.Add(invalidate);
+        batch.BatchCommands.Add(command);
+        await batch.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private async ValueTask EnsureTableAsync(CancellationToken cancellationToken)

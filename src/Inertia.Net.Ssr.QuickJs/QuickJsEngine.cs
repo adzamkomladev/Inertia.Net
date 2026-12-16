@@ -26,6 +26,9 @@ internal sealed partial class QuickJsEngine : ISsrEngine
     // gateway slots before a recycling worker can dequeue them, so dispatch needs its own bound too.
     private readonly BlockingCollection<Job> _jobs = new(64);
     private Worker[] _workers = [];
+    private SsrAdaptivePool<Worker>? _adaptive;
+    private byte[]? _warmPage;
+    internal int WarmWorkers => _workers.Count(w => w.Warm) + (_adaptive?.Snapshot().Count(w => w.Warm) ?? 0);
     private byte[]? _bytecode;
     private volatile bool _ready;
     private int _disposed;
@@ -55,19 +58,21 @@ internal sealed partial class QuickJsEngine : ISsrEngine
 
         var started = Stopwatch.GetTimestamp();
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        startup.CancelAfter(_options.StartupTimeout);
+        startup.CancelAfter(_ssr.Warmup is not null && _ssr.WorkerWarmupTimeout < _options.StartupTimeout
+            ? _ssr.WorkerWarmupTimeout : _options.StartupTimeout);
         try
         {
             var source = await File.ReadAllBytesAsync(_bundlePath, cancellationToken).ConfigureAwait(false);
             _bytecode = await OnScriptThread(() => Compile(source, _options.MemoryLimitBytes)).ConfigureAwait(false);
-            var workers = new Worker[_options.Workers];
+            if (_ssr.Warmup is { } warmup)
+            {
+                _warmPage = await warmup.CaptureAsync(startup.Token).ConfigureAwait(false);
+            }
+            var workers = new Worker[_ssr.ExperimentalAdaptivePool?.MinWorkers ?? _options.Workers];
             for (var i = 0; i < workers.Length; i++) workers[i] = new Worker(this, i, startup.Token);
             _workers = workers;
-            // A bundle whose top-level code does not finish is interrupted when startup is cancelled or takes too long.
-            using (startup.Token.UnsafeRegister(static state => { foreach (var worker in (Worker[])state!) worker.Interrupt(); }, workers))
-            {
-                await Task.WhenAll(workers.Select(worker => worker.Started)).ConfigureAwait(false);
-            }
+            await Task.WhenAll(workers.Select(worker => worker.Started)).ConfigureAwait(false);
+            startup.Token.ThrowIfCancellationRequested();
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
@@ -75,25 +80,29 @@ internal sealed partial class QuickJsEngine : ISsrEngine
             Dispose();
             return;
         }
-        catch (QuickJsException) when (cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is QuickJsException or OperationCanceledException && cancellationToken.IsCancellationRequested)
         {
             Dispose(); // startup was cancelled while the bundle ran
             throw new OperationCanceledException(cancellationToken);
         }
-        catch (QuickJsException) when (startup.IsCancellationRequested)
+        catch (Exception ex) when (ex is QuickJsException or OperationCanceledException && startup.IsCancellationRequested)
         {
             LogStartupTimeout(_logger, _bundlePath, _options.StartupTimeout);
             Dispose();
             return;
         }
-        catch (QuickJsException ex)
+        catch (Exception ex) when (ex is QuickJsException or InvalidOperationException)
         {
             LogLoadFailed(_logger, _bundlePath, ex.Message);
             Dispose();
             return;
         }
+        finally { _warmPage = null; }
 
         if (Volatile.Read(ref _disposed) != 0) return;
+        if (_ssr.ExperimentalAdaptivePool is not null)
+            _adaptive = new(_ssr, Name, _options.StartupTimeout, token => new Worker(this, -1, token),
+                static worker => worker.Started, () => _jobs.Count > 0);
         _ready = true;
         var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         LogReady(_logger, _workers.Length, _bundlePath, elapsed);
@@ -130,8 +139,9 @@ internal sealed partial class QuickJsEngine : ISsrEngine
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _ready = false;
+        _adaptive?.Dispose();
         _jobs.CompleteAdding(); // the workers finish the renders already queued, then free their runtimes
-        foreach (var worker in _workers)
+        foreach (var worker in _workers.Concat(_adaptive?.Snapshot() ?? []))
         {
             if (!worker.Join(TimeSpan.FromSeconds(5)))
             {
@@ -223,10 +233,13 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         private nint _runtime;
         private nint _context;
         private int _renders;
+        private readonly bool _extra;
+        public volatile bool Warm;
 
         public Worker(QuickJsEngine engine, int index, CancellationToken startup)
         {
             _engine = engine;
+            _extra = index < 0;
             _startup = startup;
             _thread = new Thread(Run, StackBytes) { IsBackground = true, Name = $"Inertia QuickJS {index}" };
             _thread.Start();
@@ -249,7 +262,9 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         {
             try
             {
+                using var interrupt = _startup.UnsafeRegister(static state => ((Worker)state!).Interrupt(), this);
                 Create(_startup);
+                WarmGeneration(!_extra, _startup);
             }
             catch (Exception ex)
             {
@@ -258,12 +273,15 @@ internal sealed partial class QuickJsEngine : ISsrEngine
                 return;
             }
 
+            var ssr = _engine._ssr;
+            SsrWorkerMetrics.State(ssr, _engine.Name, "ready", 1);
             _started.SetResult();
             try
             {
-                foreach (var job in _engine._jobs.GetConsumingEnumerable())
+                foreach (var job in _extra ? _engine._adaptive!.Consume(this, _engine._jobs) : _engine._jobs.GetConsumingEnumerable())
                 {
                     if (!job.TryTake()) continue;
+                    SsrWorkerMetrics.State(ssr, _engine.Name, "busy", 1);
                     SsrEngineResult result;
                     bool recycle;
                     try
@@ -277,8 +295,15 @@ internal sealed partial class QuickJsEngine : ISsrEngine
                     }
 
                     // The page buffer is no longer read, so the request goes on before the runtime is rebuilt for the next job.
+                    SsrWorkerMetrics.State(ssr, _engine.Name, "busy", -1);
+                    var recovering = recycle && ssr.Warmup is not null ? ssr.WorkerLimiter : null;
+                    recovering?.Recovering(1);
                     job.Completion.SetResult(result);
-                    if (recycle) Recycle();
+                    if (recycle)
+                    {
+                        try { Recycle(); }
+                        finally { recovering?.Recovering(-1); }
+                    }
                 }
             }
             catch (ObjectDisposedException)
@@ -287,7 +312,23 @@ internal sealed partial class QuickJsEngine : ISsrEngine
             }
             finally
             {
+                SsrWorkerMetrics.State(ssr, _engine.Name, "ready", -1);
+                SsrWorkerMetrics.State(ssr, _engine.Name, "retiring", 1);
                 Free();
+                SsrWorkerMetrics.State(ssr, _engine.Name, "retiring", -1);
+            }
+        }
+
+        private void WarmGeneration(bool initial, CancellationToken token)
+        {
+            var ssr = _engine._ssr;
+            if (ssr.Warmup is not { } warmup) return;
+            Warm = warmup.Run(_engine.Name, _engine._warmPage, initial, (bytes, ct) => Render(new Job(bytes, ct), out _), token);
+            _renders = 0; // the maintenance render is not a visitor, even with RecycleAfterRenders = 1
+            if (!Warm)
+            {
+                Free();
+                Create(token); // never lend a possibly interrupted context to a visitor
             }
         }
 
@@ -311,6 +352,7 @@ internal sealed partial class QuickJsEngine : ISsrEngine
 
         private void Free()
         {
+            Warm = false;
             if (_context != 0) QuickJsNative.qb_context_free(_context);
             _context = 0;
             nint runtime;
@@ -322,13 +364,15 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         {
             Free();
             Interlocked.Increment(ref _engine.Recycles);
+            SsrWorkerMetrics.Event(_engine._ssr, _engine.Name, "replacement");
             try
             {
                 using var timeout = new CancellationTokenSource(_engine._options.StartupTimeout);
                 using var registration = timeout.Token.UnsafeRegister(static state => ((Worker)state!).Interrupt(), this);
                 Create(timeout.Token);
+                WarmGeneration(false, timeout.Token);
             }
-            catch (QuickJsException ex)
+            catch (Exception ex) when (ex is QuickJsException or InvalidOperationException or OperationCanceledException)
             {
                 Free();
                 // A failed or timed-out replacement leaves the next render to retry with a fresh runtime.

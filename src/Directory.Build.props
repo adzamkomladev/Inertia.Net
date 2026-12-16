@@ -4,7 +4,7 @@
     <IsPackable>true</IsPackable>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <Version>1.13.8</Version>
+    <Version>1.14.0</Version>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <Authors>Inertia.Net contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -18,6 +18,7 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion Condition="'$(MSBuildProjectName)' != 'Inertia.Net.Templates' and '$(MSBuildProjectName)' != 'Inertia.Net.Analyzers'">1.13.8</PackageValidationBaselineVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Templates pack source files without a library API; the analyzers ship inside Inertia.Net and have none either. -->

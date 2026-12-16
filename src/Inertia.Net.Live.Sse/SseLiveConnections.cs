@@ -103,7 +103,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
         while (last < _seq)
         {
             var entry = _recent[Slot(++last, _recent.Length)]!;
-            var channel = entry.Message.Channel;
+            var channel = entry.Channel;
             if (single is null ? Subscribed(channels, channel) : Matches(single, channel)) yield return Frame(entry);
         }
     }
@@ -148,9 +148,10 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     private sealed class Recent(long seq, LiveMessage message)
     {
         public long Seq { get; } = seq;
-        public LiveMessage Message { get; } = message;
+        public LiveChannel Channel { get; } = message.Channel;
+        public JsonElement Payload { get; set; } = message.Payload;
         public byte[]? Frame { get; set; }
-        // Measured: a kept message costs its payload plus ~400 bytes (the cloned JsonDocument, LiveMessage and this entry).
+        // Keep the conservative overhead allowance even after releasing the JSON document.
         public int Size { get; set; } = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(message.Payload).Length + 400;
     }
 
@@ -159,9 +160,11 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     {
         if (entry.Frame is null)
         {
-            entry.Frame = Event(key ?? entry.Message.Channel.Key, entry.Message.Payload, $"{_epoch}.{entry.Seq}");
-            entry.Size += entry.Frame.Length;
-            _recentBytes += entry.Frame.Length;
+            entry.Frame = Event(key ?? entry.Channel.Key, entry.Payload, $"{_epoch}.{entry.Seq}");
+            entry.Payload = default;
+            _recentBytes -= entry.Size;
+            entry.Size = entry.Frame.Length + 400;
+            _recentBytes += entry.Size;
         }
 
         return entry.Frame;
@@ -317,6 +320,7 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
     public HashSet<string> Channels { get; } = channels;
 
     public int Capacity { get; } = capacity;
+    public long MaxQueuedBytes { get; init; } = long.MaxValue;
 
     /// <summary>How long a closed stream may take to finish writing before its connection is aborted.</summary>
     public TimeSpan AbortAfter { get; init; } = TimeSpan.FromSeconds(5);
@@ -345,17 +349,24 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
 
     // Events in the queue, counted apart from the ping so that a heartbeat never makes an event look like an overflow.
     private int _events;
+    private long _bytes;
 
-    /// <summary>Queues a live event unless <see cref="Capacity"/> events are already waiting.</summary>
+    /// <summary>Reserve both budgets before publishing to the reader; pings bypass both.</summary>
     public bool TryEnqueue(byte[] data)
     {
-        if (Interlocked.Increment(ref _events) <= Capacity && Queue.Writer.TryWrite(data)) return true;
-        Interlocked.Decrement(ref _events);
+        var count = Interlocked.Increment(ref _events);
+        var bytes = Interlocked.Add(ref _bytes, data.Length);
+        if (count <= Capacity && bytes <= MaxQueuedBytes && Queue.Writer.TryWrite(data)) return true;
+        Dequeued(data.Length);
         return false;
     }
 
     /// <summary>Called by the stream for each event it takes from <see cref="Queue"/>.</summary>
-    public void Dequeued() => Interlocked.Decrement(ref _events);
+    public void Dequeued(int bytes)
+    {
+        Interlocked.Add(ref _bytes, -bytes);
+        Interlocked.Decrement(ref _events);
+    }
 
     /// <summary>Aborts the HTTP connection (set by the endpoint).</summary>
     public Action? Abort { get; set; }

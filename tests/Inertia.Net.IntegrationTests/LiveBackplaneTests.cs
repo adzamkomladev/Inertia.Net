@@ -150,8 +150,10 @@ public sealed class LiveBackplaneTests
 
         Assert.Equal((null, null), await onB1.NextAsync());
         Assert.Equal((null, null), await onB2.NextAsync());
+        await using var reconnected = await SseStream.OpenAsync(b, "channel=public:stats");
         await a.Services.GetRequiredService<IInertiaLive>().PublishAsync(StatsChanged, cancellationToken: Ct);
         Assert.Equal("StatsChanged", await onA.NextEventNameAsync());
+        Assert.Equal("StatsChanged", await reconnected.NextEventNameAsync());
     }
 
     [Fact]
@@ -159,7 +161,11 @@ public sealed class LiveBackplaneTests
     {
         var backplane = new FakeBackplane();
         var capacity = 1;
-        await using var app = await SseHostAsync(backplane, builder => builder.Services.Configure<InertiaLiveSseOptions>(o => o.MaxQueuedEvents = capacity));
+        await using var app = await SseHostAsync(backplane, builder => builder.Services.Configure<InertiaLiveSseOptions>(o =>
+        {
+            o.MaxQueuedEvents = capacity;
+            o.MaxQueuedBytes = 1024L * capacity;
+        }));
         var connections = app.Services.GetRequiredService<SseLiveConnections>();
         await using var first = await SseStream.OpenAsync(app, "channel=public:stats");
 
@@ -171,6 +177,7 @@ public sealed class LiveBackplaneTests
 
         var capacities = connections.Snapshot().Select(c => c.Capacity).Order().ToArray();
         Assert.Equal([1, 5], capacities);
+        Assert.Equal([1024L, 5120L], connections.Snapshot().Select(c => c.MaxQueuedBytes).Order());
     }
 
     [Fact]
@@ -229,7 +236,8 @@ public sealed class LiveBackplaneTests
         Assert.True(await onA.SubscribeAsync(StatsChanged.Channel));
 
         backplane.SimulateGap();
-        await onA.Closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        // A randomized abort can use the entire spread before Long Polling reports the disconnect.
+        await onA.Closed.Task.WaitAsync(SignalRLiveTransport.ResyncSpread + TimeSpan.FromSeconds(5), Ct);
 
         await using var again = await HubClient.ConnectAsync(a);
         Assert.True(await again.SubscribeAsync(StatsChanged.Channel));

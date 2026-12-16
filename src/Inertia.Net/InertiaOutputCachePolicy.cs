@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
 
@@ -35,13 +37,27 @@ public static class InertiaOutputCacheExtensions
     public static TBuilder CacheInertiaOutputPerPurpose<TBuilder>(this TBuilder builder, TimeSpan? duration = null, params string[] tags) where TBuilder : IEndpointConventionBuilder =>
         Cache(builder, InertiaHeaders.PageVaryHeaders, duration, tags);
 
-    private static TBuilder Cache<TBuilder>(TBuilder builder, string[] varyHeaders, TimeSpan? duration, string[] tags) where TBuilder : IEndpointConventionBuilder
+    /// <summary>
+    /// Caches the negotiated representation of an anonymous public Inertia page. On this branch call
+    /// <c>UseInertia()</c>, <c>UseOutputCache()</c>, then <c>UseResponseCompression()</c>, in that order.
+    /// Use only for pages identical for all anonymous visitors. Requests with cookies or ranges bypass caching.
+    /// </summary>
+    /// <param name="builder">The endpoint or group.</param>
+    /// <param name="duration">The lifetime of each representation, or null for the output cache default.</param>
+    /// <param name="varyByPurpose">Keep prefetch and ordinary visits separate if their responses differ.</param>
+    /// <param name="tags">Tags shared by all representations for eviction.</param>
+    public static TBuilder CacheCompressedInertiaOutput<TBuilder>(this TBuilder builder, TimeSpan? duration = null, bool varyByPurpose = false, params string[] tags)
+        where TBuilder : IEndpointConventionBuilder =>
+        Cache(builder, varyByPurpose ? InertiaHeaders.PageVaryHeaders : OutputVaryHeaders, duration, tags, compressed: true);
+
+    private static TBuilder Cache<TBuilder>(TBuilder builder, string[] varyHeaders, TimeSpan? duration, string[] tags, bool compressed = false) where TBuilder : IEndpointConventionBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(tags);
         return builder.CacheOutput(policy =>
         {
             policy.AddPolicy(typeof(InertiaOutputCachePolicy)).SetVaryByHeader(varyHeaders);
+            if (compressed) policy.AddPolicy(typeof(CompressedInertiaOutputPolicy));
             if (duration is { } expire) policy.Expire(expire);
             if (tags.Length > 0) policy.Tag(tags);
         });
@@ -52,6 +68,99 @@ public static class InertiaOutputCacheExtensions
     private static readonly string[] OutputVaryHeaders = [.. InertiaHeaders.PageVaryHeaders.Where(h => h != InertiaHeaders.Purpose)];
 }
 
+// Only the framework's negotiator has a fixed provider list. Never put a caller-supplied encoding list in the key.
+internal sealed class CompressedInertiaOutputPolicy : IOutputCachePolicy
+{
+    internal const string EncodingKey = "inertia-encoding";
+
+    public ValueTask CacheRequestAsync(OutputCacheContext context, CancellationToken cancellation)
+    {
+        var http = context.HttpContext;
+        var request = http.Request;
+        InertiaHeaders.AppendVary(http.Response.Headers, HeaderNames.AcceptEncoding);
+        if (!context.AllowCacheLookup && !context.AllowCacheStorage) return ValueTask.CompletedTask;
+
+        var feature = http.Features.Get<InertiaFeature>();
+        var options = InertiaMountServices.PageWriter(http)?.Options;
+        if (!HttpMethods.IsGet(request.Method) || request.Headers.ContainsKey(HeaderNames.Range)
+            || request.Headers.ContainsKey(HeaderNames.Cookie) || request.Headers.ContainsKey(HeaderNames.Authorization)
+            || IsAuthenticated(http)
+            || (feature?.HistoryEncrypted ?? options?.EncryptHistory ?? false)
+            || (string.IsNullOrEmpty(request.Headers[InertiaHeaders.Inertia]) && options?.CspNonce is not null)
+            || http.Response.Headers.ContainsKey(HeaderNames.SetCookie)
+            || http.Response.Headers.ContainsKey(HeaderNames.ContentEncoding)
+            || http.Features.Get<IHttpsCompressionFeature>() is not null
+            || http.RequestServices.GetService<IResponseCompressionProvider>() is not { } provider
+            || provider.GetType() != typeof(ResponseCompressionProvider))
+        {
+            context.AllowCacheLookup = context.AllowCacheStorage = false;
+            return ValueTask.CompletedTask;
+        }
+
+        var encoding = "identity";
+        if (provider.CheckRequestAcceptsCompression(http))
+        {
+            // The result sets its MIME type after lookup. Probe with the same type and restore the caller's headers.
+            var original = http.Response.ContentType;
+            try
+            {
+                http.Response.ContentType = PageType(request);
+                if (provider.ShouldCompressResponse(http))
+                    encoding = provider.GetCompressionProvider(http)?.EncodingName ?? encoding;
+            }
+            finally
+            {
+                http.Response.ContentType = original;
+            }
+        }
+
+        var vary = context.CacheVaryByRules.VaryByValues;
+        vary[EncodingKey] = encoding;
+        vary["inertia-mount"] = feature?.Mount ?? "";
+        vary["inertia-host"] = request.Host.Value ?? "";
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask ServeFromCacheAsync(OutputCacheContext context, CancellationToken cancellation) => ValueTask.CompletedTask;
+
+    public ValueTask ServeResponseAsync(OutputCacheContext context, CancellationToken cancellation)
+    {
+        if (!context.AllowCacheStorage) return ValueTask.CompletedTask;
+        var http = context.HttpContext;
+        var headers = http.Response.Headers;
+        var actual = headers.ContentEncoding.Count == 0 ? "identity" : headers.ContentEncoding.ToString();
+        if (IsAuthenticated(http) || !context.CacheVaryByRules.VaryByValues.TryGetValue(EncodingKey, out var expected)
+            || !string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase)
+            || http.Response.ContentType != PageType(http.Request)
+            || headers.ContainsKey(HeaderNames.ContentRange)
+            || !VaryCovered(context, headers))
+        {
+            context.AllowCacheStorage = false;
+        }
+        return ValueTask.CompletedTask;
+    }
+
+    // A principal may have an anonymous primary identity and a second authenticated scheme.
+    private static bool IsAuthenticated(HttpContext http) =>
+        http.User.Identities.Any(static identity => identity.IsAuthenticated);
+
+    private static bool VaryCovered(OutputCacheContext context, IHeaderDictionary headers)
+    {
+        var encoding = false;
+        foreach (var header in headers.GetCommaSeparatedValues(HeaderNames.Vary))
+        {
+            if (header.Equals(HeaderNames.AcceptEncoding, StringComparison.OrdinalIgnoreCase)) encoding = true;
+            // Sharing Purpose is the explicit prefetch contract. All other application variation must be keyed.
+            else if (!header.Equals(InertiaHeaders.Purpose, StringComparison.OrdinalIgnoreCase)
+                && !context.CacheVaryByRules.HeaderNames.Contains(header, StringComparer.OrdinalIgnoreCase)) return false;
+        }
+        return encoding;
+    }
+
+    private static string PageType(HttpRequest request) => string.IsNullOrEmpty(request.Headers[InertiaHeaders.Inertia])
+        ? "text/html; charset=utf-8" : "application/json; charset=utf-8";
+}
+
 /// <summary>Keeps responses that carry per-visitor Inertia state out of the output cache.</summary>
 internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
 {
@@ -59,6 +168,15 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
     public ValueTask CacheRequestAsync(OutputCacheContext context, CancellationToken cancellation)
     {
         var writer = InertiaMountServices.PageWriter(context.HttpContext);
+        // Only the in-process prewarmer sets this feature. A client can send the header too.
+        if (context.HttpContext.Features.Get<InertiaPrewarmFeature>() is not null)
+        {
+            context.AllowCacheLookup = false;
+            context.AllowCacheStorage = false;
+            writer?.Metrics.RecordOutputCacheBypass("lookup", "prewarm", writer.Options.Mount);
+            return ValueTask.CompletedTask;
+        }
+
         // Pending flash or errors were loaded for (or set by middleware before) this visit: it must render them, not a cached page (and must not store one).
         if (context.HttpContext.Features.Get<InertiaFeature>() is { StateLoaded: true } or { HasState: true })
         {
@@ -74,6 +192,9 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
         // The default key ignores path case and the order of repeated query values, but page.url echoes both: key on them exactly.
         var request = context.HttpContext.Request;
         context.CacheVaryByRules.VaryByValues["inertia-url"] = request.PathBase.Value + request.Path.Value + request.QueryString.Value;
+        if (writer?.Options.Ssr.Cache.RenderRevision is { } revision)
+            context.CacheVaryByRules.VaryByValues["inertia-revision"] =
+                InertiaCaching.Identity(writer.Options.Mount, revision, request.Scheme, request.Host.Value);
 
         // A stored entry's bytes never change while it lives, so a random tag per rendered response is enough: a browser revalidating its
         // copy (Inertia's fetches go through its HTTP cache) gets a 304 from the output cache instead of the body. Set before the handler
@@ -91,6 +212,9 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
             });
         }
 
+        if ((context.AllowCacheStorage || context.AllowCacheLookup)
+            && context.HttpContext.GetEndpoint()?.Metadata.GetOrderedMetadata<CacheDependencyTag>() is { Count: > 0 } groups)
+            return context.HttpContext.RequestServices.GetRequiredService<CacheDependencies>().VaryAsync(context, groups, cancellation);
         return ValueTask.CompletedTask;
     }
 
@@ -108,10 +232,16 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
             && (cacheControl.NoStore || cacheControl.Private);
         // The page writer's own rule: the per-request flag, else the global EncryptHistory option.
         var encrypted = feature?.HistoryEncrypted ?? (writer ??= InertiaMountServices.PageWriter(http))?.Options.EncryptHistory ?? false;
+        // An ordinary endpoint can share a pipeline with negotiated endpoints. If the compressor ran
+        // inside the cache, do not store its encoded bytes under an unvaried key.
+        var unkeyedEncoding = http.Response.Headers.ContainsKey(HeaderNames.ContentEncoding)
+            && http.Features.Get<IHttpsCompressionFeature>() is null
+            && !context.CacheVaryByRules.VaryByValues.ContainsKey(CompressedInertiaOutputPolicy.EncodingKey);
         var reason = feature is { HasState: true } ? "response-state"
             : encrypted ? "history-encryption"
             : htmlWithNonce ? "csp-nonce"
-            : personal ? "cache-control" : null;
+            : unkeyedEncoding ? "unkeyed-encoding"
+            : personal ? "cache-control" : feature?.OutputCacheBypass;
         if (reason is not null)
         {
             context.AllowCacheStorage = false;

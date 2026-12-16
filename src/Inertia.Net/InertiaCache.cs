@@ -136,7 +136,7 @@ public interface IInertiaCache
 /// A prop's <see cref="InertiaProp.Cache(string, TimeSpan)"/> settings, as small as those of 1.4 unless the prop has a stale time or tags
 /// (<see cref="Extended"/>): one object per cached prop of every render.
 /// </summary>
-internal class PropCaching
+internal partial class PropCaching
 {
     private static readonly string[] DefaultTags = [InertiaCacheTags.Props];
 
@@ -190,7 +190,9 @@ internal class PropCaching
 internal sealed record SsrCaching(TimeSpan Duration, TimeSpan? StaleFor, bool? RenderBehind = null);
 
 /// <summary>A cached prop as the walk writes it: its HTML-safe JSON, whether that is an array, a scroll prop's paging metadata.</summary>
-internal readonly record struct CachedProp(ReadOnlyMemory<byte> Json, bool IsArray, ScrollMetadata? Scroll, bool IsStale, long Stamp = 0);
+internal readonly record struct CachedProp(ReadOnlyMemory<byte> Json, bool IsArray, ScrollMetadata? Scroll, bool IsStale, long Stamp = 0, long FreshUntil = long.MaxValue, PropSource Source = PropSource.Store);
+
+internal enum PropSource : byte { Store, Memory, Local, Joined, Loader }
 
 /// <summary>A cached SSR render.</summary>
 internal readonly record struct CachedRender(ReadOnlyMemory<byte> Head, ReadOnlyMemory<byte> Body, bool IsStale, long Stamp = 0);
@@ -201,56 +203,63 @@ internal readonly record struct CachedRender(ReadOnlyMemory<byte> Head, ReadOnly
 /// </summary>
 internal sealed partial class InertiaCaching
 {
+    internal event Action? SsrCleared;
+
+    internal void NotifySsrCleared() => SsrCleared?.Invoke();
+
     internal static readonly string[] SsrTags = [InertiaCacheTags.Ssr];
     private static readonly TimeSpan FailureLogInterval = TimeSpan.FromSeconds(30);
 
     private readonly TimeProvider _timeProvider;
     private readonly ILogger _logger;
     // Created on first use: an app that caches nothing never compiles these instantiations over the InertiaCacheKey struct at startup.
-    private ConcurrentDictionary<InertiaCacheKey, long>? _refreshing; // the claim id of each key's refresh
+    private ConcurrentDictionary<InertiaCacheKey, (long Claim, string[]? Tags)>? _refreshing;
     private ConcurrentDictionary<TaskCompletionSource, (InertiaCacheKey Key, string[] Tags)>? _storing; // stores that passed the stamp check
     private long _refreshClaims;
     private ConcurrentDictionary<InertiaCacheKey, (TaskCompletionSource<byte[]?> Completion, string[] Tags)>? _filling;
     private int _refreshCount;
     // Removals and replacements, counted per key and per tag in a fixed table: two names that share a slot only cost a spare reload.
     private readonly long[] _invalidations = new long[1024];
+    private readonly int[] _mutating = new int[1024];
     private readonly long[] _written = new long[1024]; // per key slot: the write sequence number of its last completed store
     private long _writeSequence;
     private long _nextFailureLog;
     private int _suppressedFailures;
 
-    private ConcurrentDictionary<InertiaCacheKey, long> Refreshing => LazyInitializer.EnsureInitialized(ref _refreshing, static () => new());
+    private ConcurrentDictionary<InertiaCacheKey, (long Claim, string[]? Tags)> Refreshing => LazyInitializer.EnsureInitialized(ref _refreshing, static () => new());
 
     private ConcurrentDictionary<TaskCompletionSource, (InertiaCacheKey Key, string[] Tags)> Storing => LazyInitializer.EnsureInitialized(ref _storing, static () => new());
 
     private ConcurrentDictionary<InertiaCacheKey, (TaskCompletionSource<byte[]?> Completion, string[] Tags)> Filling => LazyInitializer.EnsureInitialized(ref _filling, static () => new());
 
-    public InertiaCaching(IInertiaCacheStore store, TimeProvider timeProvider, ILogger<InertiaCaching> logger, InertiaLocalCache? local = null)
+    public InertiaCaching(IInertiaCacheStore store, TimeProvider timeProvider, ILogger<InertiaCaching> logger, InertiaLocalCache? local = null,
+        Microsoft.Extensions.Options.IOptions<InertiaOptions>? options = null, InertiaMetrics? metrics = null)
     {
         Store = store;
         Local = local;
+        if (local is not null) local.Invalidated += InvalidateClaims;
+        if (store is not MemoryInertiaCacheStore && options?.Value.SharePendingCacheReads == true) _reads = new(metrics);
+        _storeMetrics = store is MemoryInertiaCacheStore ? null : metrics;
         _timeProvider = timeProvider;
         _logger = logger;
     }
 
     public IInertiaCacheStore Store { get; }
+    private readonly InertiaMetrics? _storeMetrics;
 
     /// <summary>The per-instance copy in front of a shared store, or null.</summary>
     public InertiaLocalCache? Local { get; }
 
     // A read through the local copy, when there is one.
-    private ValueTask<byte[]?> ReadAsync(InertiaCacheKey key, string[] tags, CancellationToken cancellationToken)
+    private async ValueTask<ReadOnlyMemory<byte>?> ReadAsync(InertiaCacheKey key, string[] tags, CancellationToken cancellationToken, PropCaching? settings = null)
     {
-        if (Local is not { } local) return Store.GetAsync(key, cancellationToken);
-        var now = Now();
-        if (local.TryGet(key, now) is { } hit) return new(hit);
-        return ReadThroughAsync(local, key, tags, local.Generation, cancellationToken);
-    }
-
-    private async ValueTask<byte[]?> ReadThroughAsync(InertiaLocalCache local, InertiaCacheKey key, string[] tags, long generation, CancellationToken cancellationToken)
-    {
+        var local = settings?.AllowLocal == false ? null : Local;
+        if (settings is null && local?.TryGet(key, Now()) is { } hit) return hit;
+        var generation = Local?.Generation ?? 0;
+        if (_reads is not null) return await SharedReadAsync(key, tags, generation, local, settings, cancellationToken);
         var value = await Store.GetAsync(key, cancellationToken);
-        if (value is not null) local.Offer(key, tags, value, generation, Now());
+        if (value is null) return null;
+        if (local is not null && settings?.Accepts(value.Length) != false) local.Offer(key, tags, value, generation, Now());
         return value;
     }
 
@@ -259,39 +268,38 @@ internal sealed partial class InertiaCaching
 
     /// <summary>
     /// The key of a render: <c>2.</c> and the SHA-256, in hex, of the mount and the page JSON. Mounts can use different renderers, so
-    /// identical page JSON on two mounts must not share HTML. The <c>2.</c> keeps keys from before the mount was hashed (bare hex) out.
+    /// identical page JSON on two mounts must not share HTML. The <c>3.</c> namespace also binds the deployment and exact request.
     /// </summary>
-    internal static InertiaCacheKey SsrKey(string? mount, ReadOnlySpan<byte> pageJson)
+    internal static InertiaCacheKey SsrKey(string? mount, ReadOnlySpan<byte> pageJson, string? revision = null, Microsoft.AspNetCore.Http.HttpRequest? request = null)
     {
         // One hash object per thread: GetHashAndReset leaves it ready for the next key.
         var sha = t_sha ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        // The mount's UTF-8 length (-1 for the default mount) prefixes its bytes, so no mount name and page JSON pair can collide.
-        Span<byte> length = stackalloc byte[sizeof(int)];
-        var mountLength = mount is null ? -1 : System.Text.Encoding.UTF8.GetByteCount(mount);
-        BinaryPrimitives.WriteInt32LittleEndian(length, mountLength);
-        sha.AppendData(length);
-        if (mount is not null)
+        AppendIdentity(sha, mount);
+        if (revision is not null)
         {
-            // Mount names are short: no array per cache hit.
-            Span<byte> name = mountLength <= 256 ? stackalloc byte[mountLength] : new byte[mountLength];
-            System.Text.Encoding.UTF8.GetBytes(mount, name);
-            sha.AppendData(name);
+            AppendIdentity(sha, revision);
+            AppendIdentity(sha, request?.Scheme);
+            AppendIdentity(sha, request?.Host.Value);
+            AppendIdentity(sha, request?.PathBase.Value ?? "");
+            AppendIdentity(sha, request?.Path.Value ?? "");
+            AppendIdentity(sha, request?.QueryString.Value ?? "");
         }
         sha.AppendData(pageJson);
-        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
-        sha.GetHashAndReset(hash);
+        Span<byte> hash = stackalloc byte[1 + SHA256.HashSizeInBytes];
+        hash[0] = revision is null ? (byte)'2' : (byte)'3';
+        sha.GetHashAndReset(hash[1..]);
         return new(InertiaCacheEntryKind.Ssr, string.Create(2 + 2 * SHA256.HashSizeInBytes, hash, static (chars, bytes) =>
         {
-            chars[0] = '2';
+            chars[0] = (char)bytes[0];
             chars[1] = '.';
-            Convert.TryToHexString(bytes, chars[2..], out _);
+            Convert.TryToHexString(bytes[1..], chars[2..], out _);
         }));
     }
 
     [ThreadStatic]
     private static IncrementalHash? t_sha;
 
-    /// <summary>The tags followed by <paramref name="tag"/>, in one array.</summary>
+    /// <summary>Canonical ordinal set, with the implied kind tag always last.</summary>
     internal static string[] WithTag(IEnumerable<string> tags, string tag)
     {
         string[] all;
@@ -311,7 +319,15 @@ internal sealed partial class InertiaCaching
             ArgumentException.ThrowIfNullOrEmpty(all[i], nameof(tags));
         }
 
-        return all;
+        if (all.Length == 1 || (all.Length == 2 && all[0] != tag)) return all;
+        Array.Sort(all, 0, all.Length - 1, StringComparer.Ordinal);
+        var count = 0;
+        foreach (var item in all)
+        {
+            if (item != tag && (count == 0 || all[count - 1] != item)) all[count++] = item;
+        }
+        all[count++] = tag;
+        return count == all.Length ? all : all[..count];
     }
 
     /// <summary>How long a store keeps an entry: its fresh time plus its stale time.</summary>
@@ -335,8 +351,18 @@ internal sealed partial class InertiaCaching
         var started = metrics?.PropLookupDurationEnabled == true ? Stopwatch.GetTimestamp() : 0;
         try
         {
-            var value = await ReadAsync(key, caching.Tags, cancellationToken);
-            CachedProp? hit = value is not null && CacheEntry.TryReadProp(value, Now(), out var prop) ? prop with { Stamp = stamp } : null;
+            var local = caching.AllowLocal ? Local?.TryGet(key, Now()) : null;
+            ReadOnlyMemory<byte>? value;
+            if (local is not null) value = local;
+            else if (Store is MemoryInertiaCacheStore memory && Local is null)
+            {
+                var immediate = memory.Get(key);
+                value = immediate is null ? null : immediate.AsMemory();
+            }
+            else value = await ReadAsync(key, caching.Tags, cancellationToken, caching);
+            cancellationToken.ThrowIfCancellationRequested();
+            CachedProp? hit = value is { } bytes && caching.Accepts(bytes.Length) && CacheEntry.TryReadProp(bytes, Now(), out var prop)
+                ? prop with { Stamp = stamp, Source = local is not null ? PropSource.Local : Store is MemoryInertiaCacheStore ? PropSource.Memory : PropSource.Store } : null;
             metrics?.RecordPropLookup(hit is { } cached ? cached.IsStale ? "stale" : "fresh" : "miss", started, mount);
             return hit;
         }
@@ -358,7 +384,7 @@ internal sealed partial class InertiaCaching
         var now = Now();
         foreach (var prop in props)
         {
-            if (layer.TryGet(prop.Caching!.StoreKey, now) is null) return null;
+            if (!prop.Caching!.AllowLocal || layer.TryGet(prop.Caching.StoreKey, now) is null) return null;
         }
 
         var started = metrics.PropLookupDurationEnabled ? Stopwatch.GetTimestamp() : 0;
@@ -368,8 +394,8 @@ internal sealed partial class InertiaCaching
             var caching = props[i].Caching!;
             var stamp = InvalidationStamp(caching.StoreKey, caching.Tags); // before the read, as GetPropAsync takes it
             // An entry dropped since the check above is a miss, as if it had been dropped before.
-            if (layer.TryGet(caching.StoreKey, now) is { } value && CacheEntry.TryReadProp(value, now, out var prop))
-                hits[i] = prop with { Stamp = stamp };
+            if (layer.TryGet(caching.StoreKey, now) is { } value && caching.Accepts(value.Length) && CacheEntry.TryReadProp(value, now, out var prop))
+                hits[i] = prop with { Stamp = stamp, Source = PropSource.Local };
             if (FirstOf(props, i, caching.StoreKey))
                 metrics.RecordPropLookup(hits[i] is { } cached ? cached.IsStale ? "stale" : "fresh" : "miss", started, mount);
         }
@@ -397,12 +423,14 @@ internal sealed partial class InertiaCaching
         var slots = new int[count];
         var keys = new InertiaCacheKey[count];
         var distinct = 0;
+        ulong bypassLocal = 0;
         for (var i = 0; i < count; i++)
         {
             var caching = props[i].Caching!;
             var slot = Array.IndexOf(keys, caching.StoreKey, 0, distinct);
             if (slot < 0) keys[slot = distinct++] = caching.StoreKey;
             slots[i] = slot;
+            if (!caching.AllowLocal) bypassLocal |= 1UL << slot;
             stamps[i] = InvalidationStamp(caching.StoreKey, caching.Tags);
         }
 
@@ -411,39 +439,62 @@ internal sealed partial class InertiaCaching
         var values = new ReadOnlyMemory<byte>?[distinct];
         var generation = Local?.Generation ?? 0;
         var missing = distinct;
+        ulong localSlots = 0;
         if (Local is { } layer)
         {
             var now = Now();
             for (var k = 0; k < distinct; k++)
             {
-                if (layer.TryGet(keys[k], now) is { } copy)
+                if ((bypassLocal & (1UL << k)) == 0 && layer.TryGet(keys[k], now) is { } copy)
                 {
                     values[k] = copy;
+                    localSlots |= 1UL << k;
                     missing--;
                 }
             }
         }
 
         bool[]? read = null; // which keys the store answered: only those are offered to the local layer
-        try
+        ulong failed = 0;
+        if (missing > 0)
         {
-            if (missing > 0)
+            // Only the keys the local layer did not have, by position.
+            var rest = missing == distinct ? distinct == count ? keys : keys[..distinct] : new InertiaCacheKey[missing];
+            var positions = missing == distinct ? null : new int[missing];
+            if (positions is not null)
             {
-                // Only the keys the local layer did not have, by position.
-                var rest = missing == distinct ? distinct == count ? keys : keys[..distinct] : new InertiaCacheKey[missing];
-                var positions = missing == distinct ? null : new int[missing];
-                if (positions is not null)
+                for (int k = 0, r = 0; k < distinct; k++)
                 {
-                    for (int k = 0, r = 0; k < distinct; k++)
+                    if (values[k] is not null) continue;
+                    rest[r] = keys[k];
+                    positions[r++] = k;
+                }
+            }
+
+            try
+            {
+                ReadOnlyMemory<byte>?[] answers;
+                if (_reads is not null)
+                {
+                    var ids = new ReadKey[rest.Length];
+                    for (var r = 0; r < rest.Length; r++)
                     {
-                        if (values[k] is not null) continue;
-                        rest[r] = keys[k];
-                        positions[r++] = k;
+                        var index = Array.IndexOf(slots, positions?[r] ?? r);
+                        ids[r] = ReadIdentity(rest[r], stamps[index], generation);
+                    }
+                    var results = await _reads.ReadAsync(Store, ids, cancellationToken);
+                    answers = new ReadOnlyMemory<byte>?[results.Length];
+                    for (var r = 0; r < results.Length; r++)
+                    {
+                        if (results[r].Failure is { } error)
+                        {
+                            failed |= 1UL << (positions?[r] ?? r);
+                            LogStoreFailure(error, "read", rest[r]);
+                        }
+                        else answers[r] = results[r].Value;
                     }
                 }
-
-                ReadOnlyMemory<byte>?[] answers;
-                if (rest.Length == 1)
+                else if (rest.Length == 1)
                 {
                     var one = await Store.GetAsync(rest[0], cancellationToken);
                     answers = [one is null ? null : one];
@@ -460,19 +511,33 @@ internal sealed partial class InertiaCaching
 
                 Offer();
             }
-        }
-        catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
-        {
-            LogStoreFailure(ex, "read", props[0].Caching!.StoreKey);
-            for (var k = 0; k < distinct; k++) metrics.RecordPropLookup("error", started, mount);
-            return hits;
+            catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
+            {
+                failed = ~localSlots;
+                LogStoreFailure(ex, "read", rest[0]);
+            }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         var at = Now();
+        // Re-probe the current generation: even without an invalidation, MaxAge can elapse during the store read.
+        if (missing > 0 && localSlots != 0)
+        {
+            for (var k = 0; k < distinct; k++)
+            {
+                if ((localSlots & (1UL << k)) != 0)
+                    values[k] = Local!.TryGet(keys[k], at) is { } current ? current : null;
+            }
+        }
         for (var i = 0; i < count; i++)
         {
-            if (values[slots[i]] is { } value && CacheEntry.TryReadProp(value, at, out var prop))
-                hits[i] = prop with { Stamp = stamps[i] };
+            if ((failed & (1UL << slots[i])) != 0)
+            {
+                if (FirstOf(props, i, keys[slots[i]])) metrics.RecordPropLookup("error", started, mount);
+                continue;
+            }
+            if (values[slots[i]] is { } value && props[i].Caching!.Accepts(value.Length) && CacheEntry.TryReadProp(value, at, out var prop))
+                hits[i] = prop with { Stamp = stamps[i], Source = (localSlots & (1UL << slots[i])) != 0 ? PropSource.Local : PropSource.Store };
             if (FirstOf(props, i, props[i].Caching!.StoreKey))
                 metrics.RecordPropLookup(hits[i] is { } cached ? cached.IsStale ? "stale" : "fresh" : "miss", started, mount);
         }
@@ -485,8 +550,9 @@ internal sealed partial class InertiaCaching
             for (var i = 0; i < count; i++)
             {
                 var slot = slots[i];
-                if (!read![slot]) continue;
+                if (!read![slot] || (bypassLocal & (1UL << slot)) != 0) continue;
                 var caching = props[i].Caching!;
+                if (!caching.Accepts(values[slot]!.Value.Length)) continue;
                 if (distinct != count && !CanOffer(i, caching)) continue;
                 layer.Offer(caching.StoreKey, caching.Tags, values[slot]!.Value, generation, now);
             }
@@ -509,7 +575,8 @@ internal sealed partial class InertiaCaching
     {
         var stamp = InvalidationStamp(key, SsrTags);
         var value = await GetAsync(key, cancellationToken);
-        return value is not null && CacheEntry.TryReadRender(value, Now(), out var render) ? render with { Stamp = stamp } : null;
+        cancellationToken.ThrowIfCancellationRequested();
+        return value is { } bytes && CacheEntry.TryReadRender(bytes, Now(), out var render) ? render with { Stamp = stamp } : null;
     }
 
     /// <summary>Claims a missing entry, or returns the current fill whose successful bytes are shared even if storage fails.</summary>
@@ -596,21 +663,65 @@ internal sealed partial class InertiaCaching
     /// </summary>
     public ValueTask BeginMutationAsync(InertiaCacheKey key)
     {
-        Interlocked.Increment(ref _invalidations[Slot(key)]);
-        Filling.TryRemove(key, out _);
+        Interlocked.Increment(ref _mutating[Slot(key)]);
+        InvalidateClaims(key, null);
         return StoresUnderWayAsync(key, null);
     }
 
     /// <summary>As <see cref="BeginMutationAsync(InertiaCacheKey)"/>, for every entry that is loaded with <paramref name="tag"/>.</summary>
     public ValueTask BeginMutationAsync(string tag)
     {
-        Interlocked.Increment(ref _invalidations[Slot(tag, 0)]);
-        foreach (var fill in Filling)
+        Interlocked.Increment(ref _mutating[Slot(tag, 0)]);
+        InvalidateClaims(null, tag);
+        return StoresUnderWayAsync(default, tag);
+    }
+
+    internal void EndMutation(InertiaCacheKey key)
+    {
+        if (Local is not null) Local.InvalidateKey(key);
+        else InvalidateClaims(key, null);
+        Interlocked.Decrement(ref _mutating[Slot(key)]);
+    }
+
+    internal void EndMutation(string tag)
+    {
+        if (Local is not null) Local.InvalidateTag(tag);
+        else InvalidateClaims(null, tag);
+        Interlocked.Decrement(ref _mutating[Slot(tag, 0)]);
+    }
+
+    private bool Mutating(InertiaCacheKey key, string[] tags)
+    {
+        if (Volatile.Read(ref _mutating[Slot(key)]) != 0) return true;
+        foreach (var tag in tags)
+            if (Volatile.Read(ref _mutating[Slot(tag, 0)]) != 0) return true;
+        return false;
+    }
+
+    private void InvalidateClaims(InertiaCacheKey? key, string? tag)
+    {
+        if (key is { } single)
         {
-            if (Array.IndexOf(fill.Value.Tags, tag) >= 0) Filling.TryRemove(fill);
+            Interlocked.Increment(ref _invalidations[Slot(single)]);
+            _filling?.TryRemove(single, out _);
+            if (_refreshing?.TryRemove(single, out _) == true) Interlocked.Decrement(ref _refreshCount);
+            return;
         }
 
-        return StoresUnderWayAsync(default, tag);
+        if (tag is null)
+        {
+            Interlocked.Increment(ref _invalidations[Slot(InertiaCacheTags.Props, 0)]);
+            Interlocked.Increment(ref _invalidations[Slot(InertiaCacheTags.Ssr, 0)]);
+        }
+        else Interlocked.Increment(ref _invalidations[Slot(tag, 0)]);
+        if (_filling is { } fills)
+            foreach (var fill in fills)
+                if (tag is null || Array.IndexOf(fill.Value.Tags, tag) >= 0) fills.TryRemove(fill);
+        if (_refreshing is { } refreshes)
+            foreach (var refresh in refreshes)
+                if (tag is null || (refresh.Value.Tags is { } tags ? Array.IndexOf(tags, tag) >= 0 :
+                    (refresh.Key.Kind == InertiaCacheEntryKind.Ssr) == (tag == InertiaCacheTags.Ssr)))
+                    EndRefresh(refresh.Key, refresh.Value.Claim);
     }
 
     private async ValueTask StoresUnderWayAsync(InertiaCacheKey key, string? tag)
@@ -629,23 +740,34 @@ internal sealed partial class InertiaCaching
     /// request gone, a refresh past its deadline) skips it too. Returns whether the value is still current, that is, no such mutation
     /// began since <paramref name="stamp"/>: only then may a fill share it with its waiters.
     /// </summary>
-    public async ValueTask<bool> SetAsync(InertiaCacheKey key, byte[] value, TimeSpan expiration, string[] tags, CancellationToken cancellationToken, long? stamp = null, bool ifAbsent = false)
+    public async ValueTask<bool> SetAsync(InertiaCacheKey key, byte[] value, TimeSpan expiration, string[] tags, CancellationToken cancellationToken, long? stamp = null, bool ifAbsent = false,
+        InertiaCacheLease? lease = null, InertiaCacheObservation? observed = null)
     {
         // Registered before the stamp check: a mutation that increments the stamp afterwards waits for this store (see BeginMutationAsync).
         var storing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Storing.TryAdd(storing, (key, tags));
+        var outcome = "rejected";
+        _storeMetrics?.Store(key.Kind, "store", "attempt");
         try
         {
-            if ((stamp is { } before && before != InvalidationStamp(key, tags)) || cancellationToken.IsCancellationRequested) return Current();
-            if (ifAbsent)
+            if (Mutating(key, tags) || (stamp is { } before && before != InvalidationStamp(key, tags)) || cancellationToken.IsCancellationRequested) return false;
+            if (lease is not null || observed is not null)
+            {
+                if (observed == FailedObservation || (ifAbsent && observed?.Version is not null)) return false;
+                if (!await Coordinated.TryPublishAsync(key, value, new(expiration, tags), observed, lease, cancellationToken)) return false;
+            }
+            else if (ifAbsent)
             {
                 if (!await ((IInertiaAddStore)Store).AddAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken)) return false;
             }
             else await Store.SetAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken);
+            outcome = lease is not null || observed is not null || ifAbsent ? "admitted" : "unconfirmed";
         }
         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
         {
             LogStoreFailure(ex, "store", key);
+            outcome = "error";
+            if (lease is not null || observed is not null) return false;
         }
         finally
         {
@@ -653,6 +775,7 @@ internal sealed partial class InertiaCaching
             MarkWritten(key); // before a fill's claim ends: whoever claims the key next reads it
             Storing.TryRemove(storing, out _);
             storing.SetResult();
+            _storeMetrics?.Store(key.Kind, "store", outcome, value.Length);
         }
 
         return Current();
@@ -664,10 +787,10 @@ internal sealed partial class InertiaCaching
     public bool IsRefreshing(InertiaCacheKey key) => Volatile.Read(ref _refreshCount) != 0 && Refreshing.ContainsKey(key);
 
     /// <summary>Claims the refresh of a stale entry; false while another request's refresh of it is in flight.</summary>
-    public bool TryBeginRefresh(InertiaCacheKey key, out long claim)
+    public bool TryBeginRefresh(InertiaCacheKey key, out long claim, string[]? tags = null)
     {
         claim = Interlocked.Increment(ref _refreshClaims);
-        if (!Refreshing.TryAdd(key, claim))
+        if (!Refreshing.TryAdd(key, (claim, tags)))
         {
             return false;
         }
@@ -679,7 +802,8 @@ internal sealed partial class InertiaCaching
     /// <summary>Releases a refresh claim; a refresh that timed out and was replaced by a newer one leaves the newer claim alone.</summary>
     public void EndRefresh(InertiaCacheKey key, long claim)
     {
-        if (Refreshing.TryRemove(new KeyValuePair<InertiaCacheKey, long>(key, claim)))
+        if (Refreshing.TryGetValue(key, out var current) && current.Claim == claim &&
+            Refreshing.TryRemove(new KeyValuePair<InertiaCacheKey, (long, string[]?)>(key, current)))
         {
             Interlocked.Decrement(ref _refreshCount);
         }
@@ -689,10 +813,15 @@ internal sealed partial class InertiaCaching
 
     private long Now() => _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 
-    private async ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+    private async ValueTask<ReadOnlyMemory<byte>?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
     {
         try
         {
+            if (Store is MemoryInertiaCacheStore memory && Local is null)
+            {
+                var immediate = memory.Get(key);
+                return immediate is null ? null : immediate.AsMemory();
+            }
             return await ReadAsync(key, SsrTags, cancellationToken);
         }
         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
@@ -728,12 +857,6 @@ internal sealed partial class InertiaCaching
 }
 
 /// <summary>
-/// The bytes Inertia.Net keeps in an <see cref="IInertiaCacheStore"/>. A header of 18 bytes: the kind (and format version), flags, then the
-/// fresh-until and expires-at times in Unix milliseconds (little-endian). A prop follows with its scroll metadata when it has some
-/// (a 4-byte length and JSON) and its JSON; a render with its head length (4 bytes), head and body. Anything else reads as a miss, so a
-/// shared store can outlive a format change.
-/// </summary>
-/// <summary>
 /// The cache stores a render started without waiting for them, so the stores of a page's cached props run together. The render awaits
 /// them all before it ends. Pooled with its props writer.
 /// </summary>
@@ -747,6 +870,16 @@ internal sealed class PendingStores
     public long WriteSequence { get; private set; }
 
     private readonly Dictionary<InertiaCacheKey, CachedProp> _written = [];
+
+    // Only the writer touches this dictionary. A sibling may have settled this key after a planned
+    // miss, even when its pending write was refused, failed or lost to another instance.
+    public bool TryGetSettled(InertiaCacheKey key, out CachedProp value)
+    {
+        if (!_written.TryGetValue(key, out value)) return false;
+        // A sibling's loader did the work. Count this use as shared, not a second invocation.
+        value = value with { Source = PropSource.Joined };
+        return true;
+    }
 
     /// <summary>
     /// The value this render wrote first for <paramref name="key"/>, or <paramref name="value"/> when it is the first: props sharing a key
@@ -803,17 +936,59 @@ internal sealed class PendingStores
     }
 }
 
+/// <summary>
+/// All stores preserve these bytes: kind/version, flags, fresh-until and expiry (Unix ms, little-endian), then optional length-prefixed
+/// scroll metadata and prop JSON, or length-prefixed head and render body. Versioned props imply the props tag alone or end
+/// in a SHA-256 of the canonical tags. Legacy props remain readable but never local. Keep the kind byte stable: PostgreSQL
+/// 1.13.8 fills replace a live row if its first byte differs. A negative metadata length makes old readers miss safely.
+/// </summary>
 internal static class CacheEntry
 {
     private const byte PropKind = 1, RenderKind = 2;
-    private const byte IsArrayFlag = 1, HasScrollFlag = 2;
+    private const byte IsArrayFlag = 1, HasScrollFlag = 2, HasTagsFlag = 4, VersionedFlag = 8;
     private const int HeaderSize = 18, LengthSize = 4;
+
+    // For a validated entry, including one written by another instance.
+    internal static long FreshUntil(ReadOnlySpan<byte> entry) => BinaryPrimitives.ReadInt64LittleEndian(entry[2..]);
+
+    // Length-prefixed UTF-16 code units preserve ordinal identity even for tags containing delimiters or unpaired surrogates.
+    internal static void HashComponents(string[] tags, Span<byte> hash)
+    {
+        var length = 0;
+        foreach (var tag in tags) length = checked(length + LengthSize + 2 * tag.Length);
+        Span<byte> data = length <= 512 ? stackalloc byte[length] : new byte[length];
+        var rest = data;
+        foreach (var tag in tags)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(rest, tag.Length);
+            rest = rest[LengthSize..];
+            foreach (var c in tag)
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(rest, c);
+                rest = rest[2..];
+            }
+        }
+        SHA256.HashData(data, hash);
+    }
+
+    internal static bool MatchesTags(InertiaCacheEntryKind kind, ReadOnlySpan<byte> entry, string[] tags)
+    {
+        if (entry.Length <= HeaderSize) return false;
+        if (kind == InertiaCacheEntryKind.Ssr) return entry[0] == RenderKind && tags is [InertiaCacheTags.Ssr];
+        if (entry[0] != PropKind || (entry[1] & ~(IsArrayFlag | HasTagsFlag)) != (VersionedFlag | HasScrollFlag)
+            || entry.Length <= HeaderSize + LengthSize || BinaryPrimitives.ReadInt32LittleEndian(entry[HeaderSize..]) >= 0) return false;
+        if ((entry[1] & HasTagsFlag) == 0) return tags is [InertiaCacheTags.Props];
+        if (tags.Length < 2 || entry.Length <= HeaderSize + SHA256.HashSizeInBytes) return false;
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        HashComponents(tags, hash);
+        return entry[^hash.Length..].SequenceEqual(hash);
+    }
 
     /// <summary>Reserves the header and writes the scroll metadata of a prop entry, whose length it returns; the value's JSON goes next.</summary>
     public static int BeginProp(PooledBufferWriter buffer, ScrollMetadata? scroll)
     {
         buffer.GetSpan(HeaderSize + LengthSize);
-        buffer.Advance(scroll is null ? HeaderSize : HeaderSize + LengthSize);
+        buffer.Advance(HeaderSize + LengthSize);
         if (scroll is null)
         {
             return 0;
@@ -833,19 +1008,23 @@ internal static class CacheEntry
     }
 
     /// <summary>The finished prop entry, and the prop as the walk writes it.</summary>
-    public static byte[] EndProp(PooledBufferWriter buffer, ScrollMetadata? scroll, int scrollLength, long freshUntil, long expiresAt, out CachedProp prop)
+    public static byte[] EndProp(PooledBufferWriter buffer, ScrollMetadata? scroll, int scrollLength, long freshUntil, long expiresAt, string[] tags, out CachedProp prop)
     {
-        var entry = buffer.WrittenMemory.ToArray();
-        var jsonStart = HeaderSize;
-        if (scroll is not null)
+        var jsonEnd = buffer.WrittenMemory.Length;
+        if (tags.Length > 1)
         {
-            BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(HeaderSize), scrollLength);
-            jsonStart += LengthSize + scrollLength;
+            HashComponents(tags, buffer.GetSpan(SHA256.HashSizeInBytes));
+            buffer.Advance(SHA256.HashSizeInBytes);
         }
+        var entry = buffer.WrittenMemory.ToArray();
+        // Complement zero too: even an entry without scroll data must be a miss to legacy readers.
+        BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(HeaderSize), ~scrollLength);
+        var jsonStart = HeaderSize + LengthSize + scrollLength;
 
-        var isArray = entry.Length > jsonStart && entry[jsonStart] == (byte)'[';
-        WriteHeader(entry, PropKind, (byte)((isArray ? IsArrayFlag : 0) | (scroll is null ? 0 : HasScrollFlag)), freshUntil, expiresAt);
-        prop = new CachedProp(entry.AsMemory(jsonStart), isArray, scroll, IsStale: false);
+        var isArray = jsonEnd > jsonStart && entry[jsonStart] == (byte)'[';
+        var flags = VersionedFlag | HasScrollFlag | (isArray ? IsArrayFlag : 0) | (tags.Length > 1 ? HasTagsFlag : 0);
+        WriteHeader(entry, PropKind, (byte)flags, freshUntil, expiresAt);
+        prop = new CachedProp(entry.AsMemory(jsonStart, jsonEnd - jsonStart), isArray, scroll, IsStale: false, Source: PropSource.Loader);
         return entry;
     }
 
@@ -855,6 +1034,14 @@ internal static class CacheEntry
         if (!TryReadHeader(entry.Span, PropKind, now, out var flags, out var stale))
         {
             return false;
+        }
+
+        var versioned = (flags & VersionedFlag) != 0;
+        if (versioned && (flags & HasScrollFlag) == 0) return false;
+        if ((flags & HasTagsFlag) != 0)
+        {
+            if (!versioned || entry.Length <= HeaderSize + SHA256.HashSizeInBytes) return false;
+            entry = entry[..^SHA256.HashSizeInBytes];
         }
 
         var jsonStart = HeaderSize;
@@ -867,7 +1054,9 @@ internal static class CacheEntry
             }
 
             var length = BinaryPrimitives.ReadInt32LittleEndian(entry.Span[HeaderSize..]);
-            if (length < 0 || length > entry.Length - HeaderSize - LengthSize || !TryReadScroll(entry.Span.Slice(HeaderSize + LengthSize, length), out scroll))
+            if (versioned) length = ~length;
+            if (length < 0 || length > entry.Length - HeaderSize - LengthSize ||
+                (!(versioned && length == 0) && !TryReadScroll(entry.Span.Slice(HeaderSize + LengthSize, length), out scroll)))
             {
                 return false;
             }
@@ -880,13 +1069,15 @@ internal static class CacheEntry
             return false;
         }
 
-        prop = new CachedProp(entry[jsonStart..], (flags & IsArrayFlag) != 0, scroll, stale);
+        prop = new CachedProp(entry[jsonStart..], (flags & IsArrayFlag) != 0, scroll, stale, FreshUntil: FreshUntil(entry.Span));
         return true;
     }
 
+    internal static int RenderSize(int head, int body) => checked(HeaderSize + LengthSize + head + body);
+
     public static byte[] CreateRender(ReadOnlySpan<byte> head, ReadOnlySpan<byte> body, long freshUntil, long expiresAt, out CachedRender render)
     {
-        var entry = new byte[HeaderSize + LengthSize + head.Length + body.Length];
+        var entry = new byte[RenderSize(head.Length, body.Length)];
         WriteHeader(entry, RenderKind, 0, freshUntil, expiresAt);
         BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(HeaderSize), head.Length);
         head.CopyTo(entry.AsSpan(HeaderSize + LengthSize));
@@ -895,22 +1086,22 @@ internal static class CacheEntry
         return entry;
     }
 
-    public static bool TryReadRender(byte[] entry, long now, out CachedRender render)
+    public static bool TryReadRender(ReadOnlyMemory<byte> entry, long now, out CachedRender render)
     {
         render = default;
-        if (!TryReadHeader(entry.AsSpan(), RenderKind, now, out _, out var stale) || entry.Length < HeaderSize + LengthSize)
+        if (!TryReadHeader(entry.Span, RenderKind, now, out _, out var stale) || entry.Length < HeaderSize + LengthSize)
         {
             return false;
         }
 
-        var headLength = BinaryPrimitives.ReadInt32LittleEndian(entry.AsSpan(HeaderSize));
+        var headLength = BinaryPrimitives.ReadInt32LittleEndian(entry.Span[HeaderSize..]);
         if (headLength < 0 || headLength > entry.Length - HeaderSize - LengthSize)
         {
             return false;
         }
 
         var bodyStart = HeaderSize + LengthSize + headLength;
-        render = new CachedRender(entry.AsMemory(HeaderSize + LengthSize, headLength), entry.AsMemory(bodyStart), stale);
+        render = new CachedRender(entry.Slice(HeaderSize + LengthSize, headLength), entry[bodyStart..], stale);
         return true;
     }
 
@@ -1026,7 +1217,7 @@ internal sealed class InertiaCache(InertiaCaching caching, InertiaPageWriter pag
         finally
         {
             // A local read can still fetch the old value until the shared store finishes the mutation.
-            caching.Local?.InvalidateKey(storeKey);
+            caching.EndMutation(storeKey);
         }
 
         if (caching.Local is { } local) await local.PublishAsync(storeKey, null, cancellationToken);
@@ -1042,10 +1233,10 @@ internal sealed class InertiaCache(InertiaCaching caching, InertiaPageWriter pag
         }
         finally
         {
-            if (tag is InertiaCacheTags.Props or InertiaCacheTags.Ssr) caching.Local?.Clear();
-            else caching.Local?.InvalidateTag(tag);
+            caching.EndMutation(tag);
         }
 
+        if (tag == InertiaCacheTags.Ssr) caching.NotifySsrCleared();
         if (caching.Local is { } local) await local.PublishAsync(null, tag, cancellationToken);
     }
 
@@ -1055,10 +1246,13 @@ internal sealed class InertiaCache(InertiaCaching caching, InertiaPageWriter pag
     public ValueTask ClearSsrAsync(CancellationToken cancellationToken = default) =>
         RemoveByTagAsync(InertiaCacheTags.Ssr, cancellationToken);
 
-    public async ValueTask SetPropAsync<T>(string key, T value, TimeSpan duration, TimeSpan? staleFor = null, IEnumerable<string>? tags = null, CancellationToken cancellationToken = default)
+    public ValueTask SetPropAsync<T>(string key, T value, TimeSpan duration, TimeSpan? staleFor = null, IEnumerable<string>? tags = null, CancellationToken cancellationToken = default) =>
+        SetPropAsync(PropCaching.Create(key, duration, staleFor, tags), value, cancellationToken);
+
+    internal async ValueTask SetPropAsync<T>(PropCaching settings, T value, CancellationToken cancellationToken)
     {
-        var settings = PropCaching.Create(key, duration, staleFor, tags);
-        var entry = pages.CreateCacheEntry(typeof(T), value, (value as IProvidesScrollMetadata)?.GetScrollMetadata(), settings, key, out _);
+        var entry = pages.CreateCacheEntry(typeof(T), value, (value as IProvidesScrollMetadata)?.GetScrollMetadata(), settings, settings.Key, out _);
+        if (!settings.Accepts(entry.Length)) throw new ArgumentException("The serialized prop exceeds the recipe's maximum entry size.", nameof(value));
         // A mutation like a removal: an older fill or refresh completing later must not overwrite this value or share its own.
         await caching.BeginMutationAsync(settings.StoreKey);
         try
@@ -1067,7 +1261,7 @@ internal sealed class InertiaCache(InertiaCaching caching, InertiaPageWriter pag
         }
         finally
         {
-            caching.Local?.InvalidateKey(settings.StoreKey);
+            caching.EndMutation(settings.StoreKey);
             caching.MarkWritten(settings.StoreKey); // a render that missed it meanwhile reads again before loading
         }
 

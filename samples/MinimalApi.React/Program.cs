@@ -138,7 +138,7 @@ app.MapGet("/live", (HttpContext http) => Render("Live/Index", new InertiaProps
 {
     ["counter"] = Live(() => new Counter(AppState.Counter), SampleEvents.CounterChanged),
     // A scroll prop cannot be Live(): the page reloads it with liveReload() when PostCreated arrives.
-    ["posts"] = Scroll(Pagination.Paginate(AppState.LivePosts(),
+    ["posts"] = Scroll(() => Pagination.Paginate(AppState.LivePosts(),
         PageRequest.From(http.Request.Query, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
 })).WithName("live.index");
 
@@ -169,16 +169,15 @@ app.MapPost("/newsletter", (HttpContext http, [FromBody] NewsletterForm form) =>
 
 app.MapGet("/feed", (HttpContext http) => Render("Feed/Index", new InertiaProps
 {
-    ["posts"] = Scroll(Pagination.Paginate(AppState.Posts,
+    ["posts"] = Scroll(() => Pagination.Paginate(AppState.Posts,
         PageRequest.From(http.Request.Query, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
 })).WithName("feed.index");
 
-app.MapGet("/feed/cursor", async (HttpContext http, FeedDbContext database, CancellationToken ct) =>
+app.MapGet("/feed/cursor", (HttpContext http, FeedDbContext database) => Render("Feed/Cursor", new InertiaProps
 {
-    var request = CursorRequest.From(http, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize);
-    var posts = await database.Posts.AsNoTracking().ToCursorPageAsync(post => post.Id, request, descending: true, ct: ct);
-    return Render("Feed/Cursor", new InertiaProps { ["posts"] = Scroll(posts) });
-}).WithName("feed.cursor");
+    ["posts"] = Scroll(ct => database.Posts.AsNoTracking().ToCursorPageAsync(post => post.Id,
+        CursorRequest.From(http, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize), descending: true, ct: ct)),
+})).WithName("feed.cursor");
 
 if (e2e)
 {

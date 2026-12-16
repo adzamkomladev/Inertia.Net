@@ -71,6 +71,7 @@ internal sealed partial class PropsWriter
     private HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _onlyTopLookup;
     private ulong _onlyTopMask; // one bit per indexed segment's length and first character: most absent keys skip the lookup
     private bool _onlyIndexed;
+    private SelectorIndex _onlyPaths, _exceptPaths;
 
     /// <summary>The fewest "only" selectors indexed by top-level segment. Measured: indexing 2 selectors costs 4% on small pages.</summary>
     internal const int OnlyIndexMinimum = 4;
@@ -98,8 +99,15 @@ internal sealed partial class PropsWriter
         var mask = 0UL;
         foreach (var filter in only)
         {
-            var top = filter.AsSpan(0, filter.IndexOf('.') is var dot and >= 0 ? dot : filter.Length);
-            if (_onlyTopLookup.Add(top)) mask |= TopBit(top);
+            var dot = filter.IndexOf('.');
+            if (dot < 0)
+            {
+                if (tops.Add(filter)) mask |= TopBit(filter);
+            }
+            else if (_onlyTopLookup.Add(filter.AsSpan(0, dot)))
+            {
+                mask |= TopBit(filter.AsSpan(0, dot));
+            }
         }
 
         _onlyTopMask = mask;
@@ -130,6 +138,7 @@ internal sealed partial class PropsWriter
             : _jsonWriter ??= new Utf8JsonWriter(buffer, _owner.JsonWriterOptions);
         writer.Reset(buffer);
         _writer = writer;
+        if (_owner.Options.Props.ReuseCachedIntegerJson) _integerBuffer = buffer as PooledBufferWriter;
         _request = request;
         _services = services;
         _isPartial = string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
@@ -150,6 +159,8 @@ internal sealed partial class PropsWriter
         _request = default;
         _onlyIndexed = false;
         _onlyTopMask = 0;
+        _onlyPaths.Clear();
+        _exceptPaths.Clear();
         if (_onlyTops is { Count: > 256 }) _onlyTops = null;
         else _onlyTops?.Clear();
         _capture = null;
@@ -162,6 +173,8 @@ internal sealed partial class PropsWriter
         Reset(ref _deepMergeProps);
         Reset(ref _matchPropsOn);
         _uncommon = null;
+        _resolvedKeys = null;
+        _integerBuffer = null;
         if (_deferredGroups is { Capacity: > 64 }) _deferredGroups = null;
         if (_deferredProps is { Capacity: > 64 }) _deferredProps = null;
         else _deferredProps?.Clear();
@@ -301,6 +314,7 @@ internal sealed partial class PropsWriter
                 if ((prop.IsParallel || (prop.Caching is not null && !_localStore))
                     && Decide(prop, prop, declaredType, parentWasResolved: false) == Inclusion.Resolved)
                 {
+                    prop = ResolveKey(prop);
                     if (prop.IsParallel) PlanLoad(prop, key);
                     else PlanLookup(prop);
                 }
@@ -314,7 +328,7 @@ internal sealed partial class PropsWriter
                 SawParallel = true;
                 if (Decide(null, value, declaredType, parentWasResolved: false) == Inclusion.Resolved)
                 {
-                    PlanLoad(lazy.Source, key);
+                    PlanLoad(ResolveKey(lazy.Source), key);
                 }
 
                 return;
@@ -395,7 +409,9 @@ internal sealed partial class PropsWriter
         var lookup = ReadPropAsync(prop.Caching!);
         if (lookup.IsCompleted)
         {
-            _localStore = true; // nothing to gain: the walk asks again when it gets there
+            _localStore = true;
+            if (lookup.IsCompletedSuccessfully && lookup.Result is null)
+                ((_uncommon ??= new()).Lookups ??= []).Add((prop, Task.FromResult<CachedProp?>(null)));
             return;
         }
 
@@ -727,8 +743,12 @@ internal sealed partial class PropsWriter
         {
             _cancellationToken.ThrowIfCancellationRequested();
             ThrowIfPlanFailed();
-            if (Decide(null, entry.Value, entry.Type, parentWasResolved, entry.Serializer) == Inclusion.Filtered) return default;
-            _capture?.RecordProp(new string(Path), null, _request);
+            if (Decide(null, entry.Value, entry.Type, parentWasResolved, entry.Serializer) == Inclusion.Filtered)
+            {
+                RecordFiltered(null);
+                return default;
+            }
+            _capture?.RecordProp(Path, null, _request);
             _writer.WritePropertyName(entry.Key);
             JsonSerializer.Serialize(_writer, entry.Value, entry.Serializer);
             return default;
@@ -770,8 +790,12 @@ internal sealed partial class PropsWriter
         {
             _cancellationToken.ThrowIfCancellationRequested();
             ThrowIfPlanFailed();
-            if (Decide(null, prop, declaredType, parentWasResolved) == Inclusion.Filtered) return default;
-            _capture?.RecordProp(new string(Path), null, _request);
+            if (Decide(null, prop, declaredType, parentWasResolved) == Inclusion.Filtered)
+            {
+                RecordFiltered(null);
+                return default;
+            }
+            _capture?.RecordProp(Path, null, _request);
             if (key is not null) _writer.WritePropertyName(key);
             WritePlain(prop, info);
             return default;
@@ -797,10 +821,11 @@ internal sealed partial class PropsWriter
             var inclusion = Decide(p, prop, declaredType, parentWasResolved);
             if (inclusion == Inclusion.Filtered)
             {
+                RecordFiltered(p);
                 return;
             }
 
-            _capture?.RecordProp(new string(Path), p, _request);
+            _capture?.RecordProp(Path, p ?? (prop as InertiaPageWriter.LazyDotObject)?.Source, _request);
 
             // Before any loader runs, so excluded and rescued live props keep their listeners (deviation 13).
             if (p?.LiveSpec is not null)
@@ -839,7 +864,7 @@ internal sealed partial class PropsWriter
                 if (value is InertiaProp inner)
                 {
                     p = inner;
-                    _capture?.RecordProp(new string(Path), p, _request);
+                    _capture?.RecordProp(Path, p, _request);
                     if (p.LiveSpec is not null)
                     {
                         CollectLive(p, parentWasResolved);
@@ -852,17 +877,26 @@ internal sealed partial class PropsWriter
                         return;
                     }
 
-                    (resolved, value) = await ResolveAsync(p);
+                    (resolved, value) = await (p.Caching is null ? ResolveAsync(p) : WriteCachedAsync(key, p, parentWasResolved));
                     if (!resolved)
                     {
                         if (key is null) _writer.WriteNullValue();
+                        return;
+                    }
+
+                    if (p.Caching is not null)
+                    {
                         return;
                     }
                 }
 
                 type = p.ValueType;
                 if (_isPartial && !parentWasResolved && !p.IsAlways && _request.Except is { } except
-                    && LeadsToAny(except, Path) && IsArray(value, type)) return;
+                    && _exceptPaths.LeadsTo(except, Path) && IsArray(value, type))
+                {
+                    _capture?.Skip(Path, p, "except");
+                    return;
+                }
                 if (_isPartial && _arrayPathLength == 0 && IsArray(value, type)) _arrayPathLength = _pathLength;
                 CollectMetadata(p, value);
             }
@@ -886,25 +920,25 @@ internal sealed partial class PropsWriter
     // is written the same way. Resolved (and written) unless its loader failed and was rescued. The caller restores the path marks.
     private async ValueTask<(bool Resolved, object? Value)> WriteCachedAsync(string? key, InertiaProp prop, bool parentWasResolved)
     {
+        prop = ResolveKey(prop);
         var caching = prop.Caching!;
-        var hit = _planner is not null && _planner.IsPlanned(prop) ? null : await LookupAsync(prop);
+        var planned = _planner is not null && _planner.IsPlanned(prop);
+        var hit = planned ? null : await LookupAsync(prop);
+        if (!planned && hit is null && _stores.TryGetSettled(caching.StoreKey, out var settled)) hit = settled;
         if (hit is null)
         {
             var (resolved, value) = await ResolveAsync(prop, cached: true);
             if (!resolved)
             {
+                _capture?.Cache(Path, PropSource.Loader, stale: false);
                 return (false, null);
             }
 
             hit = (CachedProp)value!;
         }
 
+        _capture?.Cache(Path, hit.Value.Source, hit.Value.IsStale);
         hit = _stores.Settle(caching.StoreKey, hit.Value);
-        if (hit.Value.IsStale && !_owner.Caching.IsRefreshing(caching.StoreKey))
-        {
-            ((_uncommon ??= new()).Refreshes ??= new PropRefreshes(_owner)).Add(prop, new string(Path), hit.Value.Stamp);
-        }
-
         WriteCached(key, prop, hit.Value, parentWasResolved);
         return (true, null);
     }
@@ -916,7 +950,12 @@ internal sealed partial class PropsWriter
     // Writes a cached prop's JSON with the same partial-reload rules as a resolved value (see WriteEntryAsync).
     private void WriteCached(string? key, InertiaProp prop, CachedProp cached, bool parentWasResolved)
     {
-        if (_isPartial && !parentWasResolved && !prop.IsAlways && _request.Except is { } except && LeadsToAny(except, Path) && cached.IsArray) return;
+        if (_isPartial && !parentWasResolved && !prop.IsAlways && _request.Except is { } except && _exceptPaths.LeadsTo(except, Path) && cached.IsArray)
+        {
+            _capture?.Skip(Path, prop, "except");
+            return;
+        }
+        ConsiderRefresh(prop, cached);
         if (_isPartial && _arrayPathLength == 0 && cached.IsArray) _arrayPathLength = _pathLength;
         CollectMetadata(prop, cached.Scroll);
         if (key is not null)
@@ -926,8 +965,7 @@ internal sealed partial class PropsWriter
 
         if (_owner.PreserveBigIntegers || _owner.Options.PreserveBigIntegers)
         {
-            using var document = JsonDocument.Parse(cached.Json);
-            _owner.WriteElement(_writer, document.RootElement);
+            WriteCachedIntegers(cached);
         }
         else _writer.WriteRawValue(cached.Json.Span, skipInputValidation: true);
     }
@@ -938,6 +976,7 @@ internal sealed partial class PropsWriter
     /// </summary>
     public void ScheduleRefreshes(HttpContext httpContext)
     {
+        if (_uncommon?.ServedStale == true) httpContext.Inertia().OutputCacheBypass = "stale-prop";
         if (_uncommon?.Refreshes is { } refreshes && refreshes.Claim())
         {
             refreshes.Scopes = httpContext.RequestServices.GetRequiredService<IServiceScopeFactory>();
@@ -950,12 +989,22 @@ internal sealed partial class PropsWriter
         }
     }
 
+    private void ConsiderRefresh(InertiaProp prop, in CachedProp cached)
+    {
+        // A competing request may already own the refresh, but our response is still stale.
+        if (cached.IsStale) (_uncommon ??= new()).ServedStale = true;
+        else if (prop.Refresh is not { } settings || !settings.Due(prop.Caching!, cached.FreshUntil, _owner.TimeProvider)) return;
+        if (_owner.Caching.IsRefreshing(prop.Caching!.StoreKey)) return;
+        ((_uncommon ??= new()).Refreshes ??= new PropRefreshes(_owner)).Add(prop, Path, cached);
+    }
+
     // What few renders need, behind one field: every render allocates this writer.
     private sealed class Uncommon
     {
         public List<string>? Rescued;
 
         public PropRefreshes? Refreshes;
+        public bool ServedStale;
 
         public List<(InertiaProp Prop, Task<CachedProp?> Lookup)>? Lookups; // store reads the plan started, until the walk takes them
         public List<InertiaProp>? BulkCandidates;
@@ -1055,6 +1104,20 @@ internal sealed partial class PropsWriter
         DecimalConverter = JsonMetadataServices.DecimalConverter, DateTimeOffsetConverter = JsonMetadataServices.DateTimeOffsetConverter,
         DateTimeConverter = JsonMetadataServices.DateTimeConverter, GuidConverter = JsonMetadataServices.GuidConverter;
 
+    // Keep a UTF-16 pair together even when its high surrogate ends a segment.
+    internal static void WriteLargeText(Utf8JsonWriter writer, ReadOnlySpan<char> text)
+    {
+        const int segment = 16 * 1024;
+        while (text.Length > segment)
+        {
+            var length = char.IsSurrogatePair(text[segment - 1], text[segment]) ? segment - 1 : segment;
+            writer.WriteStringValueSegment(text[..length], isFinalSegment: false);
+            text = text[length..];
+        }
+
+        writer.WriteStringValueSegment(text, isFinalSegment: true);
+    }
+
     // Strings, integers and booleans that the built-in converters write (no custom converter, numbers not written as strings) go to the
     // writer directly: the same bytes, without Serialize's object dispatch and the flush it ends with.
     private void WritePlain(object value, JsonTypeInfo info)
@@ -1073,7 +1136,13 @@ internal sealed partial class PropsWriter
         {
             if (ReferenceEquals(converter, StringConverter))
             {
-                _writer.WriteStringValue(Unsafe.As<string>(value));
+                var text = Unsafe.As<string>(value);
+                if (text.Length > 256 * 1024 && _owner.Options.SegmentLargeStrings)
+                {
+                    WriteLargeText(_writer, text);
+                    return;
+                }
+                _writer.WriteStringValue(text);
                 return;
             }
         }
@@ -1128,21 +1197,21 @@ internal sealed partial class PropsWriter
     {
         // Deviation 7: resolve only after inclusion, keeping cache ownership and live listeners on the parent.
         if (lazy.Source.LiveSpec is not null) CollectLive(lazy.Source, parentWasResolved);
-        if (lazy.Source.Caching is { } caching)
+        var sourceProp = ResolveKey(lazy.Source);
+        if (sourceProp.Caching is { } caching)
         {
-            var hit = _planner is not null && _planner.IsPlanned(lazy.Source)
-                ? null : await ReadPropAsync(caching);
+            var planned = _planner is not null && _planner.IsPlanned(sourceProp);
+            var hit = planned ? null : await ReadPropAsync(caching);
+            if (!planned && hit is null && _stores.TryGetSettled(caching.StoreKey, out var settled)) hit = settled;
             if (hit is null)
             {
-                var (_, loaded) = await ResolveAsync(lazy.Source, cached: true);
+                var (_, loaded) = await ResolveAsync(sourceProp, cached: true);
                 hit = (CachedProp)loaded!;
             }
 
+            _capture?.Cache(Path, hit.Value.Source, hit.Value.IsStale);
             hit = _stores.Settle(caching.StoreKey, hit.Value);
-            if (hit.Value.IsStale && !_owner.Caching.IsRefreshing(caching.StoreKey))
-            {
-                ((_uncommon ??= new()).Refreshes ??= new PropRefreshes(_owner)).Add(lazy.Source, new string(Path), hit.Value.Stamp);
-            }
+            ConsiderRefresh(sourceProp, hit.Value);
 
             using var document = JsonDocument.Parse(hit.Value.Json);
             var filter = _isPartial && !parentWasResolved && !_broadcast && _arrayPathLength == 0;
@@ -1158,7 +1227,12 @@ internal sealed partial class PropsWriter
     private bool IncludeCachedChild(string key)
     {
         var mark = Push(key);
-        try { return PathMatchesPartialRequest(); }
+        try
+        {
+            if (PathMatchesPartialRequest(out _)) return true;
+            RecordFiltered(null);
+            return false;
+        }
         finally { _pathLength = mark; }
     }
 
@@ -1264,7 +1338,8 @@ internal sealed partial class PropsWriter
         }
         finally
         {
-            _capture?.RecordDuration(new string(Path), planned ? _planner!.Elapsed(prop) : Stopwatch.GetElapsedTime(started));
+            if (!cached && _capture is not null && prop.HasLoader) _capture.Loaded(Path);
+            _capture?.RecordDuration(Path, planned ? _planner!.Elapsed(prop) : Stopwatch.GetElapsedTime(started));
         }
     }
 
@@ -1314,6 +1389,7 @@ internal sealed partial class PropsWriter
 
     private (bool Resolved, object? Value) Rescue(Exception exception)
     {
+        _capture?.Skip(Path, null, "rescued");
         var path = new string(Path);
         LogRescued(_owner.Logger, exception, path);
         ((_uncommon ??= new()).Rescued ??= []).Add(path);
@@ -1353,12 +1429,12 @@ internal sealed partial class PropsWriter
         // Always props and the children of resolved values bypass partial filtering.
         if (_isPartial && !parentWasResolved && p is not { IsAlways: true })
         {
-            if (!PathMatchesPartialRequest())
+            if (!PathMatchesPartialRequest(out var excludesDescendant))
             {
                 return Inclusion.Filtered;
             }
 
-            if (_request.Except is { } excluded && LeadsToAny(excluded, Path)
+            if (excludesDescendant
                 && (serializer is not null ? serializer.Kind == JsonTypeInfoKind.Enumerable : IsArray(prop, declaredType)))
             {
                 return Inclusion.Filtered;
@@ -1368,6 +1444,9 @@ internal sealed partial class PropsWriter
         return p is not null && !_isPartial && IsExcludedFromInitialResponse(p) ? Inclusion.Excluded : Inclusion.Resolved;
     }
 
+    private void RecordFiltered(InertiaProp? prop) =>
+        _capture?.Skip(Path, prop, _request.Except is { } except && (MatchesAny(except, Path) || LeadsToAny(except, Path)) ? "except" : "only");
+
     // Optional and deferred props are never part of the initial response, nor are once props an Inertia client already has.
     private bool IsExcludedFromInitialResponse(InertiaProp prop) =>
         prop.Load != PropLoad.Eager || (_request.IsInertia && WasAlreadyLoadedByClient(prop));
@@ -1375,6 +1454,7 @@ internal sealed partial class PropsWriter
     // Props left out of the initial response still report their metadata.
     private void CollectExcludedMetadata(InertiaProp prop)
     {
+        _capture?.Skip(Path, prop, WasAlreadyLoadedByClient(prop) ? "once" : prop.Load == PropLoad.Deferred ? "deferred" : "optional");
         if (prop.Load == PropLoad.Eager)
         {
             CollectOnce(prop);
@@ -1513,25 +1593,29 @@ internal sealed partial class PropsWriter
         live.Add((PathString(), prop.LiveSpec!));
     }
 
-    private bool PathMatchesPartialRequest()
+    private bool PathMatchesPartialRequest(out bool excludesDescendant)
     {
+        excludesDescendant = false;
         var path = Path;
         if (_request.Only is { } only && (_onlyIndexed && !path.Contains('.')
                 ? !OnlyNamesTop(path)
-                : !MatchesAny(only, path) && !LeadsToAny(only, path)))
+                : _onlyPaths.Find(only, path) == Selection.None))
         {
             return false;
         }
 
-        return _request.Except is not { } except || !MatchesAny(except, path);
+        if (_request.Except is not { } except) return true;
+        var excluded = _exceptPaths.Find(except, path);
+        excludesDescendant = excluded == Selection.Descendant;
+        return excluded != Selection.Match;
     }
 
     private bool IsIncludedInPartialMetadata()
     {
         if (_arrayPathLength > 0) return true;
         var path = Path;
-        return (_request.Only is not { } only || MatchesAny(only, path))
-            && (_request.Except is not { } except || !MatchesAny(except, path));
+        return (_request.Only is not { } only || _onlyPaths.Matches(only, path))
+            && (_request.Except is not { } except || !_exceptPaths.Matches(except, path));
     }
 
     private bool IsArray(object? value, Type declaredType)
@@ -1543,6 +1627,83 @@ internal sealed partial class PropsWriter
         if (value is InertiaPageWriter.PropertyValue member)
             return member.TypeInfo.Kind == JsonTypeInfoKind.Enumerable;
         return value is IEnumerable && _owner.TypeEntry(declaredType == typeof(object) ? value.GetType() : declaredType).Info.Kind == JsonTypeInfoKind.Enumerable;
+    }
+
+    private enum Selection { None, Match, Descendant }
+
+    // Sort references, never the public header array. Ordering '.' before every other character groups a
+    // parent's entire subtree immediately after it, even with siblings such as "a!", "a.b" and "a0".
+    // Drop redundant subtrees so the two neighbours of a path suffice for both directions of the test.
+    private struct SelectorIndex
+    {
+        private string[]? _paths;
+        private int _count, _probes;
+
+        public void Clear()
+        {
+            if (_paths is not null) ArrayPool<string>.Shared.Return(_paths, clearArray: true);
+            this = default;
+        }
+
+        public bool Matches(string[] filters, ReadOnlySpan<char> path) =>
+            _paths is null ? MatchesAny(filters, path) : Lookup(path) == Selection.Match;
+
+        public bool LeadsTo(string[] filters, ReadOnlySpan<char> path) =>
+            _paths is null ? LeadsToAny(filters, path) : Lookup(path) switch
+            {
+                Selection.Descendant => true,
+                Selection.Match => LeadsToAny(filters, path), // An Always wrapper can bypass the parent exclusion.
+                _ => false,
+            };
+
+        public Selection Find(string[] filters, ReadOnlySpan<char> path)
+        {
+            if (_paths is null)
+            {
+                // A long header need not imply a wide page. Avoid renting and sorting for a handful of checks.
+                if (filters.Length < 16 || ++_probes <= 20)
+                    return MatchesAny(filters, path) ? Selection.Match : LeadsToAny(filters, path) ? Selection.Descendant : Selection.None;
+
+                _paths = ArrayPool<string>.Shared.Rent(filters.Length);
+                var sorted = _paths.AsSpan(0, filters.Length);
+                filters.CopyTo(sorted);
+                sorted.Sort(static (a, b) => Compare(a, b));
+                foreach (var filter in sorted)
+                {
+                    if (_count == 0 || !Covers(sorted[_count - 1], filter)) sorted[_count++] = filter;
+                }
+            }
+
+            return Lookup(path);
+        }
+
+        private readonly Selection Lookup(ReadOnlySpan<char> path)
+        {
+            var paths = _paths!;
+            var low = 0;
+            var high = _count;
+            while (low < high)
+            {
+                var mid = (low + high) / 2;
+                var order = Compare(paths[mid], path);
+                if (order == 0) return Selection.Match;
+                if (order < 0) low = mid + 1;
+                else high = mid;
+            }
+
+            if (low > 0 && Covers(paths[low - 1], path)) return Selection.Match;
+            return low < _count && Covers(path, paths[low]) ? Selection.Descendant : Selection.None;
+        }
+
+        private static bool Covers(ReadOnlySpan<char> parent, ReadOnlySpan<char> child) =>
+            child.StartsWith(parent) && (child.Length == parent.Length || child[parent.Length] == '.');
+
+        private static int Compare(ReadOnlySpan<char> left, ReadOnlySpan<char> right)
+        {
+            var i = left.CommonPrefixLength(right);
+            if (i == left.Length || i == right.Length) return left.Length - right.Length;
+            return left[i] == '.' ? -1 : right[i] == '.' ? 1 : left[i] - right[i];
+        }
     }
 
     // path == filter, or path is a descendant of filter.
@@ -1679,26 +1840,38 @@ internal sealed partial class PropsWriter
 }
 
 /// <summary>
-/// Refreshes the stale cached props of a response once the response has been sent, one after another as the walk resolves loaders. The
-/// loaders run independently of the request's lifetime and must create their own scopes for scoped dependencies.
+/// Refreshes the due props of a response after completion, one after another as the walk resolves loaders.
 /// </summary>
 internal sealed class PropRefreshes(InertiaPageWriter owner)
 {
-    private readonly List<(InertiaProp Prop, string Path, long Stamp, long Claim)> _props = [];
+    private readonly List<PropRefresh> _props = [];
 
     /// <summary>Creates the scope of a scoped loader (<c>Prop&lt;TService, T&gt;</c>), disposed when it finishes.</summary>
     public IServiceScopeFactory? Scopes { get; set; }
 
-    public void Add(InertiaProp prop, string path, long stamp) => _props.Add((prop, path, stamp, 0));
+    public void Add(InertiaProp prop, ReadOnlySpan<char> path, in CachedProp hit)
+    {
+        var identity = HashCode.Combine(prop.Caching!.Key, hit.FreshUntil, hit.Stamp);
+        if (prop.Refresh is not null && owner.Refreshes.CoolingDown(identity)) return;
+        _props.Add(new PropRefresh(prop, new string(path), hit, identity));
+    }
 
     /// <summary>Keeps the props whose refresh this response claims (a key read twice, or refreshing elsewhere, is dropped); false for none.</summary>
     public bool Claim()
     {
         for (var i = _props.Count - 1; i >= 0; i--)
         {
-            var (prop, path, stamp, _) = _props[i];
-            if (owner.Caching.TryBeginRefresh(prop.Caching!.StoreKey, out var claim)) _props[i] = (prop, path, stamp, claim);
-            else _props.RemoveAt(i);
+            var item = _props[i];
+            if (owner.Caching.TryBeginRefresh(item.Key, out var claim, item.Tags))
+            {
+                if (owner.Refreshes.TryReserveProp())
+                {
+                    item.Claim = claim;
+                    continue;
+                }
+                owner.Caching.EndRefresh(item.Key, claim);
+            }
+            _props.RemoveAt(i);
         }
 
         return _props.Count > 0;
@@ -1708,36 +1881,21 @@ internal sealed class PropRefreshes(InertiaPageWriter owner)
 
     private void Release()
     {
-        foreach (var (prop, _, _, claim) in _props) owner.Caching.EndRefresh(prop.Caching!.StoreKey, claim);
+        foreach (var item in _props)
+        {
+            owner.Caching.EndRefresh(item.Key, item.Claim);
+            item.ReleaseIfPending(owner.Refreshes);
+        }
     }
 
     private async Task RunAsync(CancellationToken cancellationToken)
     {
-        foreach (var (prop, path, stamp, _) in _props)
+        foreach (var item in _props)
         {
-            var caching = prop.Caching!;
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                // The response read the value stale, but another refresh (this instance's, between that read and this response's
-                // claim, or another instance's in a shared store) may have stored a fresh one since: then there is nothing to do.
-                if (await owner.Caching.GetPropAsync(caching, cancellationToken, owner.Metrics, owner.Options.Mount) is not { IsStale: true, Stamp: var current } || current != stamp)
-                {
-                    continue;
-                }
-
-                object? value;
-                if (prop.UsesServices)
-                {
-                    await using var scope = Scopes!.CreateAsyncScope();
-                    value = await prop.ResolveAsync(scope.ServiceProvider, cancellationToken);
-                }
-                else
-                {
-                    value = await prop.ResolveAsync(null, cancellationToken);
-                }
-
-                var entry = owner.CreateCacheEntry(prop.ValueType, value, PropsWriter.ScrollOf(prop, value), caching, path, out _);
-                await owner.Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
+                await item.RunAsync(owner, Scopes!, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -1745,7 +1903,7 @@ internal sealed class PropRefreshes(InertiaPageWriter owner)
             }
             catch (Exception ex)
             {
-                owner.Caching.LogRefreshFailure(ex, $"the prop '{path}'");
+                owner.Caching.LogRefreshFailure(ex, $"the prop '{item.Path}'");
             }
         }
     }

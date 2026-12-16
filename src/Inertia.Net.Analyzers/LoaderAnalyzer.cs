@@ -9,7 +9,8 @@ namespace Inertia.Net.Analyzers;
 /// <summary>
 /// Loader pitfalls the README warns about, found at compile time: a <c>Parallel()</c> or <c>staleFor</c> loader that captures the
 /// request's <c>HttpContext</c> or a <c>DbContext</c> (INERTIA003), and <c>Cache(...)</c> on a loader whose value is an
-/// <c>InertiaProp</c> (INERTIA004). Only the prop built in the same expression is checked: <c>Prop(...).Parallel()</c>.
+/// <c>InertiaProp</c> (INERTIA004), and eager EF reads beside reloadable props (INERTIA008).
+/// Only the prop built in the same expression is checked: <c>Prop(...).Parallel()</c>.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class LoaderAnalyzer : DiagnosticAnalyzer
@@ -32,8 +33,16 @@ public sealed class LoaderAnalyzer : DiagnosticAnalyzer
         isEnabledByDefault: true,
         helpLinkUri: "https://github.com/adzamkomladev/Inertia.Net#cached-props");
 
+    internal static readonly DiagnosticDescriptor EagerRead = new(
+        "INERTIA008",
+        "Partial reloads cannot skip this query",
+        "'{0}' runs even when only a sibling is requested; if safe to defer, consider Prop(ct => query.{0}(ct))",
+        "Inertia",
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true);
+
     /// <inheritdoc/>
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [CapturedRequestState, CachedProp];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [CapturedRequestState, CachedProp, EagerRead];
 
     /// <inheritdoc/>
     public override void Initialize(AnalysisContext context)
@@ -51,10 +60,17 @@ public sealed class LoaderAnalyzer : DiagnosticAnalyzer
 
             var httpContext = compilation.GetTypeByMetadataName("Microsoft.AspNetCore.Http.HttpContext");
             var dbContext = compilation.GetTypeByMetadataName("Microsoft.EntityFrameworkCore.DbContext");
+            var ef = compilation.GetTypeByMetadataName("Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions");
             start.RegisterOperationAction(operation =>
             {
                 var invocation = (IInvocationOperation)operation.Operation;
                 var method = invocation.TargetMethod;
+                if (ef is not null && method.Name == "Render" && SymbolEqualityComparer.Default.Equals(method.ContainingType, factories))
+                {
+                    CheckEagerReads(operation, invocation, propType, factories, ef);
+                    return;
+                }
+
                 if (!SymbolEqualityComparer.Default.Equals(method.ContainingType, propType)) return;
 
                 var staleFor = method.Name == "Cache" && invocation.Arguments.Any(a => a.Parameter?.Name == "staleFor"
@@ -77,6 +93,49 @@ public sealed class LoaderAnalyzer : DiagnosticAnalyzer
                 }
             }, OperationKind.Invocation);
         });
+    }
+
+    private static void CheckEagerReads(OperationAnalysisContext context, IInvocationOperation render,
+        INamedTypeSymbol propType, INamedTypeSymbol factories, INamedTypeSymbol ef)
+    {
+        var argument = render.Arguments.FirstOrDefault(a => a.Parameter?.Name is "props" or "page");
+        if (argument is null) return;
+
+        // Inspect only immediate values. In particular, never descend into loaders, projections or helper calls.
+        var values = Values(Unbox(argument.Value)).Select(Unbox).ToArray();
+        if (!values.Any(value => Factory(value, propType, factories)?.TargetMethod.Name is "Prop" or "Optional" or "Once" or "Defer")) return;
+
+        foreach (var value in values)
+        {
+            if (value is IAwaitOperation { Operation: IInvocationOperation read }
+                && read.TargetMethod.Name is "ToListAsync" or "ToArrayAsync"
+                && SymbolEqualityComparer.Default.Equals(read.TargetMethod.ContainingType, ef))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(EagerRead, value.Syntax.GetLocation(), read.TargetMethod.Name));
+            }
+        }
+
+        static IOperation Unbox(IOperation value) => value is IConversionOperation { IsImplicit: true } conversion ? conversion.Operand : value;
+
+        static System.Collections.Generic.IEnumerable<IOperation> Values(IOperation props)
+        {
+            if (props is IAnonymousObjectCreationOperation anonymous)
+            {
+                return anonymous.Initializers.OfType<ISimpleAssignmentOperation>().Select(a => a.Value);
+            }
+
+            if (props is IObjectCreationOperation creation)
+            {
+                if (creation.Initializer is { } initializer)
+                {
+                    return initializer.Initializers.OfType<ISimpleAssignmentOperation>().Select(a => a.Value);
+                }
+
+                if (creation.Type?.IsRecord == true) return creation.Arguments.Select(a => a.Value);
+            }
+
+            return [];
+        }
     }
 
     // Walks a fluent chain (Prop(...).Defer().Parallel()) back to the factory call that created the prop.

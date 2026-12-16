@@ -108,6 +108,9 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
     /// <summary>Renders this response on the client only: same as <c>WithSsr(SsrMode.Disabled)</c>.</summary>
     public InertiaResult WithoutSsr() => WithSsr(SsrMode.Disabled);
 
+    /// <summary>Render a known one-off page without looking up or storing SSR HTML.</summary>
+    public InertiaResult WithoutSsrCache() => WithSsrCache(TimeSpan.Zero);
+
     /// <summary>
     /// Reuses this page's server-rendered HTML for <paramref name="duration"/> when the page JSON is the same, overriding
     /// <see cref="SsrCacheOptions.Duration"/>; <see cref="TimeSpan.Zero"/> turns the cache off for this response.

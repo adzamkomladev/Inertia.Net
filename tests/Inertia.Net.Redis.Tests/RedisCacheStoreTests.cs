@@ -506,6 +506,33 @@ public sealed class RedisCacheStoreTests
 
     private static readonly string? ClusterUrl = Environment.GetEnvironmentVariable("REDIS_CLUSTER_URL");
 
+    [Fact]
+    public async Task A_rejected_admission_cannot_publish_a_peer_deadline()
+    {
+        await using var app = App(configure: o => o.MaxSsrEntries = 1);
+        var store = Assert.IsAssignableFrom<IInertiaCoordinatedCacheStore>(Store(app));
+        await store.SetAsync(new(InertiaCacheEntryKind.Ssr, "kept"), [1], Entry(TimeSpan.FromMinutes(10)), Ct);
+        var candidate = new InertiaCacheKey(InertiaCacheEntryKind.Ssr, "rejected");
+        var lease = await store.TryAcquireAsync("home", TimeSpan.FromMinutes(1), Ct);
+        Assert.NotNull(lease);
+        Assert.False(await store.TryPublishAsync(candidate, [2], Entry(), null, lease, Ct));
+        Assert.False(await store.CompleteAsync(lease, candidate, DateTimeOffset.UtcNow.AddSeconds(1), Ct));
+        Assert.Null(await store.GetAsync(candidate, Ct));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Shared_coordination_fences_clears_and_owner_takeover(bool cluster)
+    {
+        var prefix = "{" + _prefix + "}:";
+        ServiceProvider Connect() => cluster ? ClusterApp(prefix) : App(prefix: prefix);
+        await using var a = Connect();
+        await using var b = Connect();
+        await CacheCoordinationContract.VerifyAsync(Store(a), Store(b), Connect, Ct);
+        await PrewarmHostContract.VerifyAsync(Store(a), Store(b), Ct);
+    }
+
     private ServiceProvider ClusterApp(string prefix)
     {
         Assert.SkipWhen(ClusterUrl is null, "REDIS_CLUSTER_URL is not set (a Redis Cluster, e.g. 127.0.0.1:7101,127.0.0.1:7102,127.0.0.1:7103)");
@@ -660,6 +687,13 @@ public sealed class RedisCacheStoreTests
         var values = await ((RedisInertiaCacheStore)Store(app)).GetManyAsync(keys, Ct);
         Assert.Equal(16, values.Length);
         Assert.All(values, value => Assert.Equal([7], value!.Value.ToArray()));
+        // The optional multi-key fence must not disable the existing single-key SET NX fill.
+        var loads = 0;
+        InertiaProps Page() => new() { ["value"] = Prop(() => ++loads).Cache("untagged", TimeSpan.FromMinutes(1)) };
+        await RenderAsync(app, Page());
+        Assert.Equal(1, (int?)(await RenderAsync(app, Page()))["props"]!["value"]);
+        Assert.Equal(1, loads);
+        Assert.Throws<InvalidOperationException>(() => ((RedisInertiaCacheStore)Store(app)).ValidateCoordination());
     }
 
     [Theory]

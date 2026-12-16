@@ -49,6 +49,109 @@ public sealed class QuickJsEngineTests : IDisposable
     private static Task<SsrEngineResult> RenderUntilAsync(QuickJsEngine engine, byte[] page, CancellationToken cancellationToken) =>
         engine.RenderAsync(page, cancellationToken).AsTask();
 
+    [Fact]
+    public async Task Every_generation_renders_once_on_its_own_thread_with_one_page_per_batch()
+    {
+        var captures = 0;
+        var ssr = new SsrOptions { Mode = SsrMode.Required };
+        ssr.Concurrency.MaxActive = 1;
+        using var warmup = new SsrWorkerWarmup(ssr, _ =>
+        {
+            Interlocked.Increment(ref captures);
+            return Task.FromResult("warm"u8.ToArray());
+        }, NullLogger.Instance);
+        ssr.Warmup = warmup;
+        using var engine = await StartAsync(Bundle("""
+            let calls = 0
+            globalThis.renderInertiaPage = json => {
+              if ((++calls === 1) !== (json === 'warm')) throw Error('wrong generation')
+              return { head: [], body: String(calls) }
+            }
+            """), o => { o.Workers = 3; o.RecycleAfterRenders = 1; }, ssr);
+        Assert.Equal(3, engine.WarmWorkers);
+        Assert.Equal(1, captures);
+        var burst = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => RenderAsync(engine, "{}"u8.ToArray())));
+        foreach (var result in burst)
+        {
+            using var render = Assert.IsType<SsrRender>(result.Render);
+            Assert.Equal("2", Encoding.UTF8.GetString(render.Body.Span));
+        }
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref captures) == 4 && engine.WarmWorkers == 3, TimeSpan.FromSeconds(5)));
+    }
+
+    [Theory]
+    [InlineData(SsrMode.Preferred, true)]
+    [InlineData(SsrMode.Required, false)]
+    public async Task Failed_generation_never_counts_as_warm(SsrMode mode, bool ready)
+    {
+        var ssr = new SsrOptions { Mode = mode };
+        using var warmup = new SsrWorkerWarmup(ssr, _ => Task.FromResult("warm"u8.ToArray()), NullLogger.Instance);
+        ssr.Warmup = warmup;
+        using var engine = await StartAsync(Bundle("""
+            globalThis.renderInertiaPage = json => {
+              if (json === 'warm') throw Error('failed')
+              return { head: [], body: 'ok' }
+            }
+            """), ssr: ssr);
+        Assert.Equal(ready, engine.IsReady);
+        Assert.Equal(0, engine.WarmWorkers);
+        if (ready)
+        {
+            using var render = Assert.IsType<SsrRender>((await RenderAsync(engine, "{}"u8.ToArray())).Render);
+            Assert.Equal("ok", Encoding.UTF8.GetString(render.Body.Span));
+        }
+    }
+
+    [Fact]
+    public async Task Reload_warms_new_isolates_before_publishing_the_bundle()
+    {
+        Native.Require();
+        var ssr = new SsrOptions { Mode = SsrMode.Required };
+        var captures = 0;
+        using var warmup = new SsrWorkerWarmup(ssr, _ =>
+        {
+            Interlocked.Increment(ref captures);
+            return Task.FromResult("warm"u8.ToArray());
+        }, NullLogger.Instance);
+        ssr.Warmup = warmup;
+        var path = Bundle(Script("old"));
+        var options = new QuickJsSsrOptions { BundlePath = path, Workers = 2 };
+        using var engine = ReloadingSsrEngine.Create(path, _root, true,
+            () => new QuickJsEngine(options, ssr, _root, NullLogger.Instance), NullLogger.Instance);
+        var token = TestContext.Current.CancellationToken;
+        await engine.StartAsync(token);
+        Assert.True(engine.IsReady);
+        File.WriteAllText(path, Script("updated"));
+        using var render = Assert.IsType<SsrRender>((await engine.RenderAsync("visitor"u8.ToArray(), token)).Render);
+        Assert.Equal("updated:true", Encoding.UTF8.GetString(render.Body.Span));
+        Assert.Equal(2, captures);
+
+        static string Script(string marker) => $$"""
+            let warm = false
+            globalThis.renderInertiaPage = json => {
+              if (json === 'warm') warm = true
+              return { head: [], body: '{{marker}}:' + warm }
+            }
+            """;
+    }
+
+    [Fact]
+    public async Task A_stalled_page_build_cannot_block_startup_past_the_deadline()
+    {
+        var ssr = new SsrOptions { Mode = SsrMode.Required, WorkerWarmupTimeout = TimeSpan.FromMilliseconds(250) };
+        var gate = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var warmup = new SsrWorkerWarmup(ssr, _ => gate.Task, NullLogger.Instance);
+        ssr.Warmup = warmup;
+        try
+        {
+            using var engine = await StartAsync(Bundle("globalThis.renderInertiaPage = () => ({ head: [], body: 'ok' })"), ssr: ssr)
+                .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.False(engine.IsReady);
+            Assert.Equal(0, engine.WarmWorkers);
+        }
+        finally { gate.TrySetResult([]); }
+    }
+
     [Theory]
     [InlineData("react", "home")]
     [InlineData("react", "todos-25")]

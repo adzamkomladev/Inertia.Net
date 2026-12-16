@@ -14,7 +14,7 @@ namespace Inertia.Net;
 /// static readonly CompiledPager&lt;AppDb, Post&gt; Posts = InertiaCompiledPager.Create((AppDb db) =&gt; db.Posts.OrderByDescending(p =&gt; p.Id));
 /// var page = await Posts.ToPageAsync(db, PageRequest.From(http), ct: ct);
 /// </code></example>
-public static class InertiaCompiledPager
+public static partial class InertiaCompiledPager
 {
     /// <summary>Compiles the page and count queries of an ordered query.</summary>
     /// <param name="query">The ordered query, built from the context only. Order by a stable, fully unique key.</param>

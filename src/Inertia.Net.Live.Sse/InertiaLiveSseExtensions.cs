@@ -41,6 +41,7 @@ public static class InertiaLiveSseExtensions
         options.Validate(o => o.MaxSubscriptionsPerConnection > 0, "InertiaLiveSseOptions.MaxSubscriptionsPerConnection must be positive.")
             .Validate(o => o.MaxChannelNameLength > 0, "InertiaLiveSseOptions.MaxChannelNameLength must be positive.")
             .Validate(o => o.MaxQueuedEvents > 0, "InertiaLiveSseOptions.MaxQueuedEvents must be positive.")
+            .Validate(o => o.MaxQueuedBytes > 0, "InertiaLiveSseOptions.MaxQueuedBytes must be positive.")
             .Validate(o => o.HeartbeatInterval > TimeSpan.Zero, "InertiaLiveSseOptions.HeartbeatInterval must be positive.")
             .Validate(o => o.MaxStreamLifetime is null || o.MaxStreamLifetime > TimeSpan.Zero, "InertiaLiveSseOptions.MaxStreamLifetime must be positive.")
             .Validate(o => o.ReplayBufferBytes >= 0, "InertiaLiveSseOptions.ReplayBufferBytes must not be negative.")
@@ -61,6 +62,8 @@ public static class InertiaLiveSseExtensions
     /// <c>{ "channel", "payload" }</c>, and an idle stream gets <c>ping</c>. A request whose <c>Origin</c> is neither the app's own nor in
     /// <see cref="InertiaLiveSseOptions.AllowedOrigins"/> gets 403. The stream ends when the sign-in's cookie expires, so the client
     /// reconnects and is authorized again. Chain <c>RequireAuthorization()</c> to require a signed-in user.
+    /// For anonymous access, apply a partitioned concurrency limiter with <c>RequireRateLimiting</c> to bound open streams per
+    /// client, and limit reconnect attempts at the proxy. The queue limits bound each stream, not the number of streams.
     /// </summary>
     public static IEndpointConventionBuilder MapInertiaLiveSse(this IEndpointRouteBuilder endpoints, string pattern = "/inertia-live")
     {
@@ -122,7 +125,7 @@ public static class InertiaLiveSseExtensions
             channels.Add(channel.Key);
         }
 
-        var connection = new SseConnection(id, channels, options.MaxQueuedEvents, clock) { Abort = http.Abort };
+        var connection = new SseConnection(id, channels, options.MaxQueuedEvents, clock) { Abort = http.Abort, MaxQueuedBytes = options.MaxQueuedBytes };
         // Set by UseAuthentication(); without it (or without a sign-in) the stream has no expiry.
         var expires = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.ExpiresUtc;
         // Not the app's stopping token: a stopping app closes the stream (CloseAll), so it can still send its retry: delay.
@@ -171,18 +174,24 @@ public static class InertiaLiveSseExtensions
         IAsyncEnumerable<SseItem<ReadOnlyMemory<byte>>> items, CancellationToken cancellationToken)
     {
         var unflushed = 0L;
+        var replay = connection.Replay.Length;
         await foreach (var item in items)
         {
             WriteEvent(body, item);
-            unflushed += item.Data.Length + 32; // an event other than inertia adds its field names and a retry: line
-            if (unflushed >= FlushThreshold || !connection.Queue.Reader.TryPeek(out var next) || ReferenceEquals(next, Ping))
+            // A replay is a separate run before the live queue. Flush control events (including the handshake) immediately.
+            if (item.EventType == "inertia")
             {
-                await body.FlushAsync(cancellationToken);
-                unflushed = 0;
+                unflushed += item.Data.Length;
+                var more = replay > 0 ? --replay > 0 : connection.Queue.Reader.TryPeek(out var next) && !ReferenceEquals(next, Ping);
+                if (more && unflushed < FlushThreshold) continue;
             }
+
+            var result = await body.FlushAsync(cancellationToken);
+            if (result.IsCanceled || result.IsCompleted) return;
+            unflushed = 0;
         }
 
-        await body.FlushAsync(cancellationToken);
+        if (unflushed > 0) await body.FlushAsync(cancellationToken);
     }
 
     // A blocked response write cannot reach the iterator's deadline checks. Abort it independently.
@@ -213,15 +222,21 @@ public static class InertiaLiveSseExtensions
     internal static async IAsyncEnumerable<SseItem<ReadOnlyMemory<byte>>> StreamAsync(SseConnection connection, byte[] connected, TimeSpan heartbeat,
         DateTimeOffset? expires, TimeProvider clock, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        yield return new(connected, "connected") { EventId = connection.Position };
-        foreach (var frame in connection.Replay) yield return new(frame, "inertia");
-        connection.Replay = [];
-        var reader = connection.Queue.Reader;
+        // Arm before the handshake: the client can start measuring idle time as soon as it sees connected.
         var minimumPeriod = TimeSpan.FromMilliseconds(1);
         if (heartbeat < minimumPeriod) heartbeat = minimumPeriod;
         var idle = new IdlePing(connection, heartbeat, minimumPeriod, clock);
         using var timer = clock.CreateTimer(static state => ((IdlePing)state!).Tick(), idle, heartbeat, Timeout.InfiniteTimeSpan);
         idle.Timer = timer;
+        yield return new(connected, "connected") { EventId = connection.Position };
+        foreach (var frame in connection.Replay)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (expires <= clock.GetUtcNow()) yield break;
+            yield return new(frame, "inertia");
+        }
+        connection.Replay = [];
+        var reader = connection.Queue.Reader;
         // Ending the queue wakes the wait; the cancellation is rethrown below.
         using var cancelled = cancellationToken.UnsafeRegister(static state => ((ChannelWriter<byte[]>)state!).TryComplete(), connection.Queue.Writer);
         while (expires is null || expires > clock.GetUtcNow())
@@ -248,7 +263,7 @@ public static class InertiaLiveSseExtensions
                     continue;
                 }
 
-                connection.Dequeued();
+                connection.Dequeued(data.Length);
                 yield return new(data, "inertia");
             }
 

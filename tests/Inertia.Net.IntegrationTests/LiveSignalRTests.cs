@@ -110,7 +110,12 @@ public sealed class LiveSignalRTests
             Assert.Equal(HubConnectionState.Connected, open.Connection.State);
         }
 
-        await using var app = await LiveApp.StartAsync(options => options.MaxConnectionLifetime = TimeSpan.FromMilliseconds(500));
+        var allowed = true;
+        await using var app = await LiveApp.StartAsync(options =>
+        {
+            options.MaxConnectionLifetime = TimeSpan.FromMilliseconds(500);
+            options.Authorize((_, channel, _) => ValueTask.FromResult(allowed && channel == OrderUpdated.Channel));
+        });
         await using var client = await app.ConnectAsync();
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         client.Connection.Closed += _ =>
@@ -118,12 +123,14 @@ public sealed class LiveSignalRTests
             closed.TrySetResult();
             return Task.CompletedTask;
         };
-        Assert.True(await client.SubscribeAsync(StatsChanged.Channel));
+        Assert.True(await client.SubscribeAsync(OrderUpdated.Channel));
+        allowed = false;
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Assert.Equal(HubConnectionState.Disconnected, client.Connection.State);
 
         // The client reconnects and subscribes again, which authorizes its channels again.
         await using var again = await app.ConnectAsync();
+        Assert.False(await again.SubscribeAsync(OrderUpdated.Channel));
         Assert.True(await again.SubscribeAsync(StatsChanged.Channel));
     }
 

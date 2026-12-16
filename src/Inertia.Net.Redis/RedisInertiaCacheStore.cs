@@ -48,7 +48,7 @@ public sealed class InertiaRedisCacheOptions
 /// Errors are not swallowed: while a page renders, Inertia.Net logs a failing store and renders without the cache, and
 /// <see cref="IInertiaCache"/> reports a failed removal to its caller.
 /// </summary>
-internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkPropStore, IInertiaAddStore, IDisposable
+internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheStore, IInertiaBulkPropStore, IInertiaAddStore, IDisposable
 {
     private const int RemoveBatch = 256;
     private const int ScanPage = 1024; // keys per SCAN reply when clearing a kind: fewer round trips; deletes still go 256 at a time
@@ -195,12 +195,14 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     private bool? _sharesSlots;
     private volatile bool _mgetDenied;
     private readonly string _prefix;
+    private readonly InertiaMetrics? _metrics;
 
     // Each key's fixed start, encoded once: Prepend keeps it as bytes in front of the key's own text, so no key string is built per call.
     private readonly RedisKey _propKey, _ssrKey, _propTagsKey, _ssrTagsKey;
 
     public RedisInertiaCacheStore(IOptions<InertiaRedisCacheOptions> options, IServiceProvider services)
     {
+        _metrics = (InertiaMetrics?)services.GetService(typeof(InertiaMetrics));
         _options = options.Value;
         _ownsConnection = _options.Configuration is not null;
         _prefix = _options.KeyPrefix + Version;
@@ -240,7 +242,9 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         // A lease: the reply is read into a pooled buffer and copied once, into the exact array the caller keeps.
         using var lease = await Database.StringGetLeaseAsync(Name(key));
         if (lease is null) return null;
-        if (Decode(lease.Span) is { } value) return value;
+        var value = Decode(lease.Span);
+        _metrics?.Transfer(key.Kind, "redis", lease.Span.Length, value?.Length ?? 0);
+        if (value is not null) return value;
         DropUnreadable(key, lease.Span.ToArray());
         return null;
     }
@@ -280,7 +284,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
                 var stored = await database.StringGetAsync(names);
                 for (var i = 0; i < keys.Length; i++)
                 {
-                    if (DecodeMemory(stored[i]) is { } value) values[i] = value;
+                    if (DecodeMemory(keys[i].Kind, stored[i]) is { } value) values[i] = value;
                     else if (!stored[i].IsNull) DropUnreadable(keys[i], (byte[])stored[i]!);
                 }
 
@@ -307,7 +311,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
             try
             {
                 var stored = await reads[i];
-                if (DecodeMemory(stored) is { } value) values[i] = value;
+                if (DecodeMemory(keys[i].Kind, stored) is { } value) values[i] = value;
                 else if (!stored.IsNull) DropUnreadable(keys[i], (byte[])stored!);
                 succeeded++;
             }
@@ -339,12 +343,19 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         prefix.IndexOf('{', StringComparison.Ordinal) is var open and >= 0 && prefix.IndexOf('}', open + 1) is var close && close > open + 1;
 
     // A raw value is a slice of the reply's own array: no second copy.
-    private static ReadOnlyMemory<byte>? DecodeMemory(RedisValue stored)
+    private ReadOnlyMemory<byte>? DecodeMemory(InertiaCacheEntryKind kind, RedisValue stored)
     {
+        if (stored.IsNull) return null;
         var memory = (ReadOnlyMemory<byte>)stored;
-        if (memory.Length > 0 && memory.Span[0] == Raw) return memory[1..];
+        if (memory.Length > 0 && memory.Span[0] == Raw)
+        {
+            _metrics?.Transfer(kind, "redis", memory.Length, memory.Length - 1);
+            return memory[1..];
+        }
         // Typed: a null byte[] would convert to an empty value, a hit, instead of a miss.
-        return Decode(memory.Span) is { } decoded ? decoded : (ReadOnlyMemory<byte>?)null;
+        var decoded = Decode(memory.Span);
+        _metrics?.Transfer(kind, "redis", memory.Length, decoded?.Length ?? 0);
+        return decoded is not null ? decoded : (ReadOnlyMemory<byte>?)null;
     }
 
     internal static byte[]? Decode(byte[]? stored) => stored is null ? null : Decode(stored.AsSpan());
@@ -392,7 +403,8 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
     public ValueTask<bool> AddAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
         StoreAsync(key, value, options, ifAbsent: true, cancellationToken);
 
-    private async ValueTask<bool> StoreAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, bool ifAbsent, CancellationToken cancellationToken)
+    private async ValueTask<bool> StoreAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, bool ifAbsent, CancellationToken cancellationToken,
+        InertiaCacheObservation? observed = null, InertiaCacheLease? lease = null)
     {
         ArgumentNullException.ThrowIfNull(value);
         cancellationToken.ThrowIfCancellationRequested();
@@ -422,7 +434,7 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
             return await Database.StringSetAsync(Name(key), stored, TimeSpan.FromMilliseconds(ttl), When.NotExists);
         }
 
-        if (tags.Count == 0)
+        if (tags.Count == 0 && observed is null && lease is null)
         {
             return (int)await Database.ScriptEvaluateAsync((ifAbsent ? AddUntagged : SetUntagged).ExecutableScript,
                 cap > 0 ? [Name(key), TagsName(key), Prefix + SsrIndex] : [Name(key), TagsName(key)],
@@ -445,18 +457,27 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         }
 
         if (cap > 0) keys[^1] = Prefix + SsrIndex;
+        if (observed is not null || lease is not null)
+        {
+            return (int)await Database.ScriptEvaluateAsync(Publish,
+                [Fence(key.Kind), Prefix + "owner:" + lease?.Target, Prefix + "last:" + lease?.Target, .. keys],
+                [observed?.Generation ?? lease!.Generation, observed is null ? "*" : observed.Version ?? "", lease?.Token ?? "",
+                    InertiaCacheObservation.Deadline(value), .. args]) == 1;
+        }
         return (int)await Database.ScriptEvaluateAsync((ifAbsent ? Add : Set).ExecutableScript, keys, args) == 1;
     }
 
     public async ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await Database.ScriptEvaluateAsync(Remove.ExecutableScript, [Name(key), TagsName(key)], [Prefix, IndexesSsr]);
+        await Database.ScriptEvaluateAsync("redis.call('DEL', KEYS[3])\n" + Remove.ExecutableScript, [Name(key), TagsName(key), Fence(key.Kind)], [Prefix, IndexesSsr]);
     }
 
     public async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tag);
+        cancellationToken.ThrowIfCancellationRequested();
+        await InvalidateAsync();
         if (tag is InertiaCacheTags.Props or InertiaCacheTags.Ssr)
         {
             // Every entry of the kind, then (below) the entries of the other kind that carry the tag explicitly.
@@ -469,6 +490,14 @@ internal sealed class RedisInertiaCacheStore : IInertiaCacheStore, IInertiaBulkP
         {
             cancellationToken.ThrowIfCancellationRequested();
         }
+        // A claim made during a multi-batch clear must not republish a value read before its batch.
+        await InvalidateAsync();
+
+        Task InvalidateAsync() => tag == InertiaCacheTags.Props
+            ? Database.KeyDeleteAsync(Fence(InertiaCacheEntryKind.Prop))
+            : tag == InertiaCacheTags.Ssr
+                ? Database.KeyDeleteAsync(Fence(InertiaCacheEntryKind.Ssr))
+                : Database.KeyDeleteAsync([Fence(InertiaCacheEntryKind.Prop), Fence(InertiaCacheEntryKind.Ssr)]);
     }
 
     // A rare admin operation, so a SCAN of every primary replaces a set that every write would have to maintain.

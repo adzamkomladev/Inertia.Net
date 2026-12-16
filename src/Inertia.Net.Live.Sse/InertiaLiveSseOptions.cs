@@ -24,9 +24,15 @@ public sealed class InertiaLiveSseOptions
     public int MaxQueuedEvents { get; set; } = 256;
 
     /// <summary>
+    /// Maximum encoded bytes waiting in one stream's live queue, independent of <see cref="ReplayBufferBytes"/>.
+    /// Exceeding either queue limit closes the stream, even for one oversized frame. Defaults to 4 MiB; must be positive.
+    /// </summary>
+    public long MaxQueuedBytes { get; set; } = 4 * 1024 * 1024;
+
+    /// <summary>
     /// How many bytes of the latest events this instance keeps, so a stream that reconnects (<c>Last-Event-ID</c>) to the same
     /// instance gets the events it missed instead of reloading its live props. A reconnect past the buffer, to another instance, or
-    /// after a backplane gap reloads as before. Defaults to 4 MiB (approximate: a kept event counts its payload, its encoded frame and
+    /// after a backplane gap reloads as before. Defaults to 4 MiB (approximate: a kept event counts its payload or encoded frame and
     /// 400 bytes); 0 turns event ids and replay off. Read once at startup.
     /// </summary>
     public long ReplayBufferBytes { get; set; } = 4 * 1024 * 1024;

@@ -18,6 +18,7 @@ namespace Inertia.Net;
 public sealed class ViteAssets
 {
     private const int MaxCachedTagSets = 256;
+    private const int MaxPageImportReferences = 256;
     private static readonly SearchValues<char> InvalidOriginCharacters = SearchValues.Create("'\"<>\\ ");
 
     // Marks where a nonce attribute goes in a cached tag set. Never produced by the encoded URLs around it.
@@ -95,13 +96,15 @@ public sealed class ViteAssets
         if (pageModule is not null && !manifest.Chunks.ContainsKey(pageModule)) pageModule = null;
         // A fixed AssetBaseUrl makes the tags independent of the request path base, so every path base shares one cached set.
         var pathBase = _options.AssetBaseUrl is null ? context.Request.PathBase.ToUriComponent() : "";
-        if (!manifest.Rendered.TryGetValue((key, pathBase, pageModule), out var tags))
+        var prefetchPage = _options.Prefetch != VitePrefetch.None && _options.PrefetchEntriesForPage is not null ? component : null;
+        var cacheKey = (key, pathBase, pageModule, prefetchPage);
+        if (!manifest.Rendered.TryGetValue(cacheKey, out var tags))
         {
             var prefix = _options.AssetBaseUrl?.TrimEnd('/') ?? $"{pathBase}/{_options.BuildDirectory.Trim('/')}";
-            tags = TagSet.Create(RenderProduction(manifest, entries, prefix, pageModule), NonceMarker);
+            tags = TagSet.Create(RenderProduction(manifest, entries, prefix, pageModule, prefetchPage), NonceMarker);
             if (manifest.Rendered.Count < MaxCachedTagSets)
             {
-                manifest.Rendered[(key, pathBase, pageModule)] = tags;
+                manifest.Rendered[cacheKey] = tags;
             }
         }
 
@@ -129,7 +132,7 @@ public sealed class ViteAssets
     }
 
     // The tags, with a NonceMarker wherever a nonce attribute goes.
-    private string RenderProduction(ManifestState manifest, string[] entries, string prefix, string? pageModule)
+    private string RenderProduction(ManifestState manifest, string[] entries, string prefix, string? pageModule, string? prefetchPage)
     {
         var html = new StringBuilder();
         var emitted = new HashSet<string>(StringComparer.Ordinal);
@@ -196,16 +199,21 @@ public sealed class ViteAssets
         }
 
         if (pageModule is not null && manifest.Chunks.TryGetValue(pageModule, out var page)
-            && page.IsDynamicEntry && IsJavaScript(page.File) && !emitted.Contains(page.File)
+            && page is { IsDynamicEntry: true } && IsJavaScript(page.File) && !emitted.Contains(page.File)
             && ReachesPage(manifest, loaded, pageModule) && emitted.Add(page.File))
         {
             html.Append("<link rel=\"modulepreload\"").Append(marker).Append(" href=\"").Append(Url(page.File)).Append("\">\n");
+            if (_options.PreloadPageImports)
+            {
+                foreach (var file in PageImports(manifest, page, emitted))
+                    html.Append("<link rel=\"modulepreload\"").Append(marker).Append(" href=\"").Append(Url(file)).Append("\">\n");
+            }
         }
 
-        if (_options.Prefetch != VitePrefetch.None && _prefetchEntries is not { Count: 0 }
-            && PrefetchFiles(manifest, loaded, emitted, _prefetchEntries) is { Count: > 0 } files)
+        if (_options.Prefetch != VitePrefetch.None && _options.PrefetchMaxFiles > 0
+            && PrefetchFiles(manifest, loaded, emitted, prefetchPage) is { Count: > 0 } files)
         {
-            var concurrency = _options.Prefetch == VitePrefetch.Aggressive ? files.Count : _options.PrefetchConcurrency;
+            var concurrency = _options.Prefetch == VitePrefetch.Aggressive ? files.Count : Math.Min(files.Count, _options.PrefetchConcurrency);
             AppendPrefetch(html, [.. files.Select(file => $"{prefix}/{file}")], concurrency, marker);
         }
 
@@ -226,13 +234,43 @@ public sealed class ViteAssets
         return false;
     }
 
-    private static bool IsJavaScript(string file) =>
-        file.EndsWith(".js", StringComparison.Ordinal) || file.EndsWith(".mjs", StringComparison.Ordinal);
+    // Breadth first so a pathological graph cannot crowd out the page's direct imports. Already emitted files
+    // (including the entry and its closure) double as the visited set. Vite still applies page CSS in its own order.
+    private static IEnumerable<string> PageImports(ManifestState manifest, ViteManifestChunk page, HashSet<string> emitted)
+    {
+        var pending = new Queue<ViteManifestChunk>();
+        pending.Enqueue(page);
+        var remaining = MaxPageImportReferences;
+        while (pending.TryDequeue(out var parent))
+        {
+            foreach (var key in parent.Imports ?? [])
+            {
+                if (remaining-- == 0) yield break;
+                if (key is null || !manifest.Chunks.TryGetValue(key, out var chunk) || chunk is null
+                    || !IsJavaScript(chunk.File) || !emitted.Add(chunk.File)) continue;
+                yield return chunk.File;
+                pending.Enqueue(chunk);
+            }
+        }
+    }
+
+    private static bool IsJavaScript(string? file) =>
+        file is not null && (file.EndsWith(".js", StringComparison.Ordinal) || file.EndsWith(".mjs", StringComparison.Ordinal));
 
     // The chunks the loaded ones can import later (dynamic imports, then their static and dynamic imports and CSS), minus what the
     // tags already load, in breadth-first order so the nearest pages come first.
-    private static List<string> PrefetchFiles(ManifestState manifest, List<ViteManifestChunk> loaded, HashSet<string> emitted, HashSet<string>? selected)
+    private List<string> PrefetchFiles(ManifestState manifest, List<ViteManifestChunk> loaded, HashSet<string> emitted, string? component)
     {
+        var selected = _prefetchEntries;
+        if (selected is { Count: 0 }) return [];
+        if (_options.PrefetchEntriesForPage is { } select)
+        {
+            if (component is null || select(component) is not { Length: > 0 } entries) return [];
+            selected = entries.ToHashSet(StringComparer.Ordinal);
+            if (_prefetchEntries is not null) selected.IntersectWith(_prefetchEntries);
+            if (selected.Count == 0) return [];
+        }
+
         var files = new List<string>();
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var pending = new Queue<string>(loaded.SelectMany(c => c.DynamicImports ?? []));
@@ -261,6 +299,7 @@ public sealed class ViteAssets
             if (emitted.Add(chunk.File))
             {
                 files.Add(chunk.File);
+                if (files.Count == _options.PrefetchMaxFiles) return files;
             }
 
             foreach (var css in chunk.Css ?? [])
@@ -268,6 +307,7 @@ public sealed class ViteAssets
                 if (emitted.Add(css))
                 {
                     files.Add(css);
+                    if (files.Count == _options.PrefetchMaxFiles) return files;
                 }
             }
 
@@ -287,7 +327,7 @@ public sealed class ViteAssets
         // A JSON array with the default encoder: '<', '>', '&' and quotes are escaped, so it cannot close the script element.
         var list = JsonSerializer.Serialize(urls, InertiaJsonContext.Default.StringArray);
         html.Append("<script").Append(marker).Append(">(()=>{const n=document.currentScript?.nonce,q=").Append(list)
-            .Append(";const next=()=>{const h=q.shift();if(!h)return;const l=document.createElement('link');l.rel='prefetch';l.href=h;")
+            .Append(";const next=()=>{if(navigator.connection?.saveData)return;const h=q.shift();if(!h)return;const l=document.createElement('link');l.rel='prefetch';l.href=h;")
             .Append("l.fetchPriority='low';if(n)l.nonce=n;l.onload=l.onerror=next;document.head.append(l)};")
             .Append("addEventListener('load',()=>setTimeout(()=>{for(let i=0;i<")
             .Append(concurrency.ToString(System.Globalization.CultureInfo.InvariantCulture))
@@ -415,7 +455,7 @@ public sealed class ViteAssets
         private Dictionary<string, string> InitializeHashes()
         {
             var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var chunk in Chunks.Values.Where(static chunk => !string.IsNullOrEmpty(chunk.Integrity)))
+            foreach (var chunk in Chunks.Values.Where(static chunk => !string.IsNullOrEmpty(chunk?.Integrity)))
                 hashes.TryAdd(chunk.File, chunk.Integrity!);
             return Interlocked.CompareExchange(ref _hashes, hashes, null) ?? hashes;
         }
@@ -424,8 +464,7 @@ public sealed class ViteAssets
 
         public required Dictionary<string, ViteManifestChunk> Chunks { get; init; }
 
-        /// <summary>Pre-rendered production tags per (entries, path base).</summary>
-        public ConcurrentDictionary<(string Entries, string PathBase, string? PageModule), TagSet> Rendered { get; } = new();
+        public ConcurrentDictionary<(string Entries, string PathBase, string? PageModule, string? PrefetchPage), TagSet> Rendered { get; } = new();
 
         public static ManifestState Load(string path)
         {

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Inertia.Net.Live.Sse;
 using Inertia.Net.Live.SignalR;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -46,10 +47,13 @@ public sealed class LiveSseTests
 
         public async Task<(string Event, string Data)> NextAsync(bool skipPings = true)
         {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
             while (true)
             {
                 string? type = null, data = null;
-                for (var line = await reader.ReadLineAsync(Ct); !string.IsNullOrEmpty(line); line = await reader.ReadLineAsync(Ct))
+                string? line;
+                while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync(timeout.Token)))
                 {
                     if (line.StartsWith("event: ", StringComparison.Ordinal)) type = line[7..];
                     else if (line.StartsWith("data: ", StringComparison.Ordinal)) data = line[6..];
@@ -57,6 +61,7 @@ public sealed class LiveSseTests
                     else if (line.StartsWith("retry: ", StringComparison.Ordinal)) Retry = int.Parse(line[7..], System.Globalization.CultureInfo.InvariantCulture);
                 }
 
+                if (line is null) throw new EndOfStreamException();
                 if (type is null) continue;
                 if (skipPings && type == "ping") continue;
                 return (type, data ?? "");
@@ -71,12 +76,13 @@ public sealed class LiveSseTests
         }
     }
 
-    private static async Task<Stream> OpenAsync(WebApplication app, string query, string? origin = null, string? lastEventId = null)
+    private static async Task<Stream> OpenAsync(WebApplication app, string query, string? origin = null, string? lastEventId = null, string? cookie = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/inertia-live" + query);
         request.Headers.Accept.ParseAdd("text/event-stream");
         if (origin is not null) request.Headers.Add("Origin", origin);
         if (lastEventId is not null) request.Headers.Add("Last-Event-ID", lastEventId);
+        if (cookie is not null) request.Headers.Add("Cookie", cookie);
         var response = await app.GetTestClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
         return new Stream(response, new StreamReader(await response.Content.ReadAsStreamAsync(Ct)));
     }
@@ -144,6 +150,84 @@ public sealed class LiveSseTests
         Assert.True(connection.Queue.Reader.Completion.IsCompleted || connection.Queue.Reader.Count == 1);
         Assert.True(connection.Queue.Reader.TryRead(out _));
         await connection.Queue.Reader.Completion.WaitAsync(Ct);
+    }
+
+    [Fact]
+    public async Task Signing_out_before_resuming_excludes_private_history_and_new_private_events()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddAuthentication("test").AddCookie("test");
+        builder.Services.AddInertia();
+        builder.Services.AddInertiaLive().AddSse(o => o.Authorize((caller, _, _) =>
+            ValueTask.FromResult(caller.User?.Identity?.IsAuthenticated == true)));
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.MapGet("/login", http => http.SignInAsync(new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity("test"))));
+        app.MapGet("/logout", http => http.SignOutAsync());
+        app.MapInertiaLiveSse();
+        await app.StartAsync(Ct);
+        using var client = app.GetTestClient();
+        using var login = await client.GetAsync("/login", Ct);
+        var cookie = login.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
+        const string query = "?channel=private:orders.1&channel=public:stats";
+        string? last;
+        await using (var signedIn = await OpenAsync(app, query, cookie: cookie))
+        {
+            Assert.Empty(JsonNode.Parse((await signedIn.NextAsync()).Data)!["refused"]!.AsArray());
+            last = signedIn.LastEventId;
+            client.DefaultRequestHeaders.Add("Cookie", cookie);
+            using var logout = await client.GetAsync("/logout", Ct);
+            Assert.Contains("expires=", logout.Headers.GetValues("Set-Cookie").Single());
+        }
+
+        var live = app.Services.GetRequiredService<IInertiaLive>();
+        await live.PublishAsync(OrderUpdated, cancellationToken: Ct);
+        await using var anonymous = await OpenAsync(app, query, lastEventId: last);
+        var handshake = JsonNode.Parse((await anonymous.NextAsync()).Data)!;
+        Assert.True(handshake["resumed"]!.GetValue<bool>());
+        Assert.Equal("private:orders.1", handshake["refused"]![0]!.GetValue<string>());
+        await live.PublishAsync(OrderUpdated, cancellationToken: Ct);
+        await live.PublishAsync(StatsChanged, cancellationToken: Ct);
+        Assert.Contains("StatsChanged", (await anonymous.NextAsync()).Data);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task Nonpositive_queue_byte_limits_are_rejected(int bytes)
+    {
+        var error = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => StartAsync(o => o.MaxQueuedBytes = bytes));
+        Assert.Contains("MaxQueuedBytes", error.Message);
+    }
+
+    [Fact]
+    public async Task The_byte_limit_is_per_reader_and_draining_releases_capacity()
+    {
+        var connections = new SseLiveConnections(replayBytes: 0);
+        var payload = JsonElement.Parse("{}");
+        var size = SseLiveConnections.Event("public:stats", payload, null).Length;
+        SseConnection Add(string id, long budget)
+        {
+            var stream = new SseConnection(id, ["public:stats"], 10) { MaxQueuedBytes = budget };
+            connections.Add(stream);
+            return stream;
+        }
+        var slow = Add("slow", size * 2);
+        var fast = Add("fast", size);
+        var tiny = Add("tiny", size - 1);
+        await using var reader = InertiaLiveSseExtensions.StreamAsync(fast, [], TimeSpan.FromMinutes(1), null, TimeProvider.System, Ct).GetAsyncEnumerator(Ct);
+        Assert.True(await reader.MoveNextAsync());
+        for (var i = 0; i < 3; i++)
+        {
+            await connections.DeliverAsync(new LiveMessage(StatsChanged, payload), Ct);
+            Assert.True(await reader.MoveNextAsync());
+            Assert.Equal(size, reader.Current.Data.Length);
+        }
+        Assert.True(tiny.Queue.Reader.Completion.IsCompletedSuccessfully);
+        Assert.True(slow.Queue.Reader.TryRead(out _));
+        Assert.True(slow.Queue.Reader.TryRead(out _));
+        Assert.True(slow.Queue.Reader.Completion.IsCompletedSuccessfully);
     }
 
     [Fact]
@@ -261,6 +345,26 @@ public sealed class LiveSseTests
 
         await connections.ResyncAsync(Ct);
         Assert.False(connections.Add(Stream("old"), $"{epoch}.20"));
+    }
+
+    [Fact]
+    public async Task Encoding_replaces_the_payload_in_the_replay_budget()
+    {
+        var connections = new SseLiveConnections(replayBytes: 3000);
+        var original = new SseConnection("original", ["public:stats"], 2);
+        connections.Add(original);
+        var payload = JsonElement.Parse($"{{\"value\":\"{new string('x', 900)}\"}}");
+        for (var i = 0; i < 2; i++) await connections.DeliverAsync(new LiveMessage(StatsChanged, payload), Ct);
+
+        // Two frames fit, but not two frames plus their source documents.
+        var resumed = new SseConnection("resumed", ["public:stats"], 2);
+        Assert.True(connections.Add(resumed, original.Position));
+        Assert.Equal(2, resumed.Replay.Length);
+        foreach (var frame in resumed.Replay)
+        {
+            Assert.True(original.Queue.Reader.TryRead(out var queued));
+            Assert.Same(queued, frame);
+        }
     }
 
     [Fact]
@@ -502,7 +606,22 @@ public sealed class LiveSseTests
         Assert.True(writer.MaxUnflushed <= InertiaLiveSseExtensions.FlushThreshold + frameSize, $"{writer.MaxUnflushed} unflushed");
         var minimumFlushes = (queued + replayed) * (long)frameSize / (InertiaLiveSseExtensions.FlushThreshold + frameSize);
         Assert.True(writer.Flushes >= minimumFlushes, $"{writer.Flushes} flushes");
-        Assert.True(writer.Flushes < queued + replayed + 2, "a flush per frame is no batching at all when frames are small");
+        if (frameSize < InertiaLiveSseExtensions.FlushThreshold) Assert.True(writer.Flushes < queued + replayed);
+    }
+
+    [Fact]
+    public async Task Replay_alone_flushes_the_handshake_full_batches_and_a_final_partial_batch_before_waiting()
+    {
+        var connection = new SseConnection("resume", ["public:feed"], 1) { Replay = [.. Enumerable.Repeat(new byte[256], 1000)] };
+        var writer = new CountingPipeWriter();
+        var items = InertiaLiveSseExtensions.StreamAsync(connection, "{}"u8.ToArray(), TimeSpan.FromMinutes(1), null, TimeProvider.System, Ct);
+        var writing = InertiaLiveSseExtensions.WriteStreamAsync(writer, connection, items, Ct);
+        Assert.False(writing.IsCompleted);
+        Assert.Equal(5, writer.Flushes); // connected, 3 x 256 frames, 232 frames
+        Assert.Equal(0, writer.Unflushed);
+        connection.Close();
+        await writing;
+        Assert.Equal(5, writer.Flushes);
     }
 
     [Fact]
@@ -746,7 +865,7 @@ public sealed class LiveSseTests
             .GetAsyncEnumerator(Ct);
         Assert.True(await stream.MoveNextAsync());
         Assert.True(connection.TryEnqueue("{}"u8.ToArray()));
-        Assert.True(await stream.MoveNextAsync()); // starts the heartbeat timer and stops at the first event
+        Assert.True(await stream.MoveNextAsync()); // stops at the first event
 
         clock.Advance(interval); // the ping is queued while the stream is not reading
         Assert.Equal(1, connection.PingQueued);
@@ -770,7 +889,7 @@ public sealed class LiveSseTests
             .GetAsyncEnumerator(Ct);
         Assert.True(await stream.MoveNextAsync());
         Assert.True(connection.Queue.Writer.TryWrite("{}"u8.ToArray()));
-        Assert.True(await stream.MoveNextAsync()); // starts the heartbeat timer and stops at the first event
+        Assert.True(await stream.MoveNextAsync()); // stops at the first event
         // The stream is not reading: fill the event slot and the heartbeat's slot, then let the heartbeat fire.
         Assert.True(connection.Queue.Writer.TryWrite("{}"u8.ToArray()));
         Assert.True(connection.Queue.Writer.TryWrite("{}"u8.ToArray()));

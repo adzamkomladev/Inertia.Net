@@ -206,6 +206,51 @@ public sealed class PrecognitionTests
     }
 
     [Fact]
+    public void Selection_resolves_aliases_indices_and_dependencies_only_on_marked_endpoints()
+    {
+        var http = new DefaultHttpContext();
+        var request = http.Request;
+        request.Headers[InertiaPrecognition.Header] = "true";
+        request.Headers[InertiaPrecognition.ValidateOnlyHeader] = "items[1].mail, other";
+        Assert.True(InertiaPrecognition.ShouldValidate(request, "unrelated"));
+        http.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(new InertiaPrecognitionMetadata()), "test"));
+        var schema = new NamingJsonContext(new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)).NamingInput;
+        Assert.True(InertiaPrecognition.ShouldValidate(request, schema, "Items"));
+        Assert.True(InertiaPrecognition.ShouldValidate(request, schema, "DisplayName", "Items[1].Email"));
+        Assert.False(InertiaPrecognition.ShouldValidate(request, schema, "Items.0.Email", "Items[10].Email"));
+        Assert.False(InertiaPrecognition.ShouldValidate(request, "items.1.ma"));
+        Assert.True(InertiaPrecognition.ShouldValidate(request));
+        request.Headers[InertiaPrecognition.ValidateOnlyHeader] = "items.1";
+        Assert.True(InertiaPrecognition.ShouldValidate(request, schema, "Items[1].Email"));
+        request.Headers[InertiaPrecognition.ValidateOnlyHeader] = " , ";
+        Assert.True(InertiaPrecognition.ShouldValidate(request, "unrelated"));
+    }
+
+    [Fact]
+    public async Task Field_rules_skip_work_after_access_checks_and_run_on_full_submits_with_a_bag()
+    {
+        await using var app = await StartAsync();
+        var client = app.CreateClient();
+        var calls = app.App.Services.GetRequiredService<Calls>();
+        var input = new { email = "taken", name = "Ann" };
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(client, "/checked", input, "email")).StatusCode);
+        Assert.Empty(calls.Names);
+        client.DefaultRequestHeaders.Add("X-Test-Access", "yes");
+        (await PostAsync(client, "/checked", input, "name")).AssertSuccessfulPrecognition();
+        Assert.Equal(["cross"], calls.Names);
+        var invalid = await PostAsync(client, "/checked", input, "email");
+        await invalid.AssertPrecognitionErrorAsync("email", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(["cross", "cross", "lookup"], calls.Names);
+        client.DefaultRequestHeaders.Add(InertiaHeaders.ErrorBag, "profile");
+        var submit = await PostAsync(client, "/checked", input, "name", precognitive: false, inertia: true);
+        Assert.Equal(HttpStatusCode.Found, submit.StatusCode);
+        Assert.Equal(["cross", "cross", "lookup", "cross", "lookup"], calls.Names);
+        client.DefaultRequestHeaders.Remove(InertiaHeaders.ErrorBag);
+        var page = await (await client.InertiaGetAsync("/page")).PageAsync();
+        Assert.Equal("Already taken", (string?)page["props"]!["errors"]!["profile"]!["email"]);
+    }
+
+    [Fact]
     public async Task Collection_validate_only_keeps_the_invalid_indexed_field()
     {
         await using var app = await StartAsync();
@@ -220,11 +265,16 @@ public sealed class PrecognitionTests
         {
             MinimalApiHost.ConfigureServices(services); // AddValidation(): the generator allows one call site per project
             services.AddSingleton<Calls>();
+            services.AddHttpContextAccessor();
         }
 
         public static void MapRoutes(WebApplication app)
         {
             app.MapGet("/page", () => Render("Page"));
+            app.MapPost("/checked", ([FromBody] CheckedInput input) => Results.Ok())
+                .AddEndpointFilter((context, next) => context.HttpContext.Request.Headers.ContainsKey("X-Test-Access")
+                    ? next(context) : ValueTask.FromResult<object?>(Results.StatusCode(403)))
+                .WithInertiaPrecognition();
             app.MapPost("/precog", ([FromBody] PrecogInput input, Calls calls) =>
                 {
                     calls.Names.Add("handler");
@@ -253,6 +303,26 @@ public sealed class PrecognitionTests
 
         [Required]
         public string? Email { get; set; }
+    }
+
+    public sealed class CheckedInput
+    {
+        [CheckEmail] public string? Email { get; set; }
+        public string? Name { get; set; }
+    }
+
+    [AttributeUsage(AttributeTargets.Property)]
+    public sealed class CheckEmailAttribute : ValidationAttribute
+    {
+        protected override ValidationResult? IsValid(object? value, ValidationContext validationContext)
+        {
+            var http = validationContext.GetRequiredService<IHttpContextAccessor>().HttpContext!;
+            var calls = validationContext.GetRequiredService<Calls>();
+            if (InertiaPrecognition.ShouldValidate(http.Request)) calls.Names.Add("cross");
+            if (!InertiaPrecognition.ShouldValidate(http.Request, "email")) return ValidationResult.Success;
+            calls.Names.Add("lookup");
+            return value as string == "taken" ? new ValidationResult("Already taken") : ValidationResult.Success;
+        }
     }
 
 #if NET11_0_OR_GREATER

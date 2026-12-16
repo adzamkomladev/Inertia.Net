@@ -43,8 +43,9 @@ public sealed class PostgresCursorTests
         var next = await Load(query, anchor.NextCursor);
         Assert.Equal(Enumerable.Range(1, 25).Select(n => boundary + n * step), next.Data.Select(row => row.Id));
         Assert.NotNull(next.PreviousCursor);
-        await using (var explain = capture.TakeCommand())
+        async Task AssertSeekAsync()
         {
+            await using var explain = capture.TakeCommand();
             explain.CommandText = "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) " + explain.CommandText;
             await using var reader = await explain.ExecuteReaderAsync(ct);
             var plan = new List<string>();
@@ -54,8 +55,20 @@ public sealed class PostgresCursorTests
             TestContext.Current.TestOutputHelper!.WriteLine(string.Join('\n', plan));
         }
 
+        await AssertSeekAsync();
         var previous = await Load(query, next.PreviousCursor);
         Assert.Equal(Enumerable.Range(-24, 25).Select(n => boundary + n * step), previous.Data.Select(row => row.Id));
+        var compiled = InertiaCompiledPager.CreateCursor((CursorDb context, int tenant) =>
+            context.Set<Row>().Where(row => row.Tenant == tenant), row => row.Created, row => row.Id, descending, descending);
+        var compiledNext = await compiled.ToCursorPageAsync(db, 1, new CursorRequest(anchor.NextCursor, 25), ct: ct);
+        Assert.Equal(next.Data.Select(row => row.Id), compiledNext.Data.Select(row => row.Id));
+        Assert.Equal(next.GetScrollMetadata(), compiledNext.GetScrollMetadata());
+        await AssertSeekAsync();
+        var compiledPrevious = await compiled.ToCursorPageAsync(db, 1, new CursorRequest(compiledNext.PreviousCursor, 25), ct: ct);
+        Assert.Equal(previous.Data.Select(row => row.Id), compiledPrevious.Data.Select(row => row.Id));
+        var other = await compiled.ToCursorPageAsync(db, 0, new CursorRequest(anchor.NextCursor, 25), ct: ct);
+        Assert.Equal(25, other.Data.Count);
+        Assert.All(other.Data, row => Assert.Equal(0, row.Tenant));
         Task<CursorPage<Row>> LoadComparison(string? cursor) => query.ToCursorPageWithComparisonAsync(
             row => row.Created, row => row.Id, new CursorRequest(cursor, 25),
             (left, leftId, right, rightId) => EF.Functions.GreaterThan(ValueTuple.Create(left, leftId), ValueTuple.Create(right, rightId)),

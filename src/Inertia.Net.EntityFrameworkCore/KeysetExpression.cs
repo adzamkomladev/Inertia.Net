@@ -32,6 +32,10 @@ internal static class KeysetExpression
             key.Second is null ? key.Definition.MakeGenericMethod(key.First) : key.Definition.MakeGenericMethod(key.First, key.Second));
 
     internal static IQueryable<T> Apply<T>(IQueryable<T> query, IReadOnlyList<KeysetKey> keys, bool hasCursor, bool before,
+        LambdaExpression? compositeComparison = null) =>
+        query.Provider.CreateQuery<T>(Build<T>(query.Expression, keys, hasCursor, before, compositeComparison));
+
+    internal static Expression Build<T>(Expression query, IReadOnlyList<KeysetKey> keys, bool hasCursor, bool before,
         LambdaExpression? compositeComparison = null)
     {
         if (hasCursor && compositeComparison is not null)
@@ -47,7 +51,7 @@ internal static class KeysetExpression
             var body = compositeComparison.Body;
             for (var i = 0; i < arguments.Length; i++)
                 body = new ReplaceParameter(compositeComparison.Parameters[i], arguments[i]).Visit(body)!;
-            query = query.Where(Expression.Lambda<Func<T, bool>>(body, row));
+            query = Where<T>(query, body, row);
         }
         else if (hasCursor)
         {
@@ -58,7 +62,7 @@ internal static class KeysetExpression
             foreach (var key in keys)
             {
                 var left = new ReplaceParameter(key.Selector.Parameters[0], parameter).Visit(key.Selector.Body)!;
-                var right = ParameterValue(left.Type, key.Value);
+                var right = key.Value is ParameterExpression boundary ? (Expression)boundary : ParameterValue(left.Type, key.Value);
                 var greater = key.Descending == before;
                 var comparison = Compare(left, right, greater);
                 if (prefix is null && keys.Count >= 2 && left is MemberExpression { Expression: ParameterExpression }
@@ -74,8 +78,7 @@ internal static class KeysetExpression
                 prefix = prefix is null ? equal : Expression.AndAlso(prefix, equal);
             }
 
-            query = query.Where(Expression.Lambda<Func<T, bool>>(
-                leadingBound is null ? predicate! : Expression.AndAlso(leadingBound, predicate!), parameter));
+            query = Where<T>(query, leadingBound is null ? predicate! : Expression.AndAlso(leadingBound, predicate!), parameter);
         }
 
         for (var index = 0; index < keys.Count; index++)
@@ -85,13 +88,17 @@ internal static class KeysetExpression
             var method = index == 0
                 ? descending ? OrderByDescending : OrderBy
                 : descending ? ThenByDescending : ThenBy;
-            var expression = Expression.Call(Instance(method, typeof(T), key.Selector.ReturnType),
-                query.Expression, Expression.Quote(key.Selector));
-            query = query.Provider.CreateQuery<T>(expression);
+            query = Expression.Call(Instance(method, typeof(T), key.Selector.ReturnType), query, Expression.Quote(key.Selector));
         }
 
         return query;
     }
+
+    private static readonly MethodInfo Filter = new Func<IQueryable<object>, Expression<Func<object, bool>>, IQueryable<object>>(Queryable.Where).Method.GetGenericMethodDefinition();
+
+    private static MethodCallExpression Where<T>(Expression query, Expression predicate, ParameterExpression row) =>
+        Expression.Call(Instance(Filter, typeof(T)),
+            query, Expression.Quote(Expression.Lambda<Func<T, bool>>(predicate, row)));
 
     private static MethodCallExpression ParameterValue(Type type, object? value) =>
         Expression.Call(Instance(EfParameter, type), Expression.Constant(value, type));

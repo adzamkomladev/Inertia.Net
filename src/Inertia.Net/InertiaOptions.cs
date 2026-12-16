@@ -7,6 +7,9 @@ namespace Inertia.Net;
 /// <summary>Inertia.Net configuration, set with <see cref="InertiaServiceCollectionExtensions.AddInertia(Microsoft.Extensions.DependencyInjection.IServiceCollection, string, Action{InertiaOptions})"/>.</summary>
 public sealed class InertiaOptions
 {
+    /// <summary>Share pending reads of an immutable remote store by key on this instance. Off by default; configure on the default mount.</summary>
+    public bool SharePendingCacheReads { get; set; }
+
     /// <summary>Optionally transforms a component name before rendering and page-file checks. Returning null keeps the original name.</summary>
     public Func<string, string?>? ComponentTransformer { get; set; }
 
@@ -52,6 +55,12 @@ public sealed class InertiaOptions
     /// write; leave it off when a custom root view puts the page JSON in an HTML attribute rather than the script element.
     /// </summary>
     public bool CompactHtmlPageJson { get; set; }
+
+    /// <summary>
+    /// Write plain string props longer than 256 Ki UTF-16 code units in smaller segments to limit
+    /// temporary buffer reservations. Off by default. Custom string converters still receive the full string.
+    /// </summary>
+    public bool SegmentLargeStrings { get; set; }
 
     /// <summary>Lists the top-level shared prop keys in <c>sharedProps</c>. Default true.</summary>
     public bool ExposeSharedPropKeys { get; set; } = true;
@@ -216,6 +225,16 @@ public sealed class ViteOptions
     public string[]? PrefetchEntries { get; set; }
 
     /// <summary>
+    /// Restricts prefetch to manifest keys selected for the current Inertia component, within <see cref="PrefetchEntries"/>.
+    /// When configured, a missing component or a null or empty result disables prefetch for that page. Results are cached
+    /// by component and must not depend on the request. Default null (no additional restriction).
+    /// </summary>
+    public Func<string, string[]?>? PrefetchEntriesForPage { get; set; }
+
+    /// <summary>Maximum distinct files to prefetch per tag set, including stylesheets. Default unlimited; zero disables prefetch.</summary>
+    public int PrefetchMaxFiles { get; set; } = int.MaxValue;
+
+    /// <summary>
     /// Adds <c>integrity</c> (subresource integrity) to the production script, stylesheet and modulepreload tags, from the
     /// <c>integrity</c> member that a Vite plugin such as <c>vite-plugin-manifest-sri</c> writes on each manifest chunk. A file without
     /// one gets no attribute. Default <c>false</c>.
@@ -224,6 +243,12 @@ public sealed class ViteOptions
 
     /// <summary>Maps the rendered component to a Vite manifest key for module preloading on the first HTML visit. Return null to skip a page.</summary>
     public Func<string, string?>? PageModule { get; set; }
+
+    /// <summary>
+    /// Also preload static JavaScript dependencies of the current <see cref="PageModule"/>. Leaves CSS loading and ordering
+    /// to Vite. Inspects at most 256 import references per page. Default false.
+    /// </summary>
+    public bool PreloadPageImports { get; set; }
 
     /// <summary>
     /// In Development, starts the Vite dev server with the app: runs the package's <c>dev</c> script (<c>npm run dev</c>, or bun, pnpm or
@@ -269,6 +294,20 @@ public enum SsrMode : byte // a byte keeps InertiaResult and InertiaRootViewCont
 /// <summary>Server-side rendering settings. Read once at startup; changes after the app starts are ignored.</summary>
 public sealed class SsrOptions
 {
+    /// <summary>Anonymous app-relative page rendered once per new embedded worker or managed instance. Null disables worker warmup. No HTML is cached.</summary>
+    public string? WorkerWarmupPath { get; set; }
+
+    /// <summary>Deadline for a worker warmup batch, including the anonymous request. Default 10 seconds.</summary>
+    public TimeSpan WorkerWarmupTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Experimental embedded worker sizing. Null (default) keeps the engine's fixed worker count.</summary>
+    public SsrAdaptivePoolOptions? ExperimentalAdaptivePool { get; set; }
+
+    internal SsrWorkerWarmup? Warmup { get; set; }
+    internal string? WorkerMount { get; set; }
+    internal SsrWorkerLimiter? WorkerLimiter { get; set; }
+    internal long WorkerGeneration;
+
     /// <summary>
     /// Receives failed render diagnostics before fallback or a Required-mode exception. Keep this callback thread-safe.
     /// Callback failures are logged and do not change the page response. Details may contain secrets.
@@ -420,6 +459,21 @@ public sealed class SsrCircuitBreakerOptions
 /// </summary>
 public sealed class SsrCacheOptions
 {
+    /// <summary>A stable deployment or renderer build identifier. Set once at startup to isolate renders and public output across deployments.</summary>
+    public string? RenderRevision { get; set; }
+
+    /// <summary>After a failed render fill, allow waiters one shared retry within their original deadlines instead of independent retries.</summary>
+    public bool ShareRecovery { get; set; }
+
+    /// <summary>Optional hard entry count for the private render store. At capacity, prefer evicting entries never read.</summary>
+    public int? MaxEntries { get; set; }
+
+    /// <summary>Charge estimated entry, key and tag index costs against the private byte budget.</summary>
+    public bool AccountForOverhead { get; set; }
+
+    /// <summary>Use second-visit admission on matching requests only. May save memory on one-offs but loses hits on twice-visited pages.</summary>
+    public Func<Microsoft.AspNetCore.Http.HttpContext, bool>? AdmitOnRepeat { get; set; }
+
     /// <summary>
     /// How long a render is reused. Default <see cref="TimeSpan.Zero"/>: no caching, unless a response sets its own duration with
     /// <see cref="InertiaResult.WithSsrCache(TimeSpan)"/>.
@@ -445,11 +499,29 @@ public sealed class SsrCacheOptions
 
     /// <summary>
     /// Concrete app-relative URLs, each starting with <c>/</c> and optionally including a query. After startup, anonymous requests
-    /// warm these URLs two at a time. Each URL that returns a cache-enabled SSR page is eligible, including responses that enable
+    /// warm these URLs up to <see cref="PrewarmConcurrency"/> at a time. Each URL that returns a cache-enabled SSR page is eligible, including responses that enable
     /// caching with <see cref="InertiaResult.WithSsrCache(TimeSpan)"/>. Use <see cref="IInertiaSsrPrewarmer"/> to warm URLs on demand.
     /// Empty by default.
     /// </summary>
     public IList<string> PrewarmPaths { get; } = [];
+
+    /// <summary>Renew configured URLs without visitor traffic. Default false (startup only).</summary>
+    public bool AutoPrewarm { get; set; }
+
+    /// <summary>How early to renew before freshness expires. Default zero (at expiry).</summary>
+    public TimeSpan RefreshAhead { get; set; }
+
+    /// <summary>Maximum extra random lead. Default zero. Ignored at zero lead; combined lead is capped at half the lifetime.</summary>
+    public TimeSpan RefreshJitter { get; set; }
+
+    /// <summary>Warm configured URLs after a successful SSR clear, even without recurring renewal. Default false.</summary>
+    public bool RewarmAfterClear { get; set; }
+
+    /// <summary>Maximum simultaneous configured visits across all mounts. Set on the default mount. Default two.</summary>
+    public int PrewarmConcurrency { get; set; } = 2;
+
+    /// <summary>Public HTTP or HTTPS origin for configured visits, e.g. https://example.com. Defaults to a server listener.</summary>
+    public Uri? PrewarmOrigin { get; set; }
 
     /// <summary>
     /// The size in bytes of the default store's render cache (HTML head and body); the least recently used renders are evicted beyond
@@ -584,6 +656,18 @@ public sealed class InertiaStateOptions
 /// <summary>Prop resolution settings.</summary>
 public sealed class InertiaPropsOptions
 {
+    /// <summary>Elect one shared replacement after a failed fill. Waiters lose their independent retries and can fail or rescue together.</summary>
+    public bool ShareCacheRecovery { get; set; }
+
+    /// <summary>Reuse byte-identical integer conversions of immutable private memory or owned local entries. Local admission takes a private copy.</summary>
+    public bool ReuseCachedIntegerJson { get; set; }
+
+    /// <summary>Optional hard entry count for the private prop cache. Prefer evicting entries never read. Requires <see cref="CacheMaxBytes"/>.</summary>
+    public int? CacheMaxEntries { get; set; }
+
+    /// <summary>Charge estimated entry, key and tag index costs against <see cref="CacheMaxBytes"/>.</summary>
+    public bool CacheAccountForOverhead { get; set; }
+
     /// <summary>
     /// How many <see cref="InertiaProp.Parallel"/> loaders of one render may run at the same time. Default 4; must be positive.
     /// Props that are not marked parallel are resolved one after another.

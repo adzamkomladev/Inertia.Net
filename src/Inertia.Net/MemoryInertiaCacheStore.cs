@@ -18,17 +18,57 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
     private readonly IMemoryCache _props;
     private readonly MemoryCache _renders;
     private readonly MemoryCache? _boundedProps;
+    private readonly Capacity _propLimit, _renderLimit;
+    internal bool PrivateProps => _boundedProps is not null;
+
+    private readonly record struct Capacity(long Bytes, int? Entries, bool Overhead)
+    {
+        internal long Charge(InertiaCacheKey key, int length, IReadOnlyList<string> tags)
+        {
+            if (!Overhead) return length;
+            // Estimate the entry, dictionary nodes and owned key. Plain entries have no tag index or eviction delegate.
+            var cost = length + 320L + 2L * key.Value.Length;
+            if (OnlyTag(tags, key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props)) return cost;
+            cost += 160;
+            foreach (var tag in tags) cost += 96 + 2L * tag.Length;
+            return cost;
+        }
+    }
+
+    private Capacity Limit(InertiaCacheKey key) => key.Kind == InertiaCacheEntryKind.Ssr ? _renderLimit : _propLimit;
+
+    internal bool Fits(InertiaCacheKey key, int length, IReadOnlyList<string> tags)
+    {
+        var limit = Limit(key);
+        return limit.Charge(key, length, tags) <= limit.Bytes;
+    }
     private readonly PostEvictionDelegate _evicted;
     private readonly Lock _lock = new();
 
     // tag -> key -> the value stored with the tag. The value tells an entry from a later one under the same key.
-    private readonly Dictionary<string, Dictionary<InertiaCacheKey, byte[]>> _tags = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<InertiaCacheKey, object>> _tags = new(StringComparer.Ordinal);
+    private readonly InertiaMetrics? _metrics;
 
-    public MemoryInertiaCacheStore(IMemoryCache memoryCache, IOptions<InertiaOptions> options, TimeProvider timeProvider)
+    // Used for retention metrics and probation in count-capped private caches. An estimate of zero means no metrics.
+    private sealed class Observed(byte[] bytes, long estimate)
     {
-        _renders = new MemoryCache(new MemoryCacheOptions { SizeLimit = options.Value.Ssr.Cache.MaxBytes, Clock = new CacheClock(timeProvider) });
+        internal readonly byte[] Bytes = bytes;
+        internal readonly long Estimate = estimate;
+        internal volatile bool Reused;
+        internal bool Admitted;
+    }
+
+    public MemoryInertiaCacheStore(IMemoryCache memoryCache, IOptions<InertiaOptions> options, TimeProvider timeProvider, InertiaMetrics? metrics = null)
+    {
+        _metrics = metrics;
+        var render = options.Value.Ssr.Cache;
+        var reserved = render.AdmitOnRepeat is null ? 0 : RenderAdmission.Bytes(render.MaxBytes);
+        _renderLimit = new(render.MaxBytes - reserved, render.MaxEntries, render.AccountForOverhead);
+        _renders = new MemoryCache(new MemoryCacheOptions { SizeLimit = _renderLimit.Bytes, Clock = new CacheClock(timeProvider) });
+        _propLimit = new(long.MaxValue, null, false);
         if (options.Value.Props.CacheMaxBytes is { } maxBytes)
         {
+            _propLimit = new(maxBytes, options.Value.Props.CacheMaxEntries, options.Value.Props.CacheAccountForOverhead);
             _boundedProps = new MemoryCache(new MemoryCacheOptions { SizeLimit = maxBytes, Clock = new CacheClock(timeProvider) });
         }
 
@@ -36,26 +76,44 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
         _evicted = OnEvicted;
     }
 
-    public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken) =>
-        new(Cache(key).TryGetValue(CacheKey(key), out byte[]? value) ? value : null);
+    public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken) => new(Get(key));
+
+    internal byte[]? Get(InertiaCacheKey key)
+    {
+        if (!Cache(key).TryGetValue(CacheKey(key), out var value)) return default;
+        if (value is not Observed observed) return value as byte[];
+        observed.Reused = true;
+        return observed.Bytes;
+    }
 
     public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(value);
+        var measuring = _metrics?.StorageEnabled == true;
+        if (measuring) _metrics!.Store(key.Kind, "memory", "attempt");
         if (options.Expiration <= TimeSpan.Zero)
         {
+            if (measuring) _metrics!.Store(key.Kind, "memory", "rejected", value.Length);
             return RemoveAsync(key, cancellationToken);
         }
 
         // The kind tag is implied by the cache the entry lives in: clearing a kind enumerates that cache, so an entry with no other tag
         // needs no index, no eviction callback and no lock.
         var tags = options.Tags;
+        var limit = Limit(key);
+        var cost = limit.Charge(key, value.Length, tags);
+        if (cost > limit.Bytes)
+        {
+            if (measuring) _metrics!.Store(key.Kind, "memory", "rejected", value.Length);
+            return RemoveAsync(key, cancellationToken);
+        }
         var implied = key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
-        if (Enumerable(key) is not null && OnlyTag(tags, implied))
+        var plainEntry = Enumerable(key) is not null && OnlyTag(tags, implied);
+        if (plainEntry && limit.Entries is null && !measuring)
         {
             using var plain = Cache(key).CreateEntry(CacheKey(key));
             plain.Value = value;
-            plain.Size = value.Length;
+            plain.Size = cost;
             if (options.Expiration < MaxExpiration) plain.AbsoluteExpirationRelativeToNow = options.Expiration;
             return default;
         }
@@ -65,20 +123,42 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
         {
             var cache = Cache(key);
             var cacheKey = CacheKey(key);
+            if (limit.Entries is { } cap && cache is MemoryCache owned && owned.Count >= cap && !owned.TryGetValue(cacheKey, out _))
+            {
+                // Compact(0) prunes expired entries. Reclaim a small batch only if the live count still fills the cache.
+                owned.Compact(0);
+                if (owned.Count >= cap) TrimProbation(owned, cap);
+                if (owned.Count >= cap)
+                {
+                    if (measuring) _metrics!.Store(key.Kind, "memory", "rejected", value.Length);
+                    return default;
+                }
+            }
+            var estimate = measuring && _metrics!.RetentionEnabled
+                ? (limit with { Overhead = true }).Charge(key, value.Length, tags) : 0;
+            object stored = estimate > 0 || limit.Entries.HasValue ? new Observed(value, estimate) : value;
             using (var entry = cache.CreateEntry(cacheKey))
             {
-                entry.Value = value;
-                entry.Size = value.Length;
+                entry.Value = stored;
+                entry.Size = cost;
                 if (options.Expiration < MaxExpiration)
                 {
                     entry.AbsoluteExpirationRelativeToNow = options.Expiration;
                 }
 
-                entry.RegisterPostEvictionCallback(_evicted, tags);
+                if (!plainEntry || estimate > 0) entry.RegisterPostEvictionCallback(_evicted, plainEntry ? null : tags);
             }
 
             // A bounded cache may refuse a write. Publish tags only for the value that was committed.
-            if (cache.TryGetValue(cacheKey, out byte[]? current) && ReferenceEquals(current, value))
+            if (plainEntry && !measuring) return default;
+            var admitted = cache.TryGetValue(cacheKey, out var current) && ReferenceEquals(current, stored);
+            if (measuring) _metrics!.Store(key.Kind, "memory", admitted ? "admitted" : "rejected", value.Length);
+            if (admitted && stored is Observed { Estimate: > 0 } tracked)
+            {
+                tracked.Admitted = true;
+                _metrics!.Retain(key.Kind, "memory", tracked.Estimate);
+            }
+            if (!plainEntry && admitted)
             {
                 foreach (var tag in tags)
                 {
@@ -87,12 +167,25 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
                         _tags[tag] = entries = [];
                     }
 
-                    entries[key] = value;
+                    entries[key] = stored;
                 }
             }
         }
 
         return default;
+    }
+
+    private static void TrimProbation(MemoryCache owned, int cap)
+    {
+        // Prefer entries that have never served a hit. Bound probes on a hot working set and fall back to normal LRU.
+        var probes = Math.Max(64, cap / 32);
+        var target = cap - Math.Max(1, cap / 64);
+        foreach (var key in owned.Keys)
+        {
+            if (owned.TryGetValue(key, out var value) && value is Observed { Reused: false }) owned.Remove(key);
+            if (owned.Count <= target || --probes == 0) break;
+        }
+        if (owned.Count >= cap) owned.Compact(Math.Min(1, Math.Max(1d / 64, 1.5 / cap)));
     }
 
     public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
@@ -131,7 +224,7 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
                 // Only the entry stored with the tag: a later value under the same key may not carry it.
                 var cache = Cache(key);
                 var cacheKey = CacheKey(key);
-                if (cache.TryGetValue(cacheKey, out byte[]? current) && ReferenceEquals(current, value))
+                if (cache.TryGetValue(cacheKey, out var current) && ReferenceEquals(current, value))
                 {
                     cache.Remove(cacheKey);
                 }
@@ -171,7 +264,10 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
         var name = key is PropKey prop ? new InertiaCacheKey(InertiaCacheEntryKind.Prop, prop.Key) : new InertiaCacheKey(InertiaCacheEntryKind.Ssr, (string)key);
         lock (_lock)
         {
-            foreach (var tag in (IReadOnlyList<string>)state!)
+            if (value is Observed { Admitted: true } tracked)
+                _metrics!.Retain(name.Kind, "memory", -tracked.Estimate, !tracked.Reused);
+            if (state is null) return;
+            foreach (var tag in (IReadOnlyList<string>)state)
             {
                 if (_tags.TryGetValue(tag, out var entries) && entries.TryGetValue(name, out var current) && ReferenceEquals(current, value))
                 {

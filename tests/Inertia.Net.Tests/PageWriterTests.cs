@@ -50,6 +50,36 @@ public class PageWriterTests
         Assert.Equal(ExpectedOnlyPages[only], page.ToJsonString());
     }
 
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(1024)]
+    [InlineData(2048)]
+    public async Task Narrow_reload_of_a_large_page_keeps_overrides_and_extra_entries(int keyCount)
+    {
+        var harness = new Harness(o => o.Share("over", "shared").Share("flag", Inertia.Always(true)));
+        var props = new InertiaProps { ["over"] = "page", ["flag"] = false };
+        for (var i = 0; i < keyCount - 5; i++) props["p" + i] = i;
+        props["always"] = Inertia.Always(42);
+        props["details.hidden"] = 1;
+        props["details.name"] = "last";
+
+        var page = await harness.PageAsync(props, c => c.AsPartial("details.name,over"));
+        Assert.Equal("""{"errors":{},"over":"page","always":42,"details":{"name":"last"}}""", page["props"]!.ToJsonString());
+        Assert.Equal("""["errors","over","flag"]""", page["sharedProps"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Wide_reload_of_a_large_page_keeps_selected_keys_in_page_order()
+    {
+        var props = new InertiaProps();
+        for (var i = 0; i < 2048; i++) props["p" + i] = i;
+        var selected = Enumerable.Range(0, InertiaRequest.MaxListEntries).Select(i => "p" + (8 * i + 7)).ToArray();
+        var only = string.Join(',', selected.Reverse());
+
+        var page = await new Harness().PageAsync(props, c => c.AsPartial(only));
+        Assert.Equal(selected.Prepend("errors"), page["props"]!.AsObject().Select(p => p.Key));
+    }
+
     // Recorded before unrequested lazy props were skipped on "only" reloads: their metadata must not change.
     private static readonly Dictionary<string, string> ExpectedOnlyLazyPages = new()
     {

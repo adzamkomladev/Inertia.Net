@@ -70,13 +70,15 @@ public sealed record LoginPage(int Submissions) : IInertiaPage
 
 public sealed class LoginValidator : Validator<LoginForm>
 {
-    public LoginValidator()
+    public LoginValidator(IHttpContextAccessor accessor)
     {
         // The same messages as the React sample's data annotations.
         RuleFor(x => x.Email).NotEmpty().WithMessage("The Email field is required.")
-            .EmailAddress().WithMessage("The Email field is not a valid e-mail address.");
+            .EmailAddress().WithMessage("The Email field is not a valid e-mail address.")
+            .When(_ => accessor.HttpContext is not { } http || InertiaPrecognition.ShouldValidate(http.Request, "email"));
         RuleFor(x => x.Password).NotEmpty().WithMessage("The Password field is required.")
-            .MinimumLength(8).WithMessage("The field Password must be a string or array type with a minimum length of '8'.");
+            .MinimumLength(8).WithMessage("The field Password must be a string or array type with a minimum length of '8'.")
+            .When(_ => accessor.HttpContext is not { } http || InertiaPrecognition.ShouldValidate(http.Request, "password"));
     }
 }
 

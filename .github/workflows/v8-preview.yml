@@ -156,9 +156,10 @@ jobs:
           output="$temp/v8-app"
           options=()
           if [[ "$MODE" == aot ]]; then options=(-p:PublishAot=true); fi
+          export INERTIA_PACKAGE_FEED="$temp/v8-feed" NUGET_PACKAGES="$temp/v8-consumer"
           dotnet publish tests/Inertia.Net.V8Smoke -c Release -r "$RID" -o "$output" -warnaserror \
             -p:V8PreviewPackageVersion="$V8_PACKAGE_VERSION" \
-            -p:RestoreAdditionalProjectSources="$temp/v8-feed" "${options[@]}"
+            --configfile eng/NuGet.Packed.Config "${options[@]}"
           test -f "$output/$LIBRARY"
           du -sh "$output"
           if [[ "$MODE" == jit ]]; then
@@ -170,6 +171,7 @@ jobs:
         if: matrix.mode == 'aot' && matrix.rid == 'linux-x64' && env.SOAK_MINUTES != '0'
         run: |
           set -o pipefail
+          [[ "$SOAK_MINUTES" == 30 || "$SOAK_MINUTES" == 240 ]] || exit 1
           docker build -t inertia-v8-soak - <<'DOCKER'
           FROM ubuntu:24.04
           RUN apt-get update && apt-get install -y --no-install-recommends python3 zlib1g

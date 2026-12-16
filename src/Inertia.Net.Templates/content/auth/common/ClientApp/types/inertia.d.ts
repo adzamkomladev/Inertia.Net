@@ -30,7 +30,7 @@ export interface LoginPage {
 }
 
 export interface TodosPage {
-  todos: Todo[]
+  todos?: Todo[]
   stats?: TodoStats
 }
 

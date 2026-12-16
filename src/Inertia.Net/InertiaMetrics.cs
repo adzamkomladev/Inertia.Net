@@ -37,11 +37,32 @@ internal sealed class InertiaMetrics
     private readonly Counter<long> _propLookups;
     private readonly Histogram<double> _propLookupDuration;
     private readonly Counter<long>[] _backplane;
+    private readonly Counter<long> _stores, _rejectedBytes, _transferred, _decoded, _unused, _joins, _retries;
+    private readonly UpDownCounter<long> _retained, _waiters, _refreshActive;
+    private readonly Histogram<double> _refreshLag;
+    private readonly Histogram<long> _valueBytes;
+    private readonly Histogram<double> _valueDuration;
+    private readonly Counter<long> _propDecisions, _loaders;
     private Func<IEnumerable<Measurement<int>>>[] _circuitStates = [];
 
     public InertiaMetrics(IMeterFactory meterFactory)
     {
         var meter = meterFactory.Create(InertiaDiagnostics.MeterName);
+        _stores = meter.CreateCounter<long>("inertia.cache.stores", "{store}", "Storage attempts and outcomes; unconfirmed writes are not admissions.");
+        _rejectedBytes = meter.CreateCounter<long>("inertia.cache.rejected", "By", "Payload bytes refused by a cache.");
+        _retained = meter.CreateUpDownCounter<long>("inertia.cache.retained", "By", "Estimated retained bytes for observed cache entries.");
+        _unused = meter.CreateCounter<long>("inertia.cache.evicted.unused", "{entry}", "Observed cache entries evicted before reuse.");
+        _transferred = meter.CreateCounter<long>("inertia.cache.transferred", "By", "Encoded bytes read from the cache store.");
+        _decoded = meter.CreateCounter<long>("inertia.cache.decoded", "By", "Decoded bytes returned by the cache store.");
+        _joins = meter.CreateCounter<long>("inertia.cache.joined", "{join}", "Requests joining pending cache work.");
+        _waiters = meter.CreateUpDownCounter<long>("inertia.cache.waiters", "{waiter}", "Requests waiting for pending cache work.");
+        _retries = meter.CreateCounter<long>("inertia.cache.producer.retries", "{retry}", "New producers following unsuccessful fills.");
+        _refreshActive = meter.CreateUpDownCounter<long>("inertia.cache.refresh.active", "{worker}", "Workers processing queued refreshes.");
+        _refreshLag = meter.CreateHistogram<double>("inertia.cache.refresh.lag", "s", "Time between refresh enqueue and worker start.");
+        _valueBytes = meter.CreateHistogram<long>("inertia.props.size", "By", "Serialized UTF-8 bytes per observed prop value, including its children.");
+        _valueDuration = meter.CreateHistogram<double>("inertia.props.duration", "s", "Time resolving observed props.");
+        _propDecisions = meter.CreateCounter<long>("inertia.props.decisions", "{prop}", "Observed inclusion and exclusion decisions (up to 512 paths per page).");
+        _loaders = meter.CreateCounter<long>("inertia.props.loaders", "{loader}", "Loader executions on observed paths.");
         _pageDuration = meter.CreateHistogram<double>("inertia.page.duration", "s", "Time to compose and write an Inertia response.");
         _pageSize = meter.CreateHistogram<long>("inertia.page.size", "By", "Size of the page JSON.");
         _ssrDuration = meter.CreateHistogram<double>("inertia.ssr.duration", "s", "Time spent on server-side rendering, including the wait for a slot.");
@@ -72,6 +93,73 @@ internal sealed class InertiaMetrics
     public void ObserveCircuits(Func<IEnumerable<Measurement<int>>> states) => ImmutableInterlocked.Update(ref _circuitStates, (all, add) => [.. all, add], states);
 
     public bool PageDurationEnabled => _pageDuration.Enabled;
+
+    internal bool StorageEnabled => _stores.Enabled || _rejectedBytes.Enabled || RetentionEnabled;
+    internal bool RetentionEnabled => _retained.Enabled || _unused.Enabled;
+    internal bool RefreshLagEnabled => _refreshLag.Enabled;
+    internal bool PropWorkEnabled => _valueBytes.Enabled || _valueDuration.Enabled || _propDecisions.Enabled || _loaders.Enabled;
+
+    internal void PropWork(string? mount, string reason, string layer, string outcome, bool lazy, long? bytes, int loaders, double milliseconds)
+    {
+        var tags = Tags(mount, new("inertia.prop.input", lazy ? "loader" : "eager"));
+        tags.Add("inertia.prop.reason", reason);
+        tags.Add("inertia.cache.layer", layer);
+        tags.Add("outcome", outcome);
+        _propDecisions.Add(1, tags);
+        if (loaders > 0) _loaders.Add(loaders, tags);
+        if (bytes is { } length) _valueBytes.Record(length, tags);
+        if (milliseconds > 0) _valueDuration.Record(milliseconds / 1000, tags);
+    }
+
+    private static KeyValuePair<string, object?> Kind(string kind) => new("inertia.cache.kind", kind);
+    private static TagList CacheTags(InertiaCacheEntryKind kind, string layer) =>
+        new() { Kind(kind == InertiaCacheEntryKind.Ssr ? "ssr" : "prop"), { "inertia.cache.layer", layer } };
+
+    internal void Store(InertiaCacheEntryKind kind, string layer, string outcome, long bytes = 0)
+    {
+        if (!_stores.Enabled && !_rejectedBytes.Enabled) return;
+        var tags = CacheTags(kind, layer);
+        tags.Add("outcome", outcome);
+        _stores.Add(1, tags);
+        if (outcome == "rejected") _rejectedBytes.Add(bytes, tags);
+    }
+
+    internal void Retain(InertiaCacheEntryKind kind, string layer, long bytes, bool unused = false)
+    {
+        if (!RetentionEnabled) return;
+        var tags = CacheTags(kind, layer);
+        _retained.Add(bytes, tags);
+        if (unused) _unused.Add(1, tags);
+    }
+
+    internal void Transfer(InertiaCacheEntryKind kind, string layer, long transferred, long decoded)
+    {
+        if (!_transferred.Enabled && !_decoded.Enabled) return;
+        var tags = CacheTags(kind, layer);
+        _transferred.Add(transferred, tags);
+        _decoded.Add(decoded, tags);
+    }
+
+    internal void Join(string kind)
+    {
+        _joins.Add(1, Kind(kind));
+        _waiters.Add(1, Kind(kind));
+    }
+
+    internal void Leave(string kind) => _waiters.Add(-1, Kind(kind));
+    internal Task<byte[]?> WaitAsync(Task<byte[]?> task, string kind, CancellationToken token) =>
+        _joins.Enabled || _waiters.Enabled ? ObserveWaitAsync(task, kind, token) : task.WaitAsync(token);
+
+    private async Task<byte[]?> ObserveWaitAsync(Task<byte[]?> task, string kind, CancellationToken token)
+    {
+        Join(kind);
+        try { return await task.WaitAsync(token); }
+        finally { Leave(kind); }
+    }
+
+    internal void Retry(string kind) => _retries.Add(1, Kind(kind));
+    internal void RefreshActive(string kind, int delta) => _refreshActive.Add(delta, Kind(kind));
+    internal void RefreshLag(string kind, TimeSpan lag) => _refreshLag.Record(lag.TotalSeconds, Kind(kind));
 
     // Boxed once: a bool tag value would otherwise be boxed on every recorded render.
     private static readonly object True = true, False = false;
