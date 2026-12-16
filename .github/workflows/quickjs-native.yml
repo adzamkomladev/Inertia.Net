@@ -47,7 +47,7 @@ jobs:
         run: |
           # Keep the digest identical when Docker Hub throttles shared runners.
           if ! docker pull "$IMAGE"; then
-            IMAGE="mirror.gcr.io/library/$IMAGE"
+            IMAGE="public.ecr.aws/docker/library/$IMAGE"
             docker pull "$IMAGE"
           fi
           docker run --rm --pull=never -v "$PWD:/src" -w /src "$IMAGE" \
