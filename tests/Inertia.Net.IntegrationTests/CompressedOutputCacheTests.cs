@@ -88,7 +88,7 @@ public sealed class CompressedOutputCacheTests
                 case "private": http.Response.Headers.CacheControl = "private"; break;
                 case "nostore": http.Response.Headers.CacheControl = "no-store"; break;
                 case "vary": http.Response.Headers.Vary = "X-Region"; break;
-                case "cookie": http.Response.Cookies.Append("k", "v"); break;
+                case "cookie": http.Response.Cookies.Append("k", "v", new CookieOptions { Secure = true, HttpOnly = true }); break;
                 case "flash": http.Inertia().Flash("toast", "ok"); break;
                 case "encrypted": http.Inertia().EncryptHistory(); break;
             }

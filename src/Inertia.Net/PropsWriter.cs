@@ -922,9 +922,12 @@ internal sealed partial class PropsWriter
     {
         prop = ResolveKey(prop);
         var caching = prop.Caching!;
-        var planned = _planner is not null && _planner.IsPlanned(prop);
-        var hit = planned ? null : await LookupAsync(prop);
-        if (!planned && hit is null && _stores.TryGetSettled(caching.StoreKey, out var settled)) hit = settled;
+        CachedProp? hit = null;
+        if (_planner?.IsPlanned(prop) != true)
+        {
+            hit = await LookupAsync(prop);
+            if (hit is null && _stores.TryGetSettled(caching.StoreKey, out var settled)) hit = settled;
+        }
         if (hit is null)
         {
             var (resolved, value) = await ResolveAsync(prop, cached: true);
@@ -1200,9 +1203,12 @@ internal sealed partial class PropsWriter
         var sourceProp = ResolveKey(lazy.Source);
         if (sourceProp.Caching is { } caching)
         {
-            var planned = _planner is not null && _planner.IsPlanned(sourceProp);
-            var hit = planned ? null : await ReadPropAsync(caching);
-            if (!planned && hit is null && _stores.TryGetSettled(caching.StoreKey, out var settled)) hit = settled;
+            CachedProp? hit = null;
+            if (_planner?.IsPlanned(sourceProp) != true)
+            {
+                hit = await ReadPropAsync(caching);
+                if (hit is null && _stores.TryGetSettled(caching.StoreKey, out var settled)) hit = settled;
+            }
             if (hit is null)
             {
                 var (_, loaded) = await ResolveAsync(sourceProp, cached: true);

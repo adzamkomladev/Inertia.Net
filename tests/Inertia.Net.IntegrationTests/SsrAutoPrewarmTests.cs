@@ -344,7 +344,7 @@ public sealed class SsrAutoPrewarmTests
             var factory = Services.GetRequiredService<IMeterFactory>();
             _listener.InstrumentPublished = (instrument, listener) =>
             {
-                if (instrument.Meter.Scope == factory && instrument.Name.StartsWith("inertia.ssr.prewarm.", StringComparison.Ordinal))
+                if (ReferenceEquals(instrument.Meter.Scope, factory) && instrument.Name.StartsWith("inertia.ssr.prewarm.", StringComparison.Ordinal))
                     listener.EnableMeasurementEvents(instrument);
             };
             _listener.SetMeasurementEventCallback<double>((instrument, value, _, _) =>

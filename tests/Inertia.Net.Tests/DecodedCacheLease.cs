@@ -26,18 +26,16 @@ internal sealed class DecodedCacheLease : IDisposable
     {
         if (length is <= 0 or > PooledBufferWriter.MaxPooledLength) return null;
         var lease = new DecodedCacheLease(pool ?? ArrayPool<byte>.Shared, length);
+        var decoded = false;
         try
         {
-            if (BrotliDecoder.TryDecompress(completedReply, lease._bytes.AsSpan(0, length), out var written) && written == length)
-                return lease;
+            decoded = BrotliDecoder.TryDecompress(completedReply, lease._bytes.AsSpan(0, length), out var written) && written == length;
+            return decoded ? lease : null;
         }
-        catch
+        finally
         {
-            lease.Dispose();
-            throw;
+            if (!decoded) lease.Dispose();
         }
-        lease.Dispose();
-        return null;
     }
 
     internal byte[] Copy()

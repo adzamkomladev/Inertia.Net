@@ -63,7 +63,11 @@ public sealed class SsrWorkerTests
             Assert.True(lease.IsAcquired);
             Assert.False(refresh.IsCompleted);
         }
-        using (var lease = await refresh.WaitAsync(token)) Assert.False(visitors[^1].IsCompleted);
+        using (var lease = await refresh.WaitAsync(token))
+        {
+            Assert.True(lease.IsAcquired);
+            Assert.False(visitors[^1].IsCompleted);
+        }
         (await visitors[^1]).Dispose();
         Assert.Equal(1, limiter.GetStatistics().CurrentAvailablePermits);
     }

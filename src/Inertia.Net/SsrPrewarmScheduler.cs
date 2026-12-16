@@ -239,7 +239,7 @@ internal sealed class SsrPrewarmScheduler
     {
         var fresh = DateTimeOffset.FromUnixTimeMilliseconds(Math.Min(freshUntil, DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()));
         var early = cache.RefreshAhead == TimeSpan.Zero ? 0
-            : Math.Min(duration.Ticks / 2, cache.RefreshAhead.Ticks + random.NextDouble() * cache.RefreshJitter.Ticks);
+            : Math.Min(duration.Ticks / 2d, cache.RefreshAhead.Ticks + random.NextDouble() * cache.RefreshJitter.Ticks);
         var minimum = now.AddMilliseconds(10);
         return (fresh - minimum).Ticks <= early ? minimum : fresh.AddMilliseconds(-Math.Floor(early / TimeSpan.TicksPerMillisecond));
     }

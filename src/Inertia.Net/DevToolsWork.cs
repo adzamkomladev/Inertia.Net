@@ -85,7 +85,7 @@ internal sealed partial class DevToolsCapture
         };
         work.Outcome = source == PropSource.Loader ? "miss" : stale ? "stale" : "fresh";
         if (source == PropSource.Loader && work.Lazy) Loaded(path);
-        if (work.Duration == 0) RecordDuration(path, Stopwatch.GetElapsedTime(work.Started));
+        if (work.Duration <= 0) RecordDuration(path, Stopwatch.GetElapsedTime(work.Started));
     }
 
     // Measure the final buffer, including compact HTML escapes and raw converters. No getter, reserialization or body copy.
