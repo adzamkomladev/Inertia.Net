@@ -5,7 +5,7 @@
 their scripts from it with hot reload.
 
 ```sh
-dotnet add MyApp.AppHost package Inertia.Net.Aspire.Hosting --version 1.14.0
+dotnet add MyApp.AppHost package Inertia.Net.Aspire.Hosting --version 1.14.1
 ```
 
 ```csharp

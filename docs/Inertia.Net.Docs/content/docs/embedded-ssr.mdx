@@ -38,7 +38,7 @@ The embedded build bundles dependencies into one classic script, commonly called
 The template generates the client, render entry, Vite config and .NET registration for React, Vue or Svelte. Choose one embedded engine. Replace the framework or add `--aot` for a Native AOT build.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.0
+dotnet new install Inertia.Net.Templates@1.14.1
 dotnet new inertia -n MyApp --framework vue --ssr-engine v8
 cd MyApp
 npm install
@@ -53,7 +53,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 1. **Generate a reference app for your framework.** Run the template in a separate folder. Select `react`, `vue` or `svelte` to match your existing app.
 
    ```sh
-   dotnet new install Inertia.Net.Templates@1.14.0
+   dotnet new install Inertia.Net.Templates@1.14.1
    dotnet new inertia -n EmbeddedReference --framework react --ssr-engine quickjs
    ```
 
@@ -61,7 +61,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 
 3. **Add an embedded Vite build.** Copy the `embedded-ssr` build branch from the reference `vite.config.ts` into yours. It writes one IIFE to `ssr/embedded.js` and bundles the framework and its server renderer. Keep your existing browser build, then add `vite build --mode embedded-ssr` to the end of your build script. Build-time Node.js can run Vite. The deployed embedded renderer only needs the published files and its native library.
 
-4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.14.0 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.14.0` and configure the engine inside your existing `AddInertia` call.
+4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.14.1 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.14.1` and configure the engine inside your existing `AddInertia` call.
 
    ```csharp
    builder.Services.AddInertia(o =>
@@ -125,7 +125,7 @@ QuickJS's `RecycleAfterRenders` defaults to 1,000, `MaxHeapBytes` triggers recyc
 
 **How many workers?** One worker can render one page at a time. More workers can reduce queueing when several different pages miss together. They cannot divide one render into smaller pieces. A [fresh render hit](/docs/ssr-cache) uses no worker. Check [queue time and active renders](/docs/ssr-diagnostics#observability) alongside CPU and memory before increasing the pool. In the [SSR benchmarks](/docs/ssr-benchmarks), vCPUs describe the whole app's CPU allocation, while workers describe the pool that shares it.
 
-A deadline, request cancellation, or recoverable memory-limit failure can replace an affected runtime. A stuck promise, invalid output or oversized response fails through the existing SSR policy. In Preferred mode pages fall back to client rendering. In Required mode startup problems fail startup, and render failures return an error before sending an SSR document.
+QuickJS staggers replacements by up to 25% around the configured render count. A disconnect cancels a queued request but lets a running embedded render finish within its deadline. A deadline or memory-limit failure can replace the affected runtime. V8 retries a failed replacement after a short backoff. A stuck promise, invalid output or oversized response fails through the existing SSR policy. In Preferred mode pages fall back to client rendering. In Required mode startup problems fail startup, and render failures return an error before sending an SSR document.
 
 ## Worker warmup
 
@@ -136,7 +136,7 @@ o.Ssr.WorkerWarmupPath = "/pricing";
 o.Ssr.WorkerWarmupTimeout = TimeSpan.FromSeconds(10);
 ```
 
-Inertia.Net captures page JSON once per batch through an anonymous in-process GET. The route must return a `200` SSR page for this mount. Each new worker renders that input directly, bypassing render cache reads and writes. The HTML is discarded. This also applies to replacement workers, bundle reloads and scale-out. A success applies only to that worker generation.
+Inertia.Net captures page JSON through an anonymous in-process GET. Workers share the capture for 30 seconds. The route must return a `200` SSR page for this mount. Each new worker renders that input directly, bypassing render cache reads and writes. The HTML is discarded. This also applies to replacement workers, bundle reloads and scale-out. A success applies only to that worker generation.
 
 Warmup is off by default. The ten-second default deadline includes the request. Budget for extra startup time: a startup warmup failure can fail `Required` startup, while `Preferred` logs the problem. Vite development rendering skips worker warmup. Measure startup and the first real miss separately with [worker metrics](/docs/ssr-diagnostics#observability).
 

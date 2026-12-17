@@ -4,14 +4,14 @@ Build React, Vue or Svelte pages with ASP.NET Core and [Inertia.js v3](https://i
 
 [Documentation](https://inertia-dotnet.temtem.dev/) · [First 10 minutes](https://inertia-dotnet.temtem.dev/docs/first-10-minutes) · [Samples](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples) · [Changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANGELOG.md)
 
-Current release: **Inertia.Net 1.14.0** for **Inertia.js 3.11.0**. Keep the adapter packages at the same version.
+Current release: **Inertia.Net 1.14.1** for **Inertia.js 3.11.0**. Keep the adapter packages at the same version.
 
 ## Start a new app
 
 With the .NET 10 SDK and Node.js 22.12 or later, run the following commands to create a working React app.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.0
+dotnet new install Inertia.Net.Templates@1.14.1
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -25,7 +25,7 @@ Open [the Todos page](http://localhost:5180/todos). The app starts Vite for you.
 Install the core package in your .NET 10 or .NET 11 ASP.NET Core project. Minimal APIs are included. For controllers, add [Inertia.Net.Mvc](https://www.nuget.org/packages/Inertia.Net.Mvc). For FastEndpoints, add [Inertia.Net.FastEndpoints](https://www.nuget.org/packages/Inertia.Net.FastEndpoints).
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.0
+dotnet add package Inertia.Net --version 1.14.1
 ```
 
 In a Minimal API project, register the middleware and return a page from an endpoint in `Program.cs`.

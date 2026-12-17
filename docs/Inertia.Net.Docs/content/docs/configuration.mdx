@@ -81,8 +81,8 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `BundlePath` | `null` | Skip SSR while this file is missing, unless the Vite dev server runs. |
 | `ExcludePaths` | empty | Skip unless a response mode overrides the exclusion (exact, or a trailing `*` for a prefix). |
 | `Concurrency.MaxActive` | `8` | Renders in flight per server from this app instance. `0` removes the HTTP limit. Embedded renders remain capped by worker count. |
-| `Concurrency.MaxQueued` | `32` | Renders waiting for a slot per server. |
-| `Concurrency.QueueTimeout` | `250 ms` | How long a render waits for a slot. |
+| `Concurrency.MaxQueued` | `32` | Visitor renders waiting for a slot per server. Background work has a separate bounded queue. |
+| `Concurrency.QueueTimeout` | `250 ms` | How long a visitor waits for a slot. Background renders can wait until their render deadline. |
 | `CircuitBreaker.Enabled` | `true` | Pause servers that keep failing. |
 | `CircuitBreaker.FailureThreshold` | `5` | Consecutive failures that open a server's circuit. |
 | `CircuitBreaker.BreakDuration` | `10 s` | How long an open circuit skips the server before one probe. |

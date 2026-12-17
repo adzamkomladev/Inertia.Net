@@ -357,6 +357,8 @@ For rules that need services, implement `ILiveChannelAuthorizer` and register it
 
 The hub answers requests from other origins with 403. Add trusted origins to `o.AllowedOrigins`. The origin check takes the place of antiforgery tokens on the hub. Connections close when their authentication expires.
 
+With the default SignalR lifetime manager, `o.MaxQueuedEvents` (256) and `o.MaxQueuedBytes` (4 MiB of payloads) bound pending sends per connection. Exceeding either limit disconnects that reader. The client reconnects and reloads its live props. External lifetime managers handle their own backpressure.
+
 <Callout type="info" title="More than one server">
 SignalR groups exist on one server only. When you run several instances, or publish from a worker, add an Inertia backplane on the Redis or PostgreSQL you already run: `AddSignalR().AddRedisBackplane(...)` or `.AddPostgresBackplane(...)`. See [Live props at scale](/docs/live-props-at-scale). Do not also register SignalR's own Redis backplane or Azure SignalR for the same hub: every event would arrive twice, so startup fails to tell you.
 </Callout>
@@ -368,7 +370,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.14.0
+dotnet add package Inertia.Net.Live.Sse --version 1.14.1
 ```
 
 ```csharp
