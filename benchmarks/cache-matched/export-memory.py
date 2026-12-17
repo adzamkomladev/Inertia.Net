@@ -1,4 +1,5 @@
 """Export an audited single-host memory run, including deadline misses, without host identifiers."""
+import argparse
 import csv
 from itertools import product
 from pathlib import Path
@@ -6,16 +7,24 @@ import runpy
 import sys
 
 recovery = runpy.run_path(str(Path(__file__).with_name("recover-memory.py")))
-rows = recovery["read"](Path(sys.argv[1]))
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("files", nargs="+", type=Path)
+parser.add_argument("--rejected", action="store_true", help="Export failed six-trial retry groups only")
+args = parser.parse_args()
+rows = [r for path in args.files for r in recovery["read"](path)]
 groups = list(product(recovery["SCENARIOS"], recovery["WIDTHS"]))
-if len(rows) != 126 or len({r["host"] for r in rows}) != 1:
-    raise ValueError("Expected 126 single-host trials")
+if len({r["host"] for r in rows}) != 1 or (not args.rejected and len(rows) != 126):
+    raise ValueError("Expected one host and a complete matrix unless exporting rejected retries")
 valid = {}
 for key in groups:
     tests = [r for r in rows if (r["scenario"], r["width"]) == key]
+    if not tests and args.rejected:
+        continue
     if len(tests) != 6:
         raise ValueError(f"Expected six trials for {key}")
     valid[key] = recovery["matched"](key, tests)
+    if args.rejected and valid[key]:
+        raise ValueError(f"Cannot export a matched group as rejected: {key}")
 
 writer = None
 for r in rows:

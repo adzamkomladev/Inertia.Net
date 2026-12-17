@@ -1,5 +1,51 @@
 # Same-host cached prop comparison
 
+## Matched memory results, 17 December 2026
+
+[Accepted trials](memory-matched-2026-12-17.csv) · [Ranges and medians](memory-summary-2026-12-17.csv) · [Rejected retries](memory-rejected-2026-12-17.csv)
+
+All 21 groups met every burst deadline after recovery: **126 trials and
+203,940 timed responses**. Each version ran three fresh processes per
+group. Both versions ran one producer for a hot key, one per distinct
+key for adjacent pairs, and one per revision for clear and expiry. The
+partial reloads used only three producers for the alternating `a,b` and
+`a,c` selections. These counts held at widths 1, 16 and 64.
+
+At width 64, the table shows medians across the three processes per
+version. Allocation is managed bytes per request through drain. Idle RSS
+is process memory after five seconds idle, before forced collection.
+
+| Scenario | Bursts/s | Producers per process, both versions | B/request 1.13.8 | B/request 1.14.0 | Idle MiB 1.13.8 | Idle MiB 1.14.0 |
+|---|---:|---:|---:|---:|---:|---:|
+| Hot | 2 | 1 | 2,560 | 2,585 | 99.6 | 100.2 |
+| Unique | 2 | 3,840 | 10,023 | 10,282 | 121.4 | 124.4 |
+| Pairs | 1 | 960 | 6,690 | 6,826 | 101.9 | 103.0 |
+| Shift | 1 | 392 | 4,408 | 4,403 | 99.0 | 99.7 |
+| Partial | 2 | 3 | 4,101 | 4,088 | 98.6 | 99.0 |
+| Clear | 2 | 30 | 2,802 | 2,798 | 98.9 | 98.7 |
+| Expiry | 2 | 60 | 3,155 | 3,113 | 98.8 | 99.3 |
+
+The width-64 unique-key workload retained more memory than the hot key
+on both versions. These 30-second trials do not establish long-term memory
+bounds. In 77 trials at least one burst started more than 10 ms late,
+with a worst delay of 235 ms. Avoid inferring a latency winner.
+
+The accepted CSV keeps four groups from the first pass, including the
+width-16 partial group at 10 bursts/s. Three groups needed 1 burst/s:
+width-64 pairs and shift, and width-1 clear. All other groups ran at 2.
+The three rejected 2-burst/s retries missed 18 deadlines. A separate
+width-1 hot retry timed out before recording a trial. The first-pass,
+rejected and accepted counts overlap; do not sum them.
+
+Check the recorded schedule, counts and 1,386 summary fields without
+starting either host, from this directory:
+
+```sh
+python3 verify-memory.py memory-matched-2026-12-17.csv memory-summary-2026-12-17.csv
+```
+
+## Reproduce
+
 Linux, repository SDK, .NET 10 runtime and Node 22+; no npm dependencies.
 After other benchmarks finish, from the repository root:
 
@@ -24,6 +70,10 @@ python3 recover-memory.py memory.jsonl out/retries
 python3 export-memory.py memory.jsonl > memory.csv
 # After recovery, check every group and recompute the 42 summaries.
 node summarize.mjs --memory < out/retries/accepted.jsonl
+python3 export-memory.py out/retries/accepted.jsonl > matched.csv
+python3 verify-memory.py matched.csv summary.csv --write
+# Pass only complete rejected retry groups, for example:
+python3 export-memory.py --rejected out/retries/pairs-64-2.jsonl > rejected.csv
 ```
 
 ### First memory pass, 17 December 2026
