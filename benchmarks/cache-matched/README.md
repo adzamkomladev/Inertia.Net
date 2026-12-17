@@ -13,6 +13,8 @@ warmed a different key. Each unique request used a separate key.
 | Hot | 16 | 2 | 960 | 1 | 960 | 964 | 2 |
 | Hot | 64 | 2 | 3,840 | 1 | 3,840 | 3,844 | 2 |
 | Unique | 1 | 5 | 150 | 150 | 150 | 750 | 300 |
+| Unique | 16 | 2 | 960 | 960 | 960 | 4,800 | 1,920 |
+| Unique | 64 | 2 | 3,840 | 3,840 | 3,847 | 19,202 | 7,680 |
 
 Both versions executed one `SET` per producer. The 1.14.0 counts include
 the cost of checking for intervening writes or invalidation. On this path,
@@ -21,6 +23,20 @@ each read the generation and entry. That accounts for four extra `GET`
 commands per producer, not per hit. Redis command statistics include
 commands executed **inside** a script. The 750 `GET` counts for 150 unique
 keys do not represent 750 client round trips.
+
+Logical lookups can also exceed request counts. At width 64, the three
+1.14.0 unique-key trials recorded 3,842, 3,841 and 3,842 logical lookups
+for 3,840 requests each. The median of 19,202 `GET` commands comprises
+3,842 lookups plus 15,360 script reads. Both versions ran exactly 3,840
+producers in each of these trials. The command breakdown applies to these
+single-prop standalone Redis cases, not to bulk reads or local-cache hits.
+
+The two-prop partial reloads illustrate why lookup counts are different
+from producer counts. At width 16 on standalone Redis, each 1.14.0 trial
+made 960 requests, issued 960 `MGET` commands and looked up 1,920 props.
+Of 32 misses, 29 joined work already in progress. Only three producers
+ran, one for each selected key (`a`, `b`, `c`). The 1.13.8 trials also
+ran three producers; they did not report the same join counter.
 
 ## Matched memory results, 17 December 2026
 
@@ -166,7 +182,11 @@ and interrupted files separately.
 Run `python3 verify-shared.py NEW_DIR/accepted.jsonl NEW_DIR/rejected.jsonl NEW_DIR/summary.jsonl`
 to verify the exported files offline. The verifier also reads `.jsonl.gz`.
 It checks the higher-rate attempts preceding each accepted retry, equal
-traffic to both hosts in peer trials and the summary ranges. It recomputes
+traffic to both hosts in peer trials and the summary ranges. For standalone
+Redis hot, unique, pairs, shift and partial trials it also checks producers
+and reconciles logical lookups with `GET`, two-key `MGET` and script reads.
+These command checks assume the dedicated Redis instance and the measured
+package versions. It recomputes
 the summaries from the raw trials in both Python and Node.
 
 `memory` is private memory capped at 32 MiB; `local` adds a 32 MiB local copy

@@ -15,6 +15,28 @@ TRIAL_FIELDS = ("p50Ms", "p95Ms", "p99Ms", "producers", "allocatedPerRequest", "
 SERVER_FIELDS = ("cpuMs", "gcPauseMs", "idleRss", "idleHeap", "collectedHeap")
 
 
+def check_redis(row):
+    """Reconcile the standalone Redis fixtures that do not clear, expire or share across hosts."""
+    scenario = row["scenario"]
+    if row["store"] != "redis" or scenario not in ("hot", "unique", "pairs", "shift", "partial"):
+        return
+    requests = row["offered"]
+    keys = {"hot": 1, "unique": requests, "pairs": requests // 2,
+            "shift": 8 + requests // 5, "partial": 3}[scenario]
+    server, = row["servers"]
+    calls = row["calls"]
+    metrics = server["metrics"]
+    lookups = sum(n for name, n in metrics.items() if name.startswith("inertia.cache.prop.lookups/"))
+    batch = calls.get("cmdstat_mget", 0)
+    reads = calls.get("cmdstat_get", 0) + 2 * batch
+    script_reads = 4 * keys if row["version"] == "1.14.0" else 0
+    if not (row["producers"] == keys == calls["cmdstat_set"]
+            and batch == (requests if scenario == "partial" else 0)
+            and lookups >= requests * (2 if scenario == "partial" else 1)
+            and reads == lookups + script_reads):
+        raise ValueError(f"Unexpected Redis work: {scenario}/{row['width']}/{row['round']}/{row['version']}")
+
+
 def read(path):
     with (gzip.open(path, "rt") if path.suffix == ".gz" else path.open()) as stream:
         return [json.loads(line) for line in stream]
@@ -31,6 +53,8 @@ def check_attempts(accepted, rejected):
                 raise ValueError(f"Inconsistent schedule or counters: {key}")
             if r["scenario"] == "peers" and [s["handlers"] for s in r["servers"]] != [r["offered"] // 2] * 2:
                 raise ValueError(f"Unequal peer traffic: {key}")
+            if selected:
+                check_redis(r)
             attempts[key, r["hz"], selected].append(r)
     for key, rates in collector["schedules"]():
         for hz in rates:
