@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <AdapterVersion Condition="'$(AdapterVersion)' == ''">1.14.0</AdapterVersion>
+    <DefaultItemExcludes>$(DefaultItemExcludes);out/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Inertia.Net" Version="[$(AdapterVersion)]" />
+    <PackageReference Include="Inertia.Net.Redis" Version="[$(AdapterVersion)]" />
+    <PackageReference Include="Inertia.Net.Postgres" Version="[$(AdapterVersion)]" />
+  </ItemGroup>
+</Project>

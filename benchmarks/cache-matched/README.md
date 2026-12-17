@@ -1,0 +1,131 @@
+# Same-host cached prop comparison
+
+Linux, repository SDK, .NET 10 runtime and Node 22+; no npm dependencies.
+After other benchmarks finish, from the repository root:
+
+```bash
+cd benchmarks/cache-matched
+for v in 1.13.8 1.14.0; do
+  dotnet publish CacheMatched.csproj -c Release -p:AdapterVersion="$v" \
+    --artifacts-path "$PWD/out/build-$v" -o "$PWD/out/$v" || exit 1
+done
+
+# Short diagnostic only. stdout is JSONL; keep stderr separate.
+ROUNDS=1 SECONDS_PER_TRIAL=3 IDLE_SECONDS=1 WIDTHS=1 CASES=hot node run.mjs > smoke.jsonl
+node summarize.mjs < smoke.jsonl
+
+# Adjust CPU sets for this machine. Default widths 1,16,64; 3 rounds of 30 s.
+APP_CPUS=0-5 STORES=memory taskset -c 6-7 node run.mjs > memory.jsonl
+node summarize.mjs < memory.jsonl
+
+# Check the three-round, 30-second memory matrix. Append --run to retry
+# missing or unmatched groups at 2 then 1 burst/s on the same host.
+python3 recover-memory.py memory.jsonl out/retries
+python3 export-memory.py memory.jsonl > memory.csv
+# After recovery, check every group and recompute the 42 summaries.
+node summarize.mjs --memory < out/retries/accepted.jsonl
+```
+
+### First memory pass, 17 December 2026
+
+The [first-pass CSV](memory-first-2026-12-17.csv) retains all 126 trials,
+including missed deadlines. All 903,960 requests completed within the timed
+windows, but 186 bursts finished after the next burst was due. A later burst
+can catch up before the window ends. Only 75 individual trials and four of
+21 complete six-trial groups met every burst deadline. Use `groupMatched`,
+not just `timed`, to identify comparable groups. High driver lag can still
+affect latency even when a burst meets its deadline.
+
+The matched partial group at width 16 ran three producers per process on
+both versions: `a`, `b` and `c`. All three expiry widths ran 60 producers
+per process for 60 bursts, including the 64-request bursts. Those counts
+verify that the responses with a changed revision were refreshed and that
+the number of producers did not scale with the burst width in these runs.
+The early pass alone does not establish a latency improvement.
+
+`export-memory.py` retains per-trial counters, byte counts, latency and
+memory snapshots. `sampledPeakKiB` is the maximum of the one-second RSS
+samples, distinct from the lifetime process peak in bytes. The local raw
+JSONL also contains the host identifier, per-instrument counters and RSS
+time series.
+
+The project pins all three adapter packages to exact NuGet versions. Use the repository
+NuGet.org configuration and a clean package cache if local packs may have shadowed a release.
+Save both `.deps.json` files, CPU placement (including store processes), hardware, GC
+settings, runtime, database versions/configuration and driver version with the raw rows.
+
+Use **dedicated disposable services**. PostgreSQL uses and clears all prop entries in
+`cache_matched`, auto-creating tables as needed. Redis uses a random prefix within one
+fixed hash slot per trial, with five-minute TTLs; allow `INFO`, scripts, scans and deletes.
+Reserve enough space for prior trials, disable eviction and check store memory separately.
+Configure `pg_stat_statements` and set `CACHE_PG_STATS=1` for statement counts.
+
+```bash
+export CACHE_REDIS='localhost:6379,allowAdmin=true'
+export CACHE_CLUSTER='localhost:7000,localhost:7001,localhost:7002,allowAdmin=true'
+export CACHE_PG='Host=localhost;Database=cachebench;Username=cachebench'
+export CACHE_PG_STATS=1
+APP_CPUS=0-5 BURSTS_PER_SECOND=5 STORES=redis,local,cluster,postgres \
+  CASES=hot,unique,pairs,shift,partial,peers,expiry,clear \
+  taskset -c 6-7 node run.mjs > shared.jsonl
+node summarize.mjs < shared.jsonl
+APP_CPUS=0-5 BURSTS_PER_SECOND=5 STORES=outage CASES=hot,unique,pairs,shift,partial \
+  taskset -c 6-7 node run.mjs > outage.jsonl
+```
+
+For the shared campaign, start at `BURSTS_PER_SECOND=5` (expiry caps
+at 2). Retry missed groups at 2 then 1 burst/s. Concatenate one accepted
+six-trial group per store, scenario and width, including outage, and run
+`node summarize.mjs --shared < accepted-shared.jsonl`. It expects 111
+groups (666 trials). The two matrix modes check the recorded app CPU set,
+round order, offered and completed work, cache errors, per-process counters
+and RSS sample counts. Without a flag, the summarizer accepts individual
+groups and diagnostics. Discard partial summaries on a nonzero exit.
+
+For checkpointed runs, save each group as `STORE-CASE-WIDTH-HZ.jsonl`
+(for example `redis-hot-16-5.jsonl`) in one directory. Keep all six
+trials together, including any missed bursts. `python3 collect-shared.py DIR`
+lists the next missing rate or incomplete file for each outstanding group.
+It stops at the first successful rate per group. Once complete, pass
+`--export NEW_DIR` to write the audited trials, rejected schedules and
+summaries with the machine name replaced by `host-1`. Keep original logs
+and interrupted files separately.
+
+`memory` is private memory capped at 32 MiB; `local` adds a 32 MiB local copy
+to standalone Redis. `peers` alternates requests between two fresh processes
+sharing a store without a backplane; it skips memory. `outage` injects immediate
+read/write failures via the public store interface, skipping peers, clear and
+expiry. It does not simulate network timeouts or reconnection.
+
+Each version gets fresh processes, ten warmup bursts on a separate key, then the
+same deterministic schedule. Odd rounds run 1.13.8 first; even rounds reverse.
+Each burst launches `WIDTHS` requests together, waiting for completion before
+the next burst. `BURSTS_PER_SECOND` defaults to 10 (per-width offered rate =
+width × frequency). Expiry caps it at 2 for a 250 ms TTL. Pairs are adjacent
+requests, potentially concurrent. Shift rotates eight popular keys once a second
+with 20% one-offs. Partial requests alternate `a,b` and `a,c` from four cached
+props. Clear runs before each second's first burst. Clear and expiry change the
+expected revision without changing the cache key. Every response must have the
+expected status, Inertia header, URL, component, selected fields and full 2 KiB
+values. Invalid reads abort the run. These are drained barriers, not clear races.
+
+Latency runs from scheduled burst time through body receipt, including driver
+lag and any clear. Timed counts exclude drain; bytes, work and allocation cover
+all offered requests through drain, including small snapshot overhead. Reject
+`matched:false`, incomplete pairs, unexpected errors, growing memory without a
+plateau or material driver lag. Lower the frequency for **both** versions if
+bursts overrun. Extend sparse windows and rerun noisy groups. Summaries give
+min/median/max across trials, not pooled percentiles. At matched load compare
+latency and cost, not a throughput win. No claims from short or overlapping runs.
+
+`servers` separates producer/handler counts, process allocation, CPU, GC pauses,
+collections, lifetime peak RSS, end-of-load and idle heap/RSS, then forced-GC
+heap/RSS. `rssKiB` samples each host once per scheduled second. Inspect longer
+runs for growth; a short run cannot establish a memory bound. `metrics` records
+logical lookups by outcome, not physical calls. Admission, transferred and
+decoded bytes depend on published instruments (missing is **unknown**, especially
+on 1.13.8). Do not sum admission layers or count `unconfirmed` as admitted.
+`calls` contains Redis primary command deltas (includes script subcommands and
+monitor traffic) or optional PostgreSQL statement deltas by leading keyword.
+These are server-wide/database observations, not network round trips. No
+internal-store wrappers, decode CPU attribution, SSR or output-cache coverage.
