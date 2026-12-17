@@ -131,9 +131,9 @@ internal sealed class RootTemplateView : IInertiaRootView
                 }
                 else if (context.PageJson.Length > MaxWriteSlice && template.SliceableBody)
                 {
-                    var id = context.WriteBodyStart(writer);
+                    var markup = context.WriteBodyStart(writer);
                     await WriteSlicedAsync(writer, context.PageJson, http.RequestAborted);
-                    InertiaRootViewContext.WriteBodyEnd(writer, id);
+                    InertiaRootViewContext.WriteBodyEnd(writer, markup);
                 }
                 else
                 {
