@@ -26,7 +26,8 @@ public static partial class InertiaCompiledPager
         var first = Compile(false, false);
         var next = Compile(true, false);
         var previous = Compile(true, true);
-        return new(LoadAsync);
+        return new((db, value, request, name, ct) =>
+            InertiaQueryableExtensions.LoadCursorAsync(request, current => LoadAsync(db, value, current, name, ct)));
 
         Func<TContext, TParam, TKey, TTie, int, IAsyncEnumerable<T>> Compile(bool hasCursor, bool before)
         {

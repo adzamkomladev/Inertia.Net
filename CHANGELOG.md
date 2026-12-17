@@ -7,6 +7,31 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-12-17
+
+### Security
+
+- Both output cache policies check all authenticated identities before lookup and storage, including on older ASP.NET Core 10 runtimes. Place authentication and authorization before output caching.
+- SSE resume IDs are opaque and bound to the authorized channel set. Reconnecting with a changed set or an old ID reloads live props. The default SignalR transport disconnects slow readers when pending sends exceed `MaxQueuedEvents` (256) or `MaxQueuedBytes` (4 MiB).
+- Treat browser-recognized backslash redirects as external visits. Bound remembered URLs, socket IDs and Precognition field lists. Configuration-provided Vite dev server URLs now apply only in Development.
+- Verify release ancestry and package hashes. Build QuickJS from freshly extracted, verified sources with hardened compiler flags. New starters send baseline security headers outside Development.
+
+### Fixed
+
+- A failed V8 replacement can recover without restarting the host. Embedded renders retain their deadline when a client disconnects. Managed SSR checks the child process generation before accepting HTML.
+- Background SSR has its own queue budget. Timed-out visits release prewarm slots, and lease contention no longer marks a confirmed peer unhealthy.
+- Vary negotiated error pages on `Accept`. Handle rejected cursor parameters as invalid cursors.
+
+### Performance
+
+- Redis and PostgreSQL read the generation with prop misses, avoid rejecting unrelated fills when the removal history permits, and back off briefly after a store failure. PostgreSQL batches fenced fills.
+- Prop metrics measure top-level values directly during serialization. Use DevTools for nested detail. Vite tags share cached work across path bases and reuse the page nonce.
+- Share concurrent Redis backplane connection attempts. Limit PostgreSQL inbox bytes and overlap large message reads while preserving delivery order.
+
+### Upgrading
+
+Update the adapter and extensions together. Existing SSE clients reload once when their old resume IDs are rejected. Evict previously stored public output if you served personalized pages on a cacheable endpoint.
+
 ## [1.14.0] - 2026-12-16
 
 ### Added

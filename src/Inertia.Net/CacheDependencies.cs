@@ -47,6 +47,8 @@ internal sealed class CacheDependency(string tag, string[] paths)
 {
     public string Tag => tag;
     public string[] Paths => paths;
+    // Fixed per group: the output vary key, hashed once instead of on every lookup.
+    public string VaryKey { get; } = "inertia-group-" + InertiaCaching.Identity(tag);
     public string Generation = Guid.NewGuid().ToString("N");
     public int Queued;
 }
@@ -68,9 +70,9 @@ internal sealed class CacheDependencies(IEnumerable<CacheDependency> groups, IIn
 
     internal async ValueTask VaryAsync(OutputCacheContext context, IReadOnlyList<CacheDependencyTag> tags, CancellationToken token)
     {
-        foreach (var tag in tags)
+        for (var i = 0; i < tags.Count; i++)
         {
-            var group = Group(tag.Tag);
+            var group = Group(tags[i].Tag);
             context.Tags.Add(group.Tag);
             try
             {
@@ -83,7 +85,7 @@ internal sealed class CacheDependencies(IEnumerable<CacheDependency> groups, IIn
                     local.InvalidateTag(group.Tag);
                     Volatile.Write(ref group.Generation, generation);
                 }
-                context.CacheVaryByRules.VaryByValues["inertia-group-" + InertiaCaching.Identity(group.Tag)] = generation;
+                context.CacheVaryByRules.VaryByValues[group.VaryKey] = generation;
             }
             catch (Exception) when (!token.IsCancellationRequested)
             {

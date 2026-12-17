@@ -48,7 +48,7 @@ public sealed class InertiaRedisCacheOptions
 /// Errors are not swallowed: while a page renders, Inertia.Net logs a failing store and renders without the cache, and
 /// <see cref="IInertiaCache"/> reports a failed removal to its caller.
 /// </summary>
-internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheStore, IInertiaBulkPropStore, IInertiaAddStore, IDisposable
+internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheStore, IInertiaBulkPropStore, IInertiaFencedPropStore, IInertiaAddStore, IDisposable
 {
     private const int RemoveBatch = 256;
     private const int ScanPage = 1024; // keys per SCAN reply when clearing a kind: fewer round trips; deletes still go 256 at a time
@@ -163,18 +163,20 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
         return redis.call('UNLINK', KEYS[1], KEYS[2])
         """;
 
-    private static readonly LuaScript Remove = LuaScript.Prepare(RemoveBody);
-
     // KEYS: entry, tag index. ARGV: prefix, '1' when the SSR index is kept, the unreadable value. Removes the entry only while it still
     // holds that value, so a fill's "write if absent" can replace it and a value stored since is left alone.
     private static readonly LuaScript RemoveUnreadable = LuaScript.Prepare("""
         if redis.call('GET', KEYS[1]) ~= ARGV[3] then return 0 end
         """ + "\n" + RemoveBody); // a raw string ends without its last line break
 
-    // KEYS: tag set. ARGV: prefix, batch size, tag, '1' when the SSR index is kept. Removes up to a batch of the tag's entries with their other memberships; returns how
-    // many members it took from the set. A member whose entry's current index lacks the tag is obsolete (the entry expired with its index,
-    // then the key was stored again under other tags): it is dropped from the set, and the live entry is left alone.
+    // KEYS: tag set, prop fence, SSR fence. ARGV: prefix, batch size, tag, '1' when the SSR index is kept, the kind whose fence is always
+    // reset ('prop' or 'ssr'). Removes up to a batch of the tag's entries with their other memberships; returns how many members it took
+    // from the set. A member whose entry's current index lacks the tag is obsolete (the entry expired with its index, then the key was
+    // stored again under other tags): it is dropped from the set, and the live entry is left alone. The other kind's fence is reset only
+    // when an entry of that kind was removed, so removing an application tag leaves SSR fills alone.
     private static readonly LuaScript RemoveTagged = LuaScript.Prepare("""
+        local removed = {}
+        removed[ARGV[5]] = true
         local members = redis.call('SPOP', KEYS[1], ARGV[2])
         for _, member in ipairs(members) do
           local index = ARGV[1] .. 'tags:' .. member
@@ -183,9 +185,16 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
               redis.call('SREM', ARGV[1] .. 'tag:' .. tag, member)
             end
             redis.call('UNLINK', ARGV[1] .. member, index)
-            if ARGV[4] == '1' and string.sub(member, 1, 12) == 'inertia:ssr:' then redis.pcall('ZREM', ARGV[1] .. 'ssr-index', member) end
+            if string.sub(member, 1, 12) == 'inertia:ssr:' then
+              removed['ssr'] = true
+              if ARGV[4] == '1' then redis.pcall('ZREM', ARGV[1] .. 'ssr-index', member) end
+            else
+              removed['prop'] = true
+            end
           end
         end
+        if removed['prop'] then redis.call('DEL', KEYS[2]) end
+        if removed['ssr'] then redis.call('DEL', KEYS[3]) end
         return #members
         """);
 
@@ -198,7 +207,7 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
     private readonly InertiaMetrics? _metrics;
 
     // Each key's fixed start, encoded once: Prepend keeps it as bytes in front of the key's own text, so no key string is built per call.
-    private readonly RedisKey _propKey, _ssrKey, _propTagsKey, _ssrTagsKey;
+    private readonly RedisKey _propKey, _ssrKey, _propTagsKey, _ssrTagsKey, _propFence, _ssrFence, _ssrIndex, _tagKey;
 
     public RedisInertiaCacheStore(IOptions<InertiaRedisCacheOptions> options, IServiceProvider services)
     {
@@ -210,6 +219,10 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
         _ssrKey = Utf8(_prefix + "inertia:ssr:");
         _propTagsKey = Utf8(_prefix + "tags:inertia:prop:");
         _ssrTagsKey = Utf8(_prefix + "tags:inertia:ssr:");
+        _propFence = Utf8(_prefix + "epoch:prop");
+        _ssrFence = Utf8(_prefix + "epoch:ssr");
+        _ssrIndex = Utf8(_prefix + SsrIndex);
+        _tagKey = Utf8(_prefix + "tag:");
         _connection = _options.Configuration is { } configuration
             ? ConnectionMultiplexer.Connect(configuration)
             : (IConnectionMultiplexer?)services.GetService(typeof(IConnectionMultiplexer))
@@ -270,25 +283,36 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
 
     // One MGET for a page's cached props instead of a GET each. On Redis Cluster the keys share a slot only through a hash tag in KeyPrefix;
     // without one, or when an ACL or the client's CommandMap denies MGET, each key is read on its own (pipelined, as before).
-    public async ValueTask<ReadOnlyMemory<byte>?[]> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+    public async ValueTask<ReadOnlyMemory<byte>?[]> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken) =>
+        (await ReadManyAsync(keys, fenced: false, cancellationToken)).Values;
+
+    // The same MGET with the prop fence in front: a key read as missing needs no observation of its own before its fill.
+    public ValueTask<FencedPropRead> GetFencedAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken) =>
+        ReadManyAsync(keys, fenced: true, cancellationToken);
+
+    private async ValueTask<FencedPropRead> ReadManyAsync(InertiaCacheKey[] keys, bool fenced, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var names = new RedisKey[keys.Length];
-        for (var i = 0; i < keys.Length; i++) names[i] = Name(keys[i]);
         var database = Database;
         var values = new ReadOnlyMemory<byte>?[keys.Length];
-        if (!_mgetDenied && SharesSlots)
+        if (!_mgetDenied && SharesSlots && (fenced || keys.Length > 1))
         {
+            var offset = fenced ? 1 : 0;
+            var names = new RedisKey[keys.Length + offset];
+            if (fenced) names[0] = _propFence;
+            for (var i = 0; i < keys.Length; i++) names[i + offset] = Name(keys[i]);
             try
             {
                 var stored = await database.StringGetAsync(names);
                 for (var i = 0; i < keys.Length; i++)
                 {
-                    if (DecodeMemory(keys[i].Kind, stored[i]) is { } value) values[i] = value;
-                    else if (!stored[i].IsNull) DropUnreadable(keys[i], (byte[])stored[i]!);
+                    var item = stored[i + offset];
+                    if (DecodeMemory(keys[i].Kind, item) is { } value) values[i] = value;
+                    else if (!item.IsNull) DropUnreadable(keys[i], (byte[])item!);
                 }
 
-                return values;
+                // Only a miss needs the fence: a page of hits allocates no string for it.
+                return new(values, fenced && Array.IndexOf(values, null) >= 0 ? PropGeneration(stored[0]) : null);
             }
             catch (RedisServerException ex) when (ex.Message.StartsWith("NOPERM", StringComparison.Ordinal)
                 || ex.Message.StartsWith("ERR unknown command", StringComparison.Ordinal))
@@ -301,9 +325,16 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
             }
         }
 
+        if (keys.Length == 1)
+        {
+            var one = await GetAsync(keys[0], cancellationToken);
+            values[0] = one is null ? (ReadOnlyMemory<byte>?)null : one;
+            return new(values, null);
+        }
+
         // Each key on its own: a failed read (one shard timing out) misses only its own prop. All failing is reported as a failed read.
-        var reads = new Task<RedisValue>[names.Length];
-        for (var i = 0; i < names.Length; i++) reads[i] = database.StringGetAsync(names[i]);
+        var reads = new Task<RedisValue>[keys.Length];
+        for (var i = 0; i < keys.Length; i++) reads[i] = database.StringGetAsync(Name(keys[i]));
         Exception? failure = null;
         var succeeded = 0;
         for (var i = 0; i < reads.Length; i++)
@@ -322,7 +353,7 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
         }
 
         if (succeeded == 0 && failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
-        return values;
+        return new(values, null);
     }
 
     // Cached once known: a server is not switched between standalone and cluster mode under a running app. Before the first connection
@@ -417,87 +448,121 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
         }
 
         var stored = Encode(value, _options.CompressionThreshold);
-        var tags = options.Tags;
-        if (tags.Count > 0)
-        {
-            // Only the tag the key's kind implies is left out; a prop explicitly tagged inertia:ssr is indexed like any other tag.
-            var implied = key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
-            tags = tags is [var only] && only == implied ? [] : tags.Where(t => t != implied).Distinct(StringComparer.Ordinal).ToArray();
-        }
+        var tags = OwnTags(key, options.Tags);
 
         // The SSR index joins the entry's own script, so an entry and its place under the cap change together.
         var cap = key.Kind == InertiaCacheEntryKind.Ssr && _options.MaxSsrEntries is { } max ? max : 0;
-        if (tags.Count == 0 && ifAbsent && cap == 0)
+        if (tags.Count == 0 && ifAbsent && cap == 0 && observed is null && lease is null)
         {
             // A fill of an untagged entry: one SET NX instead of the script. It leaves a tag index that Redis kept after evicting the
             // entry (maxmemory), so removing one of those old tags later also drops this entry: at worst one extra reload.
             return await Database.StringSetAsync(Name(key), stored, TimeSpan.FromMilliseconds(ttl), When.NotExists);
         }
 
+        if (tags.Count == 0 && cap == 0 && lease is null && observed is { Version: null })
+        {
+            // The same SET NX for a fill observed as a miss, behind the fence check.
+            return (int)await Database.ScriptEvaluateAsync(PublishMiss, [Fence(key.Kind), Name(key)],
+                [observed.Generation, StripeOf(key), stored, ttl]) == 1;
+        }
+
         if (tags.Count == 0 && observed is null && lease is null)
         {
             return (int)await Database.ScriptEvaluateAsync((ifAbsent ? AddUntagged : SetUntagged).ExecutableScript,
-                cap > 0 ? [Name(key), TagsName(key), Prefix + SsrIndex] : [Name(key), TagsName(key)],
+                cap > 0 ? [Name(key), TagsName(key), _ssrIndex] : [Name(key), TagsName(key)],
                 cap > 0 ? [stored, ttl, Prefix, cap] : [stored, ttl, Prefix]) == 1;
         }
 
-        var keys = new RedisKey[tags.Count + (cap > 0 ? 3 : 2)];
-        var args = new RedisValue[tags.Count + 5];
-        keys[0] = Name(key);
-        keys[1] = TagsName(key);
-        args[0] = stored;
-        args[1] = ttl;
-        args[2] = Prefix;
-        args[3] = ttl;
-        args[4] = cap;
-        for (var i = 0; i < tags.Count; i++)
+        var coordinated = observed is not null || lease is not null;
+        var start = coordinated ? 3 : 0;
+        var keys = new RedisKey[start + tags.Count + (cap > 0 ? 3 : 2)];
+        var args = new RedisValue[(coordinated ? 5 : 0) + tags.Count + 5];
+        var at = coordinated ? 5 : 0;
+        if (coordinated)
         {
-            keys[i + 2] = Prefix + "tag:" + tags[i];
-            args[i + 5] = tags[i];
+            keys[0] = Fence(key.Kind);
+            keys[1] = Prefix + "owner:" + lease?.Target;
+            keys[2] = Prefix + "last:" + lease?.Target;
+            args[0] = observed?.Generation ?? lease!.Generation;
+            args[1] = observed is null ? "*" : observed.Version ?? "";
+            args[2] = lease?.Token ?? "";
+            args[3] = InertiaCacheObservation.Deadline(value);
+            args[4] = observed is null ? "" : StripeOf(key);
         }
 
-        if (cap > 0) keys[^1] = Prefix + SsrIndex;
-        if (observed is not null || lease is not null)
+        keys[start] = Name(key);
+        keys[start + 1] = TagsName(key);
+        args[at] = stored;
+        args[at + 1] = ttl;
+        args[at + 2] = Prefix;
+        args[at + 3] = ttl;
+        args[at + 4] = cap;
+        for (var i = 0; i < tags.Count; i++)
         {
-            return (int)await Database.ScriptEvaluateAsync(Publish,
-                [Fence(key.Kind), Prefix + "owner:" + lease?.Target, Prefix + "last:" + lease?.Target, .. keys],
-                [observed?.Generation ?? lease!.Generation, observed is null ? "*" : observed.Version ?? "", lease?.Token ?? "",
-                    InertiaCacheObservation.Deadline(value), .. args]) == 1;
+            keys[start + i + 2] = ((RedisKey)tags[i]).Prepend(_tagKey);
+            args[at + i + 5] = tags[i];
         }
+
+        if (cap > 0) keys[^1] = _ssrIndex;
+        if (coordinated) return (int)await Database.ScriptEvaluateAsync(Publish, keys, args) == 1;
         return (int)await Database.ScriptEvaluateAsync((ifAbsent ? Add : Set).ExecutableScript, keys, args) == 1;
+    }
+
+    // The entry's own tags: the tag its kind implies is left out (a prop explicitly tagged inertia:ssr is indexed like any other tag).
+    private static IReadOnlyList<string> OwnTags(InertiaCacheKey key, IReadOnlyList<string> tags)
+    {
+        if (tags.Count == 0) return tags;
+        var implied = key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
+        if (tags is [var only] && only == implied) return [];
+        var own = new List<string>(tags.Count);
+        foreach (var tag in tags)
+        {
+            if (tag != implied && !own.Contains(tag)) own.Add(tag);
+        }
+
+        return own;
     }
 
     public async ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await Database.ScriptEvaluateAsync("redis.call('DEL', KEYS[3])\n" + Remove.ExecutableScript, [Name(key), TagsName(key), Fence(key.Kind)], [Prefix, IndexesSsr]);
+        if (key.Kind == InertiaCacheEntryKind.Prop)
+            await Database.ScriptEvaluateAsync(RemoveProp, [Name(key), TagsName(key), _propFence], [Prefix, IndexesSsr, StripeOf(key)]);
+        else await Database.ScriptEvaluateAsync(RemoveFenced, [Name(key), TagsName(key), _ssrFence], [Prefix, IndexesSsr]);
     }
+
+    // KEYS: entry, tag index, SSR fence. ARGV: prefix, '1' when the SSR index is kept.
+    private static readonly string RemoveFenced = "redis.call('DEL', KEYS[3])\n" + RemoveBody;
+
+    // KEYS: entry, tag index, prop fence. ARGV: prefix, '1' when the SSR index is kept, the key's stripe. Logs the removal in the fence
+    // (see FenceFunction): fills of other stripes stay current, and peers that compare the whole fence see it change.
+    private static readonly string RemoveProp = """
+        local current = redis.call('GET', KEYS[3])
+        if current then
+          local count = #current >= 48 and tonumber(string.sub(current, 33, 48), 16) or 0
+          redis.call('SET', KEYS[3], string.sub(current, 1, 32) .. string.format('%016x', count + 1) .. ARGV[3] .. string.sub(current, 49, 174))
+        end
+        """ + "\n" + RemoveBody;
 
     public async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tag);
         cancellationToken.ThrowIfCancellationRequested();
-        await InvalidateAsync();
+        var kind = tag == InertiaCacheTags.Ssr ? "ssr" : "prop";
         if (tag is InertiaCacheTags.Props or InertiaCacheTags.Ssr)
         {
             // Every entry of the kind, then (below) the entries of the other kind that carry the tag explicitly.
+            await Database.KeyDeleteAsync(kind == "ssr" ? _ssrFence : _propFence);
             await ClearKindAsync(tag == InertiaCacheTags.Ssr ? "inertia:ssr:" : "inertia:prop:", cancellationToken);
         }
 
-        RedisKey set = Prefix + "tag:" + tag;
-        // In batches, so a tag on every entry (InertiaCacheTags.Props) does not block the server in one long script.
-        while ((int)await Database.ScriptEvaluateAsync(RemoveTagged.ExecutableScript, [set], [Prefix, RemoveBatch, tag, IndexesSsr]) == RemoveBatch)
+        RedisKey set = ((RedisKey)tag).Prepend(_tagKey);
+        // In batches, so a tag on every entry (InertiaCacheTags.Props) does not block the server in one long script. Each batch also
+        // resets the fence, so a claim made during a multi-batch clear cannot republish a value read before its batch.
+        while ((int)await Database.ScriptEvaluateAsync(RemoveTagged.ExecutableScript, [set, _propFence, _ssrFence], [Prefix, RemoveBatch, tag, IndexesSsr, kind]) == RemoveBatch)
         {
             cancellationToken.ThrowIfCancellationRequested();
         }
-        // A claim made during a multi-batch clear must not republish a value read before its batch.
-        await InvalidateAsync();
-
-        Task InvalidateAsync() => tag == InertiaCacheTags.Props
-            ? Database.KeyDeleteAsync(Fence(InertiaCacheEntryKind.Prop))
-            : tag == InertiaCacheTags.Ssr
-                ? Database.KeyDeleteAsync(Fence(InertiaCacheEntryKind.Ssr))
-                : Database.KeyDeleteAsync([Fence(InertiaCacheEntryKind.Prop), Fence(InertiaCacheEntryKind.Ssr)]);
     }
 
     // A rare admin operation, so a SCAN of every primary replaces a set that every write would have to maintain.

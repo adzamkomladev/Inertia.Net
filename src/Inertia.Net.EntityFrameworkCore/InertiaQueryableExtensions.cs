@@ -7,6 +7,11 @@ namespace Inertia.Net;
 /// <summary>Creates pagination values from Entity Framework Core queries.</summary>
 public static class InertiaQueryableExtensions
 {
+    internal static Task<CursorPage<T>> LoadCursorAsync<T>(CursorRequest request, Func<CursorRequest, Task<CursorPage<T>>> load) =>
+        Pagination.FirstPageOnRejectedCursorAsync(request, load, static e =>
+            e is InvalidCastException or ArgumentException or OverflowException or FormatException
+            && e.Source is "Npgsql" or "Microsoft.Data.SqlClient" or "Microsoft.Data.Sqlite" or "MySqlConnector");
+
     /// <summary>Creates a numbered page from an ordered query, optionally counting its total.</summary>
     /// <remarks>Apply a stable, fully unique ordering before calling this method. The total uses a 64-bit count.</remarks>
     public static Task<Page<T>> ToPageAsync<T>(this IQueryable<T> query, PageRequest request, bool countTotal = true, string? pageName = null, CancellationToken ct = default)
@@ -46,12 +51,13 @@ public static class InertiaQueryableExtensions
         ValidateCursorQuery(query, request);
         ArgumentNullException.ThrowIfNull(key);
         ValidateKey<TKey>();
-        return Pagination.PaginateAsync(request, KeyReader.For(key), async (cursor, take, token) =>
+        var reader = KeyReader.For(key);
+        return LoadCursorAsync(request, current => Pagination.PaginateAsync(current, reader, async (cursor, take, token) =>
         {
             KeysetKey[] keys = [new(key, cursor is { } value ? value.Value : null, descending)];
             var ordered = KeysetExpression.Apply(query, keys, cursor is not null, cursor?.Direction == CursorDirection.Before);
             return (IReadOnlyList<T>)await ordered.Take(take).ToListAsync(token).ConfigureAwait(false);
-        }, cursorName, ct);
+        }, cursorName, ct));
     }
 
     /// <summary>Creates a cursor page, ordering the query by a non-null key and unique tie-breaker.</summary>
@@ -64,7 +70,9 @@ public static class InertiaQueryableExtensions
         ArgumentNullException.ThrowIfNull(tieBreaker);
         ValidateKey<TKey>();
         ValidateKey<TTie>();
-        return FetchCompositePageAsync(query, key, tieBreaker, request, descending, cursorName ?? request.CursorName, null, ct);
+        var name = cursorName ?? request.CursorName;
+        return LoadCursorAsync(request,
+            current => FetchCompositePageAsync(query, key, tieBreaker, current, descending, name, null, ct));
     }
 
     /// <summary>
@@ -83,7 +91,9 @@ public static class InertiaQueryableExtensions
         ArgumentNullException.ThrowIfNull(greaterThan);
         ValidateKey<TKey>();
         ValidateKey<TTie>();
-        return FetchCompositePageAsync(query, key, tieBreaker, request, descending, cursorName ?? request.CursorName, greaterThan, ct);
+        var name = cursorName ?? request.CursorName;
+        return LoadCursorAsync(request,
+            current => FetchCompositePageAsync(query, key, tieBreaker, current, descending, name, greaterThan, ct));
     }
 
     /// <summary>
@@ -98,7 +108,9 @@ public static class InertiaQueryableExtensions
         ArgumentNullException.ThrowIfNull(order);
         order.Validate();
         foreach (var key in order.Keys) CursorCodec.ValidateType(key.Type);
-        return FetchOrderedPageAsync(query, order.Keys, request, cursorName ?? request.CursorName, ct);
+        var name = cursorName ?? request.CursorName;
+        var keys = order.Keys;
+        return LoadCursorAsync(request, current => FetchOrderedPageAsync(query, keys, current, name, ct));
     }
 
     private static async Task<CursorPage<T>> FetchOrderedPageAsync<T>(IQueryable<T> query, IReadOnlyList<CursorOrderKey<T>> order,

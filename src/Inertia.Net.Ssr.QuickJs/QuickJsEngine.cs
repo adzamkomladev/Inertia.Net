@@ -7,7 +7,8 @@ namespace Inertia.Net;
 /// <summary>
 /// Renders on <see cref="QuickJsSsrOptions.Workers"/> dedicated threads, each owning one QuickJS runtime and context made from bytecode
 /// compiled once at startup. A render's deadline and the request interrupt the script; a worker replaces its runtime after
-/// <see cref="QuickJsSsrOptions.RecycleAfterRenders"/> renders, above <see cref="QuickJsSsrOptions.MaxHeapBytes"/>, or after an
+/// about <see cref="QuickJsSsrOptions.RecycleAfterRenders"/> renders (each runtime draws its own count within ±25%, so workers do not
+/// rebuild together), above <see cref="QuickJsSsrOptions.MaxHeapBytes"/>, or after an
 /// interrupted, out-of-memory or stuck render, or a failed one that left jobs queued. A render's task completes once its worker is done
 /// with the page buffer, before any runtime replacement; one cancelled while queued completes at once and is never read. Bundle loading at startup is bounded by <see cref="QuickJsSsrOptions.StartupTimeout"/>.
 /// </summary>
@@ -48,6 +49,12 @@ internal sealed partial class QuickJsEngine : ISsrEngine
     /// <summary>Runtimes replaced so far (all workers); for tests.</summary>
     internal int Recycles;
 
+    /// <summary>The renders a new runtime serves before it is replaced, from the configured count; a seam for exact counts in tests.</summary>
+    internal Func<int, int> RecycleThreshold { get; init; } = static renders => Jitter(renders, Random.Shared.NextDouble());
+
+    /// <summary>The configured count scaled by 0.75 + sample / 2, at least one: within ±25% for a sample in [0, 1).</summary>
+    internal static int Jitter(int renders, double sample) => (int)Math.Clamp(Math.Round(renders * (0.75 + sample / 2)), 1, int.MaxValue);
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(_bundlePath))
@@ -57,19 +64,22 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         }
 
         var started = Stopwatch.GetTimestamp();
+        // Workers of a deferred startup warm once the app has started, so their warmup is not part of the startup deadline.
+        var deferred = _ssr.Warmup?.Deferred == true;
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        startup.CancelAfter(_ssr.Warmup is not null && _ssr.WorkerWarmupTimeout < _options.StartupTimeout
+        startup.CancelAfter(_ssr.Warmup is not null && !deferred && _ssr.WorkerWarmupTimeout < _options.StartupTimeout
             ? _ssr.WorkerWarmupTimeout : _options.StartupTimeout);
         try
         {
             var source = await File.ReadAllBytesAsync(_bundlePath, cancellationToken).ConfigureAwait(false);
             _bytecode = await OnScriptThread(() => Compile(source, _options.MemoryLimitBytes)).ConfigureAwait(false);
-            if (_ssr.Warmup is { } warmup)
+            if (_ssr.Warmup is { } warmup && !deferred)
             {
                 _warmPage = await warmup.CaptureAsync(startup.Token).ConfigureAwait(false);
             }
             var workers = new Worker[_ssr.ExperimentalAdaptivePool?.MinWorkers ?? _options.Workers];
-            for (var i = 0; i < workers.Length; i++) workers[i] = new Worker(this, i, startup.Token);
+            if (deferred) _ssr.Warmup!.Expect(workers.Length);
+            for (var i = 0; i < workers.Length; i++) workers[i] = new Worker(this, i, startup.Token, deferred);
             _workers = workers;
             await Task.WhenAll(workers.Select(worker => worker.Started)).ConfigureAwait(false);
             startup.Token.ThrowIfCancellationRequested();
@@ -195,7 +205,8 @@ internal sealed partial class QuickJsEngine : ISsrEngine
 
     private sealed class Job(ReadOnlyMemory<byte> page, CancellationToken cancellationToken)
     {
-        private int _state; // 0 queued, 1 taken by a worker, 2 cancelled while queued
+        private int _state; // 0 queued, 1 taken by a worker, 2 cancelled while queued, 3 timed out while its worker rebuilt the runtime,
+        // 4 rendered after that rebuild
 
         public ReadOnlyMemory<byte> Page { get; private set; } = page;
 
@@ -221,10 +232,21 @@ internal sealed partial class QuickJsEngine : ISsrEngine
                 Completion.TrySetResult(SsrEngineResult.Failed(SsrFailure.Timeout, "The render was cancelled before a QuickJS worker took it."));
             }
         }
+
+        // A rebuild never reads the page, so the deadline completes the job without waiting for the new runtime.
+        public void Abandon()
+        {
+            if (Interlocked.CompareExchange(ref _state, 3, 1) == 1)
+                Completion.TrySetResult(SsrEngineResult.Failed(SsrFailure.Timeout, "The render deadline passed while its QuickJS worker rebuilt the runtime."));
+        }
+
+        // False when Abandon completed the job first.
+        public bool Resume() => Interlocked.CompareExchange(ref _state, 4, 1) == 1;
     }
 
     private sealed class Worker
     {
+        private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
         private readonly QuickJsEngine _engine;
         private readonly Thread _thread;
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -233,14 +255,20 @@ internal sealed partial class QuickJsEngine : ISsrEngine
         private nint _runtime;
         private nint _context;
         private int _renders;
+        private int _recycleAt;
+        private bool _tainted; // the last render may have left state that another page's render would see
         private readonly bool _extra;
+        private bool _batchPending; // warms with the startup batch once the app publishes it
+        private int _failures;
+        private long _retryAt;
         public volatile bool Warm;
 
-        public Worker(QuickJsEngine engine, int index, CancellationToken startup)
+        public Worker(QuickJsEngine engine, int index, CancellationToken startup, bool deferred = false)
         {
             _engine = engine;
             _extra = index < 0;
             _startup = startup;
+            _batchPending = deferred && !_extra;
             _thread = new Thread(Run, StackBytes) { IsBackground = true, Name = $"Inertia QuickJS {index}" };
             _thread.Start();
         }
@@ -260,51 +288,40 @@ internal sealed partial class QuickJsEngine : ISsrEngine
 
         private void Run()
         {
+            var ssr = _engine._ssr;
             try
             {
                 using var interrupt = _startup.UnsafeRegister(static state => ((Worker)state!).Interrupt(), this);
                 Create(_startup);
-                WarmGeneration(!_extra, _startup);
+                if (!_batchPending)
+                {
+                    WarmGeneration(!_extra, _startup);
+                    if (!_extra && !Warm && ssr is { Warmup: not null, Mode: SsrMode.Required })
+                        throw new InvalidOperationException("SSR worker warmup failed.");
+                }
             }
             catch (Exception ex)
             {
                 Free();
+                if (_batchPending)
+                {
+                    _batchPending = false;
+                    ssr.Warmup!.Report(false);
+                }
                 _started.SetException(ex);
                 return;
             }
 
-            var ssr = _engine._ssr;
             SsrWorkerMetrics.State(ssr, _engine.Name, "ready", 1);
             _started.SetResult();
             try
             {
-                foreach (var job in _extra ? _engine._adaptive!.Consume(this, _engine._jobs) : _engine._jobs.GetConsumingEnumerable())
+                if (_batchPending)
                 {
-                    if (!job.TryTake()) continue;
-                    SsrWorkerMetrics.State(ssr, _engine.Name, "busy", 1);
-                    SsrEngineResult result;
-                    bool recycle;
-                    try
-                    {
-                        result = Render(job, out recycle);
-                    }
-                    catch (Exception ex)
-                    {
-                        result = SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS render failed: " + ex.Message);
-                        recycle = true;
-                    }
-
-                    // The page buffer is no longer read, so the request goes on before the runtime is rebuilt for the next job.
-                    SsrWorkerMetrics.State(ssr, _engine.Name, "busy", -1);
-                    var recovering = recycle && ssr.Warmup is not null ? ssr.WorkerLimiter : null;
-                    recovering?.Recovering(1);
-                    job.Completion.SetResult(result);
-                    if (recycle)
-                    {
-                        try { Recycle(); }
-                        finally { recovering?.Recovering(-1); }
-                    }
+                    Serve(ssr.Warmup!.Published);
+                    if (!_engine._jobs.IsAddingCompleted) WarmBatch();
                 }
+                Serve(CancellationToken.None);
             }
             catch (ObjectDisposedException)
             {
@@ -312,6 +329,11 @@ internal sealed partial class QuickJsEngine : ISsrEngine
             }
             finally
             {
+                if (_batchPending)
+                {
+                    _batchPending = false;
+                    ssr.Warmup!.Report(false);
+                }
                 SsrWorkerMetrics.State(ssr, _engine.Name, "ready", -1);
                 SsrWorkerMetrics.State(ssr, _engine.Name, "retiring", 1);
                 Free();
@@ -319,13 +341,99 @@ internal sealed partial class QuickJsEngine : ISsrEngine
             }
         }
 
-        private void WarmGeneration(bool initial, CancellationToken token)
+        private void Serve(CancellationToken until)
+        {
+            try
+            {
+                foreach (var job in _extra ? _engine._adaptive!.Consume(this, _engine._jobs) : _engine._jobs.GetConsumingEnumerable(until))
+                {
+                    Handle(job);
+                    if (until.IsCancellationRequested) return;
+                }
+            }
+            catch (OperationCanceledException) when (until.IsCancellationRequested) { }
+        }
+
+        private void Handle(Job job)
         {
             var ssr = _engine._ssr;
-            if (ssr.Warmup is not { } warmup) return;
-            Warm = warmup.Run(_engine.Name, _engine._warmPage, initial, (bytes, ct) => Render(new Job(bytes, ct), out _), token);
+            if (!job.TryTake()) return;
+            if (_context == 0 && !Recover(job)) return;
+            SsrWorkerMetrics.State(ssr, _engine.Name, "busy", 1);
+            SsrEngineResult result;
+            bool recycle;
+            try
+            {
+                result = Render(job, out recycle);
+            }
+            catch (Exception ex)
+            {
+                result = SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS render failed: " + ex.Message);
+                recycle = true;
+            }
+
+            // The page buffer is no longer read, so the request goes on before the runtime is rebuilt for the next job.
+            SsrWorkerMetrics.State(ssr, _engine.Name, "busy", -1);
+            var recovering = recycle && ssr.Warmup is not null ? ssr.WorkerLimiter : null;
+            recovering?.Recovering(1);
+            job.Completion.SetResult(result);
+            if (recycle)
+            {
+                try { Recycle(warm: true); }
+                finally { recovering?.Recovering(-1); }
+            }
+        }
+
+        // A worker left without a runtime rebuilds it for the next job, at most once per backoff interval. The job's deadline still
+        // applies: it completes as a timeout if the rebuild outlasts it.
+        private bool Recover(Job job)
+        {
+            if (Stopwatch.GetTimestamp() >= _retryAt)
+            {
+                bool recycled;
+                using (job.CancellationToken.UnsafeRegister(static state => ((Job)state!).Abandon(), job))
+                    recycled = Recycle(warm: false);
+                if (!job.Resume()) return false;
+                if (recycled) return true;
+            }
+            job.Completion.SetResult(SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS worker has no runtime."));
+            return false;
+        }
+
+        private void WarmBatch()
+        {
+            _batchPending = false;
+            var warm = false;
+            try
+            {
+                if (_engine._ssr.Warmup!.Batch is not { } page) return;
+                if (_context == 0 && !Recycle(warm: false)) return;
+                using var timeout = new CancellationTokenSource(_engine._options.StartupTimeout);
+                using var registration = timeout.Token.UnsafeRegister(static state => ((Worker)state!).Interrupt(), this);
+                WarmGeneration(true, timeout.Token, page);
+                warm = Warm;
+            }
+            catch (Exception ex) when (ex is QuickJsException or InvalidOperationException or OperationCanceledException)
+            {
+                Free(); // the next job rebuilds it
+            }
+            finally { _engine._ssr.Warmup!.Report(warm); }
+        }
+
+        // A warmup that never reached the runtime, or a warm render that left nothing behind, keeps the loaded context.
+        private void WarmGeneration(bool initial, CancellationToken token, byte[]? batch = null)
+        {
+            var ssr = _engine._ssr;
+            if (ssr.Warmup is not { } warmup || (!initial && warmup.Deferred)) return;
+            var tainted = false;
+            Warm = warmup.Run(_engine.Name, batch ?? _engine._warmPage, initial, (bytes, ct) =>
+            {
+                var result = Render(new Job(bytes, ct), out _);
+                tainted |= _tainted;
+                return result;
+            }, token, out _);
             _renders = 0; // the maintenance render is not a visitor, even with RecycleAfterRenders = 1
-            if (!Warm)
+            if (tainted)
             {
                 Free();
                 Create(token); // never lend a possibly interrupted context to a visitor
@@ -348,6 +456,7 @@ internal sealed partial class QuickJsEngine : ISsrEngine
             }
 
             _renders = 0;
+            _recycleAt = _engine.RecycleThreshold(_engine._options.RecycleAfterRenders);
         }
 
         private void Free()
@@ -360,7 +469,8 @@ internal sealed partial class QuickJsEngine : ISsrEngine
             if (runtime != 0) QuickJsNative.qb_runtime_free(runtime);
         }
 
-        private void Recycle()
+        // Never throws: a failed or timed-out replacement leaves the next render to retry with a fresh runtime after a backoff.
+        private bool Recycle(bool warm)
         {
             Free();
             Interlocked.Increment(ref _engine.Recycles);
@@ -370,22 +480,25 @@ internal sealed partial class QuickJsEngine : ISsrEngine
                 using var timeout = new CancellationTokenSource(_engine._options.StartupTimeout);
                 using var registration = timeout.Token.UnsafeRegister(static state => ((Worker)state!).Interrupt(), this);
                 Create(timeout.Token);
-                WarmGeneration(false, timeout.Token);
+                if (warm) WarmGeneration(false, timeout.Token);
+                _failures = 0;
+                _retryAt = 0;
+                return true;
             }
             catch (Exception ex) when (ex is QuickJsException or InvalidOperationException or OperationCanceledException)
             {
                 Free();
-                // A failed or timed-out replacement leaves the next render to retry with a fresh runtime.
+                var delay = TimeSpan.FromSeconds(Math.Min(MaxRetryDelay.TotalSeconds, 1 << Math.Min(++_failures - 1, 5)));
+                _retryAt = Stopwatch.GetTimestamp() + (long)(delay.TotalSeconds * Stopwatch.Frequency);
                 LogLoadFailed(_engine._logger, _engine._bundlePath, ex.Message);
+                return false;
             }
         }
 
         private unsafe SsrEngineResult Render(Job job, out bool recycle)
         {
             recycle = false;
-            if (_context == 0) Recycle();
-            if (_context == 0) return SsrEngineResult.Failed(SsrFailure.Unknown, "The QuickJS worker has no runtime.");
-
+            _tainted = false;
             QuickJsNative.qb_clear_interrupt(_runtime);
             byte* output;
             nuint length;
@@ -398,7 +511,7 @@ internal sealed partial class QuickJsEngine : ISsrEngine
                 }
             }
 
-            recycle = ++_renders >= _engine._options.RecycleAfterRenders;
+            recycle = ++_renders >= _recycleAt;
             SsrEngineResult result;
             try
             {
@@ -412,8 +525,9 @@ internal sealed partial class QuickJsEngine : ISsrEngine
                 {
                     var error = QuickJsNative.LastError(_runtime);
                     // Jobs a failed render left behind would run in another request's render, so its context is discarded with them.
-                    recycle |= failure is QuickJsNative.Interrupted or QuickJsNative.OutOfMemory or QuickJsNative.Stuck
+                    _tainted = failure is QuickJsNative.Interrupted or QuickJsNative.OutOfMemory or QuickJsNative.Stuck
                         || QuickJsNative.qb_jobs_pending(_runtime) != 0;
+                    recycle |= _tainted;
                     result = failure switch
                     {
                         QuickJsNative.Interrupted => SsrEngineResult.Failed(SsrFailure.Timeout, "The QuickJS render was interrupted."),

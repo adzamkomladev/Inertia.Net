@@ -174,8 +174,27 @@ public sealed class SsrAutoPrewarmTests
         Assert.Equal("fresh", await host.CompletedAsync());
         Assert.Equal(host.Clock.GetUtcNow().AddSeconds(5), host.Status.NextAttempt);
         Assert.True(host.Status.Confirmed);
+        host.Advance();
+        Assert.Equal("contention", await host.CompletedAsync());
+        Assert.Equal("fresh", host.Status.LastResult);
+        Assert.Equal(HealthStatus.Healthy, await host.HealthAsync());
         Assert.Empty(host.Requests);
         Assert.Equal(0, host.Renderer.Calls);
+    }
+
+    [Fact]
+    public async Task An_endpoint_ignoring_cancellation_releases_its_scheduler_slot_at_the_deadline()
+    {
+        await using var host = new Host();
+        try
+        {
+            await host.StartAsync(["/stuck", Path], c => c.PrewarmConcurrency = 1);
+            await host.TimedOut.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+            host.Clock.Advance(InertiaRefreshQueue.RefreshTimeout);
+            Assert.Equal("timeout", await host.CompletedAsync());
+            Assert.Equal("stored", await host.CompletedAsync());
+        }
+        finally { host.Release.TrySetResult(); }
     }
 
     [Fact]
@@ -284,6 +303,7 @@ public sealed class SsrAutoPrewarmTests
         internal readonly Store Store = store ?? new();
         internal readonly Renderer Renderer = new();
         internal readonly FakeTimeProvider Clock = new();
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal int Price = 1;
         internal WebApplication App { get; private set; } = null!;
         internal IServiceProvider Services => App.Services;
@@ -384,6 +404,11 @@ public sealed class SsrAutoPrewarmTests
             App.MapGet("/redirect", () => Results.Redirect("/price"));
             App.MapGet("/disabled", () => Render("Disabled").WithSsrCache(TimeSpan.Zero));
             App.MapGet("/plain", () => "plain");
+            App.MapGet("/stuck", async () =>
+            {
+                TimedOut.TrySetResult();
+                await Release.Task;
+            });
             App.MapGet("/timeout", async (CancellationToken cancellationToken) =>
             {
                 TimedOut.TrySetResult();
@@ -411,7 +436,7 @@ public sealed class SsrAutoPrewarmTests
         private int _calls;
         public DateTimeOffset? NextAttempt => clock.GetUtcNow().AddSeconds(5);
         public ValueTask<ISsrPrewarmLease?> AcquireAsync(string mount, Uri origin, string path, CancellationToken token) =>
-            new(++_calls == 1 ? null : this);
+            new(++_calls % 2 == 1 ? null : this);
         public ValueTask<bool> PublishAsync(InertiaCacheKey key, byte[] entry, TimeSpan expiration, CancellationToken token) => throw new NotSupportedException();
         public ValueTask CompleteAsync(DateTimeOffset nextAttempt, CancellationToken token) => throw new NotSupportedException();
         public ValueTask DisposeAsync() => default;

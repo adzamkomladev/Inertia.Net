@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Inertia.Net.Benchmarks;
 
 /// <summary>
-/// <c>--feature-probe</c>: the per-request cost of the 1.6-1.9 features. The 20-prop page with five head tags (HTML and JSON), five
+/// <c>--feature-probe</c>: the per-request cost of the 1.6-1.9 features. The 20-prop page with five head tags (HTML and JSON) and with a CSP nonce, five
 /// lazy props with and without <c>.Live(evt)</c>, resolving a typed live-channel authorizer as the hub does per invocation (in a new
 /// scope, and the options' factory alone), the hub's origin check for an origin third in <c>AllowedOrigins</c>, what the MVC Razor root view adds around
 /// the view, and a GET
@@ -29,6 +29,8 @@ internal static class FeatureProbe
         var version = BenchApp.Version(services);
         var json = BenchApp.CreateContext(services, "/users", (InertiaHeaders.Inertia, "true"), (InertiaHeaders.Version, version));
         var html = BenchApp.CreateContext(services);
+        var nonceServices = BenchApp.CreateServices(o => o.CspNonce = static _ => "cmFuZG9tLW5vbmNl");
+        var nonce = BenchApp.CreateContext(nonceServices);
 
         if (check)
         {
@@ -37,6 +39,7 @@ internal static class FeatureProbe
                 ("html head", html, c => WithHead().ExecuteAsync(c)),
                 ("json head", json, c => WithHead().ExecuteAsync(c)),
                 ("json live", json, c => Render(BenchApp.Component, LiveProps(live: true)).ExecuteAsync(c)),
+                ("html nonce", nonce, c => Render(BenchApp.Component, BenchApp.Props20()).ExecuteAsync(c)),
             })
             {
                 context.Response.Body = new MemoryStream();
@@ -76,6 +79,7 @@ internal static class FeatureProbe
         for (var repetition = 1; repetition <= 3; repetition++)
         {
             await MeasureAsync(repetition, "html", 50000, html, c => Render(BenchApp.Component, BenchApp.Props20()).ExecuteAsync(c));
+            await MeasureAsync(repetition, "html nonce", 50000, nonce, c => Render(BenchApp.Component, BenchApp.Props20()).ExecuteAsync(c));
             await MeasureAsync(repetition, "html head", 50000, html, c => WithHead().ExecuteAsync(c));
             await MeasureAsync(repetition, "json", 50000, json, c => Render(BenchApp.Component, BenchApp.Props20()).ExecuteAsync(c));
             await MeasureAsync(repetition, "json head", 50000, json, c => WithHead().ExecuteAsync(c));

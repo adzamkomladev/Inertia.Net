@@ -9,7 +9,6 @@ internal sealed partial class DevToolsCapture
 {
     internal const int MaxPaths = 512, MaxPathLength = 256;
     internal DevToolsRecorder? Recorder { get; init; }
-    internal bool MetricsOnly { get; init; }
     internal bool Partial { get; set; }
     internal string? RenderOutcome { get; set; }
     private readonly Dictionary<string, Work> _work = new(StringComparer.Ordinal);
@@ -75,18 +74,20 @@ internal sealed partial class DevToolsCapture
     internal void Cache(ReadOnlySpan<char> path, PropSource source, bool stale)
     {
         if (Find(path) is not { } work) return;
-        work.Layer = source switch
-        {
-            PropSource.Loader => "loader",
-            PropSource.Local => "local",
-            PropSource.Memory => "memory",
-            PropSource.Joined => "joined",
-            _ => "store",
-        };
+        work.Layer = LayerName(source);
         work.Outcome = source == PropSource.Loader ? "miss" : stale ? "stale" : "fresh";
         if (source == PropSource.Loader && work.Lazy) Loaded(path);
         if (work.Duration <= 0) RecordDuration(path, Stopwatch.GetElapsedTime(work.Started));
     }
+
+    internal static string LayerName(PropSource source) => source switch
+    {
+        PropSource.Loader => "loader",
+        PropSource.Local => "local",
+        PropSource.Memory => "memory",
+        PropSource.Joined => "joined",
+        _ => "store",
+    };
 
     // Measure the final buffer, including compact HTML escapes and raw converters. No getter, reserialization or body copy.
     internal void Measure(ReadOnlySpan<byte> page)
@@ -138,18 +139,19 @@ internal sealed partial class DevToolsCapture
                     var candidate = path.Length == 0 ? name : path + "." + name;
                     if (_work.ContainsKey(candidate)) child = candidate;
                 }
+
+                // An untracked top-level value: nothing below it is tracked, and no tracked parent needs to know whether it is redacted.
+                if (child is null && path is { Length: 0 })
+                {
+                    reader.Skip();
+                    continue;
+                }
                 sensitive |= MeasureValue(ref reader, child);
             }
         }
         if (!sensitive && path is { Length: > 0 } && Find(path) is { } work)
             work.Bytes = reader.BytesConsumed - start;
         return sensitive;
-    }
-
-    internal void RecordMetrics(InertiaMetrics metrics, string? mount)
-    {
-        foreach (var work in _work.Values)
-            metrics.PropWork(mount, work.Skip ?? "included", work.Layer, work.Outcome, work.Lazy, work.Bytes, work.Loaders, work.Duration);
     }
 
     internal void WriteWork(Utf8JsonWriter writer)

@@ -9,9 +9,9 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.14.0** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.14.1** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
-Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find a task. For [v1.14.0](https://github.com/adzamkomladev/Inertia.Net/releases/tag/v1.14.0), see the [upgrade notes](CHANGELOG.md#1140---2026-12-16) and the [SSR cache guide](https://inertia-dotnet.temtem.dev/docs/ssr-cache). The examples use Inertia.js 3.11.0.
+Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find a task. For v1.14.1, see the [upgrade notes](CHANGELOG.md#1141---2026-12-17) and the [SSR cache guide](https://inertia-dotnet.temtem.dev/docs/ssr-cache). The examples use Inertia.js 3.11.0.
 
 <a id="implementation-tasks"></a>
 
@@ -47,7 +47,7 @@ Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.0
+dotnet new install Inertia.Net.Templates@1.14.1
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -261,7 +261,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.0
+dotnet new install Inertia.Net.Templates@1.14.1
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -450,22 +450,22 @@ For Minimal APIs, install only `Inertia.Net` to get started. Add the MVC or Fast
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.0
-dotnet add package Inertia.Net.Mvc --version 1.14.0 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.14.0 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.0 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.14.0 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.0 # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.14.0 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.14.0 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.14.0 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.14.0 # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.0 # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.14.0      # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.0 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.14.1
+dotnet add package Inertia.Net.Mvc --version 1.14.1 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.14.1 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.1 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.14.1 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.14.1 # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.14.1 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.14.1 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.14.1 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.14.1 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.1 # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.14.1      # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.1 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.14.0` for all Inertia.Net packages. Inertia.Net 1.14.0 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.14.1` for all Inertia.Net packages. Inertia.Net 1.14.1 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 
@@ -941,7 +941,9 @@ builder.AddDotnetProject("web", "../Web/Web.csproj") // or AddProject<Projects.W
 ```
 
 The app receives `Inertia__Vite__DevServerUrl`. Inertia.Net reads the configuration key `Inertia:Vite:DevServerUrl` as
-`o.Vite.DevServerUrl` when code leaves it unset (default mount only), so any orchestrator or environment can set it. With the URL set,
+`o.Vite.DevServerUrl` when code leaves it unset (default mount only), so any orchestrator or environment can set it. It is read in the
+Development environment only (the usual launch profile sets it): elsewhere the app logs a warning at startup and ignores it, so a
+leftover variable never makes production pages load scripts from another origin. A value set in code applies in any environment. With the URL set,
 the app never starts a dev server of its own, so `o.Vite.StartDevServer` can stay on for plain `dotnet watch`. The app waits for Vite
 to start, and with SSR enabled, Vite also renders the first visits. `WithInertiaVite(appDirectory, runScriptName, configureVite)`
 takes another directory, another script, or configures the Vite resource (`vite => vite.WithPnpm()`). `aspire publish` adds nothing:
@@ -1809,7 +1811,8 @@ await live.PublishAsync(OrderEvents.Updated(order.Id), new { order = OrderDto.Fr
 - **Every subscriber of the channel receives the same values.** Only publish values that everyone allowed on the channel may see.
   Otherwise, publish without values, so that each client reloads its own data.
 - `exceptSocketId` leaves one connection out. The client sends its socket id in the `X-Socket-Id` header. Read the id with
-  `HttpContext.InertiaRequest().SocketId`. The client supplies this id, so Inertia.Net only ever uses it to exclude a connection.
+  `HttpContext.InertiaRequest().SocketId`. The client supplies this id, so Inertia.Net only ever uses it to exclude a connection. An id longer than 64 characters,
+  or with characters other than ASCII letters, digits, `-`, `_`, `.` and `:`, reads as null.
 - A [cached](#cached-props) live prop reloads the cached value. Remove the cached value with `IInertiaCache` before you publish.
 - **Channels with many subscribers:** a publish without values makes every subscriber reload at once. Publish values when
   everyone may see them. Otherwise make the prop `.Cache(...)` and call `RemovePropAsync` before publishing: the first reload fills
@@ -2206,7 +2209,7 @@ builder.Services.AddInertia(o => o.State.RememberPreviousUrl = true);
 
 `Back()` and the middleware's empty-response redirect check the same-host `Referer` first, then the remembered URL, then the fallback. `context.Inertia().PreviousUrl` reads the remembered URL. It returns `null` when the option is disabled, or when the URL is absent or invalid. The remembered URL is user-controlled input, and it is validated as a relative path.
 
-Only successful page GET renders with status 200 are remembered, including initial HTML visits. Partial reloads, prefetches, Precognition, non-GET requests and error pages are excluded. The value is the relative `PathBase + Path + QueryString`, without scheme or host. It is stored in the plain `.Inertia.Previous` session cookie. The cookie is `HttpOnly`, `SameSite=Lax`, `Path=/` and essential, and `Secure` follows `o.State.CookieSecurePolicy`. The cookie is written only when the URL changes. Set `o.State.PreviousUrlCookieName` to change the cookie name. The name must differ from `o.State.CookieName`.
+Only successful page GET renders with status 200 are remembered, including initial HTML visits. Partial reloads, prefetches, Precognition, non-GET requests and error pages are excluded. The value is the relative `PathBase + Path + QueryString`, without scheme or host. It is stored in the plain `.Inertia.Previous` session cookie. The cookie is `HttpOnly`, `SameSite=Lax`, `Path=/` and essential, and `Secure` follows `o.State.CookieSecurePolicy`. The cookie is written only when the URL changes. A URL whose cookie value would exceed 2,048 characters is not remembered, and a longer cookie value is ignored. Set `o.State.PreviousUrlCookieName` to change the cookie name. The name must differ from `o.State.CookieName`.
 
 This cookie is used with both cookie and session state stores. The remembered URL is **per browser, not per tab**: the most recent page render wins across tabs. The `Referer` still takes precedence when available.
 
@@ -2758,7 +2761,13 @@ builder.Services.AddOpenTelemetry()
 | `inertia.ssr.circuit.transitions` | counter | `inertia.ssr.endpoint`, `to` |
 | `inertia.ssr.process.restarts` | counter | `cause` (`exit`, `liveness`) |
 | `inertia.props.rescued` | counter | |
+| `inertia.props.decisions` | counter | `inertia.prop.input` (`eager`, `loader`), `inertia.prop.reason` (`included`, `only`, `except`, `deferred`, `optional`, `once`, `rescued`), `inertia.cache.layer`, `outcome` |
+| `inertia.props.loaders` | counter | as `inertia.props.decisions` |
+| `inertia.props.size` (By) | histogram | as `inertia.props.decisions` |
+| `inertia.props.duration` (s) | histogram | as `inertia.props.decisions` |
 | `inertia.cache.refresh.dropped` | counter | `inertia.cache.kind` (`prop`, `ssr`) |
+
+The `inertia.props.*` instruments observe each top-level prop once per render, without its name. A prop's size is the JSON the writer produced for its value, children included, before `<` is escaped in an HTML page. Its loaders, duration and cache layer cover the loaders, shared factory and cached props below it. Decisions with the same tags are added once per render.
 
 Tag values are bounded: they contain no URLs, component names or user data. The `inertia.render` activity carries `inertia.component`. Each loader that runs gets a child `inertia.prop` activity tagged `inertia.prop` with the prop's path, so a trace shows which loader is slow; `Parallel()` loaders overlap under the render. The `inertia.ssr` activity carries `inertia.ssr.endpoint`, `inertia.ssr.outcome` and `inertia.ssr.reason`. Nothing is recorded unless a listener is attached.
 
@@ -3065,11 +3074,16 @@ builder.Services.AddOutputCache();
 // ...
 app.UseInertia();
 app.UseInertiaAntiforgery(o => o.CookieRefresh = XsrfCookieRefresh.Lazy); // if used: before UseOutputCache
-app.UseOutputCache();   // after UseInertia
+app.UseAuthentication(); // if used: before UseOutputCache
+app.UseAuthorization();
+app.UseOutputCache();   // after UseInertia and authentication
 app.MapGet("/pricing", () => Render("Pricing", pricing)).CacheInertiaOutput(TimeSpan.FromMinutes(5), "pricing");
 ```
 
 The output cache's own rules still apply: only GET and HEAD, only anonymous requests, only `200` responses without `Set-Cookie`.
+Put `UseOutputCache()` after `UseAuthentication()` and `UseAuthorization()`: before them, a signed-in visitor can be served the cached
+anonymous page. The Inertia policies never look up or store a response when any identity on `HttpContext.User` is authenticated,
+including a second scheme next to an anonymous primary identity, or a user authenticated by middleware that runs after the cache.
 With `UseInertiaAntiforgery()`, set `CookieRefresh = Lazy` or every GET sets the XSRF cookie and nothing is stored, and call it
 before `UseOutputCache()`: a cache hit skips the middleware after it, so a first-time visitor would get no token. Entries are also
 keyed on the server's asset version, so the reload after a deploy gets fresh HTML. Evict by tag with
@@ -3756,7 +3770,7 @@ configuration too, because build-time generation cannot run an arbitrary runtime
 | `BuildDirectory` | `"build"` | Vite output directory under `PublicDirectory`; also the URL prefix. |
 | `ManifestPath` | `null` | Manifest path relative to the content root. `null` means `{PublicDirectory}/{BuildDirectory}/.vite/manifest.json` first, then `manifest.json`. |
 | `HotFilePath` | `null` | Hot file relative to the content root. `null` means `{PublicDirectory}/hot`. Read in Development only. |
-| `DevServerUrl` | `null` | Dev server origin, for example `http://localhost:5173`. When set, dev tags always render and the hot file is ignored. Read from the configuration key `Inertia:Vite:DevServerUrl` when left null (default mount). |
+| `DevServerUrl` | `null` | Dev server origin, for example `http://localhost:5173`. When set, dev tags always render and the hot file is ignored. Read from the configuration key `Inertia:Vite:DevServerUrl` when left null (default mount, Development only). |
 | `AssetBaseUrl` | `null` | Replaces `{PathBase}/{BuildDirectory}` as the URL prefix of built assets (CDN). |
 | `Prefetch` | `None` | `Waterfall` or `Aggressive`: prefetch the code-split chunks after load. |
 | `PrefetchConcurrency` | `3` | Number of chunks that `Waterfall` downloads at a time. |

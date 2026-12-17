@@ -17,12 +17,16 @@ namespace Inertia.Net;
 /// </summary>
 public sealed class ViteAssets
 {
-    private const int MaxCachedTagSets = 256;
+    // At least this many tag sets are cached; a manifest with more chunks gets room for each of them as a page module.
+    private const int MinCachedTagSets = 256;
     private const int MaxPageImportReferences = 256;
     private static readonly SearchValues<char> InvalidOriginCharacters = SearchValues.Create("'\"<>\\ ");
 
-    // Marks where a nonce attribute goes in a cached tag set. Never produced by the encoded URLs around it.
-    private const char NonceMarker = '\u0001';
+    // Mark where a nonce attribute and the request path base (HTML- or JSON-encoded) go in a cached tag set. Never produced by the
+    // encoded URLs around them.
+    internal const char NonceMarker = '\u0001';
+    internal const char HtmlPathBaseMarker = '\u0002';
+    internal const char JsonPathBaseMarker = '\u0003';
 
     private readonly ViteOptions _options;
     private readonly Func<HttpContext, string?>? _nonce;
@@ -79,43 +83,64 @@ public sealed class ViteAssets
     internal byte[] RenderTagsUtf8(HttpContext context, string[] entries, string key, string? component = null)
     {
         ArgumentNullException.ThrowIfNull(context);
+        var nonce = CspNonce.Resolve(_nonce, context);
+        return RenderTagSet(context, entries, key, component, nonce).With(nonce, context.Request.PathBase.ToUriComponent());
+    }
+
+    /// <summary>The request's CSP nonce from <see cref="InertiaOptions.CspNonce"/>, checked; null when there is none.</summary>
+    internal string? ResolveNonce(HttpContext context) => CspNonce.Resolve(_nonce, context);
+
+    /// <summary>
+    /// The tags for <paramref name="entries"/> as a <see cref="TagSet"/> to write with <paramref name="nonce"/>, the request's nonce
+    /// already resolved (<see cref="ResolveNonce"/>), so it is not resolved again and no per-request copy of the tags is made.
+    /// </summary>
+    internal TagSet RenderTagSet(HttpContext context, string[] entries, string key, string? component, string? nonce)
+    {
+        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(entries);
         if (entries.Length == 0)
         {
             throw new ArgumentException("At least one Vite entry is required.", nameof(entries));
         }
 
-        var nonce = CspNonce.Resolve(_nonce, context);
         if (DevOrigin() is { } origin)
         {
-            return Encoding.UTF8.GetBytes(RenderDev(origin, entries, CspNonce.Attribute(nonce)));
+            return TagSet.Plain(Encoding.UTF8.GetBytes(RenderDev(origin, entries, CspNonce.Attribute(nonce))));
         }
 
         var manifest = LoadManifest();
         var pageModule = component is null ? null : _options.PageModule?.Invoke(component);
         if (pageModule is not null && !manifest.Chunks.ContainsKey(pageModule)) pageModule = null;
-        // A fixed AssetBaseUrl makes the tags independent of the request path base, so every path base shares one cached set.
-        var pathBase = _options.AssetBaseUrl is null ? context.Request.PathBase.ToUriComponent() : "";
+        // The tags are cached with a placeholder for the request path base, so path bases (and their casing) share one set.
+        // A fixed AssetBaseUrl makes the tags independent of the request path base.
         var prefetchPage = _options.Prefetch != VitePrefetch.None && _options.PrefetchEntriesForPage is not null ? component : null;
-        var cacheKey = (key, pathBase, pageModule, prefetchPage);
+        var cacheKey = (key, pageModule, prefetchPage);
         if (!manifest.Rendered.TryGetValue(cacheKey, out var tags))
         {
-            var prefix = _options.AssetBaseUrl?.TrimEnd('/') ?? $"{pathBase}/{_options.BuildDirectory.Trim('/')}";
-            tags = TagSet.Create(RenderProduction(manifest, entries, prefix, pageModule, prefetchPage), NonceMarker);
-            if (manifest.Rendered.Count < MaxCachedTagSets)
-            {
-                manifest.Rendered[cacheKey] = tags;
-            }
+            var prefix = _options.AssetBaseUrl?.TrimEnd('/') ?? $"/{_options.BuildDirectory.Trim('/')}";
+            tags = TagSet.Create(RenderProduction(manifest, entries, prefix, _options.AssetBaseUrl is null, pageModule, prefetchPage), NonceMarker);
+            // Never stop caching: an unexpected number of keys starts the cache over.
+            if (manifest.Rendered.Count >= Math.Max(MinCachedTagSets, manifest.Chunks.Count * 2)) manifest.Rendered.Clear();
+            manifest.Rendered[cacheKey] = tags;
         }
 
-        return tags.With(nonce);
+        return tags;
     }
+
+    internal int CachedTagSets => LoadManifest().Rendered.Count;
 
     internal byte[] RenderReactRefreshUtf8(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        return DevOrigin() is null ? [] : RenderReactRefreshUtf8(context, CspNonce.Resolve(_nonce, context));
+    }
+
+    /// <summary>The React Fast Refresh preamble with the request's already resolved <paramref name="nonce"/>.</summary>
+    internal byte[] RenderReactRefreshUtf8(HttpContext context, string? nonce)
+    {
+        ArgumentNullException.ThrowIfNull(context);
         return DevOrigin() is { } origin
-            ? Encoding.UTF8.GetBytes($"<script type=\"module\"{CspNonce.Attribute(CspNonce.Resolve(_nonce, context))}>import RefreshRuntime from '{origin}/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$ = () => {{}};window.$RefreshSig$ = () => (type) => type;window.__vite_plugin_react_preamble_installed__ = true;</script>\n")
+            ? Encoding.UTF8.GetBytes($"<script type=\"module\"{CspNonce.Attribute(nonce)}>import RefreshRuntime from '{origin}/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$ = () => {{}};window.$RefreshSig$ = () => (type) => type;window.__vite_plugin_react_preamble_installed__ = true;</script>\n")
             : [];
     }
 
@@ -132,11 +157,12 @@ public sealed class ViteAssets
     }
 
     // The tags, with a NonceMarker wherever a nonce attribute goes.
-    private string RenderProduction(ManifestState manifest, string[] entries, string prefix, string? pageModule, string? prefetchPage)
+    // With pathBase, the request path base goes before the prefix: HtmlPathBaseMarker in attributes, JsonPathBaseMarker in the script.
+    private string RenderProduction(ManifestState manifest, string[] entries, string prefix, bool pathBase, string? pageModule, string? prefetchPage)
     {
         var html = new StringBuilder();
         var emitted = new HashSet<string>(StringComparer.Ordinal);
-        var encodedPrefix = HtmlEncoder.Default.Encode(prefix);
+        var encodedPrefix = (pathBase ? HtmlPathBaseMarker.ToString() : "") + HtmlEncoder.Default.Encode(prefix);
         var marker = NonceMarker.ToString();
         var loaded = new List<ViteManifestChunk>();
         // With Integrity, a file's hash from the chunk that emits it (a CSS file only has one when it is its own manifest entry).
@@ -214,7 +240,7 @@ public sealed class ViteAssets
             && PrefetchFiles(manifest, loaded, emitted, prefetchPage) is { Count: > 0 } files)
         {
             var concurrency = _options.Prefetch == VitePrefetch.Aggressive ? files.Count : Math.Min(files.Count, _options.PrefetchConcurrency);
-            AppendPrefetch(html, [.. files.Select(file => $"{prefix}/{file}")], concurrency, marker);
+            AppendPrefetch(html, [.. files.Select(file => $"{prefix}/{file}")], concurrency, marker, pathBase);
         }
 
         return html.ToString();
@@ -322,10 +348,13 @@ public sealed class ViteAssets
 
     // After the load event, appends low-priority <link rel="prefetch"> elements, `concurrency` at a time: each finished or failed
     // download starts the next. The links carry the script's nonce, for policies that govern prefetches too.
-    private static void AppendPrefetch(StringBuilder html, string[] urls, int concurrency, string marker)
+    private static void AppendPrefetch(StringBuilder html, string[] urls, int concurrency, string marker, bool pathBase)
     {
         // A JSON array with the default encoder: '<', '>', '&' and quotes are escaped, so it cannot close the script element.
         var list = JsonSerializer.Serialize(urls, InertiaJsonContext.Default.StringArray);
+        // Every URL starts with the prefix, so a path base goes right after each opening quote (the encoder escapes quotes in values).
+        if (pathBase)
+            list = list.Replace("[\"", "[\"" + JsonPathBaseMarker, StringComparison.Ordinal).Replace(",\"", ",\"" + JsonPathBaseMarker, StringComparison.Ordinal);
         html.Append("<script").Append(marker).Append(">(()=>{const n=document.currentScript?.nonce,q=").Append(list)
             .Append(";const next=()=>{if(navigator.connection?.saveData)return;const h=q.shift();if(!h)return;const l=document.createElement('link');l.rel='prefetch';l.href=h;")
             .Append("l.fetchPriority='low';if(n)l.nonce=n;l.onload=l.onerror=next;document.head.append(l)};")
@@ -464,7 +493,7 @@ public sealed class ViteAssets
 
         public required Dictionary<string, ViteManifestChunk> Chunks { get; init; }
 
-        public ConcurrentDictionary<(string Entries, string PathBase, string? PageModule, string? PrefetchPage), TagSet> Rendered { get; } = new();
+        public ConcurrentDictionary<(string Entries, string? PageModule, string? PrefetchPage), TagSet> Rendered { get; } = new();
 
         public static ManifestState Load(string path)
         {
@@ -475,47 +504,123 @@ public sealed class ViteAssets
     }
 }
 
-/// <summary>Pre-rendered tags: the bytes without a nonce, and the pieces between the places a nonce attribute goes.</summary>
+/// <summary>
+/// Pre-rendered tags: the bytes without a nonce or path base, and the pieces between the places a nonce attribute or the request
+/// path base goes.
+/// </summary>
 internal sealed class TagSet
 {
     private readonly byte[] _plain;
     private readonly byte[][] _parts;
+    // What goes between part i and part i + 1.
+    private readonly char[] _markers;
+    private readonly bool _pathBase;
+    // The tags for the last path base without a nonce: an app normally has one, so they are not assembled per render.
+    private Rendering? _last;
 
-    private TagSet(byte[] plain, byte[][] parts)
+    private TagSet(byte[] plain, byte[][] parts, char[] markers)
     {
         _plain = plain;
         _parts = parts;
+        _markers = markers;
+        _pathBase = markers.AsSpan().ContainsAny(ViteAssets.HtmlPathBaseMarker, ViteAssets.JsonPathBaseMarker);
     }
 
-    public static TagSet Create(string html, char marker) => new(
-        Encoding.UTF8.GetBytes(html.Replace(marker.ToString(), "", StringComparison.Ordinal)),
-        [.. html.Split(marker).Select(Encoding.UTF8.GetBytes)]);
+    public static TagSet Plain(byte[] html) => new(html, [html], []);
+    internal byte[][] Parts => _parts;
+    internal bool InsertsNonce(int index) => _markers[index] == ViteAssets.NonceMarker;
 
-    /// <summary>The tags, with <c>nonce="..."</c> where it goes when <paramref name="nonce"/> (already checked) is set.</summary>
-    public byte[] With(string? nonce)
+    public void Write(IBufferWriter<byte> writer, string? nonce, string pathBase)
     {
-        if (nonce is null || _parts.Length == 1)
+        if (nonce is null || (_pathBase && pathBase.Length != 0))
         {
-            return _plain;
+            writer.Write(With(nonce, pathBase));
+            return;
         }
 
-        var attribute = Encoding.ASCII.GetBytes(CspNonce.Attribute(nonce));
-        var result = new byte[_plain.Length + (attribute.Length * (_parts.Length - 1))];
+        writer.Write(_parts[0]);
+        for (var i = 0; i < _markers.Length; i++)
+        {
+            if (InsertsNonce(i))
+            {
+                writer.Write(" nonce=\""u8);
+                Encoding.ASCII.GetBytes(nonce, writer);
+                writer.Write("\""u8);
+            }
+            writer.Write(_parts[i + 1]);
+        }
+    }
+
+    public static TagSet Create(string html, char nonceMarker)
+    {
+        ReadOnlySpan<char> markers = [nonceMarker, ViteAssets.HtmlPathBaseMarker, ViteAssets.JsonPathBaseMarker];
+        var parts = new List<byte[]>();
+        var between = new List<char>();
+        var plain = new StringBuilder(html.Length);
+        var rest = html.AsSpan();
+        int index;
+        while ((index = rest.IndexOfAny(markers)) >= 0)
+        {
+            parts.Add(Encoding.UTF8.GetBytes(rest[..index].ToString()));
+            plain.Append(rest[..index]);
+            between.Add(rest[index]);
+            rest = rest[(index + 1)..];
+        }
+
+        parts.Add(Encoding.UTF8.GetBytes(rest.ToString()));
+        plain.Append(rest);
+        return new(Encoding.UTF8.GetBytes(plain.ToString()), [.. parts], [.. between]);
+    }
+
+    /// <summary>
+    /// The tags, with <c>nonce="..."</c> where it goes when <paramref name="nonce"/> (already checked) is set, and
+    /// <paramref name="pathBase"/> (URI-encoded) before each asset URL.
+    /// </summary>
+    public byte[] With(string? nonce, string pathBase)
+    {
+        if (!_pathBase || pathBase.Length == 0)
+        {
+            if (nonce is null || _markers.Length == 0) return _plain;
+            pathBase = "";
+        }
+        else if (nonce is null && Volatile.Read(ref _last) is { } last && string.Equals(last.PathBase, pathBase, StringComparison.Ordinal))
+        {
+            return last.Bytes;
+        }
+
+        var attribute = nonce is null ? [] : Encoding.ASCII.GetBytes(CspNonce.Attribute(nonce));
+        byte[] html = [], json = [];
+        if (pathBase.Length > 0)
+        {
+            html = Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(pathBase));
+            var quoted = JsonSerializer.Serialize(pathBase, InertiaJsonContext.Default.String);
+            json = Encoding.UTF8.GetBytes(quoted[1..^1]);
+        }
+
+        var length = _plain.Length;
+        foreach (var marker in _markers) length += Insert(marker).Length;
+        var result = new byte[length];
         var written = 0;
         for (var i = 0; i < _parts.Length; i++)
         {
             if (i > 0)
             {
-                attribute.CopyTo(result, written);
-                written += attribute.Length;
+                var insert = Insert(_markers[i - 1]);
+                insert.CopyTo(result, written);
+                written += insert.Length;
             }
 
             _parts[i].CopyTo(result, written);
             written += _parts[i].Length;
         }
 
+        if (nonce is null) Volatile.Write(ref _last, new Rendering(pathBase, result));
         return result;
+
+        byte[] Insert(char marker) => marker == ViteAssets.HtmlPathBaseMarker ? html : marker == ViteAssets.JsonPathBaseMarker ? json : attribute;
     }
+
+    private sealed record Rendering(string PathBase, byte[] Bytes);
 }
 
 /// <summary>One entry of the Vite manifest.</summary>

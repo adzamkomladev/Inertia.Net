@@ -19,4 +19,7 @@
     <ProjectReference Include="..\..\src\Inertia.Net.Analyzers\Inertia.Net.Analyzers.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../CacheRemovalContract.cs" Link="CacheRemovalContract.cs" />
+  </ItemGroup>
 </Project>

@@ -286,6 +286,57 @@ public sealed class PaginationTests
         Assert.DoesNotContain(fixture.Sql.Commands, sql => sql.Contains("COUNT", StringComparison.OrdinalIgnoreCase));
     }
 
+    // A provider can refuse a decoded value as a parameter (Npgsql: a local DateTime for timestamptz). The library only writes values
+    // read from the column, so such a cursor was edited by hand: it loads the first page, not a 500. Without a cursor, errors surface.
+    [Fact]
+    public async Task A_cursor_value_the_provider_rejects_loads_the_first_page_on_every_path()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var refuse = true;
+        fixture.Sql.OnReader = () =>
+        {
+            if (refuse && fixture.Sql.Parameters.Values.Any(v => v is DateTime { Kind: DateTimeKind.Local }))
+                throw new InvalidCastException("Cannot write DateTime with Kind=Local.") { Source = "Npgsql" };
+        };
+        string Cursor(params object[] values) => Base64UrlTextEncoder.Encode(System.Text.Encoding.UTF8.GetBytes(
+            System.Text.Json.JsonSerializer.Serialize(new object[] { "a" }.Concat(values).ToArray())));
+        var single = Cursor("2026-01-02T00:00:00+02:00");
+        var composite = Cursor("2026-01-02T00:00:00+02:00", 5);
+        var rows = fixture.Db.Rows;
+        void AssertFirst(CursorPage<Row> page)
+        {
+            Assert.Equal([1, 2, 3], page.Data.Select(row => row.Id));
+            Assert.Null(page.PreviousCursor);
+            Assert.NotNull(page.NextCursor);
+        }
+
+        AssertFirst(await rows.ToCursorPageAsync(row => row.CreatedAt, new CursorRequest(single, 3), ct: Ct));
+        AssertFirst(await rows.ToCursorPageAsync(row => row.CreatedAt, row => row.Id, new CursorRequest(composite, 3), ct: Ct));
+        AssertFirst(await rows.ToCursorPageAsync(new CursorOrder<Row>().Ascending(row => row.CreatedAt).Ascending(row => row.Id),
+            new CursorRequest(composite, 3), ct: Ct));
+        AssertFirst(await rows.ToCursorPageWithComparisonAsync(row => row.CreatedAt, row => row.Id, new CursorRequest(composite, 3),
+            (left, leftId, right, rightId) => left > right || (left == right && leftId > rightId), ct: Ct));
+        var pager = InertiaCompiledPager.CreateCursor((Database db, int min) => db.Rows.Where(row => row.Id >= min),
+            row => row.CreatedAt, row => row.Id);
+        AssertFirst(await pager.ToCursorPageAsync(fixture.Db, 1, new CursorRequest(composite, 3), ct: Ct));
+
+        // A cursor the library wrote is still followed.
+        var first = await rows.ToCursorPageAsync(row => row.CreatedAt, row => row.Id, new CursorRequest(null, 3), ct: Ct);
+        Assert.Equal([4, 5, 6], (await rows.ToCursorPageAsync(row => row.CreatedAt, row => row.Id,
+            new CursorRequest(first.NextCursor, 3), ct: Ct)).Data.Select(row => row.Id));
+
+        // Other failures, and failures without a cursor, are not hidden.
+        fixture.Sql.OnReader = () =>
+        {
+            if (fixture.Sql.Parameters.Values.Any(v => v is DateTime)) throw new InvalidCastException("model");
+        };
+        await Assert.ThrowsAsync<InvalidCastException>(() => rows.ToCursorPageAsync(row => row.CreatedAt, new CursorRequest(single, 3), ct: Ct));
+        fixture.Sql.OnReader = () => throw new InvalidCastException("model");
+        await Assert.ThrowsAsync<InvalidCastException>(() => rows.ToCursorPageAsync(row => row.Id, new CursorRequest(null, 3), ct: Ct));
+        await Assert.ThrowsAsync<InvalidCastException>(() => rows.ToCursorPageAsync(row => row.CreatedAt, new CursorRequest(single, 3), ct: Ct));
+        refuse = false;
+    }
+
     [Fact]
     public async Task Cursor_orders_with_mixed_directions_and_three_keys_walk_forward_and_back_in_order()
     {
@@ -602,10 +653,10 @@ public sealed class PaginationTests
             InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
             Commands.Add(command.CommandText);
-            OnReader?.Invoke();
             Parameters.Clear();
             foreach (DbParameter parameter in command.Parameters)
                 Parameters[parameter.ParameterName.TrimStart('@')] = parameter.Value;
+            OnReader?.Invoke();
             return ValueTask.FromResult(result);
         }
     }

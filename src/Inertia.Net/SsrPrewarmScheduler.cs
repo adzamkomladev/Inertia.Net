@@ -31,6 +31,7 @@ internal sealed class SsrPrewarmScheduler
         internal int Failures;
         internal bool Confirmed;
         internal bool Running;
+        internal bool Attempted;
         internal string Last = "pending";
         internal DateTimeOffset? Next;
     }
@@ -175,7 +176,15 @@ internal sealed class SsrPrewarmScheduler
             try
             {
                 if (!attempt.IsCurrent) return;
-                await _visit(target, attempt, token);
+                // A page that ignores cancellation must not hold a PrewarmConcurrency slot (or shutdown) after the deadline.
+                var visit = _visit(target, attempt, token);
+                try { await visit.WaitAsync(token); }
+                catch (OperationCanceledException) when (!visit.IsCompleted)
+                {
+                    _ = visit.ContinueWith(static abandoned => _ = abandoned.Exception, CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    throw;
+                }
                 token.ThrowIfCancellationRequested();
                 if (attempt.Result is "stored" or "fresh")
                 {
@@ -203,7 +212,8 @@ internal sealed class SsrPrewarmScheduler
         {
             lock (_gate)
             {
-                if (target.Last == "pending" && --_initial == 0) InitialPass.TrySetResult();
+                if (!target.Attempted && --_initial == 0) InitialPass.TrySetResult();
+                target.Attempted = true;
                 if (generation != target.Generation)
                 {
                     outcome = "cleared";
@@ -216,12 +226,18 @@ internal sealed class SsrPrewarmScheduler
                     target.FreshUntil = freshUntil;
                     if (target.Cache.AutoPrewarm) target.Next = next;
                 }
+                else if (outcome == "contention")
+                {
+                    // Another host (or a local refresh) holds the target: neither a failure nor a result. Look again after a local jitter,
+                    // so the peers that lost the lease do not all ask together; by then the holder has usually published its deadline.
+                    if (target.Cache.AutoPrewarm && !stopping.IsCancellationRequested) target.Next = _clock.GetUtcNow() + ContentionDelay(Random.Shared);
+                }
                 else if (target.Cache.AutoPrewarm && !stopping.IsCancellationRequested)
                 {
                     var skipped = outcome is "redirect" or "disabled" or "skipped" or "non-ssr" or "wrong-mount";
                     target.Next = _clock.GetUtcNow() + (skipped ? TimeSpan.FromMinutes(5) : RetryDelay(++target.Failures, Random.Shared));
                 }
-                target.Last = outcome;
+                if (outcome != "contention") target.Last = outcome;
                 target.Running = false;
                 if (target.Next is { } scheduled) _due.Enqueue(target, scheduled);
                 _running--;
@@ -243,6 +259,8 @@ internal sealed class SsrPrewarmScheduler
         var minimum = now.AddMilliseconds(10);
         return (fresh - minimum).Ticks <= early ? minimum : fresh.AddMilliseconds(-Math.Floor(early / TimeSpan.TicksPerMillisecond));
     }
+
+    internal static TimeSpan ContentionDelay(Random random) => TimeSpan.FromMilliseconds(random.Next(1000, 3001));
 
     internal static TimeSpan RetryDelay(int failures, Random random) =>
         TimeSpan.FromMilliseconds(Math.Min(60, 1 << Math.Clamp(failures - 1, 0, 6)) * random.Next(800, 1001));

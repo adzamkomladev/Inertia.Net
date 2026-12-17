@@ -6,10 +6,10 @@ no Node.js or Bun server to install, start, supervise or call over HTTP, so you 
 compiler, so rendering is usually slower than on Node.js: pair it with the response cache. The
 [Embedded SSR docs](https://inertia-dotnet.temtem.dev/docs/embedded-ssr) explain when to choose it and how it works.
 
-For Inertia.Net 1.14.0 and Inertia.js 3.11.0:
+For Inertia.Net 1.14.1 and Inertia.js 3.11.0:
 
 ```sh
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.0
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.1
 ```
 
 The example sets four workers explicitly. The default is half the available processors, bounded to 1–8 workers. Check [worker sizing](https://inertia-dotnet.temtem.dev/docs/embedded-ssr#workers-and-failures), [page modes](https://inertia-dotnet.temtem.dev/docs/ssr-modes) and [render metrics](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics#observability) before tuning.
@@ -89,8 +89,8 @@ Enable `ReloadBundleOnChange` to use newly built bundles in Development. To debu
 
 - `Workers` threads, each with its own QuickJS runtime and context, created from bytecode compiled once at startup. Renders beyond
   them wait for a worker (the gateway's `Ssr.Concurrency` slots and `Ssr.Timeout` bound the wait).
-- `Ssr.Timeout` interrupts a running script; an aborted request does too.
-- A worker replaces its runtime after `RecycleAfterRenders` renders (default 1,000), when the heap is above `MaxHeapBytes`
+- `Ssr.Timeout` interrupts a running script. A disconnect cancels a queued request but lets a running script finish within its deadline.
+- A worker replaces its runtime after about `RecycleAfterRenders` renders (default 1,000, staggered by up to 25%), when the heap is above `MaxHeapBytes`
   (default 64 MiB), and after a render that was interrupted, ran out of memory (`MemoryLimitBytes`, default 256 MiB), left its
   promise pending, or failed with promise jobs still queued. The render's response does not wait for the new runtime.
   Each replacement has the same `StartupTimeout` as the initial load. While workers reload, the engine releases cancelled

@@ -7,6 +7,33 @@ namespace Inertia.Net.Tests;
 public sealed class SsrWorkerTests
 {
     [Fact]
+    public async Task Cancelling_one_warmup_waiter_preserves_the_shared_capture_until_expiry()
+    {
+        var clock = new FakeTimeProvider();
+        var token = TestContext.Current.CancellationToken;
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var captures = 0;
+        using var warmup = new SsrWorkerWarmup(new(), async ct =>
+        {
+            var number = Interlocked.Increment(ref captures);
+            await release.Task.WaitAsync(ct);
+            return BitConverter.GetBytes(number);
+        }, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, clock);
+        var abandoned = warmup.CaptureAsync(caller.Token);
+        var replacement = warmup.CaptureAsync(token);
+        caller.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned);
+        release.SetResult();
+        var page = await replacement;
+        Assert.NotNull(page);
+        Assert.Same(page, await warmup.CaptureAsync(token));
+        Assert.Equal(1, captures);
+        clock.Advance(SsrWorkerWarmup.CaptureLifetime);
+        Assert.Equal(BitConverter.GetBytes(2), await warmup.CaptureAsync(token));
+    }
+
+    [Fact]
     public void Sustained_pressure_grows_only_to_max_active_and_retirement_drains_before_cooldown()
     {
         var clock = new FakeTimeProvider();
@@ -48,11 +75,11 @@ public sealed class SsrWorkerTests
     public async Task One_slot_prioritizes_visitors_but_guarantees_a_refresh_turn()
     {
         var token = TestContext.Current.CancellationToken;
-        using var limiter = new SsrWorkerLimiter(new(), 1, 10);
+        using var limiter = new SsrWorkerLimiter(new(), 1, 9);
         using var running = limiter.AttemptAcquire();
+        var visitors = Enumerable.Range(0, 9).Select(_ => limiter.AcquireAsync(1, token).AsTask()).ToArray();
         Task<System.Threading.RateLimiting.RateLimitLease> refresh;
         using (SsrWorkerWork.Background()) refresh = limiter.AcquireAsync(1, token).AsTask();
-        var visitors = Enumerable.Range(0, 9).Select(_ => limiter.AcquireAsync(1, token).AsTask()).ToArray();
         using var full = await limiter.AcquireAsync(1, token);
         Assert.False(full.IsAcquired);
         Assert.False(refresh.IsCompleted);

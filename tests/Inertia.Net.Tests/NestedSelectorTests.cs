@@ -64,6 +64,30 @@ public sealed class NestedSelectorTests
     }
 
     [Theory]
+    [InlineData(2)]
+    [InlineData(42)] // 252 selectors: indexed
+    public async Task Once_merge_and_live_metadata_of_many_selected_props_follow_the_selection(int selected)
+    {
+        var props = new InertiaProps();
+        for (var i = 0; i < 1000; i++)
+        {
+            var n = i;
+            props[$"once{i}"] = Inertia.Once(() => n);
+            props[$"merge{i}"] = Inertia.Merge(new[] { n });
+            props[$"live{i}"] = Inertia.Prop(() => n).Live(LiveChannel.Public("orders"), "Changed");
+        }
+
+        var keys = Enumerable.Range(0, selected).Select(i => i * 3).SelectMany(i => new[] { $"once{i}", $"merge{i}", $"live{i}" }).ToArray();
+        // Selectors under the props, before them in the header: metadata follows the parent selection, not the children.
+        var only = string.Join(',', keys.Select(k => k + ".deep").Concat(keys));
+        var page = await new Harness().PageAsync(props, c => c.AsPartial(only));
+        Assert.Equal(keys.Where(k => k.StartsWith("once", StringComparison.Ordinal)), page["onceProps"]!.AsObject().Select(p => p.Key));
+        Assert.Equal(keys.Where(k => k.StartsWith("merge", StringComparison.Ordinal)), page["mergeProps"]!.AsArray().Select(p => (string)p!));
+        Assert.Equal(keys.Where(k => k.StartsWith("live", StringComparison.Ordinal)), page["liveProps"]!.AsObject().Select(p => p.Key));
+        Assert.Equal(keys.Length, page["props"]!.AsObject().Count(p => p.Key != "errors"));
+    }
+
+    [Theory]
     [InlineData("root.a.x,root.a!,root.a0", "root.a.x")]
     [InlineData("root.a,root.a.x,root.a", "root.a!,root.a0")]
     [InlineData("root.array.0.id,root.lazy.x,root.a.x", "root.lazy.y,root.fixed")]

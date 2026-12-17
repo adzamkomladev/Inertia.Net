@@ -69,29 +69,25 @@ public sealed class InertiaRootViewContext
         WriteBodyEnd(writer, id);
     }
 
-    internal string WriteBodyStart(IBufferWriter<byte> writer)
+    internal RootElementMarkup WriteBodyStart(IBufferWriter<byte> writer)
     {
-        var id = HtmlEncoder.Default.Encode(RootElementId);
-        writer.Write("<script data-page=\""u8);
-        Write(writer, id);
-        writer.Write("\""u8);
+        var markup = RootElementMarkup.For(RootElementId);
         if (CspNonce is { } nonce)
         {
+            writer.Write(markup.ScriptStart);
             writer.Write(" nonce=\""u8);
             Write(writer, nonce);
-            writer.Write("\""u8);
+            writer.Write("\" type=\"application/json\">"u8);
+        }
+        else
+        {
+            writer.Write(markup.Script);
         }
 
-        writer.Write(" type=\"application/json\">"u8);
-        return id;
+        return markup;
     }
 
-    internal static void WriteBodyEnd(IBufferWriter<byte> writer, string id)
-    {
-        writer.Write("</script><div id=\""u8);
-        Write(writer, id);
-        writer.Write("\"></div>"u8);
-    }
+    internal static void WriteBodyEnd(IBufferWriter<byte> writer, RootElementMarkup markup) => writer.Write(markup.End);
 
     /// <summary>Returns the same markup as <see cref="WriteBody"/> as a string.</summary>
     public string GetBodyHtml()
@@ -104,5 +100,48 @@ public sealed class InertiaRootViewContext
     private static void Write(IBufferWriter<byte> writer, string text)
     {
         Utf8Output.Write(writer, text);
+    }
+}
+
+/// <summary>The markup around the page JSON for one root element id, encoded once (the id is configuration, not request data).</summary>
+internal sealed class RootElementMarkup
+{
+    private static volatile RootElementMarkup? s_last;
+
+    private RootElementMarkup(string id)
+    {
+        Id = id;
+        var encoded = HtmlEncoder.Default.Encode(id);
+        ScriptStart = Encoding.UTF8.GetBytes($"<script data-page=\"{encoded}\"");
+        Script = Encoding.UTF8.GetBytes($"<script data-page=\"{encoded}\" type=\"application/json\">");
+        End = Encoding.UTF8.GetBytes($"</script><div id=\"{encoded}\"></div>");
+    }
+
+    public string Id { get; }
+
+    /// <summary><c>&lt;script data-page="{id}"</c>, before a nonce attribute.</summary>
+    public byte[] ScriptStart { get; }
+
+    /// <summary>The whole opening script tag without a nonce.</summary>
+    public byte[] Script { get; }
+
+    /// <summary><c>&lt;/script&gt;&lt;div id="{id}"&gt;&lt;/div&gt;</c>.</summary>
+    public byte[] End { get; }
+
+    private const int MaxIds = 16;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RootElementMarkup> ById = new(StringComparer.Ordinal);
+
+    // Apps use one id, or one per mount: the last one used is checked first.
+    public static RootElementMarkup For(string id)
+    {
+        var last = s_last;
+        if (last is not null && string.Equals(last.Id, id, StringComparison.Ordinal)) return last;
+        if (!ById.TryGetValue(id, out var markup))
+        {
+            markup = new RootElementMarkup(id);
+            if (ById.Count < MaxIds) ById.TryAdd(id, markup);
+        }
+
+        return s_last = markup;
     }
 }

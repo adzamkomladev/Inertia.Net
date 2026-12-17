@@ -106,9 +106,10 @@ internal sealed partial class SsrNodeProcess(
                 StartupFailure(ssr, "Worker warmup cannot target individual workers behind external SSR URLs.");
             else if (!vite.IsDevServerRunning)
             {
-                ssr.Warmup = _warmup = new(ssr, token => services.GetRequiredService<SsrPrewarmer>().CaptureWorkerPageAsync(ssr, token), _logger, _stopping.Token);
-                // Only StartedAsync has both a built pipeline and the server's actual listening addresses.
-                if (ssr.EngineFactory is not null) return Task.CompletedTask;
+                ssr.Warmup = _warmup = new(ssr, token => services.GetRequiredService<SsrPrewarmer>().CaptureWorkerPageAsync(ssr, token), _logger, stopping: _stopping.Token);
+                // Only StartedAsync has both a built pipeline and the server's actual listening addresses: an engine loads its bundle
+                // now, so it takes renders as soon as the server listens, and its workers warm then.
+                if (ssr.EngineFactory is not null) _warmup.Defer();
             }
         }
         if (ssr.Mode != SsrMode.Disabled && ssr.NodeProcess is null && ssr.EngineFactory is null)
@@ -129,7 +130,9 @@ internal sealed partial class SsrNodeProcess(
         if (ssr.Warmup is null) return;
         if (ssr.EngineFactory is not null)
         {
-            await StartCoreAsync(cancellationToken);
+            // Preferred: a cold worker still renders; the warmup failure is already logged.
+            if (!await WarmEngineAsync(ssr, cancellationToken) && ssr.Mode == SsrMode.Required)
+                StartupFailure(ssr, "Embedded SSR worker warmup failed.");
             return;
         }
 
@@ -144,6 +147,27 @@ internal sealed partial class SsrNodeProcess(
     }
 
     private bool _warmRestarts;
+
+    // Releases the engine's workers, which render the batch page on their own threads, and waits for them.
+    private async Task<bool> WarmEngineAsync(SsrOptions ssr, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, _stopping.Token);
+        // One deadline for the anonymous request, one for the renders.
+        deadline.CancelAfter(ssr.WorkerWarmupTimeout * 2);
+        try
+        {
+            var warm = await ssr.Warmup!.PublishAsync(deadline.Token).ConfigureAwait(false);
+            return warm || Engine is not { IsReady: true } || RendersThroughDevServer;
+        }
+        catch (InvalidOperationException) when (ssr.Mode == SsrMode.Required)
+        {
+            return false; // the page could not be captured; already logged
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            return _stopping.IsCancellationRequested;
+        }
+    }
 
     private async Task<bool> WarmManagedAsync((Instance, Process?)[] targets, CancellationToken token)
     {
@@ -186,6 +210,12 @@ internal sealed partial class SsrNodeProcess(
     internal bool IsInstanceWarm(int index)
     {
         lock (_gate) return index < _instances.Length && _instances[index].Warm && IsReadyLocked(_instances[index]);
+    }
+
+    /// <summary>The ready process of a managed instance, to check with <see cref="IsGenerationReady"/> once a render returns.</summary>
+    internal Process? ProcessOf(int index)
+    {
+        lock (_gate) return index < _instances.Length && IsReadyLocked(_instances[index]) ? _instances[index].Process : null;
     }
 
     internal bool IsGenerationReady(int index, Process process)
@@ -250,20 +280,25 @@ internal sealed partial class SsrNodeProcess(
             return;
         }
 
+        Instance[] instances;
         lock (_gate)
         {
             if (_disposed || _stopRequested) return;
-            _instances = [.. ports.Select((port, index) => new Instance(index, port, CreateStartInfo(node, bundle, port)))];
-            foreach (var instance in _instances)
-            {
-                if (!TryStart(instance))
-                {
-                    Fail(ssr, $"Could not start '{node.Executable}'.");
-                    return;
-                }
-            }
+            _instances = instances = [.. ports.Select((port, index) => new Instance(index, port, CreateStartInfo(node, bundle, port)))];
+        }
 
-            foreach (var instance in _instances)
+        foreach (var instance in instances)
+        {
+            if (!TryStart(instance))
+            {
+                Fail(ssr, $"Could not start '{node.Executable}'.");
+                return;
+            }
+        }
+
+        lock (_gate)
+        {
+            foreach (var instance in instances)
             {
                 instance.Supervisor = SuperviseAsync(instance, node, _stopping.Token);
             }
@@ -428,16 +463,12 @@ internal sealed partial class SsrNodeProcess(
         finally
         {
             var exits = new List<Task>();
-            lock (_gate)
+            Process[] processes;
+            lock (_gate) processes = [.. instances.Select(static instance => instance.Process).OfType<Process>()];
+            foreach (var process in processes)
             {
-                foreach (var instance in instances)
-                {
-                    if (instance.Process is { } process)
-                    {
-                        Kill(process);
-                        exits.Add(process.WaitForExitAsync().WaitAsync(ShutdownGrace));
-                    }
-                }
+                Kill(process);
+                exits.Add(process.WaitForExitAsync().WaitAsync(ShutdownGrace));
             }
 
             if (exits.Count > 0)
@@ -528,8 +559,9 @@ internal sealed partial class SsrNodeProcess(
                 lock (_gate)
                 {
                     if (_disposed || _stopRequested) return;
-                    process = TryStart(instance) ? instance.Process : null;
                 }
+
+                process = TryStart(instance) ? instance.Process : null;
 
                 if (process is not null)
                 {
@@ -570,7 +602,7 @@ internal sealed partial class SsrNodeProcess(
                         if (!node.AllowNetworkExposure)
                         {
                             LogExposedStopped(_logger, exposed.ToString(), instance.Port);
-                            lock (_gate) Kill(process);
+                            Kill(process);
                             await process.WaitForExitAsync(stopping).ConfigureAwait(false);
                             return "exposure";
                         }
@@ -634,11 +666,8 @@ internal sealed partial class SsrNodeProcess(
             else if (++failures >= node.LivenessFailureThreshold && !process.HasExited)
             {
                 LogUnresponsive(_logger, url, failures);
-                lock (_gate)
-                {
-                    instance.Ready = false;
-                    Kill(process);
-                }
+                lock (_gate) instance.Ready = false;
+                Kill(process);
 
                 await exited.ConfigureAwait(false);
                 return "liveness";
@@ -649,35 +678,17 @@ internal sealed partial class SsrNodeProcess(
         return "exit";
     }
 
-    // Called under the lifecycle gate.
+    // Starts the process outside the lifecycle gate (fork and exec can be slow), then publishes it unless the host began stopping.
     private bool TryStart(Instance instance)
     {
-        if (_disposed || _stopRequested) return false;
+        lock (_gate)
+        {
+            if (_disposed || _stopRequested) return false;
+        }
         var startInfo = instance.StartInfo;
         var process = new Process { StartInfo = startInfo };
         var announced = new StrongBox<bool>(); // per process, so a late line from an old process never vouches for a new one
         var readyOutput = options.Value.Ssr.NodeProcess?.ReadyOutput;
-        process.OutputDataReceived += (_, e) =>
-        {
-            if (e.Data is { } data && readyOutput is { Length: > 0 } && IsReadyLine(data, readyOutput))
-            {
-                Volatile.Write(ref announced.Value, true);
-            }
-
-            if (e.Data is { } line && _logger.IsEnabled(LogLevel.Information))
-            {
-                var text = SsrGateway.Truncate(line)!;
-                LogOutput(_logger, text);
-            }
-        };
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data is { } line)
-            {
-                LogErrorOutput(_logger, SsrGateway.Truncate(line)!);
-            }
-        };
-
         try
         {
             process.Start();
@@ -689,19 +700,95 @@ internal sealed partial class SsrNodeProcess(
             return false;
         }
 
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        instance.Process?.Dispose();
-        instance.Process = process;
-        instance.Announced = announced;
-        instance.Ready = false;
-        instance.Warm = false;
-        if (_logger.IsEnabled(LogLevel.Information))
+        _ = PumpLinesAsync(process.StandardOutput, line =>
         {
-            var arguments = string.Join(' ', startInfo.ArgumentList);
-            LogSpawned(_logger, process.Id, startInfo.FileName, arguments);
+            if (readyOutput is { Length: > 0 } && IsReadyLine(line, readyOutput)) Volatile.Write(ref announced.Value, true);
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                var text = SsrGateway.LogText(line)!;
+                LogOutput(_logger, text);
+            }
+        });
+        _ = PumpLinesAsync(process.StandardError, line =>
+        {
+            var text = SsrGateway.LogText(line)!;
+            LogErrorOutput(_logger, text);
+        });
+        lock (_gate)
+        {
+            if (!_disposed && !_stopRequested)
+            {
+                instance.Process?.Dispose();
+                instance.Process = process;
+                instance.Announced = announced;
+                instance.Ready = false;
+                instance.Warm = false;
+                if (_logger.IsEnabled(LogLevel.Information))
+                {
+                    var arguments = string.Join(' ', startInfo.ArgumentList);
+                    LogSpawned(_logger, process.Id, startInfo.FileName, arguments);
+                }
+                return true;
+            }
         }
-        return true;
+
+        Kill(process);
+        process.Dispose();
+        return false;
+    }
+
+    // Longer lines are cut, and the rest up to the next line break is skipped: a renderer that prints without line breaks cannot grow a
+    // buffer here. The cut leaves room for the logged 2 KB and any ready line.
+    internal const int MaxOutputLine = 4096;
+
+    internal static async Task PumpLinesAsync(TextReader reader, Action<string> line)
+    {
+        var buffer = new char[4096];
+        var current = new StringBuilder();
+        var skipping = false;
+        var afterReturn = false; // "\r\n" ends one line, as for ReadLine
+        try
+        {
+            int read;
+            while ((read = await reader.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+            {
+                var chunk = buffer.AsMemory(0, read);
+                while (!chunk.IsEmpty)
+                {
+                    var end = chunk.Span.IndexOfAny('\n', '\r');
+                    var part = end < 0 ? chunk : chunk[..end];
+                    if (!part.IsEmpty) afterReturn = false;
+                    if (!skipping)
+                    {
+                        var room = MaxOutputLine - current.Length;
+                        current.Append(part.Span[..Math.Min(room, part.Length)]);
+                        if (part.Length > room)
+                        {
+                            current.Append('…');
+                            skipping = true;
+                        }
+                    }
+                    if (end < 0) break;
+                    var newline = chunk.Span[end] == '\n';
+                    if (!(newline && afterReturn)) Emit();
+                    afterReturn = !newline;
+                    chunk = chunk[(end + 1)..];
+                }
+            }
+            if (current.Length > 0 || skipping) Emit();
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            // The process ended or was disposed.
+        }
+
+        void Emit()
+        {
+            var text = current.ToString();
+            current.Clear();
+            skipping = false;
+            line(text);
+        }
     }
 
     // The whole line, optionally after the "[worker / pid] " prefix upstream's cluster mode adds; a line that only mentions it is not enough.

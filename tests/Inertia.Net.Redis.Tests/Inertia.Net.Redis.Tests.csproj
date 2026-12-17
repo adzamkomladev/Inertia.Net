@@ -8,6 +8,7 @@
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <Using Include="Xunit" />
     <Compile Include="../CacheCoordinationContract.cs" Link="CacheCoordinationContract.cs" />
+    <Compile Include="../CacheRemovalContract.cs" Link="CacheRemovalContract.cs" />
     <Compile Include="../PrewarmHostContract.cs" Link="PrewarmHostContract.cs" />
     <ProjectReference Include="../../src/Inertia.Net.Redis/Inertia.Net.Redis.csproj" />
   </ItemGroup>

@@ -149,6 +149,28 @@ public static class Pagination
         public string Encode(T row, CursorDirection direction) => CursorCodec.Encode(new Cursor<TKey>(direction, key(row)));
     }
 
+    /// <summary>
+    /// Loads a cursor page, or the first page when the data provider rejects the decoded cursor values as parameters (Npgsql: a
+    /// <see cref="DateTime"/> that is not UTC or a <see cref="DateTimeOffset"/> with an offset for <c>timestamptz</c>). Cursors this
+    /// library writes come from the column, so only a hand-edited one gets there: like any invalid cursor it loads the first page.
+    /// Without a cursor, the same error still surfaces.
+    /// </summary>
+    internal static async Task<CursorPage<T>> FirstPageOnRejectedCursorAsync<T>(CursorRequest request,
+        Func<CursorRequest, Task<CursorPage<T>>> load, Func<Exception, bool> rejected)
+    {
+        if (string.IsNullOrEmpty(request.Cursor)) return await load(request).ConfigureAwait(false);
+        try
+        {
+            return await load(request).ConfigureAwait(false);
+        }
+        // Do not retry application exceptions from projections, converters or interceptors.
+        catch (Exception e) when (rejected(e))
+        {
+            request.LogInvalidCursor();
+            return await load(request with { Cursor = null }).ConfigureAwait(false);
+        }
+    }
+
     internal static void Validate(int page, int perPage)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);

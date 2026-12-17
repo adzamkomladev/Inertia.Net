@@ -11,7 +11,11 @@ internal static class PreviousUrlCookie
         return IsLocalPath(value) ? value : null;
     }
 
+    // Browsers drop a cookie over about 4 KB, and a long URL would only be a forged or unusual one.
+    internal const int MaxLength = 2048;
+
     private static bool IsLocalPath(string? value) => value is ['/', ..]
+        && value.Length <= MaxLength
         && (value.Length == 1 || (value[1] != '/' && value[1] != '\\'))
         && !ContainsControl(value)
         // The app only writes percent-encoded values, and Kestrel refuses a non-ASCII Location header.
@@ -27,6 +31,15 @@ internal static class PreviousUrlCookie
         return false;
     }
 
+    // The cookie writer escapes everything but unreserved characters, so "%2F" is stored as "%252F".
+    private static int EncodedLength(string value)
+    {
+        var length = 0;
+        foreach (var character in value)
+            length += char.IsAsciiLetterOrDigit(character) || character is '-' or '.' or '_' or '~' ? 1 : 3;
+        return length;
+    }
+
     internal static void Store(HttpContext context, InertiaRequest request, InertiaStateOptions options, string component)
     {
         if (!HttpMethods.IsGet(context.Request.Method) || request.IsPrefetch || request.IsPrecognition
@@ -35,7 +48,7 @@ internal static class PreviousUrlCookie
 
         var url = context.Request.PathBase.ToUriComponent() + context.Request.Path.ToUriComponent() + context.Request.QueryString.ToUriComponent();
         // Validate on write as well: unusual paths must never replace a usable back URL.
-        if (!IsLocalPath(url) || string.Equals(context.Request.Cookies[options.PreviousUrlCookieName], url, StringComparison.Ordinal)) return;
+        if (!IsLocalPath(url) || EncodedLength(url) > MaxLength || string.Equals(context.Request.Cookies[options.PreviousUrlCookieName], url, StringComparison.Ordinal)) return;
         context.Response.Cookies.Append(options.PreviousUrlCookieName, url, new CookieOptions
         {
             HttpOnly = true,

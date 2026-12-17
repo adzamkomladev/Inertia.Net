@@ -24,7 +24,7 @@ public sealed class QuickJsSsrOptions
 
     /// <summary>
     /// Renders after which a worker replaces its runtime with a fresh one, so state a bundle leaves behind cannot grow without bound.
-    /// Default 1,000. A runtime is also replaced after a render that hit the deadline or the memory limit.
+    /// Default 1,000. Workers stagger replacements by up to 25% around this target. A runtime is also replaced after a render that hit the deadline or the memory limit.
     /// </summary>
     public int RecycleAfterRenders { get; set; } = 1000;
 

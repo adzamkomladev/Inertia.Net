@@ -7,15 +7,21 @@ using Microsoft.Extensions.Options;
 namespace Inertia.Net.Live.SignalR;
 
 /// <summary>
-/// This instance's SignalR transport: delivers live messages to the members of the channel's group (<c>"{type}:{name}"</c>), and after
-/// a backplane gap aborts every connection, spread over <see cref="ResyncSpread"/>, so each client reconnects, rejoins its channels and
-/// reloads its live props without all of them arriving at once.
+/// This instance's SignalR transport: delivers live messages to the connections subscribed to the channel (<c>"{type}:{name}"</c>), and
+/// after a backplane gap aborts every connection, spread over <see cref="ResyncSpread"/>, so each client reconnects, rejoins its
+/// channels and reloads its live props without all of them arriving at once.
 /// </summary>
 internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
 {
     private readonly IHubContext<InertiaLiveHub> _hub;
     private readonly SignalRLiveConnections _connections;
     private readonly TimeProvider _clock;
+    private readonly ILogger _logger;
+    // With SignalR's own lifetime manager, each subscriber gets its own send, so the transport sees which connection stopped reading.
+    // Another manager (SignalR's Redis scale-out, Azure SignalR) delivers to its groups across servers, so it gets the group send.
+    private readonly bool _perConnection;
+    private readonly int _maxQueuedEvents;
+    private readonly long _maxQueuedBytes;
 
     public SignalRLiveTransport(IHubContext<InertiaLiveHub> hub, SignalRLiveConnections connections, IServiceProvider services,
         IOptions<InertiaLiveSignalROptions> options, ILogger<SignalRLiveTransport> logger)
@@ -23,6 +29,11 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
         _hub = hub;
         _connections = connections;
         _clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
+        _logger = logger;
+        _maxQueuedEvents = options.Value.MaxQueuedEvents;
+        _maxQueuedBytes = options.Value.MaxQueuedBytes;
+        _perConnection = services.GetService<HubLifetimeManager<InertiaLiveHub>>() is not { } lifetime
+            || lifetime.GetType() == typeof(DefaultHubLifetimeManager<InertiaLiveHub>);
         // Groups are local to the instance with the default lifetime manager; SignalR's own backplane (Redis, Azure SignalR) would
         // deliver every backplane message a second time.
         if (services.GetService<IInertiaLiveBackplane>() is not null
@@ -43,12 +54,61 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
     {
         ArgumentNullException.ThrowIfNull(message);
         var key = message.Channel.Key;
-        var clients = message.ExceptSocketId is { } except ? _hub.Clients.GroupExcept(key, [except]) : _hub.Clients.Group(key);
-        // Not awaited: one connection that stopped reading would hold every later event, for every client on this instance, until
-        // SignalR's client timeout aborts it. Each connection still gets its events in order (its writes queue behind each other).
-        var send = clients.SendAsync(InertiaLiveHub.ClientMethod, key, message.Payload, CancellationToken.None);
-        if (send.IsCompleted) return new ValueTask(send);
-        _ = send.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        if (!_perConnection)
+        {
+            var clients = message.ExceptSocketId is { } except ? _hub.Clients.GroupExcept(key, [except]) : _hub.Clients.Group(key);
+            var send = clients.SendAsync(InertiaLiveHub.ClientMethod, key, message.Payload, CancellationToken.None);
+            if (send.IsCompleted) return new ValueTask(send);
+            _ = send.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return default;
+        }
+
+        var members = _connections.Members(key);
+        if (members.Length == 0) return default;
+        var bytes = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(message.Payload).Length;
+        foreach (var member in members)
+        {
+            if (member.Context.ConnectionId == message.ExceptSocketId) continue;
+            // Not awaited: one connection that stopped reading would hold every later event, for every client on this instance.
+            // Each connection still gets its events in order (its writes queue behind each other), but only up to its limits: a
+            // connection past them is aborted, so its client reconnects and reloads, and its queued events are released.
+            if (!member.TryReserve(bytes, _maxQueuedEvents, _maxQueuedBytes))
+            {
+                if (member.Overflow())
+                {
+                    LogOverflow(_logger, member.Context.ConnectionId);
+                    member.Context.Abort();
+                }
+
+                continue;
+            }
+
+            Task send;
+            try
+            {
+                send = _hub.Clients.Client(member.Context.ConnectionId).SendAsync(InertiaLiveHub.ClientMethod, key, message.Payload, CancellationToken.None);
+            }
+            catch
+            {
+                member.Release(bytes);
+                throw;
+            }
+
+            if (send.IsCompleted)
+            {
+                member.Release(bytes);
+                _ = send.Exception;
+            }
+            else
+            {
+                _ = send.ContinueWith(static (t, state) =>
+                {
+                    _ = t.Exception;
+                    ((SignalRLiveConnections.PendingSend)state!).Complete();
+                }, new SignalRLiveConnections.PendingSend(member, bytes), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+        }
+
         return default;
     }
 
@@ -70,16 +130,114 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
 
     [LoggerMessage(1, LogLevel.Warning, "InertiaLiveHub uses {Manager} beside an Inertia.Net live backplane: live events can arrive twice (AllowExternalHubLifetimeManager is set).")]
     private static partial void LogExternalManager(ILogger logger, string manager);
+
+    [LoggerMessage(2, LogLevel.Debug, "Live hub connection {ConnectionId} fell behind its MaxQueuedEvents or MaxQueuedBytes and was aborted.")]
+    private static partial void LogOverflow(ILogger logger, string connectionId);
 }
 
-/// <summary>The hub connections open on this instance, so a backplane gap can abort them.</summary>
+/// <summary>The hub connections open on this instance, indexed by channel, so a publish reaches its subscribers and a gap aborts them all.</summary>
 internal sealed class SignalRLiveConnections
 {
-    private readonly ConcurrentDictionary<string, HubCallerContext> _connections = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Connection> _connections = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Channel> _channels = new(StringComparer.Ordinal);
+    private readonly Lock _gate = new();
 
-    public ICollection<HubCallerContext> All => _connections.Values;
+    public IEnumerable<HubCallerContext> All => _connections.Values.Select(static c => c.Context);
 
-    public void Add(HubCallerContext context) => _connections[context.ConnectionId] = context;
+    public void Add(HubCallerContext context)
+    {
+        lock (_gate) _connections[context.ConnectionId] = new Connection(context);
+    }
 
-    public void Remove(HubCallerContext context) => _connections.TryRemove(context.ConnectionId, out _);
+    public void Remove(HubCallerContext context)
+    {
+        lock (_gate)
+        {
+            if (!_connections.TryRemove(context.ConnectionId, out var connection)) return;
+            foreach (var key in connection.Channels) Leave(connection, key);
+        }
+    }
+
+    /// <summary>Adds a subscription of a connection still open.</summary>
+    public void Join(HubCallerContext context, string key)
+    {
+        lock (_gate)
+        {
+            // A connection already gone (its subscribe raced the disconnect) is not indexed again.
+            if (!_connections.TryGetValue(context.ConnectionId, out var connection) || !connection.Channels.Add(key)) return;
+            if (!_channels.TryGetValue(key, out var channel)) _channels.Add(key, channel = new());
+            channel.Members.Add(connection);
+            channel.Snapshot = null;
+        }
+    }
+
+    public void Leave(HubCallerContext context, string key)
+    {
+        lock (_gate)
+        {
+            if (_connections.TryGetValue(context.ConnectionId, out var connection) && connection.Channels.Remove(key)) Leave(connection, key);
+        }
+    }
+
+    // Under _gate.
+    private void Leave(Connection connection, string key)
+    {
+        if (!_channels.TryGetValue(key, out var channel)) return;
+        channel.Members.Remove(connection);
+        channel.Snapshot = null;
+        if (channel.Members.Count == 0) _channels.Remove(key);
+    }
+
+    /// <summary>The channel's subscribers; the array is shared until they change.</summary>
+    public Connection[] Members(string key)
+    {
+        lock (_gate)
+        {
+            if (!_channels.TryGetValue(key, out var channel)) return [];
+            return channel.Snapshot ??= [.. channel.Members];
+        }
+    }
+
+    private sealed class Channel
+    {
+        public HashSet<Connection> Members { get; } = [];
+        public Connection[]? Snapshot { get; set; }
+    }
+
+    /// <summary>A connection and the sends it has not finished: the events and bytes written to it that its client has not read.</summary>
+    internal sealed class Connection(HubCallerContext context)
+    {
+        private int _events;
+        private long _bytes;
+        private int _overflowed;
+
+        public HubCallerContext Context { get; } = context;
+
+        // Under the connections' lock.
+        public HashSet<string> Channels { get; } = new(StringComparer.Ordinal);
+
+        public bool TryReserve(int bytes, int maxEvents, long maxBytes)
+        {
+            if (Volatile.Read(ref _overflowed) != 0) return false;
+            var count = Interlocked.Increment(ref _events);
+            var total = Interlocked.Add(ref _bytes, bytes);
+            if (count <= maxEvents && total <= maxBytes) return true;
+            Release(bytes);
+            return false;
+        }
+
+        public void Release(int bytes)
+        {
+            Interlocked.Add(ref _bytes, -bytes);
+            Interlocked.Decrement(ref _events);
+        }
+
+        /// <summary>True for the first overflow only, so the connection is aborted once.</summary>
+        public bool Overflow() => Interlocked.Exchange(ref _overflowed, 1) == 0;
+    }
+
+    internal sealed class PendingSend(Connection connection, int bytes)
+    {
+        public void Complete() => connection.Release(bytes);
+    }
 }

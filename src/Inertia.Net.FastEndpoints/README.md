@@ -1,10 +1,10 @@
 # Inertia.Net.FastEndpoints
 
-FastEndpoints integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.0 on .NET 10 and .NET 11 with Inertia.js 3.11.0. Install it next to `Inertia.Net`:
+FastEndpoints integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.1 on .NET 10 and .NET 11 with Inertia.js 3.11.0. Install it next to `Inertia.Net`:
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.0
-dotnet add package Inertia.Net.FastEndpoints --version 1.14.0
+dotnet add package Inertia.Net --version 1.14.1
+dotnet add package Inertia.Net.FastEndpoints --version 1.14.1
 ```
 
 ```csharp

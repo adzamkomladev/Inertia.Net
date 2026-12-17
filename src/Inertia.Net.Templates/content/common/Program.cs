@@ -99,13 +99,36 @@ builder.Services.AddInertiaLive().AddSignalR();
 builder.Services.AddInertiaErrorPages();
 builder.Services.AddInertiaDevTools(); // the Inertia DevTools browser extension, in Development only
 
+// Behind a proxy that terminates TLS, forward the client address and scheme (Inertia.Net README, "Deploying behind a proxy"):
+// uncomment this and app.UseForwardedHeaders() below.
+// builder.Services.Configure<ForwardedHeadersOptions>(o =>
+// {
+//     o.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor
+//         | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto;
+//     // o.KnownProxies / o.KnownIPNetworks: list your proxy, or headers from anyone else are ignored
+// });
+
 var app = builder.Build();
 
+// app.UseForwardedHeaders(); // first, before anything that reads the scheme or the client address
 if (!app.Environment.IsDevelopment())
 {
-    // Behind a proxy that terminates TLS, forward the scheme first (Inertia.Net README, "Deploying behind a proxy").
     app.UseHsts();
     app.UseHttpsRedirection();
+    // Baseline security headers, set as the response starts so error pages keep them. Add a Content-Security-Policy that fits the
+    // app (Inertia.Net README, "Content Security Policy").
+    app.Use((context, next) =>
+    {
+        context.Response.OnStarting(static state =>
+        {
+            var headers = ((HttpResponse)state).Headers;
+            headers.XContentTypeOptions = "nosniff";
+            headers.XFrameOptions = "DENY";
+            headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+            return Task.CompletedTask;
+        }, context.Response);
+        return next(context);
+    });
 }
 
 app.UseResponseCompression();

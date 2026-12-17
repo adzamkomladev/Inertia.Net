@@ -63,7 +63,9 @@ public static class InertiaLiveSseExtensions
     /// <see cref="InertiaLiveSseOptions.AllowedOrigins"/> gets 403. The stream ends when the sign-in's cookie expires, so the client
     /// reconnects and is authorized again. Chain <c>RequireAuthorization()</c> to require a signed-in user.
     /// For anonymous access, apply a partitioned concurrency limiter with <c>RequireRateLimiting</c> to bound open streams per
-    /// client, and limit reconnect attempts at the proxy. The queue limits bound each stream, not the number of streams.
+    /// client, and limit reconnect attempts at the proxy: each attempt can ask the authorizer about up to
+    /// <see cref="InertiaLiveSseOptions.MaxSubscriptionsPerConnection"/> channels. The queue limits bound each stream, not the number
+    /// of streams.
     /// </summary>
     public static IEndpointConventionBuilder MapInertiaLiveSse(this IEndpointRouteBuilder endpoints, string pattern = "/inertia-live")
     {
@@ -178,6 +180,8 @@ public static class InertiaLiveSseExtensions
         await foreach (var item in items)
         {
             WriteEvent(body, item);
+            // With replay, a frame stops inside its id, shared by every stream: this stream's token completes it.
+            if (item.EventType == "inertia" && connection.IdSuffix.Length > 0) body.Write(connection.IdSuffix);
             // A replay is a separate run before the live queue. Flush control events (including the handshake) immediately.
             if (item.EventType == "inertia")
             {

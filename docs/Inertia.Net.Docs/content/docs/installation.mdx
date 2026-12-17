@@ -7,13 +7,15 @@ order: 4
 
 Starting a new project? [Create a working React, Vue or Svelte app](/docs/first-10-minutes) with the templates. For an existing app, install `Inertia.Net` in the web project and follow the [quick start](/docs/quick-start). Minimal APIs are included.
 
-## Upgrading to 1.14.0
+## Upgrading to 1.14.1
 
 Update the adapter and its extensions together, including the SSR engine and testing package. Installing the latest templates affects newly generated projects, not the package references in an existing app.
 
 - **Shared cached props:** During a rolling upgrade, disable local copies on older hosts. New readers can use older entries without admitting them locally. Older readers treat new entries as misses, so allow for extra loader calls. Restore local caching once all hosts understand the new tag identity.
 - **Server rendering:** Assign `o.Ssr.Cache.RenderRevision` a stable identifier for each bundle. Keep the previous identifier for rollback. Evict old HTTP output separately from rendered HTML. [Automatic renewal](/docs/ssr-cache) and [worker warmup](/docs/embedded-ssr) are opt-in.
-- **Live delivery:** [Server-Sent Events](/docs/live-props#server-sent-events) now bound the queue by bytes as well as event count. Check `MaxQueuedBytes` (4 MiB by default) for large events and test reconnects. Stream lifetime remains unlimited by default.
+- **Live delivery:** [Server-Sent Events](/docs/live-props#server-sent-events) reload live props when an older resume ID is presented or the authorized channel set changes. The default SignalR transport also bounds pending sends by count and bytes. Check `MaxQueuedBytes` (4 MiB by default) for large events and test reconnects.
+- **Output caching:** Put authentication and authorization before `UseOutputCache()`. Evict old entries if an endpoint previously cached personalized output.
+- **Vite:** Outside Development the adapter ignores `Inertia:Vite:DevServerUrl` from configuration. Deploy the production manifest and assets.
 
 See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANGELOG.md) for all release notes.
 
@@ -41,22 +43,22 @@ See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANG
 Run only the commands you need. Install the testing helpers in the test project and Aspire hosting in the AppHost. Install the other libraries in the web project.
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.0
-dotnet add package Inertia.Net.Mvc --version 1.14.0            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.14.0  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.0 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.14.0        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.0   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.14.0        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.14.0          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.14.0       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.14.0        # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.0    # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.14.0        # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.0 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.14.1
+dotnet add package Inertia.Net.Mvc --version 1.14.1            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.14.1  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.1 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.14.1        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.14.1   # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.14.1        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.14.1          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.14.1       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.14.1        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.1    # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.14.1        # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.1 # in a .NET Aspire AppHost
 ```
 
-Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.14.0** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.11.0**, which adds [live props](/docs/live-props). Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
+Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.14.1** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.11.0**, which adds [live props](/docs/live-props). Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
 
 ## Requirements
 
@@ -105,7 +107,7 @@ Two packages depend on different versions of other libraries depending on your t
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.0
+dotnet new install Inertia.Net.Templates@1.14.1
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```

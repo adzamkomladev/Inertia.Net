@@ -74,5 +74,33 @@ internal static class CacheCoordinationContract
         await b.ReleaseAsync(takeover, token);
         await a.RemoveAsync(render, token);
         Assert.Null((await b.TryAcquireAsync("home", ttl, token))!.NextAttempt);
+
+        // A single-key removal fences only fills of its own key (stripe); an application tag leaves SSR fills alone.
+        var plain = new InertiaCacheEntryOptions(ttl, [InertiaCacheTags.Props]);
+        var fill = new InertiaCacheKey(InertiaCacheEntryKind.Prop, "fill");
+        var fillTagged = new InertiaCacheKey(InertiaCacheEntryKind.Prop, "fill-tagged");
+        var pending = await a.ObserveAsync(fill, token);
+        var pendingTagged = await a.ObserveAsync(fillTagged, token);
+        var pendingRender = await a.ObserveAsync(render, token);
+        for (var i = 0; i < 3; i++) await b.RemoveAsync(new(InertiaCacheEntryKind.Prop, "other-" + i), token);
+        await b.RemoveByTagAsync("unrelated-tag", token);
+        Assert.True(await a.TryPublishAsync(render, entry, options, pendingRender, null, token));
+        pending = await a.ObserveAsync(fill, token);
+        pendingTagged = await a.ObserveAsync(fillTagged, token);
+        for (var i = 3; i < 6; i++) await b.RemoveAsync(new(InertiaCacheEntryKind.Prop, "other-" + i), token);
+        Assert.True(await a.TryPublishAsync(fill, [5], plain, pending, null, token));
+        Assert.True(await a.TryPublishAsync(fillTagged, [6], tagged, pendingTagged, null, token));
+        Assert.Equal([5], await b.GetAsync(fill, token));
+        await b.RemoveAsync(fill, token);
+        var refill = await a.ObserveAsync(fill, token);
+        var stale = await a.ObserveAsync(new(InertiaCacheEntryKind.Prop, "stale"), token);
+        await b.RemoveAsync(new(InertiaCacheEntryKind.Prop, "stale"), token);
+        await b.RemoveAsync(new(InertiaCacheEntryKind.Prop, "another"), token);
+        Assert.False(await a.TryPublishAsync(new(InertiaCacheEntryKind.Prop, "stale"), [7], plain, stale, null, token));
+        Assert.True(await a.TryPublishAsync(fill, [8], plain, refill, null, token));
+        var beforeTag = await a.ObserveAsync(new(InertiaCacheEntryKind.Prop, "late"), token);
+        await b.RemoveByTagAsync("catalog", token);
+        Assert.False(await a.TryPublishAsync(new(InertiaCacheEntryKind.Prop, "late"), [9], plain, beforeTag, null, token));
+        Assert.Null(await a.GetAsync(fillTagged, token));
     }
 }

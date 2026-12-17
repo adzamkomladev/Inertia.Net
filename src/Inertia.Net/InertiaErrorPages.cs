@@ -37,7 +37,11 @@ internal static class InertiaErrorPages
     {
         var services = context.RequestServices;
         var status = context.Response.StatusCode;
-        if (context.Response.HasStarted || Options(context, status) is not { } options || !IsPageRequest(context.Request)) return false;
+        if (context.Response.HasStarted || Options(context, status) is not { } options) return false;
+        // Without X-Inertia, Accept chooses between the error page and the response API clients get: a shared cache must not mix them.
+        var inertia = !string.IsNullOrEmpty(context.Request.Headers[InertiaHeaders.Inertia]);
+        if (!inertia) InertiaHeaders.AppendVary(context.Response.Headers, "Accept");
+        if (!inertia && !AcceptsHtml(context.Request)) return false;
 
         var component = options.Components.GetValueOrDefault(status, options.Component);
         var props = new InertiaProps { ["status"] = status };
@@ -61,9 +65,8 @@ internal static class InertiaErrorPages
         return true;
     }
 
-    private static bool IsPageRequest(HttpRequest request)
+    private static bool AcceptsHtml(HttpRequest request)
     {
-        if (!string.IsNullOrEmpty(request.Headers[InertiaHeaders.Inertia])) return true;
         try
         {
             return request.GetTypedHeaders().Accept?.Any(value =>

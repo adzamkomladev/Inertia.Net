@@ -78,16 +78,14 @@ internal sealed class SsrAdaptivePool<T> : IDisposable where T : class
             var now = _clock.GetTimestamp();
             try
             {
-                using var process = Process.GetCurrentProcess();
-                var cpu = process.TotalProcessorTime;
+                // No Process object per sample; memory is only read once the CPU leaves room.
+                var cpu = Environment.CpuUsage.TotalTime;
                 var previous = _sample;
                 var used = cpu - _cpu;
                 (_sample, _cpu) = (now, cpu);
                 if (previous == 0 || !Cooled(now)) return;
-                var memory = GC.GetGCMemoryInfo();
                 var elapsed = _clock.GetElapsedTime(previous, now);
-                if (!(_headroom?.Invoke(used, elapsed) ?? HasHeadroom(used, elapsed, Environment.ProcessorCount,
-                        memory.MemoryLoadBytes, memory.HighMemoryLoadThresholdBytes, process.WorkingSet64, memory.TotalAvailableMemoryBytes)))
+                if (!(_headroom?.Invoke(used, elapsed) ?? (HasCpuHeadroom(used, elapsed, Environment.ProcessorCount) && HasMemoryHeadroom())))
                 {
                     SsrWorkerMetrics.Event(_ssr, _engine, "constrained");
                     return;
@@ -107,7 +105,17 @@ internal sealed class SsrAdaptivePool<T> : IDisposable where T : class
     }
 
     internal static bool HasHeadroom(TimeSpan cpu, TimeSpan elapsed, int processors, long load, long high, long rss, long available) =>
-        cpu.TotalSeconds < elapsed.TotalSeconds * processors * 0.85 && load < high * 0.9 && rss < available * 0.8;
+        HasCpuHeadroom(cpu, elapsed, processors) && HasMemoryHeadroom(load, high, rss, available);
+
+    private static bool HasCpuHeadroom(TimeSpan cpu, TimeSpan elapsed, int processors) => cpu.TotalSeconds < elapsed.TotalSeconds * processors * 0.85;
+
+    private static bool HasMemoryHeadroom(long load, long high, long rss, long available) => load < high * 0.9 && rss < available * 0.8;
+
+    private static bool HasMemoryHeadroom()
+    {
+        var memory = GC.GetGCMemoryInfo();
+        return HasMemoryHeadroom(memory.MemoryLoadBytes, memory.HighMemoryLoadThresholdBytes, Environment.WorkingSet, memory.TotalAvailableMemoryBytes);
+    }
 
     private bool Cooled(long now) => _changed == 0 || _clock.GetElapsedTime(_changed, now) >= _options.Cooldown;
 

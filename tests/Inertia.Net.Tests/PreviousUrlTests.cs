@@ -101,6 +101,28 @@ public class PreviousUrlTests
         Assert.Equal(expected == "/fallback" ? null : value, context.Inertia().PreviousUrl);
     }
 
+    [Theory]
+    [InlineData("a", 2040, true)]
+    [InlineData("a", 2049, false)]
+    // Each "%2F" is escaped again in the cookie: the stored value is what must stay small.
+    [InlineData("%2F", 1500, false)]
+    [InlineData("%2F", 600, true)]
+    public async Task Long_urls_are_neither_stored_nor_read(string unit, int length, bool kept)
+    {
+        var url = "/users?q=" + string.Concat(Enumerable.Repeat(unit, (length - 9) / unit.Length));
+        url += new string('a', length - url.Length);
+        var harness = new Harness(o => o.State.RememberPreviousUrl = true);
+        var context = harness.Context(url);
+        await Harness.ExecuteAsync(context, Inertia.Render("Users"));
+        Assert.Equal(kept ? 1 : 0, context.Response.Headers.SetCookie.Count);
+        if (kept) Assert.True(context.Response.Headers.SetCookie.ToString().Length < 4096);
+
+        var back = harness.Context("/submit", "POST");
+        back.Request.Headers.Cookie = ".Inertia.Previous=" + Uri.EscapeDataString(url);
+        await Harness.ExecuteAsync(back, Inertia.Back("/fallback"));
+        Assert.Equal(length <= 2048 ? url : "/fallback", back.Response.Headers.Location);
+    }
+
     [Fact]
     public async Task Empty_response_uses_the_same_cookie_fallback()
     {

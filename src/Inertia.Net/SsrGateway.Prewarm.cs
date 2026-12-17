@@ -58,9 +58,13 @@ internal sealed partial class SsrGateway
             else
             {
                 if (!await _caching.SetAsync(key, entry, expiration, InertiaCaching.SsrTags, token, stamp, observed: observed)) return;
-                // SetAsync's return value means the generation is current, not that the store admitted the entry.
-                var confirmed = await _caching.Store.GetAsync(key, token);
-                if (!entry.AsSpan().SequenceEqual(confirmed)) return;
+                // A coordinated publication acknowledges admission. Otherwise SetAsync's return value means the generation is
+                // current, not that the store admitted the entry.
+                if (observed is null)
+                {
+                    var confirmed = await _caching.Store.GetAsync(key, token);
+                    if (!entry.AsSpan().SequenceEqual(confirmed)) return;
+                }
             }
             if (!Current() || freshUntil <= _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()) return;
             attempt.FreshUntil = freshUntil;

@@ -27,7 +27,8 @@ public sealed class QuickJsEngineTests : IDisposable
         Native.Require();
         var options = new QuickJsSsrOptions { BundlePath = bundle, Workers = 1 };
         configure?.Invoke(options);
-        var engine = new QuickJsEngine(options, ssr ?? new SsrOptions(), AppContext.BaseDirectory, NullLogger.Instance);
+        // Exact recycle counts; production runtimes draw theirs within ±25%.
+        var engine = new QuickJsEngine(options, ssr ?? new SsrOptions(), AppContext.BaseDirectory, NullLogger.Instance) { RecycleThreshold = static renders => renders };
         await engine.StartAsync(TestContext.Current.CancellationToken);
         return engine;
     }
@@ -76,7 +77,9 @@ public sealed class QuickJsEngineTests : IDisposable
             using var render = Assert.IsType<SsrRender>(result.Render);
             Assert.Equal("2", Encoding.UTF8.GetString(render.Body.Span));
         }
-        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref captures) == 4 && engine.WarmWorkers == 3, TimeSpan.FromSeconds(5)));
+        // The three replacements share the startup page instead of each running the pipeline again.
+        Assert.True(SpinWait.SpinUntil(() => engine.WarmWorkers == 3, TimeSpan.FromSeconds(5)));
+        Assert.Equal(1, Volatile.Read(ref captures));
     }
 
     [Theory]
@@ -124,7 +127,7 @@ public sealed class QuickJsEngineTests : IDisposable
         File.WriteAllText(path, Script("updated"));
         using var render = Assert.IsType<SsrRender>((await engine.RenderAsync("visitor"u8.ToArray(), token)).Render);
         Assert.Equal("updated:true", Encoding.UTF8.GetString(render.Body.Span));
-        Assert.Equal(2, captures);
+        Assert.Equal(1, captures); // the reload reuses the page captured at startup
 
         static string Script(string marker) => $$"""
             let warm = false

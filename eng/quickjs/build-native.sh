@@ -9,6 +9,8 @@
 # Output: artifacts/native/<rid>/ (libinertia_quickjs.so, libinertia_quickjs.dylib or inertia_quickjs.dll). Except for win-x64, the
 # library is then smoke-tested: the fixture bundles render each fixture page and must match its golden HTML. The engine's license is
 # copied next to it. Build glibc libraries on the oldest glibc to support (CI: AlmaLinux 8, glibc 2.28): they need its version or later.
+# Only the downloaded tarballs are kept (artifacts/quickjs-src); every build checks the tarball's SHA-256 and extracts it afresh, so a
+# stale or tampered source tree is never compiled.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 here="$root/eng/quickjs"
@@ -43,15 +45,15 @@ fetch() { # url file sha256
   [ "$(sha256 "$src/$2")" = "$3" ] || { echo "checksum mismatch for $2" >&2; rm -f "$src/$2"; exit 1; }
 }
 if [ "$flavor" = bellard ]; then
-  version=2026-06-04; q="$src/quickjs-$version"
+  version=2026-06-04; q="$work/quickjs-$version"
   fetch "https://bellard.org/quickjs/quickjs-$version.tar.xz" "quickjs-$version.tar.xz" b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a
-  [ -d "$q" ] || tar -xJf "$src/quickjs-$version.tar.xz" -C "$src"
+  tar -xJf "$src/quickjs-$version.tar.xz" -C "$work"
   sources=("$q/quickjs.c" "$q/dtoa.c" "$q/libregexp.c" "$q/libunicode.c" "$q/cutils.c")
   defines=(-fwrapv -D_GNU_SOURCE "-DCONFIG_VERSION=\"$version\"" -I "$q")
 elif [ "$flavor" = ng ]; then
-  version=0.18.0; q="$src/quickjs-$version"
+  version=0.18.0; q="$work/quickjs-$version"
   fetch "https://github.com/quickjs-ng/quickjs/archive/refs/tags/v$version.tar.gz" "quickjs-ng-$version.tar.gz" 28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd
-  [ -d "$q" ] || tar -xzf "$src/quickjs-ng-$version.tar.gz" -C "$src"
+  tar -xzf "$src/quickjs-ng-$version.tar.gz" -C "$work"
   sources=("$q/quickjs.c" "$q/dtoa.c" "$q/libregexp.c" "$q/libunicode.c")
   defines=(-funsigned-char -D_GNU_SOURCE -DQUICKJS_NG_BUILD -I "$q")
 else
@@ -59,10 +61,12 @@ else
 fi
 
 cflags=(-O3 -fvisibility=hidden "${defines[@]}")
+# Hardening: stack protector and fortified libc calls where the C library provides them, full RELRO on ELF, and ASLR and DEP on Windows.
+hardening=(-fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2)
 case "$os" in
-  linux) cflags+=(-fPIC); ldflags=(-shared -Wl,-z,noexecstack -Wl,--no-undefined -s -lm -lpthread) ;;
-  osx) cflags+=(-fPIC); ldflags=(-dynamiclib -install_name "@rpath/$lib" -Wl,-dead_strip) ;;
-  win) ldflags=(-shared -static -static-libgcc -s -Wl,-Bstatic -lpthread) ;;
+  linux) cflags+=(-fPIC "${hardening[@]}"); ldflags=(-shared -Wl,-z,noexecstack -Wl,-z,relro,-z,now -Wl,--no-undefined -s -lm -lpthread) ;;
+  osx) cflags+=(-fPIC "${hardening[@]}"); ldflags=(-dynamiclib -install_name "@rpath/$lib" -Wl,-dead_strip) ;;
+  win) ldflags=(-shared -static -static-libgcc -s -Wl,--dynamicbase,--nxcompat,--high-entropy-va -Wl,-Bstatic -lpthread) ;;
 esac
 
 # Each source to its own object in $work, so a profiled build's .gcda files land next to its objects.

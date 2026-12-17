@@ -66,8 +66,9 @@ internal sealed partial class RedisLiveBackplane : IInertiaLiveBackplane, IDispo
     private readonly IServiceProvider _services;
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
-    private IConnectionMultiplexer? _connection;
-    private bool _ownsConnection;
+    // The pub/sub channels, built once: a RedisChannel holds its name's UTF-8 bytes.
+    private readonly RedisChannel[] _channels;
+    private Task<IConnectionMultiplexer>? _connecting;
     private bool _disposed;
 
     public RedisLiveBackplane(IOptions<InertiaRedisBackplaneOptions> options, IServiceProvider services, ILoggerFactory loggers)
@@ -75,35 +76,49 @@ internal sealed partial class RedisLiveBackplane : IInertiaLiveBackplane, IDispo
         _options = options.Value;
         _services = services;
         _logger = loggers.CreateLogger("Inertia.Net.Live");
+        // Options are validated at startup; an invalid shard count fails there, not here.
+        _channels = _options.UseShardedPubSub
+            ? [.. Enumerable.Range(0, Math.Clamp(_options.ShardCount, 1, 1024)).Select(i => RedisChannel.Sharded($"{_options.Prefix}live:{i}"))]
+            : [RedisChannel.Literal(_options.Prefix + "live")];
     }
 
     public int? MaxMessageBytes => null; // Redis carries large messages; LiveWire.MaxMessageBytes still applies
 
-    // Connected on first use, so a worker that never publishes does not connect.
-    private IConnectionMultiplexer Connection
+    // Connected on first use, so a worker that never publishes does not connect. Every caller awaits the one connect in progress,
+    // so while Redis is down, concurrent publishes wait out one connect timeout together, without blocking a thread each. A failed
+    // connect is tried again by the next caller.
+    private ValueTask<IConnectionMultiplexer> ConnectionAsync(CancellationToken cancellationToken)
     {
-        get
+        var connecting = Volatile.Read(ref _connecting);
+        if (connecting is { IsCompletedSuccessfully: true }) return new(connecting.Result);
+        lock (_gate)
         {
-            lock (_gate)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_connecting is null || _connecting.IsFaulted || _connecting.IsCanceled)
             {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                if (_connection is not null) return _connection;
-                _ownsConnection = _options.Configuration is not null;
-                _connection = _options.Configuration is { } configuration
-                    ? ConnectionMultiplexer.Connect(configuration)
-                    : _services.GetService<IConnectionMultiplexer>()
-                      ?? throw new InvalidOperationException("Set InertiaRedisBackplaneOptions.Configuration or register an IConnectionMultiplexer.");
-                return _connection;
+                _connecting = _options.Configuration is { } configuration
+                    ? ConnectAsync(configuration)
+                    : Task.FromResult(_services.GetService<IConnectionMultiplexer>()
+                      ?? throw new InvalidOperationException("Set InertiaRedisBackplaneOptions.Configuration or register an IConnectionMultiplexer."));
             }
+
+            connecting = _connecting;
         }
+
+        return connecting.IsCompletedSuccessfully ? new(connecting.Result) : new(connecting.WaitAsync(cancellationToken));
+    }
+
+    private static async Task<IConnectionMultiplexer> ConnectAsync(string configuration)
+    {
+        await Task.Yield(); // not under the caller's lock
+        return await ConnectionMultiplexer.ConnectAsync(configuration);
     }
 
     internal RedisChannel ChannelFor(LiveChannel channel)
     {
-        if (!_options.UseShardedPubSub) return RedisChannel.Literal(_options.Prefix + "live");
+        if (_channels.Length == 1) return _channels[0];
         // A stable hash (not string.GetHashCode, which differs per process), so every publisher picks the same shard for a channel.
-        var shard = _options.ShardCount == 1 ? 0 : (int)(Fnv1a(channel.Key) % (uint)_options.ShardCount);
-        return RedisChannel.Sharded($"{_options.Prefix}live:{shard}");
+        return _channels[(int)(Fnv1a(channel.Key) % (uint)_channels.Length)];
     }
 
     private static uint Fnv1a(string value)
@@ -117,26 +132,23 @@ internal sealed partial class RedisLiveBackplane : IInertiaLiveBackplane, IDispo
         return hash;
     }
 
-    private IEnumerable<RedisChannel> AllChannels => _options.UseShardedPubSub
-        ? Enumerable.Range(0, _options.ShardCount).Select(i => RedisChannel.Sharded($"{_options.Prefix}live:{i}"))
-        : [RedisChannel.Literal(_options.Prefix + "live")];
-
     public async ValueTask PublishAsync(LiveChannel channel, ReadOnlyMemory<byte> message, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await Connection.GetSubscriber().PublishAsync(ChannelFor(channel), message);
+        var connection = await ConnectionAsync(cancellationToken);
+        await connection.GetSubscriber().PublishAsync(ChannelFor(channel), message);
     }
 
     public async ValueTask<IAsyncDisposable> SubscribeAsync(Func<ReadOnlyMemory<byte>, ValueTask> deliver, Action missed, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(deliver);
         ArgumentNullException.ThrowIfNull(missed);
-        var connection = Connection;
+        var connection = await ConnectionAsync(cancellationToken);
         var subscriber = connection.GetSubscriber();
         var subscription = new Subscription(connection, deliver, missed, _logger);
         try
         {
-            foreach (var channel in AllChannels)
+            foreach (var channel in _channels)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 subscription.Add(await subscriber.SubscribeAsync(channel));
@@ -165,11 +177,16 @@ internal sealed partial class RedisLiveBackplane : IInertiaLiveBackplane, IDispo
 
     public void Dispose()
     {
+        Task<IConnectionMultiplexer>? connecting;
         lock (_gate)
         {
             _disposed = true;
-            if (_ownsConnection) _connection?.Dispose();
+            connecting = _options.Configuration is null ? null : _connecting;
         }
+
+        // A connect still in progress is disposed once it completes.
+        connecting?.ContinueWith(static task => task.Result.Dispose(), CancellationToken.None,
+            TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     private sealed class Subscription : IAsyncDisposable

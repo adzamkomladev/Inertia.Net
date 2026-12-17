@@ -424,12 +424,12 @@ public sealed class SsrConcurrencyOptions
     /// <summary>Renders in flight per SSR server. Default 8; 0 disables the limit (and the queue).</summary>
     public int MaxActive { get; set; } = 8;
 
-    /// <summary>Renders waiting for a slot per SSR server; further renders fall back to client-side rendering at once. Default 32.</summary>
+    /// <summary>Visitor renders waiting for a slot per SSR server. Default 32. Background work has a separate bounded queue.</summary>
     public int MaxQueued { get; set; } = 32;
 
     /// <summary>
-    /// How long a render waits for a slot before falling back to client-side rendering (within <see cref="SsrOptions.Timeout"/>).
-    /// Default 250 ms.
+    /// How long a visitor render waits for a slot (within <see cref="SsrOptions.Timeout"/>). Default 250 ms.
+    /// Background renders can wait until their render deadline.
     /// </summary>
     public TimeSpan QueueTimeout { get; set; } = TimeSpan.FromMilliseconds(250);
 }

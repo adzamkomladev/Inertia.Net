@@ -99,7 +99,7 @@ public static class InertiaPostgresCacheExtensions
 /// (<see cref="InertiaCacheTags.Props"/>, <see cref="InertiaCacheTags.Ssr"/>) are implied by the key, so clearing a kind matches the key prefix.
 /// Large values are compressed by PostgreSQL itself (TOAST).
 /// </summary>
-internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCacheStore, IInertiaBulkPropStore, IInertiaAddStore, IDisposable, IAsyncDisposable
+internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCacheStore, IInertiaBulkPropStore, IInertiaFencedPropStore, IInertiaAddStore, IDisposable, IAsyncDisposable
 {
     private const int SweepEvery = 1024;
     private const int SweepBatch = 4 * SweepEvery; // more than one cadence of writes, so a backlog of expired rows shrinks
@@ -228,23 +228,39 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
         return builder.Build();
     }
 
-    public async ValueTask<ReadOnlyMemory<byte>?[]> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+    public async ValueTask<ReadOnlyMemory<byte>?[]> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken) =>
+        (await ReadManyAsync(keys, fenced: false, cancellationToken)).Values;
+
+    // The same statement with the prop fence's row: a key read as missing needs no observation of its own before its fill.
+    public ValueTask<FencedPropRead> GetFencedAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken) =>
+        ReadManyAsync(keys, fenced: true, cancellationToken);
+
+    private async ValueTask<FencedPropRead> ReadManyAsync(InertiaCacheKey[] keys, bool fenced, CancellationToken cancellationToken)
     {
         await EnsureTableAsync(cancellationToken);
-        var names = new string[keys.Length];
-        for (var i = 0; i < keys.Length; i++) names[i] = keys[i].ToString();
+        var offset = fenced ? 1 : 0;
+        var names = new string[keys.Length + offset];
+        if (fenced) names[0] = "epoch:prop";
+        for (var i = 0; i < keys.Length; i++) names[i + offset] = keys[i].ToString();
         await using var command = _source.CreateCommand(_getMany);
         command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = names });
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var values = new ReadOnlyMemory<byte>?[keys.Length];
+        byte[]? fence = null;
         while (await reader.ReadAsync(cancellationToken))
         {
-            var slot = reader.GetInt32(0) - 1;
+            var slot = reader.GetInt32(0) - 1 - offset;
             var bytes = reader.GetFieldValue<byte[]>(1);
+            if (slot < 0)
+            {
+                fence = bytes;
+                continue;
+            }
             _metrics?.Transfer(keys[slot].Kind, "postgres", bytes.Length, bytes.Length);
             values[slot] = bytes;
         }
-        return values;
+        // Only a miss needs the fence.
+        return new(values, fence is not null && Array.IndexOf(values, null) >= 0 ? Generation(fence) : null);
     }
 
     public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
@@ -264,26 +280,47 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
             return true;
         }
 
-        await EnsureTableAsync(cancellationToken);
+        return await EnqueueAsync(key, value, ttl, OwnTags(key, options.Tags), ifAbsent, null, 0, cancellationToken);
+    }
+
+    // The entry's own tags: the tag its kind implies is left out.
+    private static string[] OwnTags(InertiaCacheKey key, IReadOnlyList<string> tags)
+    {
+        if (tags.Count == 0) return [];
         var implied = key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
+        if (tags is [var only] && only == implied) return [];
+        var own = new List<string>(tags.Count);
+        foreach (var tag in tags)
+        {
+            if (tag != implied && !own.Contains(tag)) own.Add(tag);
+        }
+
+        return [.. own];
+    }
+
+    private async ValueTask<bool> EnqueueAsync(InertiaCacheKey key, byte[] value, long ttl, string[] tags, bool ifAbsent, byte[]? generation, int stripe,
+        CancellationToken cancellationToken)
+    {
+        await EnsureTableAsync(cancellationToken);
         var name = key.ToString();
-        string[] tags = options.Tags is [var only] && only == implied ? [] : [.. options.Tags.Where(t => t != implied).Distinct(StringComparer.Ordinal)];
 
         // On each instance's first write as well, so replicas that restart before 1,024 writes still prune a shared table.
         if (_sweepRequests is not null && (uint)Interlocked.Increment(ref _writes) % SweepEvery == 1)
             _sweepRequests.Writer.TryWrite(0);
 
-        Write? queued = null;
+        var write = new Write(name, value, ttl, tags, ifAbsent, cancellationToken, generation, stripe);
+        bool queued;
         lock (_queueLock)
         {
-            if (_writing) (_queued ??= []).Add(queued = new Write(name, value, ttl, tags, ifAbsent, cancellationToken));
+            queued = _writing;
+            if (queued) (_queued ??= []).Add(write);
             else _writing = true;
         }
 
-        if (queued is not null) return await queued.Task;
+        if (queued) return await write.Task;
         try
         {
-            return await WriteOneAsync(name, value, ttl, tags, ifAbsent, cancellationToken);
+            return await WriteOneAsync(write);
         }
         finally
         {
@@ -291,14 +328,30 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
         }
     }
 
-    private async ValueTask<bool> WriteOneAsync(string key, byte[] value, long ttl, string[] tags, bool ifAbsent, CancellationToken cancellationToken)
+    private async ValueTask<bool> WriteOneAsync(Write write)
     {
-        await using var command = _source.CreateCommand(ifAbsent ? _add : _set);
-        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = key });
-        command.Parameters.Add(new NpgsqlParameter<byte[]> { TypedValue = value });
-        command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = ttl });
-        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = tags });
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        if (write.Generation is not null) return await PublishOneAsync(write);
+        await using var command = _source.CreateCommand(write.IfAbsent ? _add : _set);
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = write.Key });
+        command.Parameters.Add(new NpgsqlParameter<byte[]> { TypedValue = write.Value });
+        command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = write.Ttl });
+        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = write.Tags });
+        return await command.ExecuteNonQueryAsync(write.CancellationToken) == 1;
+    }
+
+    // A fill observed as a miss, alone: the fenced statement of one.
+    private async ValueTask<bool> PublishOneAsync(Write write)
+    {
+        await using var command = _source.CreateCommand(PublishSql);
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = write.Key });
+        command.Parameters.Add(new NpgsqlParameter<byte[]> { TypedValue = write.Value });
+        command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = write.Ttl });
+        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = write.Tags });
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = "epoch:prop" });
+        command.Parameters.Add(new NpgsqlParameter<byte[]> { TypedValue = write.Generation! });
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = "" });
+        command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = write.Stripe });
+        return await command.ExecuteScalarAsync(write.CancellationToken) is true;
     }
 
     // Hands the writes queued meanwhile to one statement in the background; the store stays busy until the queue is empty.
@@ -320,7 +373,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
         try
         {
             batch.RemoveAll(static write => write.CancellationToken.IsCancellationRequested && write.TrySetCanceled(write.CancellationToken));
-            if (batch is [var one]) one.TrySetResult(await WriteOneAsync(one.Key, one.Value, one.Ttl, one.Tags, one.IfAbsent, one.CancellationToken));
+            if (batch is [var one]) one.TrySetResult(await WriteOneAsync(one));
             else if (batch.Count > 1) await WriteManyAsync(batch);
         }
         catch (PostgresException) when (batch.Count > 1)
@@ -329,7 +382,7 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
             foreach (var write in batch)
             {
                 if (write.Task.IsCompleted) continue;
-                try { write.TrySetResult(await WriteOneAsync(write.Key, write.Value, write.Ttl, write.Tags, write.IfAbsent, write.CancellationToken)); }
+                try { write.TrySetResult(await WriteOneAsync(write)); }
                 catch (Exception one) { write.TrySetException(one); }
             }
         }
@@ -343,14 +396,19 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
         }
     }
 
-    // Replacements first (the last of a key wins), then fills (the first of a key; one replaced in this batch keeps its value), in one round trip.
+    // Replacements first (the last of a key wins), then fills (the first of a key; one replaced in this batch keeps its value), then fills
+    // observed as misses (the first of a key, each against its own fence observation), in one round trip.
     private async Task WriteManyAsync(List<Write> batch)
     {
         // Sorted: two instances' batches over the same keys then take the row locks in the same order and cannot deadlock.
-        SortedDictionary<string, Write> sets = new(StringComparer.Ordinal), adds = new(StringComparer.Ordinal);
+        SortedDictionary<string, Write> sets = new(StringComparer.Ordinal), adds = new(StringComparer.Ordinal), fenced = new(StringComparer.Ordinal);
         foreach (var write in batch)
         {
-            if (!write.IfAbsent) sets[write.Key] = write;
+            if (write.Generation is not null)
+            {
+                if (!fenced.TryAdd(write.Key, write)) write.TrySetResult(false);
+            }
+            else if (!write.IfAbsent) sets[write.Key] = write;
             else if (!adds.TryAdd(write.Key, write)) write.TrySetResult(false);
         }
 
@@ -359,17 +417,43 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
         await using var command = new NpgsqlBatch(connection) { EnableErrorBarriers = true };
         if (sets.Count > 0) command.BatchCommands.Add(Rows(_setMany, sets.Values));
         if (adds.Count > 0) command.BatchCommands.Add(Rows(_addMany, adds.Values));
-        var stored = new HashSet<string>(StringComparer.Ordinal);
+        if (fenced.Count > 0) command.BatchCommands.Add(FencedRows(fenced.Values));
+        HashSet<string> added = new(StringComparer.Ordinal), published = new(StringComparer.Ordinal);
         await using (var reader = await command.ExecuteReaderAsync().ConfigureAwait(false))
         {
+            var statement = sets.Count > 0 ? 0 : adds.Count > 0 ? 1 : 2;
             do
             {
-                while (await reader.ReadAsync().ConfigureAwait(false)) stored.Add(reader.GetString(0));
+                var stored = statement == 1 ? added : statement == 2 ? published : null;
+                while (await reader.ReadAsync().ConfigureAwait(false)) stored?.Add(reader.GetString(0));
+                statement = statement == 0 && adds.Count == 0 ? 2 : statement + 1;
             }
             while (await reader.NextResultAsync().ConfigureAwait(false));
         }
 
-        foreach (var write in batch) write.TrySetResult(!write.IfAbsent || (ReferenceEquals(adds.GetValueOrDefault(write.Key), write) && !sets.ContainsKey(write.Key) && stored.Contains(write.Key)));
+        foreach (var write in batch)
+        {
+            write.TrySetResult(write.Generation is not null
+                ? ReferenceEquals(fenced.GetValueOrDefault(write.Key), write) && published.Contains(write.Key)
+                : !write.IfAbsent || (ReferenceEquals(adds.GetValueOrDefault(write.Key), write) && !sets.ContainsKey(write.Key) && added.Contains(write.Key)));
+        }
+    }
+
+    private NpgsqlBatchCommand FencedRows(ICollection<Write> writes)
+    {
+        var command = Rows(PublishManySql, writes);
+        var generations = new byte[writes.Count][];
+        var stripes = new int[writes.Count];
+        var i = 0;
+        foreach (var write in writes)
+        {
+            generations[i] = write.Generation!;
+            stripes[i++] = write.Stripe;
+        }
+
+        command.Parameters.Add(new NpgsqlParameter<byte[][]> { TypedValue = generations });
+        command.Parameters.Add(new NpgsqlParameter<int[]> { TypedValue = stripes });
+        return command;
     }
 
     private static NpgsqlBatchCommand Rows(string sql, ICollection<Write> writes)
@@ -401,9 +485,13 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
         return command;
     }
 
-    private sealed class Write(string key, byte[] value, long ttl, string[] tags, bool ifAbsent, CancellationToken cancellationToken)
+    private sealed class Write(string key, byte[] value, long ttl, string[] tags, bool ifAbsent, CancellationToken cancellationToken,
+        byte[]? generation = null, int stripe = 0)
         : TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
     {
+        // The fence observation of a fill observed as a miss, or null for a plain write.
+        public byte[]? Generation { get; } = generation;
+        public int Stripe { get; } = stripe;
         public string Key { get; } = key;
         public byte[] Value { get; } = value;
         public long Ttl { get; } = ttl;
@@ -455,9 +543,24 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
     public async ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
     {
         await EnsureTableAsync(cancellationToken);
-        var command = new NpgsqlBatchCommand(_remove);
-        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = key.ToString() });
-        await InvalidateAsync(command, Fence(key.Kind), cancellationToken);
+        await using var batch = _source.CreateBatch();
+        NpgsqlBatchCommand fence;
+        if (key.Kind == InertiaCacheEntryKind.Prop)
+        {
+            fence = new NpgsqlBatchCommand(RemovePropSql);
+            fence.Parameters.Add(new NpgsqlParameter<string> { TypedValue = "epoch:prop" });
+            fence.Parameters.Add(new NpgsqlParameter<int> { TypedValue = CacheFence.Stripe(key) });
+        }
+        else
+        {
+            fence = new NpgsqlBatchCommand(_remove);
+            fence.Parameters.Add(new NpgsqlParameter<string> { TypedValue = Fence(key.Kind) });
+        }
+        var remove = new NpgsqlBatchCommand(_remove);
+        remove.Parameters.Add(new NpgsqlParameter<string> { TypedValue = key.ToString() });
+        batch.BatchCommands.Add(fence);
+        batch.BatchCommands.Add(remove);
+        await batch.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public async ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken)
@@ -465,18 +568,20 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
         ArgumentNullException.ThrowIfNull(tag);
         await EnsureTableAsync(cancellationToken);
         var kind = tag switch { InertiaCacheTags.Props => "inertia:prop:", InertiaCacheTags.Ssr => "inertia:ssr:", _ => null };
+        await using var batch = _source.CreateBatch();
+        // The fences first: a writer that holds one is waited for, and the deletes that follow see what it wrote.
+        var fence = new NpgsqlBatchCommand(_remove);
+        fence.Parameters.Add(new NpgsqlParameter<string> { TypedValue = tag == InertiaCacheTags.Ssr ? "epoch:ssr" : "epoch:prop" });
+        batch.BatchCommands.Add(fence);
+        if (kind is null)
+        {
+            var ssr = new NpgsqlBatchCommand(RemoveTaggedSsrFenceSql);
+            ssr.Parameters.Add(new NpgsqlParameter<string> { TypedValue = tag });
+            batch.BatchCommands.Add(ssr);
+        }
         var command = new NpgsqlBatchCommand(kind is null ? _removeTag : _clearKind);
         if (kind is not null) command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = kind });
         command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = tag });
-        await InvalidateAsync(command, tag switch { InertiaCacheTags.Props => "epoch:prop", InertiaCacheTags.Ssr => "epoch:ssr", _ => null }, cancellationToken);
-    }
-
-    private async ValueTask InvalidateAsync(NpgsqlBatchCommand command, string? fence, CancellationToken cancellationToken)
-    {
-        await using var batch = _source.CreateBatch();
-        var invalidate = new NpgsqlBatchCommand(fence is null ? $"DELETE FROM {_table} WHERE key IN ('epoch:prop','epoch:ssr')" : _remove);
-        if (fence is not null) invalidate.Parameters.Add(new NpgsqlParameter<string> { TypedValue = fence });
-        batch.BatchCommands.Add(invalidate);
         batch.BatchCommands.Add(command);
         await batch.ExecuteNonQueryAsync(cancellationToken);
     }

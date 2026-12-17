@@ -92,7 +92,14 @@ public static class InertiaFindFluentExtensions
             if (key.Type != typeof(ObjectId)) CursorCodec.ValidateType(key.Type);
         }
 
-        return OrderedKeyset<T>.FetchAsync(find, order.Keys, request, cursorName ?? request.CursorName, ct);
+        var name = cursorName ?? request.CursorName;
+        var keys = order.Keys;
+        var filter = find.Filter;
+        return Pagination.FirstPageOnRejectedCursorAsync(request, current =>
+        {
+            find.Filter = filter;
+            return OrderedKeyset<T>.FetchAsync(find, keys, current, name, ct);
+        }, Keyset.Rejected);
     }
 
     /// <summary>
@@ -125,6 +132,12 @@ public static class InertiaFindFluentExtensions
 }
 #pragma warning restore RS0026
 
+internal static class Keyset
+{
+    // The driver cannot serialize a decoded cursor value into the keyset filter.
+    public static readonly Func<Exception, bool> Rejected = static e => e is BsonSerializationException;
+}
+
 /// <summary>
 /// Keyset paging on a find. A cursor holds the last row's key values; an <see cref="ObjectId"/> is held as its 24-character string, as the
 /// cursor codec has no driver dependency.
@@ -146,7 +159,13 @@ internal static class Keyset<T, TKey, TTie> where TKey : notnull where TTie : no
             throw new InvalidOperationException("Cursor pagination applies its own sort; remove SortBy before calling ToCursorPageAsync.");
         Validate<TKey>();
         if (tieBreaker is not null) Validate<TTie>();
-        return FetchAsync(find, key, tieBreaker, encoder, request, descending, cursorName ?? request.CursorName, ct);
+        var name = cursorName ?? request.CursorName;
+        var filter = find.Filter;
+        return Pagination.FirstPageOnRejectedCursorAsync(request, current =>
+        {
+            find.Filter = filter;
+            return FetchAsync(find, key, tieBreaker, encoder, current, descending, name, ct);
+        }, Keyset.Rejected);
     }
 
     private static async Task<CursorPage<TRow>> FetchAsync<TRow>(IFindFluent<T, TRow> find, Expression<Func<T, TKey>> key, Expression<Func<T, TTie>>? tieBreaker,

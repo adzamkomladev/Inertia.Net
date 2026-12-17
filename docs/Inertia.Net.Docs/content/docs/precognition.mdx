@@ -259,7 +259,7 @@ Import `System.Net.Http.Json` and `Inertia.Net.Testing`. [Testing](/docs/testing
 | Header | Direction | Meaning |
 |---|---|---|
 | `Precognition: true` | Request and response | Identifies a validation request and response |
-| `Precognition-Validate-Only` | Request | Comma-separated client field paths whose errors are returned |
+| `Precognition-Validate-Only` | Request | Comma-separated client field paths whose errors are returned. A list of more than 256 entries is ignored, so every field is validated |
 | `Precognition-Success: true` | Response | Validation succeeded (204) |
 | `Vary: Precognition` | Response | Varies the response by request type |
 

@@ -138,7 +138,8 @@ public sealed class CacheThroughputTests
     public async Task Failed_and_abandoned_reads_release_their_claim_without_losing_other_batch_hits()
     {
         var store = new PausedStore();
-        var h = new Harness(o => o.SharePendingCacheReads = true, configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var h = new Harness(o => o.SharePendingCacheReads = true, time, configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
         var cache = h.Services.GetRequiredService<IInertiaCache>();
         var reader = h.Services.GetRequiredService<InertiaCaching>();
         var metrics = h.Services.GetRequiredService<InertiaMetrics>();
@@ -159,6 +160,10 @@ public sealed class CacheThroughputTests
         var hits = await mixed;
         Assert.Null(hits[0]);
         Assert.True(hits[1]!.Value.Json.Span.SequenceEqual("9"u8));
+        // The failure starts a short back-off: the store is not read again until it ends, then once as a probe.
+        Assert.Null(await reader.GetPropAsync(a.Caching!, Token));
+        Assert.Equal(3, store.Calls.Count);
+        time.Advance(TimeSpan.FromSeconds(3));
         Assert.Null(await reader.GetPropAsync(a.Caching!, Token));
         Assert.Equal(4, store.Calls.Count);
     }
@@ -279,6 +284,35 @@ public sealed class CacheThroughputTests
         Assert.Equal(8, count);
         await store.RemoveByTagAsync("orders", Token);
         foreach (var key in keys) Assert.Null(await store.GetAsync(key, Token));
+    }
+
+    // Ten times the cap in unique keys: the cap holds throughout and new keys keep being admitted.
+    [Fact]
+    public async Task Entry_cap_stays_bounded_under_a_stream_of_unique_keys()
+    {
+        const int cap = 64;
+        var clock = new FakeTimeProvider();
+        var h = new Harness(o =>
+        {
+            o.Props.CacheMaxBytes = 1024 * 1024;
+            o.Props.CacheMaxEntries = cap;
+        }, clock);
+        var store = (MemoryInertiaCacheStore)h.Services.GetRequiredService<IInertiaCacheStore>();
+        var admitted = 0;
+        for (var i = 0; i < cap * 10; i++)
+        {
+            var key = new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"unique-{i}");
+            await store.SetAsync(key, [1], new(Minute, [InertiaCacheTags.Props]), Token);
+            if (store.Get(key) is not null) admitted++;
+            if (i % 97 == 0) clock.Advance(TimeSpan.FromMilliseconds(250));
+        }
+
+        var live = 0;
+        for (var i = 0; i < cap * 10; i++)
+            if (store.Get(new(InertiaCacheEntryKind.Prop, $"unique-{i}")) is not null) live++;
+        Assert.InRange(live, 1, cap);
+        Assert.NotNull(store.Get(new(InertiaCacheEntryKind.Prop, $"unique-{cap * 10 - 1}")));
+        Assert.True(admitted > cap * 9, $"{admitted} admitted");
     }
 
     private sealed class Pool : ArrayPool<byte>

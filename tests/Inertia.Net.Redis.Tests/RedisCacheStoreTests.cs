@@ -533,6 +533,66 @@ public sealed class RedisCacheStoreTests
         await PrewarmHostContract.VerifyAsync(Store(a), Store(b), Ct);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_removal_of_another_prop_does_not_reject_a_fill_under_way(bool cluster)
+    {
+        var round = 0;
+        ServiceProvider Build(bool shareRecovery)
+        {
+            var prefix = "{" + _prefix + round++ + "}:";
+            Assert.SkipWhen(cluster ? ClusterUrl is null : Url is null, "REDIS_URL or REDIS_CLUSTER_URL is not set");
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton<IHostEnvironment>(new TestEnvironment());
+            services.AddInertia(o => o.Props.ShareCacheRecovery = shareRecovery);
+            services.AddInertiaRedisCache(o =>
+            {
+                o.Configuration = cluster ? ClusterUrl : Url;
+                o.KeyPrefix = prefix;
+            });
+            return services.BuildServiceProvider();
+        }
+
+        await CacheRemovalContract.VerifyAsync(Build, Ct);
+    }
+
+    // 1.14.0 compares the whole prop fence and deletes it on any removal: a removal on either version must still fence the other.
+    [Fact]
+    public async Task Prop_fences_stay_safe_with_1_14_0_peers()
+    {
+        var prefix = "{" + _prefix + "}:";
+        await using var app = App(prefix: prefix);
+        var store = Assert.IsAssignableFrom<IInertiaCoordinatedCacheStore>(Store(app));
+        using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
+        var db = redis.GetDatabase();
+        RedisKey fence = prefix + "v2:epoch:prop";
+        var plain = Entry(null, InertiaCacheTags.Props);
+
+        // A 1.14.0 fill holds the whole fence value; a removal of another key here changes it.
+        await store.ObserveAsync(Key("legacy"), Ct);
+        var legacy = (string?)await db.StringGetAsync(fence);
+        Assert.NotNull(legacy);
+        await store.RemoveAsync(Key("unrelated"), Ct);
+        Assert.NotEqual(legacy, (string?)await db.StringGetAsync(fence));
+
+        // A 1.14.0 removal deletes the fence: fills observed here before it are rejected.
+        var pending = await store.ObserveAsync(Key("current"), Ct);
+        await db.KeyDeleteAsync(fence);
+        Assert.False(await store.TryPublishAsync(Key("current"), [1], plain, pending, null, Ct));
+
+        // A fence a 1.14.0 peer created (a bare epoch) is understood, and a stripe log only grows to 64 removals.
+        await db.StringSetAsync(fence, Guid.NewGuid().ToString("N"));
+        pending = await store.ObserveAsync(Key("current"), Ct);
+        for (var i = 0; i < 70; i++) await store.RemoveAsync(Key("other-" + i), Ct);
+        Assert.InRange(((string?)await db.StringGetAsync(fence))!.Length, 48, 48 + 128);
+        Assert.False(await store.TryPublishAsync(Key("current"), [2], plain, pending, null, Ct));
+        pending = await store.ObserveAsync(Key("current"), Ct);
+        await store.RemoveAsync(Key("other-0"), Ct);
+        Assert.True(await store.TryPublishAsync(Key("current"), [3], plain, pending, null, Ct));
+    }
+
     private ServiceProvider ClusterApp(string prefix)
     {
         Assert.SkipWhen(ClusterUrl is null, "REDIS_CLUSTER_URL is not set (a Redis Cluster, e.g. 127.0.0.1:7101,127.0.0.1:7102,127.0.0.1:7103)");

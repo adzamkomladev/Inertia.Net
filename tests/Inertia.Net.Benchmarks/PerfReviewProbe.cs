@@ -32,6 +32,7 @@ internal static class PerfReviewProbe
             case ["kestrel", var clients, var seconds, var pattern]: await KestrelAsync(int.Parse(clients), int.Parse(seconds), pattern); break;
             case ["vary", var shape, var blocks]: Vary(shape, int.Parse(blocks)); break;
             case ["vary-shapes"]: await VaryShapesAsync(); break;
+            case ["negotiate", var accept]: await NegotiateAsync(accept); break;
             case ["broadcast", var size, var blocks]: await BroadcastAsync(size, int.Parse(blocks)); break;
             case ["devtools", var recording, var kib, var redacted, var blocks]: await DevToolsAsync(recording == "on", int.Parse(kib), redacted == "1", int.Parse(blocks)); break;
             default: throw new ArgumentException("Unknown perf-review mode: " + string.Join(' ', args));
@@ -266,6 +267,30 @@ internal static class PerfReviewProbe
     }
 
     // ---- 3. Vary ----
+    // The compressed output cache policy's request step for one Accept-Encoding value: B/op and instructions per request (this thread).
+    private static async Task NegotiateAsync(string accept)
+    {
+        var services = BenchApp.CreateServices(configureServices: s => s.AddResponseCompression(o => o.EnableForHttps = true));
+        var context = BenchApp.CreateContext(services, "/users", (InertiaHeaders.Inertia, "true"), ("Accept-Encoding", accept));
+        var policy = new CompressedInertiaOutputPolicy();
+        string? encoding = null;
+        async Task Run()
+        {
+            context.Response.Headers.Clear();
+            var output = new Microsoft.AspNetCore.OutputCaching.OutputCacheContext { HttpContext = context, AllowCacheLookup = true, AllowCacheStorage = true };
+            await policy.CacheRequestAsync(output, CancellationToken.None);
+            encoding = output.CacheVaryByRules.VaryByValues[CompressedInertiaOutputPolicy.EncodingKey];
+        }
+
+        for (var i = 0; i < 200_000; i++) await Run();
+        using var counter = new HotProbe.InstructionCounter();
+        const int n = 100_000;
+        var bytes = GC.GetAllocatedBytesForCurrentThread();
+        var before = counter.Read();
+        for (var i = 0; i < n; i++) await Run();
+        Console.WriteLine($"negotiate '{accept}' -> {encoding}: {(GC.GetAllocatedBytesForCurrentThread() - bytes) / n} B/op; {(counter.Read() - before) / n} instr/op");
+    }
+
     private static void Vary(string shape, int blocks)
     {
         IHeaderDictionary headers = new HeaderDictionary();

@@ -43,6 +43,8 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
         return limit.Charge(key, length, tags) <= limit.Bytes;
     }
     private readonly PostEvictionDelegate _evicted;
+    private readonly TimeProvider _time;
+    private long _nextPrune; // under _lock
     private readonly Lock _lock = new();
 
     // tag -> key -> the value stored with the tag. The value tells an entry from a later one under the same key.
@@ -61,6 +63,7 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
     public MemoryInertiaCacheStore(IMemoryCache memoryCache, IOptions<InertiaOptions> options, TimeProvider timeProvider, InertiaMetrics? metrics = null)
     {
         _metrics = metrics;
+        _time = timeProvider;
         var render = options.Value.Ssr.Cache;
         var reserved = render.AdmitOnRepeat is null ? 0 : RenderAdmission.Bytes(render.MaxBytes);
         _renderLimit = new(render.MaxBytes - reserved, render.MaxEntries, render.AccountForOverhead);
@@ -125,8 +128,14 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
             var cacheKey = CacheKey(key);
             if (limit.Entries is { } cap && cache is MemoryCache owned && owned.Count >= cap && !owned.TryGetValue(cacheKey, out _))
             {
-                // Compact(0) prunes expired entries. Reclaim a small batch only if the live count still fills the cache.
-                owned.Compact(0);
+                // Compact(0) prunes expired entries, but scans every entry: at most once a second. Reclaim a small batch only if the
+                // live count still fills the cache.
+                var now = _time.GetTimestamp();
+                if (now >= _nextPrune)
+                {
+                    _nextPrune = now + _time.TimestampFrequency;
+                    owned.Compact(0);
+                }
                 if (owned.Count >= cap) TrimProbation(owned, cap);
                 if (owned.Count >= cap)
                 {

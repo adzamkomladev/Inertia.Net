@@ -99,7 +99,8 @@ const title = computed(() =>
 
 The handler answers requests with `X-Inertia` or an `Accept: text/html` navigation. It preserves the error status. An XHR receives a
 JSON page with `X-Inertia: true`. The first visit receives the normal root template. Root views and SSR work as for any other
-render. When SSR is enabled, an error component must also resolve in your SSR bundle.
+render. When SSR is enabled, an error component must also resolve in your SSR bundle. For a configured status, a response to a
+request without `X-Inertia` carries `Vary: Accept`, so a shared cache never gives the HTML error page to an API client or the reverse.
 
 Only configured error statuses with an empty response are replaced. These are left to their existing handlers:
 

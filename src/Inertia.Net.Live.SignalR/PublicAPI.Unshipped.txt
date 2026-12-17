@@ -5,3 +5,7 @@ override Inertia.Net.Live.SignalR.InertiaLiveHub.OnConnectedAsync() -> System.Th
 override Inertia.Net.Live.SignalR.InertiaLiveHub.OnDisconnectedAsync(System.Exception? exception) -> System.Threading.Tasks.Task!
 Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxConnectionLifetime.get -> System.TimeSpan?
 Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxConnectionLifetime.set -> void
+Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxQueuedBytes.get -> long
+Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxQueuedBytes.set -> void
+Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxQueuedEvents.get -> int
+Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxQueuedEvents.set -> void

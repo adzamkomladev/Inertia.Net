@@ -7,7 +7,7 @@ your app. Native AOT compatible.
 [Live props](https://inertia-dotnet.temtem.dev/docs/live-props) need the Inertia client 3.11.0 or later.
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.0
+dotnet add package Inertia.Net.Live.SignalR --version 1.14.1
 ```
 
 ## Server
@@ -134,6 +134,10 @@ By default a connection may subscribe to 64 channels (`MaxSubscriptionsPerConnec
 - **Origin check.** Browsers do not apply CORS to WebSockets, and the hub authenticates with the app's cookie. A request whose `Origin`
   is neither the app's own nor in `o.AllowedOrigins` gets 403. That check stands in for CSRF protection, so `UseInertiaAntiforgery()`
   does not validate the hub's requests.
+- **Clients that stop reading.** Events are not awaited per client, so one slow client never delays the others. A connection
+  whose client has not read `o.MaxQueuedEvents` events (256) or `o.MaxQueuedBytes` payload bytes (4 MiB) is aborted: the client
+  reconnects, subscribes again and reloads its live props, and the events held for it are released. This applies with SignalR's
+  own lifetime manager; with SignalR's scale-out (Redis, Azure SignalR) that manager writes the events and these limits do not apply.
 - **Authentication expiry.** Connections close when their authentication expires (`CloseOnAuthenticationExpiration`); the client
   reconnects, and each channel is authorized again.
 - **Same values for everyone.** Every subscriber of a channel receives the same published values. When a value depends on the user,
