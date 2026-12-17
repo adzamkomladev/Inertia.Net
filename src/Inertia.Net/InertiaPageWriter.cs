@@ -378,9 +378,9 @@ internal sealed partial class InertiaPageWriter
         // "GET //evil.example/x" would put a protocol-relative URL in the page: the client would treat it as another host's. One leading
         // slash is kept (the absolute form the version 409 uses would put the Host header in a cacheable page instead).
         if (pathBase.Length == 0 && path.StartsWith("//", StringComparison.Ordinal)) path = "/" + path.TrimStart('/');
-        if (pathBase.Length == 0 && path.Length == 0 && query.Length == 0)
+        if (pathBase.Length == 0 && query.Length == 0)
         {
-            writer.WriteStringValue("/");
+            writer.WriteStringValue(path.Length == 0 ? "/" : path);
             return;
         }
 
