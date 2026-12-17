@@ -89,7 +89,7 @@ internal sealed class RootTemplateView : IInertiaRootView
 
         // The Vite tags can fail (no manifest, unknown entry): resolve them before the first byte goes out, so a failure surfaces
         // as a clean exception instead of an error page appended to half a document.
-        var vite = template.ViteCount == 0 ? null : ArrayPool<byte[]>.Shared.Rent(template.ViteCount);
+        var vite = template.ViteCount == 0 ? null : ArrayPool<TagSet>.Shared.Rent(template.ViteCount);
         try
         {
             var v = 0;
@@ -97,7 +97,7 @@ internal sealed class RootTemplateView : IInertiaRootView
             {
                 if (segment.Kind == RootTemplate.Kind.Vite)
                 {
-                    vite![v++] = _vite.RenderTagsUtf8(http, segment.Args!, segment.Key!, context.Component);
+                    vite![v++] = _vite.RenderTagSet(http, segment.Args!, segment.Key!, context.Component, context.CspNonce);
                 }
             }
 
@@ -108,14 +108,14 @@ internal sealed class RootTemplateView : IInertiaRootView
             if (vite is not null)
             {
                 Array.Clear(vite, 0, template.ViteCount);
-                ArrayPool<byte[]>.Shared.Return(vite);
+                ArrayPool<TagSet>.Shared.Return(vite);
             }
         }
 
         await http.Response.BodyWriter.FlushAsync(http.RequestAborted);
     }
 
-    private async ValueTask WriteAsync(InertiaRootViewContext context, RootTemplate template, SsrRender? ssr, byte[][]? vite)
+    private async ValueTask WriteAsync(InertiaRootViewContext context, RootTemplate template, SsrRender? ssr, TagSet[]? vite)
     {
         var http = context.HttpContext;
         var writer = http.Response.BodyWriter;
@@ -162,7 +162,7 @@ internal sealed class RootTemplateView : IInertiaRootView
         }
     }
 
-    private void WriteSegment(InertiaRootViewContext context, RootTemplate.Segment segment, SsrRender? ssr, byte[][]? vite, ref int v)
+    private void WriteSegment(InertiaRootViewContext context, RootTemplate.Segment segment, SsrRender? ssr, TagSet[]? vite, ref int v)
     {
         var http = context.HttpContext;
         var writer = http.Response.BodyWriter;
@@ -188,10 +188,10 @@ internal sealed class RootTemplateView : IInertiaRootView
 
                 break;
             case RootTemplate.Kind.Vite:
-                writer.Write(vite![v++]);
+                vite![v++].Write(writer, context.CspNonce);
                 break;
             case RootTemplate.Kind.ReactRefresh:
-                writer.Write(_vite.RenderReactRefreshUtf8(http));
+                writer.Write(_vite.RenderReactRefreshUtf8(http, context.CspNonce));
                 break;
             case RootTemplate.Kind.ViewData:
                 if (context.ViewData.TryGetValue(segment.Args![0], out var value) && Convert.ToString(value, CultureInfo.InvariantCulture) is { } text)

@@ -47,6 +47,27 @@ internal sealed class Utf8HtmlContent(ReadOnlyMemory<byte> html) : IHtmlContent
     }
 }
 
+/// <summary>Cached Vite tags, decoded to the view's writer with the request's nonce written where it goes; no per-request copy of the tags.</summary>
+internal sealed class TagSetHtmlContent(TagSet tags, string? nonce) : IHtmlContent
+{
+    public void WriteTo(TextWriter writer, HtmlEncoder encoder)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        var parts = tags.Parts;
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (i > 0 && nonce is not null)
+            {
+                writer.Write(" nonce=\"");
+                writer.Write(nonce);
+                writer.Write('"');
+            }
+
+            Utf8HtmlContent.Write(writer, parts[i]);
+        }
+    }
+}
+
 /// <summary>
 /// The <c>&lt;inertia /&gt;</c> markup without SSR: the page <c>&lt;script data-page&gt;</c> and the root element, written straight
 /// from the buffered page JSON (valid for the whole Razor render, which completes inside <see cref="IInertiaRootView.RenderAsync"/>).

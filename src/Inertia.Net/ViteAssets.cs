@@ -79,16 +79,29 @@ public sealed class ViteAssets
     internal byte[] RenderTagsUtf8(HttpContext context, string[] entries, string key, string? component = null)
     {
         ArgumentNullException.ThrowIfNull(context);
+        var nonce = CspNonce.Resolve(_nonce, context);
+        return RenderTagSet(context, entries, key, component, nonce).With(nonce);
+    }
+
+    /// <summary>The request's CSP nonce from <see cref="InertiaOptions.CspNonce"/>, checked; null when there is none.</summary>
+    internal string? ResolveNonce(HttpContext context) => CspNonce.Resolve(_nonce, context);
+
+    /// <summary>
+    /// The tags for <paramref name="entries"/> as a <see cref="TagSet"/> to write with <paramref name="nonce"/>, the request's nonce
+    /// already resolved (<see cref="ResolveNonce"/>), so it is not resolved again and no per-request copy of the tags is made.
+    /// </summary>
+    internal TagSet RenderTagSet(HttpContext context, string[] entries, string key, string? component, string? nonce)
+    {
+        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(entries);
         if (entries.Length == 0)
         {
             throw new ArgumentException("At least one Vite entry is required.", nameof(entries));
         }
 
-        var nonce = CspNonce.Resolve(_nonce, context);
         if (DevOrigin() is { } origin)
         {
-            return Encoding.UTF8.GetBytes(RenderDev(origin, entries, CspNonce.Attribute(nonce)));
+            return TagSet.Plain(Encoding.UTF8.GetBytes(RenderDev(origin, entries, CspNonce.Attribute(nonce))));
         }
 
         var manifest = LoadManifest();
@@ -108,14 +121,21 @@ public sealed class ViteAssets
             }
         }
 
-        return tags.With(nonce);
+        return tags;
     }
 
     internal byte[] RenderReactRefreshUtf8(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        return DevOrigin() is null ? [] : RenderReactRefreshUtf8(context, CspNonce.Resolve(_nonce, context));
+    }
+
+    /// <summary>The React Fast Refresh preamble with the request's already resolved <paramref name="nonce"/>.</summary>
+    internal byte[] RenderReactRefreshUtf8(HttpContext context, string? nonce)
+    {
+        ArgumentNullException.ThrowIfNull(context);
         return DevOrigin() is { } origin
-            ? Encoding.UTF8.GetBytes($"<script type=\"module\"{CspNonce.Attribute(CspNonce.Resolve(_nonce, context))}>import RefreshRuntime from '{origin}/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$ = () => {{}};window.$RefreshSig$ = () => (type) => type;window.__vite_plugin_react_preamble_installed__ = true;</script>\n")
+            ? Encoding.UTF8.GetBytes($"<script type=\"module\"{CspNonce.Attribute(nonce)}>import RefreshRuntime from '{origin}/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$ = () => {{}};window.$RefreshSig$ = () => (type) => type;window.__vite_plugin_react_preamble_installed__ = true;</script>\n")
             : [];
     }
 
@@ -490,6 +510,34 @@ internal sealed class TagSet
     public static TagSet Create(string html, char marker) => new(
         Encoding.UTF8.GetBytes(html.Replace(marker.ToString(), "", StringComparison.Ordinal)),
         [.. html.Split(marker).Select(Encoding.UTF8.GetBytes)]);
+
+    /// <summary>Tags written as they are, whatever the nonce (the dev server's, rendered with theirs).</summary>
+    public static TagSet Plain(byte[] html) => new(html, [html]);
+
+    /// <summary>The pieces between the places a nonce attribute goes; one piece when there is none.</summary>
+    internal byte[][] Parts => _parts;
+
+    /// <summary>Writes the tags, with <c>nonce="..."</c> where it goes when <paramref name="nonce"/> (already checked) is set.</summary>
+    public void Write(IBufferWriter<byte> writer, string? nonce)
+    {
+        if (nonce is null || _parts.Length == 1)
+        {
+            writer.Write(_plain);
+            return;
+        }
+
+        for (var i = 0; i < _parts.Length; i++)
+        {
+            if (i > 0)
+            {
+                writer.Write(" nonce=\""u8);
+                Encoding.ASCII.GetBytes(nonce, writer); // checked: base64 characters only
+                writer.Write("\""u8);
+            }
+
+            writer.Write(_parts[i]);
+        }
+    }
 
     /// <summary>The tags, with <c>nonce="..."</c> where it goes when <paramref name="nonce"/> (already checked) is set.</summary>
     public byte[] With(string? nonce)
