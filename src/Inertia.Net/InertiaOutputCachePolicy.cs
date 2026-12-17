@@ -13,8 +13,8 @@ public static class InertiaOutputCacheExtensions
 {
     /// <summary>
     /// Caches the whole response of these Inertia pages with ASP.NET Core output caching (<c>services.AddOutputCache()</c> and
-    /// <c>app.UseOutputCache()</c> after <c>app.UseInertia()</c>). On top of the default output cache rules (GET or HEAD, anonymous
-    /// requests, 200 responses without <c>Set-Cookie</c>), entries vary on the Inertia request headers, so full, partial and stale-version
+    /// <c>app.UseOutputCache()</c> after <c>app.UseInertia()</c> and authentication). On top of the default output cache rules (GET or HEAD, anonymous
+    /// requests, 200 responses without <c>Set-Cookie</c>), a request with any authenticated identity is never looked up or stored, and entries vary on the Inertia request headers, so full, partial and stale-version
     /// visits never share an entry, and a request with pending flash, errors or history flags, a page that flashes, or an HTML page with
     /// a CSP nonce is never cached, nor is a response the handler marks <c>Cache-Control: private</c> or <c>no-store</c>. Entries are
     /// keyed on the exact path and query, so <c>/p/Foo</c> and <c>/p/foo</c> never share one. Use it for anonymous pages only; with antiforgery, use the lazy XSRF cookie refresh, or every GET sets
@@ -141,7 +141,7 @@ internal sealed class CompressedInertiaOutputPolicy : IOutputCachePolicy
     }
 
     // A principal may have an anonymous primary identity and a second authenticated scheme.
-    private static bool IsAuthenticated(HttpContext http) =>
+    internal static bool IsAuthenticated(HttpContext http) =>
         http.User.Identities.Any(static identity => identity.IsAuthenticated);
 
     private static bool VaryCovered(OutputCacheContext context, IHeaderDictionary headers)
@@ -174,6 +174,15 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
             context.AllowCacheLookup = false;
             context.AllowCacheStorage = false;
             writer?.Metrics.RecordOutputCacheBypass("lookup", "prewarm", writer.Options.Mount);
+            return ValueTask.CompletedTask;
+        }
+
+        // The default policy only checks the primary identity, and only if authentication already ran.
+        if (CompressedInertiaOutputPolicy.IsAuthenticated(context.HttpContext))
+        {
+            context.AllowCacheLookup = false;
+            context.AllowCacheStorage = false;
+            writer?.Metrics.RecordOutputCacheBypass("lookup", "authenticated", writer.Options.Mount);
             return ValueTask.CompletedTask;
         }
 
@@ -237,7 +246,9 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
         var unkeyedEncoding = http.Response.Headers.ContainsKey(HeaderNames.ContentEncoding)
             && http.Features.Get<IHttpsCompressionFeature>() is null
             && !context.CacheVaryByRules.VaryByValues.ContainsKey(CompressedInertiaOutputPolicy.EncodingKey);
-        var reason = feature is { HasState: true } ? "response-state"
+        // Authentication can run after the lookup when UseOutputCache() comes first: check again before storing.
+        var reason = CompressedInertiaOutputPolicy.IsAuthenticated(http) ? "authenticated"
+            : feature is { HasState: true } ? "response-state"
             : encrypted ? "history-encryption"
             : htmlWithNonce ? "csp-nonce"
             : unkeyedEncoding ? "unkeyed-encoding"

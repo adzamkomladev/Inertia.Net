@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -256,5 +257,82 @@ public sealed class OutputCacheTests
         await client.GetAsync("/about", TestContext.Current.CancellationToken);
         Assert.Equal(2, calls);
         await app.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    // Output caching before authentication, or an authenticated second identity, must not store one user's page for everyone.
+    // Recent ASP.NET Core 10 patches also refuse these; the policy must not depend on the runtime patch.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Authenticated_pages_are_never_looked_up_or_stored(bool secondaryIdentity)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reasons = new ConcurrentQueue<(string? Stage, string? Reason)>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Meter.Name == InertiaDiagnostics.MeterName && instrument.Name == "inertia.output_cache.bypasses")
+                meter.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            string? stage = null;
+            string? reason = null;
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "inertia.cache.stage") stage = tag.Value as string;
+                if (tag.Key == "inertia.cache.reason") reason = tag.Value as string;
+            }
+
+            reasons.Enqueue((stage, reason));
+        });
+        listener.Start();
+        var calls = 0;
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = Path.GetTempPath() });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddInertia(o =>
+        {
+            o.Version = "1";
+            o.Share("user", c => c.User.Identities.FirstOrDefault(i => i.IsAuthenticated)?.Name ?? "guest");
+        });
+        builder.Services.AddOutputCache();
+        await using var app = builder.Build();
+        app.UseInertia();
+        // Documented order is after authentication. The mis-ordered pipeline authenticates after the lookup.
+        if (secondaryIdentity) Authenticate();
+        app.UseOutputCache();
+        if (!secondaryIdentity) Authenticate();
+        app.MapGet("/dashboard", () => { calls++; return Inertia.Render("Dashboard"); }).CacheInertiaOutput(TimeSpan.FromMinutes(1));
+        await app.StartAsync(ct);
+        var client = app.GetTestClient();
+
+        async Task<string> Visit(string? user)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/dashboard");
+            request.Headers.Add(InertiaHeaders.Inertia, "true");
+            request.Headers.Add(InertiaHeaders.Version, "1");
+            if (user is not null) request.Headers.Add("X-Test-User", user);
+            using var response = await client.SendAsync(request, ct);
+            return await response.Content.ReadAsStringAsync(ct);
+        }
+
+        Assert.Contains("\"user\":\"alice\"", await Visit("alice"), StringComparison.Ordinal);
+        Assert.Contains("\"user\":\"alice\"", await Visit("alice"), StringComparison.Ordinal);
+        Assert.Contains("\"user\":\"guest\"", await Visit(null), StringComparison.Ordinal);
+        Assert.Equal(3, calls);
+        Assert.Contains((secondaryIdentity ? "lookup" : "store", "authenticated"), reasons);
+        await app.StopAsync(ct);
+
+        void Authenticate() => app.Use((http, next) =>
+        {
+            if (http.Request.Headers["X-Test-User"].ToString() is { Length: > 0 } user)
+            {
+                var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, user)], "Test");
+                // A second scheme adds its identity next to the anonymous primary one.
+                http.User = secondaryIdentity ? new ClaimsPrincipal([new ClaimsIdentity(), identity]) : new ClaimsPrincipal(identity);
+            }
+
+            return next(http);
+        });
     }
 }

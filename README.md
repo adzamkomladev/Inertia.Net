@@ -3065,11 +3065,16 @@ builder.Services.AddOutputCache();
 // ...
 app.UseInertia();
 app.UseInertiaAntiforgery(o => o.CookieRefresh = XsrfCookieRefresh.Lazy); // if used: before UseOutputCache
-app.UseOutputCache();   // after UseInertia
+app.UseAuthentication(); // if used: before UseOutputCache
+app.UseAuthorization();
+app.UseOutputCache();   // after UseInertia and authentication
 app.MapGet("/pricing", () => Render("Pricing", pricing)).CacheInertiaOutput(TimeSpan.FromMinutes(5), "pricing");
 ```
 
 The output cache's own rules still apply: only GET and HEAD, only anonymous requests, only `200` responses without `Set-Cookie`.
+Put `UseOutputCache()` after `UseAuthentication()` and `UseAuthorization()`: before them, a signed-in visitor can be served the cached
+anonymous page. The Inertia policies never look up or store a response when any identity on `HttpContext.User` is authenticated,
+including a second scheme next to an anonymous primary identity, or a user authenticated by middleware that runs after the cache.
 With `UseInertiaAntiforgery()`, set `CookieRefresh = Lazy` or every GET sets the XSRF cookie and nothing is stored, and call it
 before `UseOutputCache()`: a cache hit skips the middleware after it, so a first-time visitor would get no token. Entries are also
 keyed on the server's asset version, so the reload after a deploy gets fresh HTML. Evict by tag with
