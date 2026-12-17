@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace InertiaNetBench;
 
@@ -58,6 +59,14 @@ public sealed class BenchData(BenchDb db)
 
 internal static class BenchDataServices
 {
-    public static IServiceCollection AddBenchData(this IServiceCollection services, string connectionString) =>
-        services.AddDbContextPool<BenchDb>(o => o.UseNpgsql(connectionString)).AddScoped<BenchData>();
+    public static IServiceCollection AddBenchData(this IServiceCollection services, string connectionString)
+    {
+        // Reuse plans for the small set of recurring queries and tracked inserts on each pooled connection.
+        var settings = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            MaxAutoPrepare = 16,
+            AutoPrepareMinUsages = 3,
+        };
+        return services.AddDbContextPool<BenchDb>(o => o.UseNpgsql(settings.ConnectionString)).AddScoped<BenchData>();
+    }
 }
