@@ -126,7 +126,7 @@ prepare() { # framework -> the shared components copied in, npm packages install
     PREPARED[$dir]=1
   fi
   case $1 in
-    inertianet) "$DOTNET" publish "$dir" -c Release -p:UseAppHost=false -o "$dir/publish/jit" -v quiet -nologo >&2 ;;
+    inertianet) "$DOTNET" publish "$dir" -c Release -r linux-x64 --no-self-contained -p:UseAppHost=false -o "$dir/publish/jit" -v quiet -nologo >&2 ;;
     inertianet-aot)
       rm -rf "$dir/publish/aot"
       docker build -q -f "$dir/aot.Dockerfile" --output "type=local,dest=$dir/publish/aot" "$ROOT" >/dev/null ;;

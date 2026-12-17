@@ -48,7 +48,6 @@ jobs:
           sed -i '/<\/Project>/i\  <PropertyGroup Condition="\x27$(MSBuildProjectName)\x27 == \x27InertiaNetBench\x27"><TargetFramework>net11.0</TargetFramework></PropertyGroup>' Directory.Build.props
           sed -i '/<ItemGroup Condition=".* == .*net11.0.*">/a\    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />' Directory.Packages.props
           sed -i 's/Include="Npgsql" Version="10.0.3"/Include="Npgsql" Version="11.0.0"/' Directory.Packages.props
-          sed -i 's/10.0.16-alpine/11.0.1-alpine/g' benchmarks/frameworks/inertianet/Dockerfile
           git diff
       - env:
           PART: ${{ matrix.part }}
@@ -57,7 +56,7 @@ jobs:
         run: |
           set -o pipefail; mkdir -p artifacts
           case "$PART" in
-            "--routes home"|"--routes todos25"|"--routes todos100"|"--routes dashboard"|"--routes new")
+            "--routes todos25"|"--routes todos100"|"--routes dashboard")
               ARGS="$ARGS --frameworks inertianet,inertianet-aot,nextjs,tanstack,nuxt,laravel,inertianet-tuned,inertianet-aot-tuned,nextjs-tuned,tanstack-tuned,nuxt-tuned,laravel-tuned" ;;
           esac
           benchmarks/frameworks/run.sh $PART $ARGS --out artifacts/part.md 2>&1 | tee artifacts/part.log

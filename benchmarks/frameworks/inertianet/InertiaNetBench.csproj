@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <InertiaBenchPackage>true</InertiaBenchPackage>
+  </PropertyGroup>
   <!-- What a package consumer gets from buildTransitive/: global usings for Inertia.Net and its static Inertia class.
        InertiaBenchPackage=true (the dev image) uses the published package instead of src/, so a dev cold start does not compile the library. -->
   <Import Project="..\..\..\src\Inertia.Net\buildTransitive\Inertia.Net.props" Condition="'$(InertiaBenchPackage)' != 'true'" />
@@ -18,12 +21,13 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Inertia.Net\Inertia.Net.csproj" Condition="'$(InertiaBenchPackage)' != 'true'" />
     <ProjectReference Include="..\..\..\src\Inertia.Net.Redis\Inertia.Net.Redis.csproj" Condition="'$(InertiaBenchPackage)' != 'true'" />
-    <PackageReference Include="Inertia.Net" VersionOverride="1.9.2" Condition="'$(InertiaBenchPackage)' == 'true'" />
-    <PackageReference Include="Inertia.Net.Redis" VersionOverride="1.9.2" Condition="'$(InertiaBenchPackage)' == 'true'" />
+    <PackageReference Include="Inertia.Net" VersionOverride="1.14.0" />
+    <PackageReference Include="Inertia.Net.Redis" VersionOverride="1.14.0" />
+    <PackageReference Include="Inertia.Net.Ssr.V8" VersionOverride="1.14.0" />
   </ItemGroup>
   <ItemGroup Condition="'$(BenchDataLayer)' == 'EfCore'">
     <ProjectReference Include="..\..\..\src\Inertia.Net.EntityFrameworkCore\Inertia.Net.EntityFrameworkCore.csproj" Condition="'$(InertiaBenchPackage)' != 'true'" />
-    <PackageReference Include="Inertia.Net.EntityFrameworkCore" VersionOverride="1.9.2" Condition="'$(InertiaBenchPackage)' == 'true'" />
+    <PackageReference Include="Inertia.Net.EntityFrameworkCore" VersionOverride="1.14.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <Compile Remove="BenchData.Npgsql.cs" />
   </ItemGroup>

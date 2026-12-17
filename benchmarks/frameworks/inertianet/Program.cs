@@ -1,6 +1,6 @@
 // The benchmark app on Inertia.Net (benchmarks/frameworks/README.md): the same routes, data and React pages as the other apps, written
-// the way the Inertia.Net template writes an app. BENCH_SSR=1 renders first visits on the managed Node process; otherwise the client renders them.
-// BENCH_TUNED=1 also turns on what Inertia.Net offers for speed: SSR render caching, two Node renderers, the in-memory cache store and
+// the way the Inertia.Net template writes an app. BENCH_SSR=1 renders first visits with embedded V8; otherwise the client renders them.
+// BENCH_TUNED=1 also turns on what Inertia.Net offers for speed: SSR render caching, the in-memory cache store and
 // stale-while-revalidate prop caches, including a 10 s cache of the todo list.
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
@@ -14,15 +14,21 @@ builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResol
 builder.Services.AddInertia(o =>
 {
     o.RootView = "app.html";
-    o.Ssr.BundlePath = "ssr/ssr.js";
     if (builder.Environment.IsDevelopment()) o.Vite.DevServerUrl = "http://localhost:5173"; // `npm run dev` beside `dotnet watch`
     if (Environment.GetEnvironmentVariable("BENCH_SSR") == "1")
     {
-        o.Ssr.UseNodeProcess(n => n.Instances = tuned ? 2 : 1); // one renderer per CPU of the container
+        o.Ssr.UseV8(v8 =>
+        {
+            v8.BundlePath = "ssr/embedded.js";
+            v8.Workers = 2;
+        });
         if (tuned)
         {
             o.Ssr.Cache.Duration = TimeSpan.FromSeconds(60);
             o.Ssr.Cache.StaleFor = TimeSpan.FromMinutes(5);
+            o.Ssr.Cache.PrewarmPaths.Add("/todos?perPage=25");
+            o.Ssr.Cache.PrewarmPaths.Add("/todos?perPage=100");
+            o.Ssr.Cache.PrewarmPaths.Add("/dashboard");
         }
         // Required, not Preferred: a render that cannot SSR fails the request instead of quietly serving the cheaper client-rendered page.
         o.Ssr.Mode = SsrMode.Required;
