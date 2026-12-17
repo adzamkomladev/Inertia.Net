@@ -61,10 +61,12 @@ else
 fi
 
 cflags=(-O3 -fvisibility=hidden "${defines[@]}")
+# Hardening: stack protector and fortified libc calls where the C library provides them, full RELRO on ELF, and ASLR and DEP on Windows.
+hardening=(-fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2)
 case "$os" in
-  linux) cflags+=(-fPIC); ldflags=(-shared -Wl,-z,noexecstack -Wl,--no-undefined -s -lm -lpthread) ;;
-  osx) cflags+=(-fPIC); ldflags=(-dynamiclib -install_name "@rpath/$lib" -Wl,-dead_strip) ;;
-  win) ldflags=(-shared -static -static-libgcc -s -Wl,-Bstatic -lpthread) ;;
+  linux) cflags+=(-fPIC "${hardening[@]}"); ldflags=(-shared -Wl,-z,noexecstack -Wl,-z,relro,-z,now -Wl,--no-undefined -s -lm -lpthread) ;;
+  osx) cflags+=(-fPIC "${hardening[@]}"); ldflags=(-dynamiclib -install_name "@rpath/$lib" -Wl,-dead_strip) ;;
+  win) ldflags=(-shared -static -static-libgcc -s -Wl,--dynamicbase,--nxcompat,--high-entropy-va -Wl,-Bstatic -lpthread) ;;
 esac
 
 # Each source to its own object in $work, so a profiled build's .gcda files land next to its objects.
