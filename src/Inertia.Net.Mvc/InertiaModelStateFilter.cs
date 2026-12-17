@@ -74,8 +74,24 @@ public sealed class InertiaModelStateFilter : IAsyncActionFilter, IAsyncPageFilt
 
         var naming = InertiaValidationFilter.NamingPolicy(httpContext.RequestServices);
         var method = handler ?? (context.ActionDescriptor as ControllerActionDescriptor)?.MethodInfo;
-        var schema = method is null ? null : InertiaValidationFilter.BodySchema(method, httpContext.RequestServices);
+        var schema = method is null ? null : BodySchema(method, httpContext.RequestServices);
         return InertiaValidationFilter.Respond(httpContext, errors, naming, schema) is { } result ? new ResultAdapter(result) : null;
+    }
+
+    private const int MaxBodySchemas = 4096;
+
+    // Per app (its page writer holds the serializer options) and action: the reflection runs on the first invalid submission only.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<InertiaPageWriter,
+        System.Collections.Concurrent.ConcurrentDictionary<System.Reflection.MethodInfo, System.Text.Json.Serialization.Metadata.JsonTypeInfo?>> BodySchemas = new();
+
+    private static System.Text.Json.Serialization.Metadata.JsonTypeInfo? BodySchema(System.Reflection.MethodInfo method, IServiceProvider services)
+    {
+        if (services.GetService<InertiaPageWriter>() is not { } writer) return null;
+        var schemas = BodySchemas.GetValue(writer, static _ => new());
+        if (schemas.TryGetValue(method, out var schema)) return schema;
+        schema = InertiaValidationFilter.BodySchema(method, services);
+        if (schemas.Count < MaxBodySchemas) schemas.TryAdd(method, schema);
+        return schema;
     }
 
     private static bool FormTooLarge(HttpContext httpContext)
