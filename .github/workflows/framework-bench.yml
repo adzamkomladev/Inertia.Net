@@ -52,6 +52,26 @@ jobs:
       - env:
           PART: ${{ matrix.part }}
           ARGS: ${{ inputs.args }}
+        if: inputs.args == 'verify-ef'
+        run: |
+          mkdir -p artifacts
+          case "$PART" in
+            "--routes home") variants="original quiet prepared insert" ;;
+            "--routes todos25") variants="insert prepared quiet original" ;;
+            "--routes todos100") variants="prepared original insert quiet" ;;
+            *) exit 0 ;;
+          esac
+          for variant in $variants; do
+            echo "$variant" >> artifacts/part.log
+            echo "$variant" | tee -a artifacts/part.md
+            export EF_VARIANT=$variant
+            benchmarks/frameworks/run.sh --frameworks inertianet --modes ssr --routes create,todos25 --rates 50 --out "$RUNNER_TEMP/$variant.md" 2>&1 | tee -a artifacts/part.log
+            cat "$RUNNER_TEMP/$variant.md" >> artifacts/part.md
+          done
+      - if: inputs.args != 'verify-ef'
+        env:
+          PART: ${{ matrix.part }}
+          ARGS: ${{ inputs.args }}
         # PART and ARGS are split into words on purpose: they hold run.sh options. run.sh runs the parity check first.
         run: |
           set -o pipefail; mkdir -p artifacts

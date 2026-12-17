@@ -10,6 +10,8 @@ using InertiaNetBench;
 
 var tuned = Environment.GetEnvironmentVariable("BENCH_TUNED") == "1";
 var builder = WebApplication.CreateSlimBuilder(args);
+if (Environment.GetEnvironmentVariable("EF_VARIANT") != "original")
+    builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Warning);
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, BenchJsonContext.Default));
 builder.Services.AddInertia(o =>
 {
