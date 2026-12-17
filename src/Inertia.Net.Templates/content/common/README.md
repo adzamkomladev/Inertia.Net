@@ -26,6 +26,10 @@ While Vite runs it writes `wwwroot/hot`, and the app serves the pages through it
 start it first (the app then leaves it alone) or remove `o.Vite.StartDevServer = true` from `Program.cs`. For production, run the build command from
 your row to write `wwwroot/build`, then publish with `dotnet publish -c Release`.
 
+Outside Development the app adds HSTS, redirects to HTTPS and sends `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`
+headers. Add a Content-Security-Policy that fits your app. Behind a reverse proxy that terminates TLS, uncomment the forwarded
+headers block in `Program.cs` and list your proxy.
+
 Open `/todos` and inspect the network requests. The first response includes the list. A partial reload fetches the deferred `stats` without running the list loader again. In `Program.cs`, `InertiaPropType` on `TodosPage` tells the TypeScript generator what each loader returns.
 
 To add a page, run `dotnet new inertia-page --component Users/Index` here (add `--framework vue` or `--framework svelte` for those

@@ -5,3 +5,10 @@ node_modules/
 wwwroot/build/
 wwwroot/hot
 ssr/
+
+# Local secrets and per-user settings
+.env
+.env.local
+.env.*.local
+*.user
+appsettings.*.local.json
