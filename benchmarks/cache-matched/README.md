@@ -141,6 +141,12 @@ It stops at the first successful rate per group. Once complete, pass
 summaries with the machine name replaced by `host-1`. Keep original logs
 and interrupted files separately.
 
+Run `python3 verify-shared.py NEW_DIR/accepted.jsonl NEW_DIR/rejected.jsonl NEW_DIR/summary.jsonl`
+to verify the exported files offline. The verifier also reads `.jsonl.gz`.
+It checks the higher-rate attempts preceding each accepted retry, equal
+traffic to both hosts in peer trials and the summary ranges. It recomputes
+the summaries from the raw trials in both Python and Node.
+
 `memory` is private memory capped at 32 MiB; `local` adds a 32 MiB local copy
 to standalone Redis. `peers` alternates requests between two fresh processes
 sharing a store without a backplane; it skips memory. `outage` injects immediate

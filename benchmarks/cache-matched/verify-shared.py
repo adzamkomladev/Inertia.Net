@@ -1,0 +1,84 @@
+"""Verify exported shared-store trials, retry selection and Node summary values offline."""
+import argparse
+from collections import defaultdict
+import gzip
+import json
+from pathlib import Path
+import runpy
+from statistics import median
+import subprocess
+
+
+ROOT = Path(__file__).resolve().parent
+collector = runpy.run_path(str(ROOT / "collect-shared.py"))
+TRIAL_FIELDS = ("p50Ms", "p95Ms", "p99Ms", "producers", "allocatedPerRequest", "maxLagMs")
+SERVER_FIELDS = ("cpuMs", "gcPauseMs", "idleRss", "idleHeap", "collectedHeap")
+
+
+def read(path):
+    with (gzip.open(path, "rt") if path.suffix == ".gz" else path.open()) as stream:
+        return [json.loads(line) for line in stream]
+
+
+def check_attempts(accepted, rejected):
+    attempts = defaultdict(list)
+    for selected, rows in ((True, accepted), (False, rejected)):
+        for r in rows:
+            key = r["store"], r["scenario"], r["width"]
+            if (r["host"] != "host-1" or r["seconds"] != 30 or r["diagnostic"]
+                    or r["offered"] != 30 * r["hz"] * r["width"]
+                    or r["matched"] != (r["missedBursts"] == 0 and r["timed"] == r["offered"])):
+                raise ValueError(f"Inconsistent schedule or counters: {key}")
+            if r["scenario"] == "peers" and [s["handlers"] for s in r["servers"]] != [r["offered"] // 2] * 2:
+                raise ValueError(f"Unequal peer traffic: {key}")
+            attempts[key, r["hz"], selected].append(r)
+    for key, rates in collector["schedules"]():
+        for hz in rates:
+            selected = (key, hz, True) in attempts
+            group = attempts.pop((key, hz, selected), [])
+            if [(r["round"], r["version"]) for r in group] != collector["ORDER"]:
+                raise ValueError(f"Missing, duplicate or out-of-order attempts: {key} at {hz} Hz")
+            if selected != all(r["matched"] for r in group) or len({r["bytes"] for r in group}) != 1:
+                raise ValueError(f"Incorrect group selection or response sizes: {key} at {hz} Hz")
+            if selected:
+                break
+        else:
+            raise ValueError(f"No accepted group: {key}")
+    if attempts:
+        raise ValueError(f"Unexpected attempts: {list(attempts)}")
+
+
+def check_summary(accepted, summaries):
+    groups = defaultdict(list)
+    dimensions = ("store", "scenario", "width", "hz", "version")
+    for r in accepted:
+        groups[tuple(r[k] for k in dimensions)].append(r)
+    for s in summaries:
+        key = tuple(s[k] for k in dimensions)
+        trials = groups.pop(key, [])
+        if len(trials) != 3 or s["trials"] != 3 or s["completions"] != sum(r["timed"] for r in trials):
+            raise ValueError(f"Invalid summary counts: {key}")
+        for field in TRIAL_FIELDS + SERVER_FIELDS:
+            values = [r[field] if field in TRIAL_FIELDS else sum(server[field] for server in r["servers"])
+                      for r in trials]
+            if s[field] != dict(min=min(values), median=median(values), max=max(values)):
+                raise ValueError(f"Incorrect {field} range: {key}")
+    if groups:
+        raise ValueError(f"Missing summaries: {list(groups)}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("accepted", "rejected", "summary"):
+        parser.add_argument(name, type=Path)
+    args = parser.parse_args()
+    accepted, rejected, summaries = map(read, (args.accepted, args.rejected, args.summary))
+    check_attempts(accepted, rejected)
+    check_summary(accepted, summaries)
+    data = collector["encode"](accepted)
+    output = subprocess.check_output(["node", ROOT / "summarize.mjs", "--shared"], input=data, text=True)
+    if [json.loads(line) for line in output.splitlines()] != summaries:
+        raise ValueError("Recomputed Node summaries differ from the export")
+    print(f"{len(accepted)} accepted trials, {len(rejected)} rejected trial rows, "
+          f"{sum(r['timed'] for r in accepted):,} timed responses, {len(summaries)} summaries, "
+          f"{len(summaries) * 3 * (len(TRIAL_FIELDS) + len(SERVER_FIELDS)):,} range fields")
