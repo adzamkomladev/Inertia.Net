@@ -108,6 +108,13 @@ public sealed class EndpointAndRedirectTests
     [Theory]
     [InlineData("https://accounts.example.com/login")]
     [InlineData("//accounts.example.com/login")]
+    [InlineData("///accounts.example.com/login")]
+    // Browsers read a backslash as a slash and drop tabs: these are protocol-relative too.
+    [InlineData("/\\accounts.example.com/login")]
+    [InlineData("\\\\accounts.example.com/login")]
+    [InlineData("\\/accounts.example.com/login")]
+    [InlineData("/\t/accounts.example.com/login")]
+    [InlineData("/\\dashboard")]
     [InlineData("https://localhost/same-host-other-scheme")]
     [InlineData("http://localhost:8080/other-port")]
     public async Task Redirects_to_another_origin_become_a_full_visit(string target)
@@ -123,7 +130,7 @@ public sealed class EndpointAndRedirectTests
     [Theory]
     [InlineData("/dashboard")]
     [InlineData("/")]
-    [InlineData("/\\dashboard")]
+    [InlineData("/%5Cdashboard")]
     [InlineData("http://localhost/dashboard")]
     public async Task Same_origin_redirects_are_followed_as_usual(string target)
     {
