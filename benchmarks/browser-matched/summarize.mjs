@@ -9,10 +9,13 @@ const dimensions = {
   hints: ['entry', 'page', 'static'], network: ['constrained', 'unconstrained'],
 }
 const groups = new Map()
-const inventory = process.argv[2] ? JSON.parse(readFileSync(process.argv[2])) : null
+const smoke = process.argv[2] === '--smoke'
+const args = process.argv.slice(smoke ? 3 : 2)
+assert(args.length <= 1, 'Usage: node summarize.mjs [--smoke] [inventory.json] < visits.jsonl')
+const inventory = args.length ? JSON.parse(readFileSync(args[0])) : null
 const metrics = ['fcp', 'mounted', 'navigation']
 const windows = []
-for (const round of [1, 2, 3])
+for (const round of smoke ? [1] : [1, 2, 3])
   for (const client of dimensions.client)
     for (const rendering of dimensions.rendering)
       for (const hints of dimensions.hints)
@@ -91,6 +94,13 @@ function median(values) {
 
 assert.equal(groups.size, Object.values(dimensions).reduce((n, values) => n * values.length, 1),
   'Incomplete browser matrix')
+if (smoke) {
+  for (const [key, rounds] of groups) {
+    assert.equal(rounds[0].length, 1, `Expected one diagnostic pair: ${key}`)
+  }
+  console.log(`Verified ${groups.size} smoke pairs (${2 * groups.size} visits) on Chromium ${chromium}`)
+  process.exit(0)
+}
 const output = []
 for (const [key, rounds] of groups) {
   for (const window of rounds) {

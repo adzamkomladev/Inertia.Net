@@ -1,5 +1,25 @@
 # Matched browser visits
 
+## Smoke verification, 17 December 2026
+
+The [diagnostic trace](smoke-2026-12-17.jsonl.gz) contains 72 cold/warm
+pairs on Chromium 156.0.8078.4. A Vue SSR host missed its startup deadline
+before pair 46. Recovery preserved the first 45 pairs byte for byte and
+completed the remaining 27 with the same build fingerprint and Node 26.15.0.
+
+Cold Home visits transferred five JavaScript assets for React, three for
+Vue and four for Svelte. Each cold Contacts navigation transferred one
+additional chunk. Warm journeys transferred only the HTML and the Contacts
+JSON. These are asset checks, not timing comparisons.
+
+Verify the saved trace from this directory without starting any hosts:
+
+```sh
+gzip -dc smoke-2026-12-17.jsonl.gz | node summarize.mjs --smoke inventory-2026-12-17.json
+```
+
+## Reproduce
+
 Run from the repository root with Node 24.2+ (or 22.18+), the repo SDK,
 `tests/e2e` Playwright and its Chromium installed. Use a quiet host, with
 loopback port 13714 free. The first two commands only inspect local files:
@@ -17,11 +37,14 @@ finish**, prepare isolated copies, smoke-test all cells, then run the comparison
 node benchmarks/browser-matched/fixtures.mjs --build
 node benchmarks/browser-matched/fixtures.mjs --inventory > inventory.json
 taskset -c 6-7 node benchmarks/browser-matched/run.mjs --smoke
+node benchmarks/browser-matched/summarize.mjs --smoke inventory.json < benchmarks/browser-matched/results/smoke-TIMESTAMP.jsonl
 taskset -c 6-7 node benchmarks/browser-matched/run.mjs --run
 node benchmarks/browser-matched/summarize.mjs inventory.json < benchmarks/browser-matched/results/matched-TIMESTAMP.jsonl > summary.jsonl
 ```
 
-Use the results path printed by `--run` in place of `matched-TIMESTAMP.jsonl`.
+Use the results paths printed by `--smoke` and `--run` in place of the
+timestamped examples. `--smoke` verifies one pair per configuration without
+computing performance summaries.
 The summary checks all 216 windows and recomputes transfer counts from each
 timeline. It reports the range and median of the three per-process medians.
 
