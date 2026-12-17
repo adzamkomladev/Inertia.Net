@@ -941,7 +941,9 @@ builder.AddDotnetProject("web", "../Web/Web.csproj") // or AddProject<Projects.W
 ```
 
 The app receives `Inertia__Vite__DevServerUrl`. Inertia.Net reads the configuration key `Inertia:Vite:DevServerUrl` as
-`o.Vite.DevServerUrl` when code leaves it unset (default mount only), so any orchestrator or environment can set it. With the URL set,
+`o.Vite.DevServerUrl` when code leaves it unset (default mount only), so any orchestrator or environment can set it. It is read in the
+Development environment only (the usual launch profile sets it): elsewhere the app logs a warning at startup and ignores it, so a
+leftover variable never makes production pages load scripts from another origin. A value set in code applies in any environment. With the URL set,
 the app never starts a dev server of its own, so `o.Vite.StartDevServer` can stay on for plain `dotnet watch`. The app waits for Vite
 to start, and with SSR enabled, Vite also renders the first visits. `WithInertiaVite(appDirectory, runScriptName, configureVite)`
 takes another directory, another script, or configures the Vite resource (`vite => vite.WithPnpm()`). `aspire publish` adds nothing:
@@ -3761,7 +3763,7 @@ configuration too, because build-time generation cannot run an arbitrary runtime
 | `BuildDirectory` | `"build"` | Vite output directory under `PublicDirectory`; also the URL prefix. |
 | `ManifestPath` | `null` | Manifest path relative to the content root. `null` means `{PublicDirectory}/{BuildDirectory}/.vite/manifest.json` first, then `manifest.json`. |
 | `HotFilePath` | `null` | Hot file relative to the content root. `null` means `{PublicDirectory}/hot`. Read in Development only. |
-| `DevServerUrl` | `null` | Dev server origin, for example `http://localhost:5173`. When set, dev tags always render and the hot file is ignored. Read from the configuration key `Inertia:Vite:DevServerUrl` when left null (default mount). |
+| `DevServerUrl` | `null` | Dev server origin, for example `http://localhost:5173`. When set, dev tags always render and the hot file is ignored. Read from the configuration key `Inertia:Vite:DevServerUrl` when left null (default mount, Development only). |
 | `AssetBaseUrl` | `null` | Replaces `{PathBase}/{BuildDirectory}` as the URL prefix of built assets (CDN). |
 | `Prefetch` | `None` | `Waterfall` or `Aggressive`: prefetch the code-split chunks after load. |
 | `PrefetchConcurrency` | `3` | Number of chunks that `Waterfall` downloads at a time. |

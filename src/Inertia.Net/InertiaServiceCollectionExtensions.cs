@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Inertia.Net;
@@ -10,8 +11,15 @@ namespace Inertia.Net;
 /// <summary>Registers Inertia.Net services.</summary>
 public static class InertiaServiceCollectionExtensions
 {
-    /// <summary>The configuration key that sets <see cref="ViteOptions.DevServerUrl"/> of the default mount when code leaves it null.</summary>
+    /// <summary>
+    /// The configuration key that sets <see cref="ViteOptions.DevServerUrl"/> of the default mount when code leaves it null, in the
+    /// Development environment only.
+    /// </summary>
     internal const string DevServerUrlKey = "Inertia:Vite:DevServerUrl";
+
+    private static readonly Action<ILogger, string, Exception?> DevServerUrlIgnored = LoggerMessage.Define<string>(LogLevel.Warning,
+        new EventId(1, "ViteDevServerUrlIgnored"),
+        "The configuration key {Key} is ignored outside the Development environment. Set o.Vite.DevServerUrl in code to use a Vite dev server there.");
 
 #pragma warning disable RS0027 // the shipped overload keeps its optional parameter; the named overload is new
     /// <summary>Adds the Inertia.Net services and the options of the default mount.</summary>
@@ -52,10 +60,21 @@ public static class InertiaServiceCollectionExtensions
         if (name.Length == 0)
         {
             // An orchestrator (Inertia.Net.Aspire.Hosting's WithInertiaVite) passes the Vite dev server it runs as configuration:
-            // Inertia__Vite__DevServerUrl. A value set in code wins.
+            // Inertia__Vite__DevServerUrl. A value set in code wins. Only Development honours it: a stray variable in production
+            // would load every page's scripts from that origin.
             // shortcut: only the default mount reads it; give named mounts their own key if multi-mount apps need it.
             options.PostConfigure<IServiceProvider>(static (o, sp) =>
-                o.Vite.DevServerUrl ??= sp.GetService<IConfiguration>()?[DevServerUrlKey] is { Length: > 0 } url ? url : null);
+            {
+                if (o.Vite.DevServerUrl is not null || sp.GetService<IConfiguration>()?[DevServerUrlKey] is not { Length: > 0 } url) return;
+                if (sp.GetService<IHostEnvironment>()?.IsDevelopment() == true)
+                {
+                    o.Vite.DevServerUrl = url;
+                    return;
+                }
+
+                if (sp.GetService<ILoggerFactory>() is { } loggers)
+                    DevServerUrlIgnored(loggers.CreateLogger("Inertia.Net.Vite"), DevServerUrlKey, null);
+            });
         }
 
         options.ValidateOnStart();
