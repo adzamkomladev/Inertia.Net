@@ -11,6 +11,8 @@ The [interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benc
 
 Each recorded combination has three fresh-process rounds per renderer and cache mode. Compare settings within the same run. The two hosts and counting methods differ; these rows cannot measure the isolated benefit of adding four vCPUs.
 
+The separate [worker sizing study](worker-sweep.md) covers 1/2/4/6/8/10 workers, fixed and adaptive embedded pools, and managed and sidecar HTTP endpoints. It records skipped arrivals, queueing, CPU and idle memory at scheduled request rates. Its results are separate from the interactive chart.
+
 ### Inertia.Net 1.14.0 results: 6 app + 2 driver
 
 The 2,160 accepted trials recorded **104,019,034 successful responses** in the timed windows. Each route has 540 trials. The initial 90 trials measured 25 todos with four workers and Native AOT; the remaining 2,070 used the same binaries and CPU allocation. Two attempts on the 1,000-row route failed validation: a QuickJS timeout during uncached Native AOT load and missing first-visit HTML with managed Bun on JIT, prewarming and render-behind. Both used one worker. Fresh-process retries passed with unchanged settings. The CSV excludes the rejected attempts.

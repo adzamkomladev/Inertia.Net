@@ -54,8 +54,19 @@ if (inertia)
             if (workers > 64) throw new InvalidOperationException("PROBE_SSR_WORKERS must be between 1 and 64.");
             var preferred = Environment.GetEnvironmentVariable("PROBE_SSR_PREFERRED") == "1";
             o.Ssr.Mode = runtime == "off" ? SsrMode.Disabled : preferred ? SsrMode.Preferred : SsrMode.Required;
+            o.Ssr.WorkerWarmupPath = Environment.GetEnvironmentVariable("PROBE_SSR_WORKER_WARMUP_PATH");
             o.Ssr.Cache.RenderBehind = Environment.GetEnvironmentVariable("PROBE_SSR_RENDER_BEHIND") == "1";
             o.Ssr.Concurrency.MaxActive = int.TryParse(Environment.GetEnvironmentVariable("PROBE_SSR_MAX_ACTIVE"), out var maxActive) ? maxActive : workers;
+            if (Environment.GetEnvironmentVariable("PROBE_SSR_ADAPTIVE") == "1")
+            {
+                if (runtime is not ("quickjs" or "v8")) throw new InvalidOperationException("Adaptive sizing requires an embedded renderer.");
+                o.Ssr.ExperimentalAdaptivePool = new SsrAdaptivePoolOptions
+                {
+                    MaxWorkers = workers,
+                    IdleTimeout = TimeSpan.FromSeconds(5),
+                    Cooldown = TimeSpan.FromSeconds(1),
+                };
+            }
             switch (runtime)
             {
                 case "off":
@@ -232,18 +243,32 @@ namespace Inertia.Net.HostingProbe
         public static ConcurrentDictionary<string, long> Listen()
         {
             var counts = new ConcurrentDictionary<string, long>();
+            var workers = Environment.GetEnvironmentVariable("PROBE_SSR_WORKER_METRICS") == "1";
             var listener = s_listener = new MeterListener
             {
                 InstrumentPublished = (instrument, l) =>
                 {
                     if (instrument.Meter.Name == InertiaDiagnostics.MeterName && instrument.Name == "inertia.ssr.outcomes") l.EnableMeasurementEvents(instrument);
+                    if (workers && instrument.Name is ("inertia.ssr.queue.duration" or "inertia.ssr.worker.events"))
+                        l.EnableMeasurementEvents(instrument);
                 },
             };
-            listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+            listener.SetMeasurementEventCallback<double>((_, seconds, _, _) =>
+            {
+                counts.AddOrUpdate("queue/ns", (long)(seconds * 1e9), (_, total) => total + (long)(seconds * 1e9));
+                counts.AddOrUpdate("queue/count", 1, static (_, total) => total + 1);
+                if (seconds >= 0.001) counts.AddOrUpdate("queue/over1ms", 1, static (_, total) => total + 1);
+            });
+            listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
             {
                 string? outcome = null, reason = null;
                 foreach (var tag in tags)
                 {
+                    if (instrument.Name == "inertia.ssr.worker.events" && tag.Key == "outcome")
+                    {
+                        counts.AddOrUpdate($"worker/{tag.Value}", value, (_, total) => total + value);
+                        return;
+                    }
                     if (tag.Key == "inertia.ssr.outcome") outcome = tag.Value as string;
                     else if (tag.Key == "inertia.ssr.reason") reason = tag.Value as string;
                 }
