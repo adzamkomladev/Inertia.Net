@@ -1,5 +1,54 @@
 # Matched browser visits
 
+## Browser results, 17 December 2026
+
+[Raw trace](matched-2026-12-17.jsonl.gz) · [Ranges and medians](summary-2026-12-17.jsonl) · [Asset inventory](inventory-2026-12-17.json)
+
+With 1.14.0, preloading Home's static imports moved the median cold SPA
+mount about **88–99 ms earlier** than entry hints alone on the constrained
+connection. Preloading just Home did not consistently help. The manual
+static hints on 1.13.8 showed a similar benefit. `PreloadPageImports`
+automates those hints using the Vite manifest.
+
+The table shows cold Home visits with 80 ms simulated latency and a
+10 Mbit/s download limit. Each cell gives milliseconds for **entry / page /
+static** hints, rounded from the median of three per-window medians.
+Mount is the framework callback. First contentful paint (FCP) measures
+when the browser first paints content.
+
+| Client | Rendering | Package | Mount (ms) | FCP (ms) |
+|---|---|---|---:|---:|
+| React | SPA | 1.13.8 | 506 / 498 / 404 | 516 / 504 / 416 |
+| React | SPA | 1.14.0 | 496 / 509 / 401 | 508 / 524 / 416 |
+| React | SSR | 1.13.8 | 484 / 490 / 403 | 120 / 126 / 124 |
+| React | SSR | 1.14.0 | 479 / 478 / 422 | 120 / 120 / 130 |
+| Vue | SPA | 1.13.8 | 416 / 413 / 314 | 432 / 428 / 334 |
+| Vue | SPA | 1.14.0 | 414 / 405 / 315 | 430 / 424 / 332 |
+| Vue | SSR | 1.13.8 | 413 / 409 / 310 | 120 / 124 / 124 |
+| Vue | SSR | 1.14.0 | 414 / 409 / 309 | 124 / 124 / 120 |
+| Svelte | SPA | 1.13.8 | 395 / 392 / 306 | 408 / 408 / 324 |
+| Svelte | SPA | 1.14.0 | 399 / 394 / 312 | 418 / 412 / 326 |
+| Svelte | SSR | 1.13.8 | 399 / 395 / 311 | 120 / 120 / 124 |
+| Svelte | SSR | 1.14.0 | 404 / 399 / 310 | 124 / 120 / 124 |
+
+With SSR the browser painted content well before mount, and static hints
+did not consistently move FCP earlier. On unshaped loopback the 1.14.0
+cold SPA mount ranges for entry and static hints overlapped for every
+client. Compare within a client and network profile; the apps use
+different bundles.
+
+The 216 windows covered 6,974 cold/warm pairs: 2,180 React, 2,318 Vue and
+2,476 Svelte. All 13,948 journeys transferred the expected paths. Every
+warm journey transferred only Home HTML and Contacts JSON. The summary
+includes warm timings, click-to-form latency and transferred bytes.
+
+Verify the timed trace from this directory without starting any hosts:
+
+```sh
+gzip -dc matched-2026-12-17.jsonl.gz | node summarize.mjs inventory-2026-12-17.json > checked.jsonl
+cmp checked.jsonl summary-2026-12-17.jsonl
+```
+
 ## Smoke verification, 17 December 2026
 
 The [diagnostic trace](smoke-2026-12-17.jsonl.gz) contains 72 cold/warm
