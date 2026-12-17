@@ -213,6 +213,38 @@ public sealed class RedisBackplaneTests
     }
 
     [Fact]
+    public async Task Publishes_while_redis_does_not_answer_share_one_connect_instead_of_blocking_a_thread_each()
+    {
+        // Accepts TCP connections (the kernel backlog) but never answers, so each connect waits out its timeout.
+        using var silent = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        silent.Start();
+        var port = ((System.Net.IPEndPoint)silent.LocalEndpoint).Port;
+        const int timeout = 500, publishes = 8;
+        var backplane = new RedisLiveBackplane(Microsoft.Extensions.Options.Options.Create(new InertiaRedisBackplaneOptions
+        {
+            Configuration = $"127.0.0.1:{port},connectTimeout={timeout},connectRetry=1",
+        }), new ServiceCollection().BuildServiceProvider(), Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+        try
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var pending = Enumerable.Range(0, publishes).Select(_ => backplane.PublishAsync(StatsChanged.Channel, new byte[] { 1 }, Ct).AsTask()).ToArray();
+            Assert.True(clock.ElapsedMilliseconds < timeout, $"the callers were blocked for {clock.ElapsedMilliseconds} ms");
+            foreach (var publish in pending) await Assert.ThrowsAnyAsync<Exception>(() => publish);
+            // Serially, under a lock, they took at least publishes x timeout.
+            Assert.True(clock.ElapsedMilliseconds < publishes * timeout / 2, $"{clock.ElapsedMilliseconds} ms for {publishes} publishes");
+
+            // A failed connect is not cached: the next publish tries again.
+            clock.Restart();
+            await Assert.ThrowsAnyAsync<Exception>(async () => await backplane.PublishAsync(StatsChanged.Channel, new byte[] { 1 }, Ct));
+            Assert.True(clock.ElapsedMilliseconds >= timeout / 2, $"{clock.ElapsedMilliseconds} ms");
+        }
+        finally
+        {
+            backplane.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task A_1_MB_payload_arrives_intact()
     {
         var transport = new RecordingTransport();
