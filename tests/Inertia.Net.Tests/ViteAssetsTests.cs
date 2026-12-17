@@ -152,6 +152,44 @@ public sealed class ViteAssetsTests : IDisposable
     }
 
     [Fact]
+    public void More_than_256_page_modules_are_all_served_from_the_cache()
+    {
+        var pages = Enumerable.Range(0, 300).Select(i => $"pages/P{i}").ToArray();
+        Manifest("{\"app\":{\"file\":\"app.js\",\"isEntry\":true,\"dynamicImports\":[" + string.Join(',', pages.Select(p => $"\"{p}\""))
+            + "]}," + string.Join(',', pages.Select((p, i) => $"\"{p}\":{{\"file\":\"p{i}.js\",\"isDynamicEntry\":true}}")) + "}");
+        var assets = Create(o => o.PageModule = static c => c);
+        var context = Ctx("/app");
+        var first = pages.Select(page => assets.RenderTagsUtf8(context, ["app"], "app", page)).ToArray();
+        Assert.Equal(300, assets.CachedTagSets);
+        for (var i = 0; i < pages.Length; i++)
+        {
+            Assert.Same(first[i], assets.RenderTagsUtf8(context, ["app"], "app", pages[i]));
+            Assert.Contains($"href=\"/app/build/p{i}.js\"", System.Text.Encoding.UTF8.GetString(first[i]), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Path_bases_share_one_cached_tag_set_and_keep_their_own_spelling()
+    {
+        Manifest(Sample.Replace("\"isEntry\": true, \"css\"", "\"isEntry\": true, \"dynamicImports\": [\"src/lazy.tsx\"], \"css\"", StringComparison.Ordinal));
+        var assets = Create(o => o.Prefetch = VitePrefetch.Aggressive);
+        var plain = assets.RenderTags(Ctx(), "src/app.tsx");
+        foreach (var pathBase in new[] { "/app", "/App", "/APP", "/a+b&c", "/caf\u00e9" })
+        {
+            var encoded = new PathString(pathBase).ToUriComponent();
+            var html = System.Text.Encodings.Web.HtmlEncoder.Default.Encode(encoded);
+            var json = System.Text.Json.JsonSerializer.Serialize(encoded)[1..^1];
+            var expected = plain.Replace("href=\"/build/", $"href=\"{html}/build/", StringComparison.Ordinal)
+                .Replace("src=\"/build/", $"src=\"{html}/build/", StringComparison.Ordinal)
+                .Replace("\"/build/assets/lazy", $"\"{json}/build/assets/lazy", StringComparison.Ordinal);
+            Assert.Equal(expected, assets.RenderTags(Ctx(pathBase), "src/app.tsx"));
+        }
+
+        Assert.Contains("q=[\"/build/assets/lazy-6.js\"]", plain, StringComparison.Ordinal);
+        Assert.Equal(1, assets.CachedTagSets);
+    }
+
+    [Fact]
     public void Page_import_hints_only_follow_static_javascript_once_and_leave_styles_to_vite()
     {
         Manifest("""
