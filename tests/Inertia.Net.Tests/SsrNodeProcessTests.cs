@@ -239,9 +239,30 @@ public sealed class SsrNodeProcessTests
                 await WaitUntilAsync(() => Task.FromResult(process.ProcessId != old && process.IsInstanceWarm(0)));
                 Assert.Equal(count + 1, Calls(0).Length);
             }
+            var first = Assert.IsType<int>(process.ProcessIdOf(0));
+            var second = Assert.IsType<int>(process.ProcessIdOf(1));
             await app.StopAsync(token);
+            Assert.False(IsAlive(first));
+            Assert.False(IsAlive(second));
         }
-        finally { root.Delete(recursive: true); }
+        finally
+        {
+            // Windows can briefly retain a sharing lock on the content root after both workers exit.
+            var started = Stopwatch.GetTimestamp();
+            while (true)
+            {
+                try
+                {
+                    root.Delete(recursive: true);
+                    break;
+                }
+                catch (IOException ex) when (OperatingSystem.IsWindows() && (ex.HResult & 0xffff) == 32
+                    && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(5))
+                {
+                    await Task.Delay(100, token);
+                }
+            }
+        }
     }
 
     [Fact]
