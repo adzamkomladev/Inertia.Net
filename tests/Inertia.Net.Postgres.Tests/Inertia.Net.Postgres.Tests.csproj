@@ -7,6 +7,7 @@
     <PackageReference Include="xunit.v3" />
     <Using Include="Xunit" />
     <Compile Include="../CacheCoordinationContract.cs" Link="CacheCoordinationContract.cs" />
+    <Compile Include="../CacheRemovalContract.cs" Link="CacheRemovalContract.cs" />
     <Compile Include="../PrewarmHostContract.cs" Link="PrewarmHostContract.cs" />
     <ProjectReference Include="../../src/Inertia.Net.Postgres/Inertia.Net.Postgres.csproj" />
   </ItemGroup>
