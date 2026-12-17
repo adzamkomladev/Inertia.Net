@@ -3,7 +3,7 @@
 # bootstrap/ssr); PHP has no runtime on the host, so `composer install` runs in the vendor stage here, with Composer pinned.
 # The repository holds only what differs from the Laravel skeleton (pinned below); composer.lock pins every PHP package.
 # Build from this folder: docker build --target ssr|spa .  Only the SSR image carries Node (Alpine's musl build), for Inertia's SSR server.
-FROM dunglas/frankenphp:1.13.5-php8.5-alpine AS php
+FROM dunglas/frankenphp:1.14.1-php8.5-alpine AS php
 RUN install-php-extensions pdo_pgsql redis-6.3.0 pcntl && cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
 WORKDIR /app
 
