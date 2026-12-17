@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "drizzle-orm": "0.45.4",
-    "ioredis": "5.11.1",
+    "ioredis": "6.2.0",
     "nuxt": "4.6.4",
     "pg": "8.23.1",
     "vue": "3.5.45",
