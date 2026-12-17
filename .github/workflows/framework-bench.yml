@@ -56,8 +56,10 @@ jobs:
         run: |
           set -o pipefail; mkdir -p artifacts
           case "$PART" in
-            "--routes todos25"|"--routes todos100"|"--routes dashboard")
+            "--routes home"|"--routes todos25"|"--routes todos100"|"--routes dashboard"|"--routes new")
               ARGS="$ARGS --frameworks inertianet,inertianet-aot,nextjs,tanstack,nuxt,laravel,inertianet-tuned,inertianet-aot-tuned,nextjs-tuned,tanstack-tuned,nuxt-tuned,laravel-tuned" ;;
+            "--routes compute"|"--routes parallel")
+              ARGS="$ARGS --frameworks inertianet,inertianet-aot,nextjs,nextjs-cluster,tanstack,tanstack-cluster,nuxt,nuxt-cluster,laravel" ;;
           esac
           benchmarks/frameworks/run.sh $PART $ARGS --out artifacts/part.md 2>&1 | tee artifacts/part.log
           echo "<!-- part: ${PART:-everything} -->" >> artifacts/part.md

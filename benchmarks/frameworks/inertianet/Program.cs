@@ -20,15 +20,17 @@ builder.Services.AddInertia(o =>
         o.Ssr.UseV8(v8 =>
         {
             v8.BundlePath = "ssr/embedded.js";
-            v8.Workers = 2;
+            v8.Workers = tuned ? 2 : 1;
         });
         if (tuned)
         {
             o.Ssr.Cache.Duration = TimeSpan.FromSeconds(60);
             o.Ssr.Cache.StaleFor = TimeSpan.FromMinutes(5);
+            o.Ssr.Cache.PrewarmPaths.Add("/");
             o.Ssr.Cache.PrewarmPaths.Add("/todos?perPage=25");
             o.Ssr.Cache.PrewarmPaths.Add("/todos?perPage=100");
             o.Ssr.Cache.PrewarmPaths.Add("/dashboard");
+            o.Ssr.Cache.PrewarmPaths.Add("/todos/new");
         }
         // Required, not Preferred: a render that cannot SSR fails the request instead of quietly serving the cheaper client-rendered page.
         o.Ssr.Mode = SsrMode.Required;
