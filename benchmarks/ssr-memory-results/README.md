@@ -7,13 +7,15 @@ The [interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benc
 | App + driver | Recorded configurations | Trials | Data |
 |---|---|---:|---|
 | 2 + 2 | Home (`/`), `/todos`, `/todos?perPage=100`, `/todos?perPage=1000`; 1/4/10 workers; JIT and Native AOT | 2,160 | [December 14, GitHub Actions](render-cache.csv) |
-| 6 + 2 | `/todos` (25 rows), four workers, Native AOT | 90 | [December 16, local Linux VM](render-cache-6-2.csv) |
+| 6 + 2 | Home (`/`), `/todos`, `/todos?perPage=100`, `/todos?perPage=1000`; 1/4/10 workers; JIT and Native AOT | 2,160 | [December 16–17, local Linux VM](render-cache-6-2.csv) |
 
 Each recorded combination has three fresh-process rounds per renderer and cache mode. Compare settings within the same run. The two hosts and counting methods differ; these rows cannot measure the isolated benefit of adding four vCPUs.
 
 ### Inertia.Net 1.14.0 results: 6 app + 2 driver
 
-The 90 trials recorded 5,580,900 successful responses in the timed windows. Each full page was 22,853 bytes. The table shows medians across the three rounds. The first two columns compare an empty HTML cache with the same cache populated at startup. The last two measure sustained load after the sequential visits.
+The 2,160 accepted trials recorded **104,019,034 successful responses** in the timed windows. Each route has 540 trials. The initial 90 trials measured 25 todos with four workers and Native AOT; the remaining 2,070 used the same binaries and CPU allocation. Two attempts on the 1,000-row route failed validation: a QuickJS timeout during uncached Native AOT load and missing first-visit HTML with managed Bun on JIT, prewarming and render-behind. Both used one worker. Fresh-process retries passed with unchanged settings. The CSV excludes the rejected attempts.
+
+The table below shows the **25-todo, four-worker, Native AOT** subset (22,853 bytes per full page). Each value is the median across three rounds. The first two columns compare an empty HTML cache with the same cache populated at startup. The last two measure sustained load after the sequential visits.
 
 | Renderer | First visit, empty (ms) | First visit, prewarmed (ms) | No cache (req/s) | Prewarmed (req/s) |
 |---|---:|---:|---:|---:|
@@ -78,12 +80,12 @@ python3 benchmarks/ssr-memory-results/render-cache.py \
   artifacts/ssr-matrix/jit/Inertia.Net.HostingProbe.dll \
   artifacts/ssr-matrix/aot/Inertia.Net.HostingProbe \
   artifacts/ssr-matrix/render-cache-6-2.csv \
-  --app-vcpus 6 --driver-vcpus 2 --workload /todos --workers 4 --build aot --rounds 3
+  --app-vcpus 6 --driver-vcpus 2 --rounds 3
 ```
 
 Specify both counts as positive integers, or omit both to split the allowed CPUs in half (the driver gets any remainder). The runner selects disjoint sets from the process's allowed CPU list and leaves extra CPUs unused. It refuses to oversubscribe. It verifies the controller, load driver, .NET host and renderer processes. Run one configuration at a time per machine.
 
-Omit `--workload`, `--workers` and `--build` for the full matrix. `--workers 1 2 4 6 8 10` runs an extended sweep. Use `--seconds 30` for longer load windows. `--build aot` still needs the JIT DLL for the load driver. GitHub Actions uses `--first-round N --rounds 1` to split rounds and `merge-render-cache.py` to combine them. The order reverses on even rounds. Keep all rounds for a chart refresh.
+The command runs 2,160 trials: four routes × three worker counts × two builds × six renderers × five cache modes × three rounds. For a smaller diagnostic run, add `--workload /todos --workers 4 --build aot` and write to a different file. That subset is not a full chart refresh. `--workers 1 2 4 6 8 10` runs an extended sweep. Use `--seconds 30` for longer load windows. `--build aot` still needs the JIT DLL for the load driver. GitHub Actions uses `--first-round N --rounds 1` to split rounds and `merge-render-cache.py` to combine them. The order reverses on even rounds. Keep all rounds for a chart refresh.
 
 ### What each trial measures
 

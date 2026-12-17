@@ -2864,7 +2864,7 @@ The same React bundle serves Home (`/`) and three Todos variants on .NET JIT and
 | Todos | `/todos?perPage=1000` | 1,000 |
 
 The interactive charts compare embedded V8 and QuickJS, Node.js and Bun sidecars, and managed Node.js and Bun child processes.
-Select a vCPU split, then a measured worker count, route and .NET build. The app and all renderers share the first CPU budget. The driver uses the second. The 2+2 run covers the full matrix; 6+2 covers 25 todos with four workers and Native AOT. The hosts and throughput accounting differ, so compare cache modes within one run.
+Both vCPU splits cover all four routes, 1, 4 and 10 workers, JIT and Native AOT: 2,160 trials per split. The app and all renderers share the first CPU budget. The driver uses the second. Select 6+2 for Inertia.Net 1.14.0 and latency under load. The hosts and throughput accounting differ, so compare cache modes within one run.
 
 Toggle HTML caching, prewarming and render-behind to compare first and early repeat visits, throughput, startup, memory and response size. A render-behind miss sends page data without the rendered content, so a shorter first response does not guarantee a faster visible page.
 [Interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) · [2+2 trials](benchmarks/ssr-memory-results/render-cache.csv) · [6+2 trials](benchmarks/ssr-memory-results/render-cache-6-2.csv)
