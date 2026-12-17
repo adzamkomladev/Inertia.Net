@@ -31,11 +31,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The pinned sources, keyed by the script that pins them.
+      # Only the pinned tarballs, keyed by the script that pins them: the script checks each tarball's SHA-256 and extracts it
+      # afresh on every build, so a cache entry can never supply the compiled source tree.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: artifacts/quickjs-src
-          key: quickjs-src-${{ hashFiles('eng/quickjs/build-native.sh') }}
+          path: |
+            artifacts/quickjs-src/*.tar.xz
+            artifacts/quickjs-src/*.tar.gz
+          key: quickjs-tarballs-${{ hashFiles('eng/quickjs/build-native.sh') }}
       - name: Install MinGW-w64
         if: matrix.mingw
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
