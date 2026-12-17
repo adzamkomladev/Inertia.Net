@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 
 export const root = import.meta.dirname
 export const versions = ['1.13.8', '1.14.0']
+const recordedRevision = '50d14d1283be42f6cae5e1ff4e8b5414b7190edc'
 export const clients = {
   react: ['MinimalApi.React', 'tsx'],
   vue: ['Mvc.Vue', 'vue'],
@@ -66,6 +68,31 @@ export function fixture(client, checkOnly = false) {
   return { cwd, extension, manifestPath, manifest, integrity, hints, initial, later, template, manual }
 }
 
+function prepare(samples, check) {
+  for (const [client, [sample, ext]] of Object.entries(clients)) {
+    const src = resolve(samples, sample)
+    const dest = resolve(root, 'obj', client)
+    const home = `ClientApp/pages/Home.${ext}`
+    const source = instrument(readFileSync(`${src}/${home}`, 'utf8'), client)
+    if (!check) {
+      mkdirSync(dest, { recursive: true })
+      for (const file of ['ClientApp', 'package.json', 'package-lock.json', 'scripts', 'tsconfig.json', 'vite.config.ts'])
+        cpSync(`${src}/${file}`, `${dest}/${file}`, { recursive: true })
+      writeFileSync(`${dest}/${home}`, source)
+      const options = { cwd: dest, stdio: 'inherit', env: { ...process.env, INERTIA_SSR: '1', INERTIA_SSR_PORT: '13714' } }
+      execFileSync('npm', ['ci'], options)
+      execFileSync('npm', ['run', 'build'], options)
+    }
+    const f = fixture(client, check)
+    console.log(client, f.hints, f.later)
+    if (!check) {
+      writeFileSync(f.manifestPath, JSON.stringify(f.manifest))
+      writeFileSync(`${dest}/app.html`, f.template)
+      writeFileSync(`${dest}/manual.html`, f.template.replace('</head>', `${f.manual}\n</head>`))
+    }
+  }
+}
+
 if (import.meta.main) {
   if (process.argv[2] === '--inventory') {
     const inventory = {}
@@ -86,28 +113,20 @@ if (import.meta.main) {
     process.exit(0)
   }
   const check = process.argv[2] === '--check'
-  assert(check || process.argv[2] === '--build', 'Use --check, --build or --inventory')
-  for (const [client, [sample, ext]] of Object.entries(clients)) {
-    const src = resolve(root, '../../samples', sample)
-    const dest = resolve(root, 'obj', client)
-    const home = `ClientApp/pages/Home.${ext}`
-    const source = instrument(readFileSync(`${src}/${home}`, 'utf8'), client)
-    if (!check) {
-      mkdirSync(dest, { recursive: true })
-      for (const file of ['ClientApp', 'package.json', 'package-lock.json', 'scripts', 'tsconfig.json', 'vite.config.ts'])
-        cpSync(`${src}/${file}`, `${dest}/${file}`, { recursive: true })
-      writeFileSync(`${dest}/${home}`, source)
-      const options = { cwd: dest, stdio: 'inherit', env: { ...process.env, INERTIA_SSR: '1', INERTIA_SSR_PORT: '13714' } }
-      execFileSync('npm', ['ci'], options)
-      execFileSync('npm', ['run', 'build'], options)
+  const recorded = process.argv[2] === '--build-recorded'
+  assert(check || recorded || process.argv[2] === '--build', 'Use --check, --build, --build-recorded or --inventory')
+  if (recorded) {
+    const dir = mkdtempSync(resolve(tmpdir(), 'browser-matched-'))
+    try {
+      const paths = Object.values(clients).map(([sample]) => `samples/${sample}`)
+      const archive = execFileSync('git', ['archive', recordedRevision, ...paths], { cwd: resolve(root, '../..') })
+      execFileSync('tar', ['-xf', '-', '-C', dir], { input: archive })
+      prepare(resolve(dir, 'samples'), false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
-    const f = fixture(client, check)
-    console.log(client, f.hints, f.later)
-    if (!check) {
-      writeFileSync(f.manifestPath, JSON.stringify(f.manifest))
-      writeFileSync(`${dest}/app.html`, f.template)
-      writeFileSync(`${dest}/manual.html`, f.template.replace('</head>', `${f.manual}\n</head>`))
-    }
+  } else {
+    prepare(resolve(root, '../../samples'), check)
   }
   if (!check) for (const version of versions) {
     execFileSync('dotnet', ['build', 'BrowserMatched.csproj', '-c', 'Release', `-p:Adapter=${version}`,

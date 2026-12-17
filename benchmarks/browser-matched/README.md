@@ -34,7 +34,7 @@ anchors and walks the JS import graphs. It is optional. **After other measuremen
 finish**, prepare isolated copies, smoke-test all cells, then run the comparison:
 
 ```sh
-node benchmarks/browser-matched/fixtures.mjs --build
+node benchmarks/browser-matched/fixtures.mjs --build-recorded
 node benchmarks/browser-matched/fixtures.mjs --inventory > inventory.json
 taskset -c 6-7 node benchmarks/browser-matched/run.mjs --smoke
 node benchmarks/browser-matched/summarize.mjs --smoke inventory.json < benchmarks/browser-matched/results/smoke-TIMESTAMP.jsonl
@@ -66,8 +66,12 @@ visit or validation stops the run immediately.
 Use Linux with CPUs 0–7 available. The host and managed SSR inherit CPUs 0–5
 from the runner's `taskset` launch; the driver and Chromium share CPUs 6–7.
 
-`--build` runs `npm ci` and the sample build scripts in `obj/`, adds SHA-384
-integrity metadata to the copied manifests and builds the same small .NET 10
+`--build-recorded` uses Git and tar to read the three sample trees at
+[`50d14d1`](https://github.com/adzamkomladev/Inertia.Net/commit/50d14d1283be42f6cae5e1ff4e8b5414b7190edc),
+including the Vite 8.3.6 lockfiles. Fetch that commit first in a shallow
+checkout. Use `--build` for a separate experiment with current samples.
+Both modes run `npm ci` and the sample build scripts in `obj/`, add SHA-384
+integrity metadata to the copied manifests and build the same small .NET 10
 host against exact published packages. Both versions use identical client and
 managed Node SSR bundles. Rebuild after sample changes. This isolates loading
 from sample backend differences, live subscriptions and waterfall prefetch.
