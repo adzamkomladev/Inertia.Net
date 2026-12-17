@@ -131,7 +131,7 @@ internal sealed partial class DevToolsCapture(string id, long started, int maxPa
 
     internal void RecordProp(ReadOnlySpan<char> name, InertiaProp? prop, InertiaRequest request)
     {
-        if (Track(name, prop) is not { } work || MetricsOnly) return;
+        if (Track(name, prop) is not { } work) return;
         var path = work.Path;
         var type = prop?.IsAlways == true ? "always" : prop?.ScrollWrapper is not null ? "scroll"
             : prop?.Load == PropLoad.Deferred ? DeferredRequest ? "defer" : null
@@ -178,7 +178,6 @@ internal sealed partial class DevToolsCapture(string id, long started, int maxPa
     {
         if (Find(name) is not { } work) return;
         work.Duration += elapsed.TotalMilliseconds;
-        if (MetricsOnly) return;
         var path = work.Path;
         if (!PropMetadata.TryGetValue(path, out var meta)) PropMetadata[path] = meta = [];
         else if (ReferenceEquals(meta, PlainMetadata)) PropMetadata[path] = meta = new(meta);

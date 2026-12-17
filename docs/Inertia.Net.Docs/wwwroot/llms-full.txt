@@ -10199,7 +10199,7 @@ builder.Services.AddInertiaDevTools(o =>
 
 These are per-response Development warnings. They don't reject a response. Inspect [prop work](/docs/partial-reloads#check-selectors-and-skipped-work) for the individual paths, even when the response body was too large to retain.
 
-Without DevTools, subscribe to the `Inertia.Net` meter. `inertia.props.decisions`, `inertia.props.loaders`, `inertia.props.duration` (seconds) and `inertia.props.size` (UTF-8 bytes) group work without prop names. Parent sizes include children, so don't sum them to estimate page size. For delayed renewals, compare `inertia.cache.refresh.lag` (seconds waiting for a worker), `inertia.cache.refresh.active` and `inertia.cache.refresh.dropped`.
+Without DevTools, subscribe to the `Inertia.Net` meter. `inertia.props.decisions`, `inertia.props.loaders`, `inertia.props.duration` (seconds) and `inertia.props.size` (UTF-8 bytes) group work without prop names. They observe each top-level prop once per render: nested loaders and cached props count towards their top-level prop, and a size includes the prop's children. For per-path detail, use DevTools. For delayed renewals, compare `inertia.cache.refresh.lag` (seconds waiting for a worker), `inertia.cache.refresh.active` and `inertia.cache.refresh.dropped`.
 
 For cache investigations, filter on `inertia.cache.kind=prop`:
 

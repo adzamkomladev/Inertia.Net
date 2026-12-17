@@ -59,10 +59,10 @@ internal sealed class InertiaMetrics
         _retries = meter.CreateCounter<long>("inertia.cache.producer.retries", "{retry}", "New producers following unsuccessful fills.");
         _refreshActive = meter.CreateUpDownCounter<long>("inertia.cache.refresh.active", "{worker}", "Workers processing queued refreshes.");
         _refreshLag = meter.CreateHistogram<double>("inertia.cache.refresh.lag", "s", "Time between refresh enqueue and worker start.");
-        _valueBytes = meter.CreateHistogram<long>("inertia.props.size", "By", "Serialized UTF-8 bytes per observed prop value, including its children.");
-        _valueDuration = meter.CreateHistogram<double>("inertia.props.duration", "s", "Time resolving observed props.");
-        _propDecisions = meter.CreateCounter<long>("inertia.props.decisions", "{prop}", "Observed inclusion and exclusion decisions (up to 512 paths per page).");
-        _loaders = meter.CreateCounter<long>("inertia.props.loaders", "{loader}", "Loader executions on observed paths.");
+        _valueBytes = meter.CreateHistogram<long>("inertia.props.size", "By", "Serialized UTF-8 bytes per top-level prop value, including its children.");
+        _valueDuration = meter.CreateHistogram<double>("inertia.props.duration", "s", "Time resolving top-level props: their loaders, shared factories and cache lookups, including those of nested props.");
+        _propDecisions = meter.CreateCounter<long>("inertia.props.decisions", "{prop}", "Inclusion and exclusion decisions per top-level prop.");
+        _loaders = meter.CreateCounter<long>("inertia.props.loaders", "{loader}", "Loader executions, tagged with their top-level prop's decision.");
         _pageDuration = meter.CreateHistogram<double>("inertia.page.duration", "s", "Time to compose and write an Inertia response.");
         _pageSize = meter.CreateHistogram<long>("inertia.page.size", "By", "Size of the page JSON.");
         _ssrDuration = meter.CreateHistogram<double>("inertia.ssr.duration", "s", "Time spent on server-side rendering, including the wait for a slot.");
@@ -98,17 +98,33 @@ internal sealed class InertiaMetrics
     internal bool RetentionEnabled => _retained.Enabled || _unused.Enabled;
     internal bool RefreshLagEnabled => _refreshLag.Enabled;
     internal bool PropWorkEnabled => _valueBytes.Enabled || _valueDuration.Enabled || _propDecisions.Enabled || _loaders.Enabled;
+    internal bool PropSizeEnabled => _valueBytes.Enabled;
+    internal bool PropDurationEnabled => _valueDuration.Enabled;
 
-    internal void PropWork(string? mount, string reason, string layer, string outcome, bool lazy, long? bytes, int loaders, double milliseconds)
+    private static TagList PropTags(string? mount, string reason, string layer, string outcome, bool lazy)
     {
         var tags = Tags(mount, new("inertia.prop.input", lazy ? "loader" : "eager"));
         tags.Add("inertia.prop.reason", reason);
         tags.Add("inertia.cache.layer", layer);
         tags.Add("outcome", outcome);
-        _propDecisions.Add(1, tags);
-        if (loaders > 0) _loaders.Add(loaders, tags);
+        return tags;
+    }
+
+    /// <summary>One top-level prop's size and resolve time.</summary>
+    internal void PropValue(string? mount, string reason, string layer, string outcome, bool lazy, long? bytes, double milliseconds)
+    {
+        var tags = PropTags(mount, reason, layer, outcome, lazy);
         if (bytes is { } length) _valueBytes.Record(length, tags);
         if (milliseconds > 0) _valueDuration.Record(milliseconds / 1000, tags);
+    }
+
+    /// <summary>A render's top-level props with one tag set, and the loaders they ran.</summary>
+    internal void PropDecisions(string? mount, string reason, string layer, string outcome, bool lazy, long count, long loaders)
+    {
+        if (!_propDecisions.Enabled && (loaders == 0 || !_loaders.Enabled)) return;
+        var tags = PropTags(mount, reason, layer, outcome, lazy);
+        _propDecisions.Add(count, tags);
+        if (loaders > 0) _loaders.Add(loaders, tags);
     }
 
     private static KeyValuePair<string, object?> Kind(string kind) => new("inertia.cache.kind", kind);

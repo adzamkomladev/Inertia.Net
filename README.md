@@ -2758,7 +2758,13 @@ builder.Services.AddOpenTelemetry()
 | `inertia.ssr.circuit.transitions` | counter | `inertia.ssr.endpoint`, `to` |
 | `inertia.ssr.process.restarts` | counter | `cause` (`exit`, `liveness`) |
 | `inertia.props.rescued` | counter | |
+| `inertia.props.decisions` | counter | `inertia.prop.input` (`eager`, `loader`), `inertia.prop.reason` (`included`, `only`, `except`, `deferred`, `optional`, `once`, `rescued`), `inertia.cache.layer`, `outcome` |
+| `inertia.props.loaders` | counter | as `inertia.props.decisions` |
+| `inertia.props.size` (By) | histogram | as `inertia.props.decisions` |
+| `inertia.props.duration` (s) | histogram | as `inertia.props.decisions` |
 | `inertia.cache.refresh.dropped` | counter | `inertia.cache.kind` (`prop`, `ssr`) |
+
+The `inertia.props.*` instruments observe each top-level prop once per render, without its name. A prop's size is the JSON the writer produced for its value, children included, before `<` is escaped in an HTML page. Its loaders, duration and cache layer cover the loaders, shared factory and cached props below it. Decisions with the same tags are added once per render.
 
 Tag values are bounded: they contain no URLs, component names or user data. The `inertia.render` activity carries `inertia.component`. Each loader that runs gets a child `inertia.prop` activity tagged `inertia.prop` with the prop's path, so a trace shows which loader is slow; `Parallel()` loaders overlap under the render. The `inertia.ssr` activity carries `inertia.ssr.endpoint`, `inertia.ssr.outcome` and `inertia.ssr.reason`. Nothing is recorded unless a listener is attached.
 

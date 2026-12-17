@@ -63,6 +63,70 @@ public sealed class WorkMetricsTests
     }
 
     [Fact]
+    public async Task Prop_measurements_are_per_top_level_prop_and_decisions_are_added_once_per_tag_set()
+    {
+        var harness = new Harness(o => o.Share("shared", _ => "value"));
+        var samples = Listen(harness, out var listener);
+        using var _ = listener;
+        var body = await Harness.ExecuteAsync(harness.Context().AsInertia(), Inertia.Render("TestComponent", new InertiaProps
+        {
+            ["count"] = 12345,
+            ["nested"] = new InertiaProps { ["a"] = 1, ["b"] = new InertiaProps { ["c"] = Inertia.Prop(() => "xy") } },
+            ["rows"] = Enumerable.Range(0, 100).Select(i => new InertiaProps { ["id"] = i }).ToList(),
+            ["later"] = Inertia.Defer(() => 1),
+        }));
+        var props = Harness.ParsePage(body)["props"]!.AsObject();
+        var included = samples.Where(s => s.Name == "inertia.props.decisions" && s.Labels.Contains("included", StringComparison.Ordinal)).ToList();
+        // errors, shared, count, nested, rows: one addition per tag set (eager and loader inputs).
+        Assert.Equal(props.Count, included.Sum(s => s.Amount));
+        Assert.Equal(2, included.Count);
+        Assert.Single(samples, s => s.Name == "inertia.props.decisions" && s.Labels.Contains("deferred", StringComparison.Ordinal) && s.Amount == 1);
+        // The nested loader and the shared factory are counted with their top-level props.
+        Assert.Equal(2, samples.Where(s => s.Name == "inertia.props.loaders").Sum(s => s.Amount));
+        var sizes = samples.Where(s => s.Name == "inertia.props.size").Select(s => s.Amount).ToList();
+        Assert.Equal(props.Count, sizes.Count);
+        Assert.Contains(5L, sizes);
+        Assert.Contains((long)props["nested"]!.ToJsonString().Length, sizes);
+        Assert.Contains((long)props["rows"]!.ToJsonString().Length, sizes);
+    }
+
+    [Fact]
+    public async Task Prop_metrics_leave_the_page_unchanged()
+    {
+        var harness = new Harness(o => o.Share("shared", _ => "value"));
+        InertiaProps Props() => new()
+        {
+            ["count"] = 1,
+            ["text"] = "<b>&",
+            ["list"] = new[] { 1, 2, 3 },
+            ["nested"] = new InertiaProps { ["a"] = Inertia.Prop(() => 2), ["b"] = Inertia.Optional(() => 3) },
+            ["once"] = Inertia.Once(() => 4),
+        };
+        var off = await Harness.ExecuteAsync(harness.Context(), Inertia.Render("TestComponent", Props()));
+        var samples = Listen(harness, out var listener);
+        using var _ = listener;
+        var on = await Harness.ExecuteAsync(harness.Context(), Inertia.Render("TestComponent", Props()));
+        Assert.Equal(off, on);
+        Assert.NotEmpty(samples);
+    }
+
+    private static ConcurrentQueue<(string Name, long Amount, string Labels)> Listen(Harness harness, out MeterListener listener)
+    {
+        var meter = harness.Services.GetRequiredService<IMeterFactory>().Create(InertiaDiagnostics.MeterName);
+        var samples = new ConcurrentQueue<(string Name, long Amount, string Labels)>();
+        listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Meter == meter && instrument.Name.StartsWith("inertia.props.", StringComparison.Ordinal))
+                current.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+            samples.Enqueue((instrument.Name, value, string.Join(",", tags.ToArray().Select(t => t.Value)))));
+        listener.Start();
+        return samples;
+    }
+
+    [Fact]
     public async Task Store_admission_rejection_retention_and_joins_have_only_bounded_dimensions()
     {
         var harness = new Harness(o => o.Props.CacheMaxBytes = 512);
