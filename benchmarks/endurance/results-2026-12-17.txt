@@ -1,0 +1,25 @@
+scenario=cache runtime=10.0.16 cpus=6 server_gc=False
+phase=baseline elapsed_ms=19 forced_gc=True managed_bytes=80240 rss_bytes=31821824 peak_rss_bytes=31821824
+phase=full elapsed_ms=3882 forced_gc=True managed_bytes=128634160 rss_bytes=199806976 peak_rss_bytes=203784192
+admitted=100000 remaining=0
+phase=idle-start elapsed_ms=4106 forced_gc=False managed_bytes=142302296 rss_bytes=204718080 peak_rss_bytes=204718080
+phase=idle-end elapsed_ms=14112 forced_gc=False managed_bytes=138834768 rss_bytes=206028800 peak_rss_bytes=206028800
+phase=idle-collected elapsed_ms=14134 forced_gc=True managed_bytes=6879368 rss_bytes=151797760 peak_rss_bytes=205127680
+result=pass
+scenario=sse runtime=10.0.16 cpus=6 server_gc=False
+phase=baseline elapsed_ms=17 forced_gc=True managed_bytes=80240 rss_bytes=31899648 peak_rss_bytes=31899648
+phase=stalled elapsed_ms=103 forced_gc=True managed_bytes=1102568 rss_bytes=48173056 peak_rss_bytes=48173056
+overflowed=256 max_queue_bytes=63366 budget_bytes=65536 fast_events=128 resumed=256 replay_each=128 reconnect_ms=20
+phase=reconnected elapsed_ms=129 forced_gc=True managed_bytes=1712768 rss_bytes=50196480 peak_rss_bytes=50196480
+phase=idle-start elapsed_ms=131 forced_gc=False managed_bytes=1755176 rss_bytes=50249728 peak_rss_bytes=50249728
+phase=idle-end elapsed_ms=10135 forced_gc=False managed_bytes=1804232 rss_bytes=51064832 peak_rss_bytes=51064832
+phase=idle-collected elapsed_ms=10138 forced_gc=True managed_bytes=763840 rss_bytes=50663424 peak_rss_bytes=50855936
+result=pass
+scenario=paths runtime=10.0.16 cpus=6 server_gc=False
+phase=baseline elapsed_ms=15 forced_gc=True managed_bytes=80240 rss_bytes=31870976 peak_rss_bytes=31870976
+phase=scheduled elapsed_ms=194 forced_gc=True managed_bytes=3045824 rss_bytes=57724928 peak_rss_bytes=57724928
+visits=10000 peak_visits=4 limit=4 clears=10 pending_paths=10000
+phase=idle-start elapsed_ms=202 forced_gc=False managed_bytes=3991384 rss_bytes=57757696 peak_rss_bytes=57757696
+phase=idle-end elapsed_ms=10205 forced_gc=False managed_bytes=4015392 rss_bytes=58155008 peak_rss_bytes=58155008
+phase=idle-collected elapsed_ms=10210 forced_gc=True managed_bytes=2180752 rss_bytes=56598528 peak_rss_bytes=57278464
+result=pass

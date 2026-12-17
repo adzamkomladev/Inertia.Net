@@ -1,5 +1,7 @@
 # Constrained Native AOT V8 soak
 
+For the published 1.14.0 package, see the [17 December soak and endurance probes](../endurance/README.md#separate-constrained-v8-soak). The results below cover the earlier preview.
+
 **Passed.** The packaged V8 preview rendered 180,000 Vue Home responses in 30 minutes at 100.0 req/s, followed by five minutes idle. Every response was HTTP 200 with server-rendered markup and the expected changing props. The process started once and shut down cleanly.
 
 [GitHub Actions run](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48161450258) · [Native AOT soak job](https://github.com/adzamkomladev/Inertia.Net/actions/runs/48161450258/job/147815688260) · [RSS samples](soak-rss.csv)
