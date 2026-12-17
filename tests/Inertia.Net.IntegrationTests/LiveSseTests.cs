@@ -87,6 +87,10 @@ public sealed class LiveSseTests
         return new Stream(response, new StreamReader(await response.Content.ReadAsStreamAsync(Ct)));
     }
 
+    // The id a stream sends with a frame: the frame's shared part and the stream's token.
+    private static string IdOf(SseConnection connection, byte[] frame) =>
+        System.Text.Encoding.ASCII.GetString([.. frame, .. connection.IdSuffix]).Split('\n').Single(l => l.StartsWith("id: ", StringComparison.Ordinal))[4..];
+
     [Fact]
     public async Task A_stream_gets_its_authorized_channels_events_and_a_socket_id_the_publisher_can_leave_out()
     {
@@ -185,7 +189,7 @@ public sealed class LiveSseTests
         await live.PublishAsync(OrderUpdated, cancellationToken: Ct);
         await using var anonymous = await OpenAsync(app, query, lastEventId: last);
         var handshake = JsonNode.Parse((await anonymous.NextAsync()).Data)!;
-        Assert.True(handshake["resumed"]!.GetValue<bool>());
+        Assert.Null(handshake["resumed"]); // the id was issued for another channel set: the client reloads instead
         Assert.Equal("private:orders.1", handshake["refused"]![0]!.GetValue<string>());
         await live.PublishAsync(OrderUpdated, cancellationToken: Ct);
         await live.PublishAsync(StatsChanged, cancellationToken: Ct);
@@ -239,7 +243,7 @@ public sealed class LiveSseTests
         await using (var first = await OpenAsync(app, "?channel=public:stats"))
         {
             Assert.Equal("connected", (await first.NextAsync()).Event);
-            Assert.EndsWith(".0", first.LastEventId); // a quiet stream can resume from where it started
+            Assert.NotNull(first.LastEventId); // a quiet stream can resume from where it started
             await live.PublishAsync(StatsChanged, cancellationToken: Ct);
             Assert.Equal("inertia", (await first.NextAsync()).Event);
             lastId = first.LastEventId;
@@ -320,7 +324,7 @@ public sealed class LiveSseTests
         var initial = Stream("initial");
         connections.Add(initial);
         connections.Remove(initial);
-        var epoch = initial.Position!.Split('.')[0];
+        HashSet<string> set = ["public:stats"];
 
         // Only two large events fit. Once they age out, seven smaller events fit in the same budget.
         var large = JsonElement.Parse($"{{\"data\":\"{new string('x', 900)}\"}}");
@@ -330,21 +334,22 @@ public sealed class LiveSseTests
             await connections.DeliverAsync(new LiveMessage(i % 2 == 0 ? StatsChanged : Unrelated, JsonElement.Parse($"{{\"n\":{i}}}")), Ct);
 
         var expired = Stream("expired");
-        Assert.False(connections.Add(expired, $"{epoch}.12"));
+        Assert.False(connections.Add(expired, connections.IdFor(12, 0, set)));
         connections.Remove(expired);
         var resumed = Stream("resumed");
-        Assert.True(connections.Add(resumed, $"{epoch}.13"));
+        Assert.True(connections.Add(resumed, connections.IdFor(13, 0, set)));
         Assert.Equal(4, resumed.Replay.Length);
         for (var i = 0; i < resumed.Replay.Length; i++)
         {
             var frame = System.Text.Encoding.UTF8.GetString(resumed.Replay[i]);
             var expected = 14 + i * 2;
             Assert.Contains($"\"n\":{expected}", frame);
-            Assert.Contains($"id: {epoch}.{expected}\n", frame);
+            Assert.Equal(expected, connections.SequenceOf(IdOf(resumed, resumed.Replay[i]), set));
         }
 
+        var old = connections.IdFor(20, 0, set);
         await connections.ResyncAsync(Ct);
-        Assert.False(connections.Add(Stream("old"), $"{epoch}.20"));
+        Assert.False(connections.Add(Stream("old"), old));
     }
 
     [Fact]
@@ -376,7 +381,7 @@ public sealed class LiveSseTests
         connections.Add(first);
         connections.Remove(first);
         var start = first.Position!;
-        var epoch = start.Split('.')[0];
+        HashSet<string> set = ["public:stats"];
         for (var i = 1; i <= 2; i++)
         {
             var payload = JsonElement.Parse($"{{\"n\":{i},\"v\":\"{new string('x', 150)}\"}}");
@@ -387,20 +392,20 @@ public sealed class LiveSseTests
         var resumed = Stream();
         Assert.True(connections.Add(resumed, start));
         Assert.Equal(2, resumed.Replay.Length);
-        Assert.Contains($"id: {epoch}.1\n", System.Text.Encoding.UTF8.GetString(resumed.Replay[0]));
-        Assert.Contains($"id: {epoch}.2\n", System.Text.Encoding.UTF8.GetString(resumed.Replay[1]));
+        Assert.Equal(1, connections.SequenceOf(IdOf(resumed, resumed.Replay[0]), set));
+        Assert.Equal(2, connections.SequenceOf(IdOf(resumed, resumed.Replay[1]), set));
         Assert.False(connections.Add(Stream(), start));
         var boundary = Stream();
-        Assert.True(connections.Add(boundary, $"{epoch}.1"));
+        Assert.True(connections.Add(boundary, connections.IdFor(1, 0, set)));
         Assert.Same(resumed.Replay[1], Assert.Single(boundary.Replay));
         var current = Stream();
-        Assert.True(connections.Add(current, $"{epoch}.2"));
+        Assert.True(connections.Add(current, connections.IdFor(2, 0, set)));
         Assert.Empty(current.Replay);
-        Assert.Equal($"{epoch}.2", current.Position);
+        Assert.Equal(connections.IdFor(2, 0, set), current.Position);
 
         await connections.DeliverAsync(new LiveMessage(StatsChanged, JsonElement.Parse("""{"n":3}""")), Ct);
         Assert.True(resumed.Queue.Reader.TryRead(out var next));
-        Assert.Contains($"id: {epoch}.3\n", System.Text.Encoding.UTF8.GetString(next));
+        Assert.Equal(3, connections.SequenceOf(IdOf(resumed, next), set));
         Assert.False(resumed.Queue.Reader.TryRead(out _));
     }
 
@@ -411,7 +416,7 @@ public sealed class LiveSseTests
         var first = new SseConnection("a", ["public:stats"], 1);
         connections.Add(first);
         await connections.DeliverAsync(new LiveMessage(StatsChanged, JsonElement.Parse("{}")), Ct);
-        var currentId = first.Position!.Split('.')[0] + ".1";
+        var currentId = connections.IdFor(1, 0, ["public:stats"]);
         Assert.False(connections.Add(new SseConnection("b", ["public:stats"], 1), first.Position));
         Assert.True(connections.Add(new SseConnection("c", ["public:stats"], 1), currentId));
         Assert.False(new SseLiveConnections(0).Add(new SseConnection("d", ["public:stats"], 1), currentId));
@@ -423,7 +428,7 @@ public sealed class LiveSseTests
         var connections = new SseLiveConnections(replayBytes: 1000);
         var payload = JsonDocument.Parse("""{"n":"x"}""").RootElement;
         var message = new LiveMessage(new LiveEvent("E", LiveChannel.Public("feed")), payload);
-        string Id(SseConnection c) => System.Text.Encoding.UTF8.GetString(c.Queue.Reader.TryRead(out var f) ? f : []).Split('\n').Single(l => l.StartsWith("id: ", StringComparison.Ordinal))[4..];
+        string Id(SseConnection c) => IdOf(c, c.Queue.Reader.TryRead(out var f) ? f : []);
         SseConnection Stream() => new(Guid.NewGuid().ToString("N"), ["public:feed"], 8);
 
         var a = Stream();
@@ -440,7 +445,7 @@ public sealed class LiveSseTests
         for (var i = 0; i < 3; i++) await connections.DeliverAsync(message, Ct);
         Assert.False(connections.Add(Stream(), id));
         Assert.False(connections.Add(Stream(), "garbage"));
-        Assert.False(connections.Add(Stream(), id.Split('.')[0] + ".999"));
+        Assert.False(connections.Add(Stream(), connections.IdFor(999, 0, ["public:feed"])));
 
         var c = Stream();
         connections.Add(c);
@@ -449,6 +454,149 @@ public sealed class LiveSseTests
         Assert.True(connections.Add(Stream(), latest));
         await connections.ResyncAsync(Ct);
         Assert.False(connections.Add(Stream(), latest));
+    }
+
+    [Fact]
+    public async Task A_channel_granted_later_cannot_replay_its_earlier_events_with_an_older_id()
+    {
+        var allowed = false;
+        await using var app = await StartAsync(o => o.Authorize((_, channel, _) => ValueTask.FromResult(allowed && channel == OrderUpdated.Channel)));
+        var live = app.Services.GetRequiredService<IInertiaLive>();
+        const string query = "?channel=public:stats&channel=private:orders.1";
+        string? before;
+        await using (var first = await OpenAsync(app, query))
+        {
+            Assert.Equal(["private:orders.1"], JsonNode.Parse((await first.NextAsync()).Data)!["refused"]!.AsArray().Select(n => n!.GetValue<string>()));
+            await live.PublishAsync(StatsChanged, cancellationToken: Ct);
+            Assert.Equal("inertia", (await first.NextAsync()).Event);
+            before = first.LastEventId;
+        }
+
+        await live.PublishAsync(OrderUpdated, new Dictionary<string, string> { ["secret"] = "before access" }, cancellationToken: Ct);
+        allowed = true;
+
+        // The id was issued for public:stats alone: the wider set reloads instead of replaying the private event.
+        await using var granted = await OpenAsync(app, query, lastEventId: before);
+        var handshake = JsonNode.Parse((await granted.NextAsync()).Data)!;
+        Assert.Empty(handshake["refused"]!.AsArray());
+        Assert.Null(handshake["resumed"]);
+
+        // Nor can the new stream's token be paired with an older event's sequence: it holds only from when the set was authorized.
+        var forged = $"{before!.Split('.')[0]}.{granted.LastEventId!.Split('.')[1]}";
+        await using var replayed = await OpenAsync(app, query, lastEventId: forged);
+        Assert.Null(JsonNode.Parse((await replayed.NextAsync()).Data)!["resumed"]);
+        await live.PublishAsync(StatsChanged, new Dictionary<string, int> { ["n"] = 2 }, cancellationToken: Ct);
+        Assert.DoesNotContain("before access", (await replayed.NextAsync()).Data);
+
+        // The stream's own id still resumes.
+        await using var resumed = await OpenAsync(app, query, lastEventId: granted.LastEventId);
+        Assert.True(JsonNode.Parse((await resumed.NextAsync()).Data)!["resumed"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task A_refused_stream_id_does_not_replay_the_channel_once_it_is_granted()
+    {
+        var allowed = false;
+        await using var app = await StartAsync(o => o.Authorize((_, channel, _) => ValueTask.FromResult(Volatile.Read(ref allowed) && channel == OrderUpdated.Channel)));
+        var live = app.Services.GetRequiredService<IInertiaLive>();
+        string? refusedId;
+        await using (var refused = await OpenAsync(app, "?channel=private:orders.1"))
+        {
+            Assert.Single(JsonNode.Parse((await refused.NextAsync()).Data)!["refused"]!.AsArray());
+            refusedId = refused.LastEventId; // the stream's starting point, with no channels
+            Assert.NotNull(refusedId);
+        }
+
+        // Kept for replay though no stream here subscribes to it.
+        for (var i = 1; i <= 3; i++)
+            await live.PublishAsync(OrderUpdated, new Dictionary<string, int> { ["secret"] = i }, cancellationToken: Ct);
+        Volatile.Write(ref allowed, true);
+
+        await using var granted = await OpenAsync(app, $"?channel=private:orders.1&lastEventId={Uri.EscapeDataString(refusedId!)}");
+        var handshake = JsonNode.Parse((await granted.NextAsync()).Data)!;
+        Assert.Empty(handshake["refused"]!.AsArray());
+        Assert.Null(handshake["resumed"]);
+        await live.PublishAsync(OrderUpdated, new Dictionary<string, string> { ["after"] = "granted" }, cancellationToken: Ct);
+        var (type, data) = await granted.NextAsync();
+        Assert.Equal("inertia", type);
+        Assert.Contains("\"after\":\"granted\"", data); // the first event, not a replayed secret
+    }
+
+    [Fact]
+    public async Task An_id_resumes_only_a_stream_on_the_channel_set_it_was_issued_for()
+    {
+        var connections = new SseLiveConnections();
+        var one = new SseConnection("one", ["public:stats"], 4);
+        var two = new SseConnection("two", ["public:stats", "public:other"], 4);
+        connections.Add(one);
+        connections.Add(two);
+        await connections.DeliverAsync(new LiveMessage(StatsChanged, JsonElement.Parse("{}")), Ct);
+        Assert.True(one.Queue.Reader.TryRead(out var frame));
+        Assert.True(two.Queue.Reader.TryRead(out var shared));
+        Assert.Same(frame, shared); // still encoded once: only the token differs
+        var idOne = IdOf(one, frame);
+        var idTwo = IdOf(two, frame);
+        Assert.NotEqual(idOne, idTwo);
+        Assert.DoesNotContain("\n", idOne);
+
+        Assert.False(connections.Add(new SseConnection("wider", ["public:stats", "public:other"], 4), idOne));
+        Assert.False(connections.Add(new SseConnection("narrower", ["public:stats"], 4), idTwo));
+        Assert.False(connections.Add(new SseConnection("other", ["public:other"], 4), idOne));
+        Assert.True(connections.Add(new SseConnection("same", ["public:other", "public:stats"], 4), idTwo));
+        Assert.True(connections.Add(new SseConnection("again", ["public:stats"], 4), idOne));
+
+        // Not another instance's ids, an altered id, or the earlier "{epoch}.{sequence}" format.
+        Assert.False(new SseLiveConnections().Add(new SseConnection("elsewhere", ["public:stats"], 4), idOne));
+        var altered = idOne[..^2] + (idOne[^2] == 'A' ? 'B' : 'A') + idOne[^1];
+        Assert.False(connections.Add(new SseConnection("altered", ["public:stats"], 4), altered));
+        Assert.False(connections.Add(new SseConnection("legacy", ["public:stats"], 4), "0a1b2c3d.1"));
+        Assert.Equal(-1, connections.SequenceOf(idOne, ["public:other"]));
+    }
+
+    [Fact]
+    public async Task Ids_do_not_reveal_how_many_events_were_published()
+    {
+        var connections = new SseLiveConnections();
+        HashSet<string> set = ["public:stats"];
+        var stream = new SseConnection("s", set, 8);
+        connections.Add(stream);
+        for (var i = 0; i < 3; i++)
+            await connections.DeliverAsync(new LiveMessage(i == 1 ? Unrelated : StatsChanged, JsonElement.Parse("{}")), Ct);
+        Assert.True(stream.Queue.Reader.TryRead(out var first));
+        Assert.True(stream.Queue.Reader.TryRead(out var second));
+        var ids = new[] { stream.Position!, IdOf(stream, first), IdOf(stream, second) };
+        Assert.Equal([0L, 1, 3], ids.Select(id => connections.SequenceOf(id, set)));
+        Assert.All(ids, id => Assert.Equal(45, id.Length)); // two encrypted blocks, whatever the sequence
+        Assert.Equal(3, ids.Select(id => id.Split('.')[0]).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task An_event_without_a_subscriber_here_keeps_its_bytes_not_its_document()
+    {
+        var connections = new SseLiveConnections();
+        HashSet<string> set = ["public:stats"];
+        var document = Deliver(connections, """{"n":[1,2,3]}""");
+        Deliver(connections, "{\n  \"indented\": true\n}");
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(document.IsAlive);
+
+        var resumed = new SseConnection("resumed", set, 4);
+        Assert.True(connections.Add(resumed, connections.IdFor(0, 0, set)));
+        Assert.Equal(2, resumed.Replay.Length);
+        Assert.Contains("\"payload\":{\"n\":[1,2,3]}", System.Text.Encoding.UTF8.GetString(resumed.Replay[0]));
+        var lines = System.Text.Encoding.UTF8.GetString([.. resumed.Replay[1], .. resumed.IdSuffix]).Split('\n');
+        Assert.Equal(["event: inertia", "data: {\"channel\":\"public:stats\",\"payload\":{\"indented\":true}}"], lines[..2]);
+        Assert.Equal(2, connections.SequenceOf(lines[2][4..], set));
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference Deliver(SseLiveConnections connections, string json)
+        {
+            var parsed = JsonDocument.Parse(json);
+            connections.DeliverAsync(new LiveMessage(StatsChanged, parsed.RootElement), Ct).GetAwaiter().GetResult();
+            return new WeakReference(parsed);
+        }
     }
 
     [Fact]

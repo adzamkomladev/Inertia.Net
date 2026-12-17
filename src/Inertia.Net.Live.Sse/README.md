@@ -61,10 +61,10 @@ createInertiaApp({ live: sse() })
 The stream opens on the first subscription and closes when the page leaves its last channel. The channels are part of the stream URL,
 so the stream reopens when a page joins or leaves a channel. Joins and leaves in one visit are batched into one reopen, and retained
 channels are refreshed after the new stream connects. When the stream drops, `EventSource` reconnects on its own. A refused stream (403 or 400) is tried
-again with a backoff of up to 30 seconds. A reconnect to the same instance sends the last event id (`Last-Event-ID`), and the server
+again with a backoff of up to 30 seconds. A reconnect to the same instance with the same channels sends the last event id (`Last-Event-ID`), and the server
 replays what the stream missed from its `ReplayBufferBytes` buffer, so nothing reloads. Any other reconnect (another instance, a
-restart, a backplane gap, or an id older than the buffer) makes Inertia reload every live prop once, so events missed while offline
-are caught up.
+restart, a backplane gap, an id older than the buffer, or a different set of authorized channels) makes Inertia reload every live
+prop once, so events missed while offline are caught up.
 
 ## Channel authorization
 
@@ -87,8 +87,12 @@ the `connected` event, and the client logs a warning for it. The other channels 
 | Event | Data |
 |---|---|
 | `connected` | `{ "socketId": "…", "refused": ["private:orders.2"] }`, sent first. The socket id is the client's `X-Socket-Id`. `"resumed": true` when the missed events since `Last-Event-ID` follow. |
-| `inertia` | `{ "channel": "private:orders.1", "payload": … }`, with an `id:` of `{epoch}.{sequence}` (unless `ReplayBufferBytes` is 0), where the payload is the [broadcast envelope](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/protocol.md#broadcast-payload). |
+| `inertia` | `{ "channel": "private:orders.1", "payload": … }`, with an opaque `id:` (unless `ReplayBufferBytes` is 0), where the payload is the [broadcast envelope](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/protocol.md#broadcast-payload). |
 | `ping` | Empty. Sent every `HeartbeatInterval` while the stream is idle, so proxies keep it open. |
+
+Event ids are `{sequence}.{token}`, two encrypted blocks in Base64Url. The sequence is the event's position on this instance; the
+token belongs to the stream and seals the position its channels were authorized from together with its exact channel set. Clients
+treat the id as opaque and only send it back.
 
 ## Options
 
@@ -115,6 +119,15 @@ the `connected` event, and the client logs a warning for it. The other channels 
   streams when they sign out.
 - **Same values for everyone.** Every subscriber of a channel receives the same published values. When a value depends on the user,
   publish without values and let each client reload its own.
+- **Rate limiting.** For anonymous access, bound open streams per client with a partitioned concurrency limiter
+  (`RequireRateLimiting`) and limit reconnect attempts at the proxy. Each attempt runs the authorizer once per requested channel,
+  up to `MaxSubscriptionsPerConnection` (64) times, so keep the authorizer cheap or cache its answers, and count attempts, not only
+  open streams.
+- **Resuming.** An id resumes only on the instance that issued it, before its next restart or backplane gap, and only for a
+  stream whose authorized channels are exactly the ones the id was issued for. Events are replayed only from after the point
+  those channels were authorized, so a user granted a channel later cannot replay its earlier events with an older id. Any other
+  id, including a forged or altered one or an id from 1.14.0 or earlier, reloads the live props. Ids are encrypted, so they reveal
+  neither how many events the instance has sent nor how many were published on other channels between two events.
 - **`X-Socket-Id` is client-supplied.** It is only ever used to leave a connection out, never to identify a user.
 
 ## Native AOT
