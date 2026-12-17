@@ -24,6 +24,11 @@ builder.Services.AddInertia(options =>
     });
     options.Ssr.Mode = Environment.GetEnvironmentVariable("V8_SMOKE_REQUIRED") == "1" ? SsrMode.Required : SsrMode.Preferred;
     options.Ssr.Timeout = TimeSpan.FromSeconds(4);
+    if (Environment.GetEnvironmentVariable("V8_SMOKE_WARMUP") == "1")
+    {
+        options.Ssr.WorkerWarmupPath = "/warmup";
+        options.Ssr.WorkerWarmupTimeout = TimeSpan.FromSeconds(2);
+    }
     options.Ssr.MaxResponseBytes = 1024 * 1024;
     if (reloadBundle) options.Ssr.Cache.Duration = TimeSpan.FromMinutes(5);
     // Keep the circuit breaker from obscuring the separate recovery checks.
@@ -65,6 +70,7 @@ foreach (var framework in frameworks)
 app.UseInertia();
 app.UseRouting();
 app.MapGet("/health", () => RuntimeFeature.IsDynamicCodeCompiled ? "jit" : "aot");
+app.MapGet("/warmup", () => Render("Warm", new InertiaProps { ["label"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }));
 app.MapGet("/abort-render", (RequestDelegate)(async context =>
 {
     var requestAborted = context.RequestAborted;

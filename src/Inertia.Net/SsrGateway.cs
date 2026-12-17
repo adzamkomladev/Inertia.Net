@@ -252,6 +252,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         {
             return await PrewarmAsync(mode, context, key, duration, staleFor, attempt);
         }
+        var sequence = _caching.WriteSequence; // read before the lookup: see FillRenderAsync
         if (await _caching.GetRenderAsync(key, http.RequestAborted) is { } hit)
         {
             if (DevToolsRecorder.Recording && http.Features.Get<DevToolsCapture>() is { } capture)
@@ -277,10 +278,11 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             return null;
         }
 
-        return await FillRenderAsync(mode, context, key, duration, staleFor);
+        return await FillRenderAsync(mode, context, key, duration, staleFor, sequence);
     }
 
-    private async ValueTask<SsrRender?> FillRenderAsync(SsrMode mode, InertiaRootViewContext context, InertiaCacheKey key, TimeSpan duration, TimeSpan staleFor)
+    private async ValueTask<SsrRender?> FillRenderAsync(SsrMode mode, InertiaRootViewContext context, InertiaCacheKey key, TimeSpan duration, TimeSpan staleFor,
+        long sequence)
     {
         var http = context.HttpContext;
         var started = Stopwatch.GetTimestamp();
@@ -314,7 +316,9 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             try
             {
                 if (retry) await InertiaCaching.BackoffAsync(deadline.Token);
-                if (await _caching.GetRenderAsync(key, deadline.Token) is { } hit) return Cached(hit);
+                // The miss was read just before the claim: only a store by this instance since then (a fill that ended in between) needs
+                // a second read, as for props. Another instance storing in that window costs one extra render, not a stale page.
+                if ((retry || _caching.WrittenSince(key, sequence)) && await _caching.GetRenderAsync(key, deadline.Token) is { } hit) return Cached(hit);
                 if (retry) _metrics.Retry("ssr");
                 return await RenderAndStoreAsync(completion);
             }
@@ -371,7 +375,10 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     {
         using var activity = InertiaDiagnostics.ActivitySource.StartActivity("inertia.ssr");
         var started = Stopwatch.GetTimestamp();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(aborted);
+        // An embedded render is bounded by the render deadline only: interrupting it for a disconnected client would cost its worker a
+        // new isolate or runtime, and the result is discarded anyway. The wait for a render slot still ends with the request.
+        using var deadline = managed && _ssr.EngineFactory is not null
+            ? new CancellationTokenSource() : CancellationTokenSource.CreateLinkedTokenSource(aborted);
         deadline.CancelAfter(timeout ?? _ssr.Timeout);
         SsrEndpoint? failed = null;
         Attempt? previous = null;
@@ -615,6 +622,9 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
             _metrics.SsrStarted();
             var managedInstance = _ssr.NodeProcess is not null && endpoint.Instance is not null;
+            // The process that answers must be the one that announced itself: one that stopped meanwhile (its unauthenticated
+            // /shutdown) could have handed its port to another local process.
+            var generation = managedInstance ? _nodeProcess.ProcessOf(endpoint.Instance!.Value) : null;
             if (managedInstance) SsrWorkerMetrics.State(_ssr, "managed", "busy", 1);
             Attempt attempt;
             try
@@ -630,6 +640,13 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             {
                 if (managedInstance) SsrWorkerMetrics.State(_ssr, "managed", "busy", -1);
                 _metrics.SsrEnded();
+            }
+
+            if (managedInstance && attempt.Render is { } unverified
+                && (generation is null || !_nodeProcess.IsGenerationReady(endpoint.Instance!.Value, generation)))
+            {
+                unverified.Dispose();
+                attempt = new Attempt(SsrFailure.NotReady, "not-ready", $"The managed SSR process at {endpoint.DisplayUrl} stopped during the render.");
             }
 
             if (attempt.Render is not null || attempt.Failure.ServerResponded())
@@ -659,12 +676,13 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         }
     }
 
-    // Wait for a slot within both the queue timeout and the render deadline.
+    // A visitor waits for a slot within both the queue timeout and the render deadline. Background work (prewarm, refreshes, render-behind)
+    // has no visitor waiting on it, so it waits up to the render deadline.
     private async ValueTask<RateLimitLease?> WaitForSlotAsync(SsrWorkerLimiter limiter, CancellationToken deadline, CancellationToken aborted)
     {
         var queued = Stopwatch.GetTimestamp();
-        using var wait = CancellationTokenSource.CreateLinkedTokenSource(deadline);
-        wait.CancelAfter(_ssr.Concurrency.QueueTimeout);
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(deadline, aborted);
+        if (SsrWorkerWork.Class is null) wait.CancelAfter(_ssr.Concurrency.QueueTimeout);
         try
         {
             var lease = await limiter.AcquireAsync(1, wait.Token);
@@ -1171,7 +1189,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         _metrics.RecordOutcome(mode == SsrMode.Required ? "error" : "fallback", failure.Name(), _mount);
         if (log && ShouldLogSkip(failure, out var suppressed))
         {
-            LogSkipped(_logger, failure.Name(), Truncate(message)!, suppressed);
+            LogSkipped(_logger, failure.Name(), LogText(message)!, suppressed);
         }
 
         return mode == SsrMode.Required ? throw new InertiaSsrException(PublicFailureMessage(failure), failure.Name()) : null;
@@ -1188,11 +1206,14 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     private static string PublicFailureMessage(SsrFailure failure) => $"Inertia SSR failed ({failure.Name()}). See application logs for details.";
 
     private void LogAttempt(Attempt attempt) =>
-        LogFailure(_logger, attempt.Inner, Truncate(attempt.Type)!, Truncate(attempt.Message)!, Truncate(attempt.Hint),
-            Truncate(attempt.Details?.BrowserApi?.ToString()), Truncate(attempt.Details?.SourceLocation?.ToString()));
+        LogFailure(_logger, attempt.Inner, LogText(attempt.Type)!, LogText(attempt.Message)!, LogText(attempt.Hint),
+            LogText(attempt.Details?.BrowserApi?.ToString()), LogText(attempt.Details?.SourceLocation?.ToString()));
 
     // SSR error text comes from the renderer and can be large (stack traces, serialized props): logs keep the first 2 KB.
     internal static string? Truncate(string? text) => text is { Length: > MaxLoggedChars } ? string.Concat(text.AsSpan(0, MaxLoggedChars), "…") : text;
+
+    // Renderer text in a log entry: bounded, and on one line, so it cannot forge entries in line-based log sinks.
+    internal static string? LogText(string? text) => text is null ? null : EmbeddedSsrConsole.SingleLine(Truncate(text)!);
 
     // Repeating skip reasons (no process ready, open circuit, overload) are logged at most once per 30 seconds each, with a count.
     private bool ShouldLogSkip(SsrFailure failure, out int suppressed)

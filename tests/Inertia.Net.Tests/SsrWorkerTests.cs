@@ -48,11 +48,11 @@ public sealed class SsrWorkerTests
     public async Task One_slot_prioritizes_visitors_but_guarantees_a_refresh_turn()
     {
         var token = TestContext.Current.CancellationToken;
-        using var limiter = new SsrWorkerLimiter(new(), 1, 10);
+        using var limiter = new SsrWorkerLimiter(new(), 1, 9);
         using var running = limiter.AttemptAcquire();
+        var visitors = Enumerable.Range(0, 9).Select(_ => limiter.AcquireAsync(1, token).AsTask()).ToArray();
         Task<System.Threading.RateLimiting.RateLimitLease> refresh;
         using (SsrWorkerWork.Background()) refresh = limiter.AcquireAsync(1, token).AsTask();
-        var visitors = Enumerable.Range(0, 9).Select(_ => limiter.AcquireAsync(1, token).AsTask()).ToArray();
         using var full = await limiter.AcquireAsync(1, token);
         Assert.False(full.IsAcquired);
         Assert.False(refresh.IsCompleted);

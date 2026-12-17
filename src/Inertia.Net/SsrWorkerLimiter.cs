@@ -24,10 +24,14 @@ internal readonly struct SsrWorkerWork : IDisposable
     }
 }
 
-// One bounded queue per endpoint, with FIFO within each class. After eight consecutive foreground grants
-// a queued refresh gets a turn. A cancelled waiter is unlinked immediately and never reserves a permit.
+// One queue per endpoint, with FIFO within each class. After eight consecutive foreground grants a queued refresh gets a turn.
+// Visitors are bounded by queueLimit and background work by a small bound of its own, so neither class can reject the other.
+// A cancelled waiter is unlinked immediately and never reserves a permit.
 internal sealed class SsrWorkerLimiter(SsrOptions ssr, int limit, int queueLimit) : IDisposable
 {
+    // The refresh queue's workers and the prewarm passes are the background producers; warmups add a few.
+    private readonly int _backgroundLimit = BackgroundQueueLimit(ssr);
+
     private readonly Lock _gate = new();
     private readonly LinkedList<Waiter> _visitors = [];
     private readonly LinkedList<Waiter> _background = [];
@@ -74,6 +78,8 @@ internal sealed class SsrWorkerLimiter(SsrOptions ssr, int limit, int queueLimit
         lock (_gate) return !_disposed && _active < _limit - _recovering ? Grant() : Rejected;
     }
 
+    internal static int BackgroundQueueLimit(SsrOptions ssr) => Math.Max(16, InertiaRefreshQueue.Workers + ssr.Cache.PrewarmConcurrency);
+
     private Lease Grant()
     {
         _active++;
@@ -88,8 +94,8 @@ internal sealed class SsrWorkerLimiter(SsrOptions ssr, int limit, int queueLimit
         {
             if (_disposed) return new(Rejected);
             if (_active < _limit - _recovering) return new(Grant());
-            if (_visitors.Count + _background.Count >= queueLimit) return new(Rejected);
             var work = SsrWorkerWork.Class;
+            if (work is null ? _visitors.Count >= queueLimit : _background.Count >= _backgroundLimit) return new(Rejected);
             var waiter = new Waiter(this);
             waiter.Node = (work is null ? _visitors : _background).AddLast(waiter);
             return WaitAsync(waiter, work ?? "foreground", token);

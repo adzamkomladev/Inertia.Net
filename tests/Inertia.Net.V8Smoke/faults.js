@@ -3,6 +3,10 @@ globalThis.renderInertiaPage = async function (json) {
     const page = JSON.parse(json);
     let label = page.props.label;
     switch (page.component) {
+        case 'Warm':
+            // Replacements reuse the startup page. Only the replacement warmup should time out.
+            if (Date.now() - label > 3000) for (;;) {}
+            break;
         case 'Loop':
             for (;;) {}
         case 'Pending':
@@ -25,6 +29,9 @@ globalThis.renderInertiaPage = async function (json) {
             break;
         case 'Probe':
             if (marked) label = 'stale-' + label;
+            break;
+        case 'Retained':
+            if (!marked) label = 'replaced-' + label;
             break;
         case 'Intl':
             label = new Intl.NumberFormat('en-US').format(12345.5);

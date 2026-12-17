@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Status = Inertia.Net.V8Native.Status;
 
@@ -34,17 +35,20 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
             return;
         }
 
+        // Workers of a deferred startup warm once the app has started, so their warmup is not part of the startup deadline.
+        var deferred = ssr.Warmup?.Deferred == true;
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        startup.CancelAfter(ssr.Warmup is not null && ssr.WorkerWarmupTimeout < options.StartupTimeout
+        startup.CancelAfter(ssr.Warmup is not null && !deferred && ssr.WorkerWarmupTimeout < options.StartupTimeout
             ? ssr.WorkerWarmupTimeout : options.StartupTimeout);
         try
         {
             if (V8Native.AbiVersion() != V8Native.Abi)
                 throw new InvalidOperationException("The embedded V8 native library has an incompatible ABI.");
 
-            var source = await File.ReadAllBytesAsync(Path.GetFullPath(options.BundlePath, contentRoot), startup.Token)
+            var bundle = await File.ReadAllBytesAsync(Path.GetFullPath(options.BundlePath, contentRoot), startup.Token)
                 .ConfigureAwait(false);
-            if (ssr.Warmup is { } warmup)
+            byte[] source = [.. bundle, .. RenderWrapper];
+            if (ssr.Warmup is { } warmup && !deferred)
             {
                 _warmPage = await warmup.CaptureAsync(startup.Token).ConfigureAwait(false);
             }
@@ -53,7 +57,8 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
                 if (_stopping) return;
                 _source = source;
                 _workers = new Worker[ssr.ExperimentalAdaptivePool?.MinWorkers ?? options.Workers];
-                for (var i = 0; i < _workers.Length; i++) _workers[i] = new Worker(this, i, startup.Token);
+                if (deferred) ssr.Warmup!.Expect(_workers.Length);
+                for (var i = 0; i < _workers.Length; i++) _workers[i] = new Worker(this, i, startup.Token, deferred);
                 foreach (var worker in _workers) worker.Start();
             }
 
@@ -146,6 +151,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
     private sealed class Job(ReadOnlyMemory<byte> page, CancellationToken token)
     {
         private int _claimed;
+        private int _held; // 0 held by a worker rebuilding its isolate, 1 resumed, 2 completed by its deadline meanwhile
         public ReadOnlyMemory<byte> Page { get; } = page;
         public CancellationToken Token { get; } = token;
         public TaskCompletionSource<SsrEngineResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -163,10 +169,20 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
             if (Interlocked.Exchange(ref _claimed, 1) == 0)
                 Completion.SetResult(SsrEngineResult.Failed(SsrFailure.Timeout, "The V8 render was cancelled while waiting for a worker."));
         }
+
+        // The rebuild never reads the page, so the deadline can complete the job without waiting for the new isolate.
+        public void Abandon()
+        {
+            if (Interlocked.CompareExchange(ref _held, 2, 0) == 0)
+                Completion.SetResult(SsrEngineResult.Failed(SsrFailure.Timeout, "The V8 render deadline passed while its worker rebuilt the isolate."));
+        }
+
+        public bool Resume() => Interlocked.CompareExchange(ref _held, 1, 0) == 0;
     }
 
     private sealed class Worker
     {
+        private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
         private readonly V8SsrEngine _engine;
         private readonly Thread _thread;
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -175,13 +191,17 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
         private nint _native;
         private volatile bool _stopping;
         private readonly bool _extra;
+        private bool _batchPending; // warms with the startup batch once the app publishes it
+        private int _failures;
+        private long _retryAt;
         public volatile bool Warm;
 
-        public Worker(V8SsrEngine engine, int index, CancellationToken startup)
+        public Worker(V8SsrEngine engine, int index, CancellationToken startup, bool deferred = false)
         {
             _engine = engine;
             _extra = index < 0;
             _startup = startup;
+            _batchPending = deferred && !_extra;
             _thread = new Thread(Run, 8 * 1024 * 1024) { Name = $"Inertia V8 {index}", IsBackground = true };
         }
 
@@ -211,61 +231,43 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
             var ssr = _engine.Settings;
             try
             {
-                Create(_startup);
-                WarmGeneration(!_extra, _startup);
+                try
+                {
+                    Create(_startup);
+                    if (!_batchPending)
+                    {
+                        WarmGeneration(!_extra, _startup);
+                        if (!_extra && !Warm && ssr is { Warmup: not null, Mode: SsrMode.Required })
+                            throw new InvalidOperationException("SSR worker warmup failed.");
+                    }
+                }
+                catch (Exception error)
+                {
+                    Release();
+                    _started.TrySetException(error);
+                    return;
+                }
+
                 SsrWorkerMetrics.State(ssr, _engine.Name, "ready", 1);
                 _started.SetResult();
-
-                foreach (var job in _extra ? _engine._adaptive!.Consume(this, _engine._jobs) : _engine._jobs.GetConsumingEnumerable())
+                if (_batchPending)
                 {
-                    if (!job.TryTake()) continue;
-                    if (_stopping)
-                    {
-                        job.Completion.SetResult(Unavailable());
-                        continue;
-                    }
-
-                    SsrEngineResult result;
-                    bool replace;
-                    SsrWorkerMetrics.State(ssr, _engine.Name, "busy", 1);
-                    try
-                    {
-                        result = Render(job, out replace);
-                    }
-                    catch (Exception)
-                    {
-                        replace = true;
-                        result = SsrEngineResult.Failed(SsrFailure.Unknown, "The V8 bridge failed during rendering.");
-                    }
-
-                    // Native code no longer uses the input buffer or the render's cancellation callback.
-                    SsrWorkerMetrics.State(ssr, _engine.Name, "busy", -1);
-                    var recovering = replace && ssr.Warmup is not null ? ssr.WorkerLimiter : null;
-                    recovering?.Recovering(1);
-                    job.Completion.SetResult(result);
-                    try
-                    {
-                        if (!replace || _stopping) continue;
-                        Release();
-                        using var timeout = new CancellationTokenSource(_engine.StartupTimeout);
-                        Create(timeout.Token);
-                        WarmGeneration(false, timeout.Token);
-                        Replacements.Add(1);
-                        SsrWorkerMetrics.Event(ssr, _engine.Name, "replacement");
-                    }
-                    finally { recovering?.Recovering(-1); }
+                    Serve(ssr.Warmup!.Published);
+                    if (!_stopping) WarmBatch();
                 }
+                Serve(CancellationToken.None);
             }
             catch (Exception error)
             {
-                if (!_started.TrySetException(error) && !_stopping)
-                {
-                    LogRecoveryFailure(_engine.Logger, error);
-                    _engine.StopAccepting();
-                }
+                if (!_stopping) LogWorkerFailure(_engine.Logger, error); // not the queue completed or disposed at shutdown
             }
             finally
             {
+                if (_batchPending)
+                {
+                    _batchPending = false;
+                    ssr.Warmup!.Report(false);
+                }
                 if (Started.IsCompletedSuccessfully) SsrWorkerMetrics.State(ssr, _engine.Name, "ready", -1);
                 SsrWorkerMetrics.State(ssr, _engine.Name, "retiring", 1);
                 Release();
@@ -273,12 +275,136 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
             }
         }
 
-        private void WarmGeneration(bool initial, CancellationToken token)
+        private void Serve(CancellationToken until)
+        {
+            try
+            {
+                foreach (var job in _extra ? _engine._adaptive!.Consume(this, _engine._jobs) : _engine._jobs.GetConsumingEnumerable(until))
+                {
+                    Handle(job);
+                    if (until.IsCancellationRequested) return;
+                }
+            }
+            catch (OperationCanceledException) when (until.IsCancellationRequested) { }
+        }
+
+        private void Handle(Job job)
         {
             var ssr = _engine.Settings;
-            if (ssr.Warmup is not { } warmup) return;
-            Warm = warmup.Run(_engine.Name, _engine._warmPage, initial, (bytes, ct) => Render(new Job(bytes, ct), out _), token);
-            if (!Warm)
+            if (!job.TryTake()) return;
+            if (_stopping)
+            {
+                job.Completion.SetResult(Unavailable());
+                return;
+            }
+            if (_native == 0 && !Recover(job)) return;
+
+            SsrEngineResult result;
+            bool replace;
+            SsrWorkerMetrics.State(ssr, _engine.Name, "busy", 1);
+            try
+            {
+                result = Render(job, out replace);
+            }
+            catch (Exception)
+            {
+                replace = true;
+                result = SsrEngineResult.Failed(SsrFailure.Unknown, "The V8 bridge failed during rendering.");
+            }
+
+            // Native code no longer uses the input buffer or the render's cancellation callback.
+            SsrWorkerMetrics.State(ssr, _engine.Name, "busy", -1);
+            var recovering = replace && ssr.Warmup is not null ? ssr.WorkerLimiter : null;
+            recovering?.Recovering(1);
+            job.Completion.SetResult(result);
+            try
+            {
+                if (replace && !_stopping) Replace(warm: true);
+            }
+            finally { recovering?.Recovering(-1); }
+        }
+
+        // A worker left without an isolate rebuilds it for the next job, at most once per backoff interval. The job's deadline still
+        // applies: it completes as a timeout if the rebuild outlasts it. A job that cannot be rendered fails as not ready.
+        private bool Recover(Job job)
+        {
+            if (Stopwatch.GetTimestamp() < _retryAt)
+            {
+                job.Completion.SetResult(NoIsolate());
+                return false;
+            }
+
+            bool replaced;
+            using (job.Token.UnsafeRegister(static state => ((Job)state!).Abandon(), job))
+                replaced = Replace(warm: false);
+            if (!job.Resume()) return false;
+            if (replaced) return true;
+            job.Completion.SetResult(NoIsolate());
+            return false;
+        }
+
+        private static SsrEngineResult NoIsolate() =>
+            SsrEngineResult.Failed(SsrFailure.NotReady, "The V8 worker is rebuilding its isolate.");
+
+        // Never throws: a failed rebuild leaves the worker without an isolate, and the next job retries after a backoff.
+        private bool Replace(bool warm)
+        {
+            Release();
+            try
+            {
+                using var timeout = new CancellationTokenSource(_engine.StartupTimeout);
+                Create(timeout.Token);
+                if (warm) WarmGeneration(false, timeout.Token);
+                _failures = 0;
+                _retryAt = 0;
+                Replacements.Add(1);
+                SsrWorkerMetrics.Event(_engine.Settings, _engine.Name, "replacement");
+                return true;
+            }
+            catch (Exception error)
+            {
+                Release();
+                if (_stopping) return false;
+                var delay = TimeSpan.FromSeconds(Math.Min(MaxRetryDelay.TotalSeconds, 1 << Math.Min(++_failures - 1, 5)));
+                _retryAt = Stopwatch.GetTimestamp() + (long)(delay.TotalSeconds * Stopwatch.Frequency);
+                SsrWorkerMetrics.Event(_engine.Settings, _engine.Name, "replacement-failed");
+                LogReplacementFailure(_engine.Logger, error, _failures, delay);
+                return false;
+            }
+        }
+
+        private void WarmBatch()
+        {
+            _batchPending = false;
+            var warm = false;
+            try
+            {
+                if (_stopping || _engine.Settings.Warmup!.Batch is not { } page) return;
+                if (_native == 0 && !Replace(warm: false)) return;
+                using var timeout = new CancellationTokenSource(_engine.StartupTimeout);
+                WarmGeneration(true, timeout.Token, page);
+                warm = Warm;
+            }
+            catch (Exception) when (!_stopping)
+            {
+                Release(); // the next job rebuilds it
+            }
+            finally { _engine.Settings.Warmup!.Report(warm); }
+        }
+
+        // A warmup that never reached the isolate, or a warm render that finished normally, keeps the loaded isolate.
+        private void WarmGeneration(bool initial, CancellationToken token, byte[]? batch = null)
+        {
+            var ssr = _engine.Settings;
+            if (ssr.Warmup is not { } warmup || (!initial && warmup.Deferred)) return;
+            var replace = false;
+            Warm = warmup.Run(_engine.Name, batch ?? _engine._warmPage, initial, (bytes, ct) =>
+            {
+                var result = Render(new Job(bytes, ct), out var again);
+                replace |= again;
+                return result;
+            }, token, out _);
+            if (replace)
             {
                 Release();
                 Create(token);
@@ -338,26 +464,65 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
                     EmbeddedSsrConsole.Write(_engine.Logger, _engine.Name, job.Page.Span, new ReadOnlySpan<byte>(console, consoleLength));
             }
 
-            replace = status != Status.Ok;
+            // The bridge keeps an interrupt or heap-limit stop until the isolate is freed, and a render whose promise is still pending
+            // could resume inside another page's render. The appended wrapper turns a thrown or rejected render into an Ok error result,
+            // which settles its microtasks first, so a script error keeps the isolate.
+            replace = job.Token.IsCancellationRequested || status is not (Status.Ok or Status.ResponseTooLarge);
             if (job.Token.IsCancellationRequested || status == Status.Interrupted)
-            {
-                replace = true;
                 return SsrEngineResult.Failed(SsrFailure.Timeout, "The V8 render was interrupted.");
-            }
             if (status == Status.HeapLimit)
                 return SsrEngineResult.Failed(SsrFailure.RenderError, "The V8 isolate reached its heap limit.");
             if (status == Status.ScriptError)
-                return SsrEngineResult.Failed(SsrFailure.RenderError, "The V8 script threw, rejected, or left the render pending.");
+                return SsrEngineResult.Failed(SsrFailure.RenderError, "The V8 render left its promise pending or failed outside the bundle.");
             if (status == Status.ResponseTooLarge || length > _engine.MaxResponseBytes)
                 return SsrEngineResult.Failed(SsrFailure.ResponseTooLarge, "The V8 render exceeded Ssr.MaxResponseBytes.");
-            if (status == Status.Ok && output != null && length > 0 &&
-                SsrGateway.ParseEmbeddedRender(new ReadOnlySpan<byte>(output, length)) is { } rendered)
-                return SsrEngineResult.Rendered(rendered);
+            if (status == Status.Ok && output != null && length > 0)
+            {
+                var bytes = new ReadOnlySpan<byte>(output, length);
+                if (bytes[0] == RenderErrorMarker) return ScriptFailure(bytes[1..]);
+                if (SsrGateway.ParseEmbeddedRender(bytes) is { } rendered) return SsrEngineResult.Rendered(rendered);
+            }
 
             replace = true;
             return SsrEngineResult.Failed(SsrFailure.InvalidResponse, "renderInertiaPage did not return a valid SSR response.");
         }
+
+        // "<error>\n<stack>" from the wrapper.
+        private static SsrEngineResult ScriptFailure(ReadOnlySpan<byte> text)
+        {
+            var newline = text.IndexOf((byte)'\n');
+            var message = Encoding.UTF8.GetString(newline < 0 ? text : text[..newline]);
+            var stack = newline < 0 ? null : Encoding.UTF8.GetString(text[(newline + 1)..]);
+            return SsrEngineResult.Failed(SsrFailure.RenderError, message.Length > 0 ? message : "renderInertiaPage threw.",
+                string.IsNullOrEmpty(stack) ? null : stack);
+        }
     }
+
+    // Appended to the bundle. A thrown or rejected render resolves to 0x01, the error's text, a newline and its stack, so the bridge
+    // reports it as Ok after its microtask checkpoint: nothing it queued is left for the next render. A render that never settles
+    // still fails as a script error.
+    internal const byte RenderErrorMarker = 1;
+
+    internal static readonly byte[] RenderWrapper = """
+
+        ;(() => {
+          const render = globalThis.renderInertiaPage;
+          if (typeof render !== 'function') return;
+          globalThis.renderInertiaPage = async function (json) {
+            try {
+              return await render.call(this, json);
+            } catch (error) {
+              let message = 'renderInertiaPage threw.', stack = '';
+              try { message = String(error); } catch {}
+              try { if (error && typeof error.stack === 'string') stack = error.stack; } catch {}
+              const first = stack.indexOf('\n');
+              if (first >= 0 && stack.slice(0, first) === message) stack = stack.slice(first + 1);
+              return '\u0001' + message.replace(/[\r\n]+/g, ' ').slice(0, 2048) + '\n' + stack.slice(0, 8192);
+            }
+          };
+        })();
+
+        """u8.ToArray();
 
     private TimeSpan StartupTimeout => options.StartupTimeout;
     private SsrOptions Settings => ssr;
@@ -369,8 +534,11 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
     [LoggerMessage(Level = LogLevel.Error, Message = "V8 SSR startup failed. {Reason}")]
     private static partial void LogStartupFailure(ILogger logger, string reason, Exception? error);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "A V8 SSR worker could not recover. The renderer is unavailable.")]
-    private static partial void LogRecoveryFailure(ILogger logger, Exception error);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A V8 SSR worker could not rebuild its isolate ({Failures} in a row). It retries with its next render after {Delay}.")]
+    private static partial void LogReplacementFailure(ILogger logger, Exception error, int failures, TimeSpan delay);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "A V8 SSR worker stopped unexpectedly.")]
+    private static partial void LogWorkerFailure(ILogger logger, Exception error);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "A V8 SSR worker did not shut down within five seconds.")]
     private static partial void LogShutdownTimeout(ILogger logger);

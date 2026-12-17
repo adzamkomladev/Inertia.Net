@@ -64,7 +64,7 @@ internal static partial class EmbeddedSsrConsole
         return "(unknown)";
     }
 
-    private static string SingleLine(string text)
+    internal static string SingleLine(string text)
     {
         foreach (var c in text)
         {

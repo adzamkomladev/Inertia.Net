@@ -148,13 +148,14 @@ def check_application(command, mode):
             assert status == 200 and PAGE.search(html), (component, html, read_log())
             assert 'data-server-rendered="true"' not in html, (component, html)
             assert "SSR failure " + kind in read_log()[previous:], (component, read_log())
-            # There is one fault-fixture worker. Its replacement must lose the old mark.
-            check_healthy(url, "after-" + component, "Probe")
+            # Settled errors and output limits leave a usable isolate. Other faults require replacement.
+            check_healthy(url, "after-" + component, "Retained" if component in ("Reject", "Large") else "Probe")
 
         check_healthy(url, "before-request-cancellation", "Mark")
         before = time.monotonic()
         status, html = get(url + "/abort-render")
-        assert status == 499 and not html and time.monotonic() - before < 4, (status, html, read_log())
+        # A disconnect no longer interrupts the isolate. The infinite loop still hits the 4s render deadline.
+        assert status == 499 and not html and time.monotonic() - before < 8, (status, html, read_log())
         check_healthy(url, "after-request-cancellation", "Probe")
 
         # Different prop values must stay bound to their own response across queued requests.
@@ -191,6 +192,17 @@ def check_required_render(command):
         status, html = get(url + "/Reject/failed")
         assert status == 500 and not PAGE.search(html), (status, html, read_log())
         check_healthy(url, "after-required-failure")
+
+    with launch(command, V8_SMOKE_REQUIRED="1", V8_SMOKE_CORE_ONLY="1", V8_SMOKE_WARMUP="1") as (proc, read_log):
+        url = wait_ready(proc, read_log)
+        status, _ = get(url + "/Loop/replace")
+        assert status == 500, (status, read_log())
+        deadline = time.monotonic() + 10
+        while "SSR worker warmup failed" not in read_log():
+            if proc.poll() is not None or time.monotonic() >= deadline:
+                print_failure("Expected a failed replacement warmup", read_log())
+            time.sleep(.05)
+        check_healthy(url, "after-warmup-timeout")
 
 
 def check_bundle_reload_and_console(command):

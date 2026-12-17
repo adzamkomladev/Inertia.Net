@@ -50,19 +50,78 @@ internal sealed partial class SsrGateway
     }
 }
 
-internal sealed partial class SsrWorkerWarmup(SsrOptions ssr, Func<CancellationToken, Task<byte[]>> capture, ILogger logger, CancellationToken stopping = default) : IDisposable
+internal sealed partial class SsrWorkerWarmup(SsrOptions ssr, Func<CancellationToken, Task<byte[]>> capture, ILogger logger,
+    TimeProvider? time = null, CancellationToken stopping = default) : IDisposable
 {
+    // Workers replaced together (a bad deploy, a burst of interrupted renders) share one pipeline run, and its page for a while after.
+    internal static readonly TimeSpan CaptureLifetime = TimeSpan.FromSeconds(30);
     private readonly SemaphoreSlim _slots = new(ssr.Concurrency.MaxActive is > 0 and < 64 ? ssr.Concurrency.MaxActive : 64);
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly Lock _gate = new();
+    private Task<(byte[] Page, long At)>? _capture;
+    // Deferred startup: engines load their bundle before the server listens, and warm once the app can serve the warmup page.
+    private readonly CancellationTokenSource _published = new();
+    private readonly TaskCompletionSource<bool> _batchWarmed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile bool _deferred;
+    private byte[]? _batch;
+    private int _expected;
+    private int _reported;
+    private bool _batchFailed;
+
     public void Dispose() => _slots.Dispose();
+
+    /// <summary>Whether workers that start now wait for <see cref="PublishAsync"/> instead of capturing a page themselves.</summary>
+    internal bool Deferred => _deferred;
+
+    /// <summary>Cancelled once the startup batch page is published (or could not be captured).</summary>
+    internal CancellationToken Published => _published.Token;
+
+    /// <summary>The startup batch page; null before publication or when it could not be captured.</summary>
+    internal byte[]? Batch => Volatile.Read(ref _batch);
+
+    internal void Defer() => _deferred = true;
+
+    /// <summary>Counts workers that will call <see cref="Report"/> once for the startup batch.</summary>
+    internal void Expect(int workers)
+    {
+        lock (_gate) _expected += workers;
+    }
+
+    internal void Report(bool warm)
+    {
+        lock (_gate)
+        {
+            _batchFailed |= !warm;
+            if (++_reported >= _expected && _published.IsCancellationRequested) _batchWarmed.TrySetResult(!_batchFailed);
+        }
+    }
+
+    /// <summary>
+    /// Captures the startup batch page and releases the waiting workers. True when every expected worker rendered it. Throws like
+    /// <see cref="CaptureAsync"/> in Required mode when the page cannot be captured.
+    /// </summary>
+    internal async Task<bool> PublishAsync(CancellationToken token)
+    {
+        byte[]? page = null;
+        try { page = await CaptureAsync(token).ConfigureAwait(false); }
+        finally
+        {
+            Volatile.Write(ref _batch, page);
+            _deferred = false;
+            lock (_gate)
+            {
+                _published.Cancel();
+                if (page is null || _reported >= _expected) _batchWarmed.TrySetResult(page is not null && !_batchFailed);
+            }
+        }
+        return await _batchWarmed.Task.WaitAsync(token).ConfigureAwait(false);
+    }
 
     internal async Task<byte[]?> CaptureAsync(CancellationToken token)
     {
         try
         {
-            Task<byte[]> pending;
-            // A reload can originate inside a visitor request. Never inherit its identity or HttpContextAccessor.
-            using (ExecutionContext.SuppressFlow()) pending = Task.Run(() => capture(token), token);
-            return await pending.WaitAsync(token).ConfigureAwait(false);
+            return await SharedCaptureAsync(token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception error)
@@ -73,9 +132,39 @@ internal sealed partial class SsrWorkerWarmup(SsrOptions ssr, Func<CancellationT
         }
     }
 
-    // Called on the isolate's own thread. Never puts a speculative job in the shared dispatch queue.
-    internal bool Run(string engine, byte[]? batch, bool initial, Func<byte[], CancellationToken, SsrEngineResult> render, CancellationToken token)
+    // One pipeline run at a time, bounded by the warmup deadline rather than by whichever caller started it.
+    private async Task<byte[]> SharedCaptureAsync(CancellationToken token)
     {
+        Task<(byte[] Page, long At)> shared;
+        lock (_gate)
+        {
+            if (_capture is not { } current || current.IsFaulted || current.IsCanceled
+                || (current.IsCompletedSuccessfully && _time.GetElapsedTime(current.Result.At) >= CaptureLifetime))
+            {
+                _capture = current = RunCaptureAsync();
+            }
+            shared = current;
+        }
+        return (await shared.WaitAsync(token).ConfigureAwait(false)).Page;
+    }
+
+    private async Task<(byte[] Page, long At)> RunCaptureAsync()
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        deadline.CancelAfter(ssr.WorkerWarmupTimeout);
+        Task<byte[]> pending;
+        // A reload can originate inside a visitor request. Never inherit its identity or HttpContextAccessor.
+        using (ExecutionContext.SuppressFlow()) pending = Task.Run(() => capture(deadline.Token), deadline.Token);
+        var page = await pending.WaitAsync(deadline.Token).ConfigureAwait(false);
+        return (page, _time.GetTimestamp());
+    }
+
+    // Called on the isolate's own thread. Never puts a speculative job in the shared dispatch queue. A failure leaves the generation
+    // cold; it never throws, except when token itself is cancelled. rendered tells whether the page reached the engine.
+    internal bool Run(string engine, byte[]? batch, bool initial, Func<byte[], CancellationToken, SsrEngineResult> render, CancellationToken token,
+        out bool rendered)
+    {
+        rendered = false;
         var start = Stopwatch.GetTimestamp();
         SsrWorkerMetrics.State(ssr, engine, "warming", 1);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, stopping);
@@ -84,26 +173,45 @@ internal sealed partial class SsrWorkerWarmup(SsrOptions ssr, Func<CancellationT
         var ok = false;
         try
         {
-            var page = initial ? batch : CaptureAsync(deadline.Token).GetAwaiter().GetResult();
+            var page = initial ? batch : Capture(deadline.Token);
             if (page is null) return false;
             var queued = Stopwatch.GetTimestamp();
             _slots.Wait(deadline.Token);
             acquired = true;
             SsrWorkerMetrics.Waited(ssr, "warmup", queued);
+            rendered = true;
             using var output = render(page, deadline.Token).Render;
             ok = output is { Body.Length: > 0 } && !deadline.IsCancellationRequested;
-            if (!ok)
-            {
-                LogFailure(logger, null);
-                if (ssr.Mode == SsrMode.Required) throw new InvalidOperationException("Worker warmup failed.");
-            }
+            if (!ok) LogFailure(logger, null);
             return ok;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            if (!stopping.IsCancellationRequested) LogFailure(logger, null); // the warmup deadline; a stopping host is not a failure
+            return false;
+        }
+        catch (ObjectDisposedException) when (stopping.IsCancellationRequested)
+        {
+            return false;
         }
         finally
         {
             if (acquired) _slots.Release();
             SsrWorkerMetrics.Warmed(ssr, engine, start, ok);
             SsrWorkerMetrics.State(ssr, engine, "warming", -1);
+        }
+    }
+
+    private byte[]? Capture(CancellationToken token)
+    {
+        try
+        {
+            return SharedCaptureAsync(token).GetAwaiter().GetResult();
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            LogFailure(logger, error);
+            return null;
         }
     }
 
