@@ -245,6 +245,49 @@ public sealed class PostgresBackplaneTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_burst_of_small_and_stored_messages_arrives_in_publish_order_on_every_instance()
+    {
+        var (a, b) = (new RecordingTransport(), new RecordingTransport());
+        var hostA = await HostAsync(a);
+        var hostB = await HostAsync(b);
+        const int count = 120;
+        // Every third message is stored in the table, and the bodies are read ahead: later ones must not overtake earlier ones.
+        for (var i = 0; i < count; i++)
+        {
+            var props = new Dictionary<string, object> { ["n"] = i };
+            if (i % 3 == 0) props["big"] = new string((char)('a' + i % 26), 20_000 + i * 100);
+            await Live(i % 2 == 0 ? hostA : hostB).PublishAsync(StatsChanged, props, cancellationToken: Ct);
+        }
+
+        foreach (var transport in new[] { a, b })
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var message = await transport.NextAsync();
+                Assert.Equal(i, Value(message));
+                var props = message.Payload.GetProperty("__inertia").GetProperty("props");
+                Assert.Equal(i % 3 == 0, props.TryGetProperty("big", out var big));
+                if (i % 3 == 0) Assert.Equal(20_000 + i * 100, big.GetString()!.Length);
+            }
+
+            await transport.NothingAsync();
+        }
+
+        Assert.Equal((long)(count + 2) / 3, await ExecAsync($"SELECT count(*) FROM {Table}"));
+    }
+
+    [Theory]
+    [InlineData("t\n")]
+    [InlineData("s.t\n")]
+    [InlineData("\nt")]
+    public void A_trailing_or_leading_line_break_is_not_an_identifier(string name)
+    {
+        Assert.Throws<ArgumentException>(() => PostgresLiveBackplane.ValidTableName(name, "name"));
+        Assert.Throws<ArgumentException>(() => PostgresLiveBackplane.ValidChannel(name));
+        Assert.Equal("t", PostgresLiveBackplane.ValidChannel("t"));
+    }
+
+    [Fact]
     public async Task The_sweep_deletes_old_rows_only_and_two_instances_can_sweep_at_once()
     {
         var hostA = await HostAsync(null);
@@ -310,6 +353,8 @@ public sealed class PostgresBackplaneTests : IAsyncLifetime
     [InlineData("Channel", "x\"; DROP TABLE y; --")]
     [InlineData("TableName", "a.b.c")]
     [InlineData("TableName", "t; DROP TABLE y")]
+    [InlineData("Channel", "name\n")]
+    [InlineData("TableName", "schema.table\n")]
     public async Task TableName_and_Channel_reject_non_identifiers_at_startup(string option, string value)
     {
         Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
