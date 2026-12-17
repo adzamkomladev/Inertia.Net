@@ -19,5 +19,11 @@
   "devDependencies": {
     "@types/node": "24.19.2",
     "@types/pg": "8.23.1"
+  },
+  "overrides": {
+    "tar": "^8.0.2",
+    "readdir-glob": {
+      "minimatch": "^11.0.8"
+    }
   }
 }
