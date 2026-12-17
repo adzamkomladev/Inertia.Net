@@ -16,7 +16,7 @@ FROM jit-spa AS jit-ssr
 RUN apk add --no-cache nodejs=24.24.0-r0
 COPY ssr ssr
 
-FROM mcr.microsoft.com/dotnet/runtime-deps:10.0.16-alpine3.24 AS aot-spa
+FROM mcr.microsoft.com/dotnet/runtime-deps:11.0.1-alpine3.24 AS aot-spa
 WORKDIR /app
 COPY publish/aot ./
 COPY wwwroot/build wwwroot/build
