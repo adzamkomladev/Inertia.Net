@@ -13,11 +13,29 @@ permissions:
   contents: read
 
 jobs:
+  # Only commits already on main are released: a tag pushed on any other commit (an unmerged branch, a fork's commit fetched into
+  # the repository) fails here, before the native builds start.
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the tagged commit to be on main
+        run: |
+          git fetch --no-tags --filter=tree:0 origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main. Tag a commit on main."
+            exit 1
+          fi
+
   # The QuickJS bridge library for the six RIDs packed into Inertia.Net.Ssr.QuickJs, each tested on its own OS.
   quickjs-native:
+    needs: tag
     uses: ./.github/workflows/quickjs-native.yml
 
   v8-native:
+    needs: tag
     uses: ./.github/workflows/v8-native.yml
 
   # Build, test and pack without write access or an OIDC token: the tests run Node and npm packages, which must not be able to
