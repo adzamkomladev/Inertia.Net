@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -97,6 +98,29 @@ internal sealed class CompressedInertiaOutputPolicy : IOutputCachePolicy
             return ValueTask.CompletedTask;
         }
 
+        var encoding = Negotiate(http, provider);
+        var vary = context.CacheVaryByRules.VaryByValues;
+        vary[EncodingKey] = encoding;
+        vary["inertia-mount"] = feature?.Mount ?? "";
+        vary["inertia-host"] = request.Host.Value ?? "";
+        return ValueTask.CompletedTask;
+    }
+
+    // The negotiator's answer depends only on Accept-Encoding, the scheme and the page type (the other inputs bypass the cache above):
+    // remembered for the first few header values this app's provider sees. Other values negotiate each time.
+    private const int MaxNegotiations = 64;
+    private readonly ConcurrentDictionary<(string AcceptEncoding, bool Https, bool Json), string> _negotiated = new();
+    private IResponseCompressionProvider? _negotiator;
+
+    private string Negotiate(HttpContext http, IResponseCompressionProvider provider)
+    {
+        var request = http.Request;
+        var accept = request.Headers.AcceptEncoding;
+        var remember = accept.Count <= 1 && !http.Response.Headers.ContainsKey(HeaderNames.ContentRange)
+            && ReferenceEquals(_negotiator ??= provider, provider);
+        var key = remember ? (accept.ToString(), request.IsHttps, !string.IsNullOrEmpty(request.Headers[InertiaHeaders.Inertia])) : default;
+        if (remember && _negotiated.TryGetValue(key, out var known)) return known;
+
         var encoding = "identity";
         if (provider.CheckRequestAcceptsCompression(http))
         {
@@ -114,11 +138,8 @@ internal sealed class CompressedInertiaOutputPolicy : IOutputCachePolicy
             }
         }
 
-        var vary = context.CacheVaryByRules.VaryByValues;
-        vary[EncodingKey] = encoding;
-        vary["inertia-mount"] = feature?.Mount ?? "";
-        vary["inertia-host"] = request.Host.Value ?? "";
-        return ValueTask.CompletedTask;
+        if (remember && _negotiated.Count < MaxNegotiations) _negotiated.TryAdd(key, encoding);
+        return encoding;
     }
 
     public ValueTask ServeFromCacheAsync(OutputCacheContext context, CancellationToken cancellation) => ValueTask.CompletedTask;
