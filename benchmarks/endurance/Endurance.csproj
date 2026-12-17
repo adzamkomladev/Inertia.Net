@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- The SSE transport exposes its internals only to this friend name. Keep the probe out of the solution. -->
+    <AssemblyName>Inertia.Net.IntegrationTests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../src/Inertia.Net.Live.Sse/Inertia.Net.Live.Sse.csproj" />
+  </ItemGroup>
+</Project>
