@@ -13,10 +13,16 @@ advisory and the changelog.
 
 Only the latest minor release receives security fixes.
 
+| Version | Supported |
+|---|---|
+| 1.14.x | Yes |
+| 1.13.x and earlier | No |
+
 ## Scope
 
 This policy covers the packages published from `src/` (`Inertia.Net` and its `.Mvc`, `.FastEndpoints`, `.Live.SignalR`, `.Live.Sse`,
-`.Redis`, `.Postgres`, `.EntityFrameworkCore`, `.MongoDB`, `.Testing` and `.Templates` packages) and the apps that `dotnet new inertia` creates.
+`.Redis`, `.Postgres`, `.EntityFrameworkCore`, `.MongoDB`, `.Ssr.QuickJs`, `.Ssr.V8`, `.Aspire.Hosting`, `.Testing` and `.Templates`
+packages), the native QuickJS and V8 libraries inside the two SSR packages, and the apps that `dotnet new inertia` creates.
 
 This policy does not cover the samples, the docs site, or the Inertia client packages (`@inertiajs/*`). Report vulnerabilities in
 those client packages to [inertiajs/inertia](https://github.com/inertiajs/inertia/security).
@@ -28,9 +34,31 @@ The managed Node SSR sidecar's `/render` and `/shutdown` are unauthenticated on 
 process prints the ready line (`SsrNodeProcessOptions.ReadyOutput`), so a process another local user started on the port is not used.
 Use an absolute `Executable` path in production.
 
+## Verifying release provenance
+
+The [release workflow](.github/workflows/release.yml) attests every `.nupkg` it builds with GitHub artifact attestations and attaches
+the same files to the [GitHub Release](https://github.com/adzamkomladev/Inertia.Net/releases). Verify a package downloaded from the
+release with the GitHub CLI:
+
+```sh
+gh release download v1.14.1 -R adzamkomladev/Inertia.Net -p 'Inertia.Net.1.14.1.nupkg'
+gh attestation verify Inertia.Net.1.14.1.nupkg -R adzamkomladev/Inertia.Net \
+  --signer-workflow adzamkomladev/Inertia.Net/.github/workflows/release.yml --source-ref refs/tags/v1.14.1
+```
+
+The copy on nuget.org does not match the attestation byte for byte: nuget.org adds its repository signature as a `.signature.p7s`
+entry. To check a nuget.org package, verify the release asset as above, then compare the contents of both packages. Only
+`.signature.p7s` may differ:
+
+```sh
+curl -fsSLo nuget.nupkg https://api.nuget.org/v3-flatcontainer/inertia.net/1.14.1/inertia.net.1.14.1.nupkg
+mkdir release nuget && unzip -q Inertia.Net.1.14.1.nupkg -d release && unzip -q nuget.nupkg -d nuget
+diff -r -x .signature.p7s release nuget
+```
+
 ## Maintainer checks
 
-Review .NET, QuickJS, V8 and Node.js advisories monthly and before publishing a release. The scheduled [servicing check](.github/workflows/dotnet-security.yml) compares the pinned .NET SDK and benchmark images with Microsoft's security release metadata. Solution builds audit direct and transitive NuGet dependencies.
+Review .NET, QuickJS, V8 and Node.js advisories monthly and before publishing a release. The scheduled [servicing check](.github/workflows/dotnet-security.yml) compares the pinned .NET SDK and benchmark images with Microsoft's security release metadata. The monthly [engine check](.github/workflows/engine-check.yml) fails when a newer Rusty V8, QuickJS or QuickJS-NG release than the pinned one exists. Solution builds audit direct and transitive NuGet dependencies.
 
 - Compare the QuickJS pins in [the native build script](eng/quickjs/build-native.sh) with [Bellard's releases](https://bellard.org/quickjs/) and [QuickJS-NG advisories](https://github.com/quickjs-ng/quickjs/security) when using the optional NG build.
 - Compare the bundled V8 version against [Chrome security release notes](https://chromereleases.googleblog.com/) and [Rusty V8 releases](https://github.com/denoland/rusty_v8/releases). Use the [native update and smoke checks](eng/v8/README.md) when changing the version.
