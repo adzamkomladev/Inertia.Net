@@ -277,6 +277,42 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_removal_of_another_prop_does_not_reject_a_fill_under_way()
+    {
+        Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");
+        var tables = new List<string>();
+        ServiceProvider Build(bool shareRecovery)
+        {
+            var table = _table + "_" + tables.Count;
+            tables.Add(table);
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton<Microsoft.Extensions.Hosting.IHostEnvironment>(new Microsoft.Extensions.Hosting.Internal.HostingEnvironment
+            {
+                EnvironmentName = "Production", ContentRootPath = Path.GetTempPath(),
+                ContentRootFileProvider = new Microsoft.Extensions.FileProviders.NullFileProvider(),
+            });
+            services.AddInertia(o => o.Props.ShareCacheRecovery = shareRecovery);
+            services.AddInertiaPostgresCache(o => { o.ConnectionString = Url; o.TableName = table; });
+            return services.BuildServiceProvider();
+        }
+
+        try
+        {
+            await CacheRemovalContract.VerifyAsync(Build, Ct);
+        }
+        finally
+        {
+            await using var source = NpgsqlDataSource.Create(Url!);
+            foreach (var table in tables)
+            {
+                await using var drop = source.CreateCommand($"DROP TABLE IF EXISTS {table}");
+                await drop.ExecuteNonQueryAsync(Ct);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Cached_props_render_through_the_store_and_invalidate_by_tag()
     {
         Assert.SkipWhen(Url is null, "POSTGRES_URL is not set");

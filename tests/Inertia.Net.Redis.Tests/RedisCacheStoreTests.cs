@@ -533,6 +533,31 @@ public sealed class RedisCacheStoreTests
         await PrewarmHostContract.VerifyAsync(Store(a), Store(b), Ct);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_removal_of_another_prop_does_not_reject_a_fill_under_way(bool cluster)
+    {
+        var round = 0;
+        ServiceProvider Build(bool shareRecovery)
+        {
+            var prefix = "{" + _prefix + round++ + "}:";
+            Assert.SkipWhen(cluster ? ClusterUrl is null : Url is null, "REDIS_URL or REDIS_CLUSTER_URL is not set");
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton<IHostEnvironment>(new TestEnvironment());
+            services.AddInertia(o => o.Props.ShareCacheRecovery = shareRecovery);
+            services.AddInertiaRedisCache(o =>
+            {
+                o.Configuration = cluster ? ClusterUrl : Url;
+                o.KeyPrefix = prefix;
+            });
+            return services.BuildServiceProvider();
+        }
+
+        await CacheRemovalContract.VerifyAsync(Build, Ct);
+    }
+
     private ServiceProvider ClusterApp(string prefix)
     {
         Assert.SkipWhen(ClusterUrl is null, "REDIS_CLUSTER_URL is not set (a Redis Cluster, e.g. 127.0.0.1:7101,127.0.0.1:7102,127.0.0.1:7103)");

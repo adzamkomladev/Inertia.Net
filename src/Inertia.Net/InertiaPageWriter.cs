@@ -1173,7 +1173,8 @@ internal sealed partial class InertiaPageWriter
         var caching = prop.Caching!;
         cancellationToken.ThrowIfCancellationRequested();
         var stamp = Caching.InvalidationStamp(caching.StoreKey, caching.Tags);
-        var observed = await Caching.ObserveAsync(caching.StoreKey, cancellationToken);
+        // Usually the fence read with this key's miss: no round trip of its own, and still taken before the loader starts.
+        var observed = await Caching.ObserveMissAsync(caching.StoreKey, cancellationToken);
         object? value;
         try
         {
