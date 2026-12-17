@@ -24,7 +24,7 @@ public sealed class ViteAssets
 
     // Mark where a nonce attribute and the request path base (HTML- or JSON-encoded) go in a cached tag set. Never produced by the
     // encoded URLs around them.
-    private const char NonceMarker = '\u0001';
+    internal const char NonceMarker = '\u0001';
     internal const char HtmlPathBaseMarker = '\u0002';
     internal const char JsonPathBaseMarker = '\u0003';
 
@@ -83,16 +83,29 @@ public sealed class ViteAssets
     internal byte[] RenderTagsUtf8(HttpContext context, string[] entries, string key, string? component = null)
     {
         ArgumentNullException.ThrowIfNull(context);
+        var nonce = CspNonce.Resolve(_nonce, context);
+        return RenderTagSet(context, entries, key, component, nonce).With(nonce, context.Request.PathBase.ToUriComponent());
+    }
+
+    /// <summary>The request's CSP nonce from <see cref="InertiaOptions.CspNonce"/>, checked; null when there is none.</summary>
+    internal string? ResolveNonce(HttpContext context) => CspNonce.Resolve(_nonce, context);
+
+    /// <summary>
+    /// The tags for <paramref name="entries"/> as a <see cref="TagSet"/> to write with <paramref name="nonce"/>, the request's nonce
+    /// already resolved (<see cref="ResolveNonce"/>), so it is not resolved again and no per-request copy of the tags is made.
+    /// </summary>
+    internal TagSet RenderTagSet(HttpContext context, string[] entries, string key, string? component, string? nonce)
+    {
+        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(entries);
         if (entries.Length == 0)
         {
             throw new ArgumentException("At least one Vite entry is required.", nameof(entries));
         }
 
-        var nonce = CspNonce.Resolve(_nonce, context);
         if (DevOrigin() is { } origin)
         {
-            return Encoding.UTF8.GetBytes(RenderDev(origin, entries, CspNonce.Attribute(nonce)));
+            return TagSet.Plain(Encoding.UTF8.GetBytes(RenderDev(origin, entries, CspNonce.Attribute(nonce))));
         }
 
         var manifest = LoadManifest();
@@ -100,7 +113,6 @@ public sealed class ViteAssets
         if (pageModule is not null && !manifest.Chunks.ContainsKey(pageModule)) pageModule = null;
         // The tags are cached with a placeholder for the request path base, so path bases (and their casing) share one set.
         // A fixed AssetBaseUrl makes the tags independent of the request path base.
-        var pathBase = _options.AssetBaseUrl is null ? context.Request.PathBase.ToUriComponent() : "";
         var prefetchPage = _options.Prefetch != VitePrefetch.None && _options.PrefetchEntriesForPage is not null ? component : null;
         var cacheKey = (key, pageModule, prefetchPage);
         if (!manifest.Rendered.TryGetValue(cacheKey, out var tags))
@@ -112,7 +124,7 @@ public sealed class ViteAssets
             manifest.Rendered[cacheKey] = tags;
         }
 
-        return tags.With(nonce, pathBase);
+        return tags;
     }
 
     internal int CachedTagSets => LoadManifest().Rendered.Count;
@@ -120,8 +132,15 @@ public sealed class ViteAssets
     internal byte[] RenderReactRefreshUtf8(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        return DevOrigin() is null ? [] : RenderReactRefreshUtf8(context, CspNonce.Resolve(_nonce, context));
+    }
+
+    /// <summary>The React Fast Refresh preamble with the request's already resolved <paramref name="nonce"/>.</summary>
+    internal byte[] RenderReactRefreshUtf8(HttpContext context, string? nonce)
+    {
+        ArgumentNullException.ThrowIfNull(context);
         return DevOrigin() is { } origin
-            ? Encoding.UTF8.GetBytes($"<script type=\"module\"{CspNonce.Attribute(CspNonce.Resolve(_nonce, context))}>import RefreshRuntime from '{origin}/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$ = () => {{}};window.$RefreshSig$ = () => (type) => type;window.__vite_plugin_react_preamble_installed__ = true;</script>\n")
+            ? Encoding.UTF8.GetBytes($"<script type=\"module\"{CspNonce.Attribute(nonce)}>import RefreshRuntime from '{origin}/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$ = () => {{}};window.$RefreshSig$ = () => (type) => type;window.__vite_plugin_react_preamble_installed__ = true;</script>\n")
             : [];
     }
 
@@ -505,6 +524,31 @@ internal sealed class TagSet
         _parts = parts;
         _markers = markers;
         _pathBase = markers.AsSpan().ContainsAny(ViteAssets.HtmlPathBaseMarker, ViteAssets.JsonPathBaseMarker);
+    }
+
+    public static TagSet Plain(byte[] html) => new(html, [html], []);
+    internal byte[][] Parts => _parts;
+    internal bool InsertsNonce(int index) => _markers[index] == ViteAssets.NonceMarker;
+
+    public void Write(IBufferWriter<byte> writer, string? nonce, string pathBase)
+    {
+        if (nonce is null || (_pathBase && pathBase.Length != 0))
+        {
+            writer.Write(With(nonce, pathBase));
+            return;
+        }
+
+        writer.Write(_parts[0]);
+        for (var i = 0; i < _markers.Length; i++)
+        {
+            if (InsertsNonce(i))
+            {
+                writer.Write(" nonce=\""u8);
+                Encoding.ASCII.GetBytes(nonce, writer);
+                writer.Write("\""u8);
+            }
+            writer.Write(_parts[i + 1]);
+        }
     }
 
     public static TagSet Create(string html, char nonceMarker)

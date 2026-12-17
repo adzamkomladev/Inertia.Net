@@ -46,6 +46,7 @@ internal sealed partial class PropsWriter
     private bool _isPartial;
     private bool _broadcast;
     private DevToolsCapture? _capture;
+    private PropWorkMetrics? _metrics, _metricsRecorder;
     private bool _plan;
     private bool _localStore; // a cached prop's store answered at once while planning: its reads are not started early
     private CancellationToken _cancellationToken;
@@ -153,6 +154,9 @@ internal sealed partial class PropsWriter
         return writer;
     }
 
+    /// <summary>Starts the <c>inertia.props.*</c> recording of the next render, until <see cref="Clear"/>.</summary>
+    public PropWorkMetrics StartMetrics(string? mount) => _metrics = (_metricsRecorder ??= new PropWorkMetrics(_owner.Metrics)).Start(mount);
+
     /// <summary>Drops everything the last render held (request headers, metadata, loaders), so a pooled instance retains no request data.</summary>
     public void Clear()
     {
@@ -164,6 +168,7 @@ internal sealed partial class PropsWriter
         if (_onlyTops is { Count: > 256 }) _onlyTops = null;
         else _onlyTops?.Clear();
         _capture = null;
+        _metrics = null;
         _services = null;
         _cancellationToken = default;
         _stores.End();
@@ -200,6 +205,23 @@ internal sealed partial class PropsWriter
 
     // The current path as a string: the top-level key itself when the path is just that key.
     private string PathString() => _rootKey is { } key && _pathLength == key.Length ? key : new string(Path);
+
+    // A property name; for a top-level prop while sizes are recorded, its value starts here.
+    private void WriteName(string key)
+    {
+        _writer.WritePropertyName(key);
+        if (_metrics is { } metrics && _writer.CurrentDepth == metrics.Depth) metrics.ValueStart = _writer.BytesCommitted + _writer.BytesPending;
+    }
+
+    // Whether a prop work hook at the current path is about a top-level prop the metrics observe.
+    private bool MetricsAtTop => _metrics is { } metrics && _pathLength == metrics.TopLength;
+
+    // Records why the prop at Path is left out.
+    private void Skip(InertiaProp? prop, string reason)
+    {
+        _capture?.Skip(Path, prop, reason);
+        if (MetricsAtTop) _metrics!.Skip(reason);
+    }
 
     [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask WritePropsAsync(List<PropEntry> props)
@@ -257,22 +279,28 @@ internal sealed partial class PropsWriter
     private async ValueTask WriteEntriesAsync(List<PropEntry> props)
     {
         _writer.WriteStartObject();
+        var metrics = _metrics;
+        if (metrics is not null) metrics.Depth = metrics.SizeEnabled ? _writer.CurrentDepth : -1;
         for (var index = 0; index < props.Count; index++)
         {
             var entry = props[index];
+            metrics?.Enter(entry.Key, entry.Value);
             // The errors prop when there are none: an Always prop holding an empty object, written without resolving it. A DevTools
             // capture records it on the full path.
             if (ReferenceEquals(entry.Value, InertiaPageWriter.NoErrors) && _capture is null)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 ThrowIfPlanFailed();
-                _writer.WritePropertyName(entry.Key);
+                WriteName(entry.Key);
                 _writer.WriteStartObject();
                 _writer.WriteEndObject();
-                continue;
+            }
+            else
+            {
+                await WriteEntryAsync(entry, parentWasResolved: false);
             }
 
-            await WriteEntryAsync(entry, parentWasResolved: false);
+            metrics?.Exit(_writer.BytesCommitted + _writer.BytesPending);
         }
 
         _writer.WriteEndObject();
@@ -749,7 +777,7 @@ internal sealed partial class PropsWriter
                 return default;
             }
             _capture?.RecordProp(Path, null, _request);
-            _writer.WritePropertyName(entry.Key);
+            WriteName(entry.Key);
             JsonSerializer.Serialize(_writer, entry.Value, entry.Serializer);
             return default;
         }
@@ -780,7 +808,7 @@ internal sealed partial class PropsWriter
         {
             _cancellationToken.ThrowIfCancellationRequested();
             ThrowIfPlanFailed();
-            if (key is not null) _writer.WritePropertyName(key);
+            if (key is not null) WriteName(key);
             WritePlain(prop, info);
             return default;
         }
@@ -796,7 +824,7 @@ internal sealed partial class PropsWriter
                 return default;
             }
             _capture?.RecordProp(Path, null, _request);
-            if (key is not null) _writer.WritePropertyName(key);
+            if (key is not null) WriteName(key);
             WritePlain(prop, info);
             return default;
         }
@@ -894,7 +922,7 @@ internal sealed partial class PropsWriter
                 if (_isPartial && !parentWasResolved && !p.IsAlways && _request.Except is { } except
                     && _exceptPaths.LeadsTo(except, Path) && IsArray(value, type))
                 {
-                    _capture?.Skip(Path, p, "except");
+                    Skip(p, "except");
                     return;
                 }
                 if (_isPartial && _arrayPathLength == 0 && IsArray(value, type)) _arrayPathLength = _pathLength;
@@ -903,7 +931,7 @@ internal sealed partial class PropsWriter
 
             if (key is not null)
             {
-                _writer.WritePropertyName(key);
+                WriteName(key);
             }
 
             // Only literal objects (dictionaries, POCOs and lists given directly) keep filtering their children.
@@ -923,6 +951,7 @@ internal sealed partial class PropsWriter
         prop = ResolveKey(prop);
         var caching = prop.Caching!;
         CachedProp? hit = null;
+        var lookupStarted = _metrics is { DurationEnabled: true } ? Stopwatch.GetTimestamp() : 0;
         if (_planner?.IsPlanned(prop) != true)
         {
             hit = await LookupAsync(prop);
@@ -930,10 +959,12 @@ internal sealed partial class PropsWriter
         }
         if (hit is null)
         {
+            lookupStarted = 0; // the loader is timed instead
             var (resolved, value) = await ResolveAsync(prop, cached: true);
             if (!resolved)
             {
                 _capture?.Cache(Path, PropSource.Loader, stale: false);
+                _metrics?.Cache(PropSource.Loader, stale: false);
                 return (false, null);
             }
 
@@ -941,6 +972,11 @@ internal sealed partial class PropsWriter
         }
 
         _capture?.Cache(Path, hit.Value.Source, hit.Value.IsStale);
+        if (_metrics is { } metrics)
+        {
+            metrics.Cache(hit.Value.Source, hit.Value.IsStale);
+            if (lookupStarted != 0) metrics.Time(Stopwatch.GetElapsedTime(lookupStarted));
+        }
         hit = _stores.Settle(caching.StoreKey, hit.Value);
         WriteCached(key, prop, hit.Value, parentWasResolved);
         return (true, null);
@@ -955,7 +991,7 @@ internal sealed partial class PropsWriter
     {
         if (_isPartial && !parentWasResolved && !prop.IsAlways && _request.Except is { } except && _exceptPaths.LeadsTo(except, Path) && cached.IsArray)
         {
-            _capture?.Skip(Path, prop, "except");
+            Skip(prop, "except");
             return;
         }
         ConsiderRefresh(prop, cached);
@@ -963,7 +999,7 @@ internal sealed partial class PropsWriter
         CollectMetadata(prop, cached.Scroll);
         if (key is not null)
         {
-            _writer.WritePropertyName(key);
+            WriteName(key);
         }
 
         if (_owner.PreserveBigIntegers || _owner.Options.PreserveBigIntegers)
@@ -1216,6 +1252,7 @@ internal sealed partial class PropsWriter
             }
 
             _capture?.Cache(Path, hit.Value.Source, hit.Value.IsStale);
+            _metrics?.Cache(hit.Value.Source, hit.Value.IsStale);
             hit = _stores.Settle(caching.StoreKey, hit.Value);
             ConsiderRefresh(sourceProp, hit.Value);
 
@@ -1328,8 +1365,16 @@ internal sealed partial class PropsWriter
     }
 
     // Timed only while DevTools records the request or a tracer listens, so an ordinary render keeps the untimed path.
-    private ValueTask<(bool Resolved, object? Value)> ResolveAsync(InertiaProp prop, bool cached = false) =>
-        _capture is null && !InertiaDiagnostics.ActivitySource.HasListeners() ? ResolveUntimedAsync(prop, cached) : ResolveTimedAsync(prop, cached);
+    private ValueTask<(bool Resolved, object? Value)> ResolveAsync(InertiaProp prop, bool cached = false)
+    {
+        if (_metrics is { } metrics)
+        {
+            if (!cached && prop.HasLoader) metrics.Loader();
+            if (metrics.DurationEnabled) return ResolveTimedAsync(prop, cached);
+        }
+
+        return _capture is null && !InertiaDiagnostics.ActivitySource.HasListeners() ? ResolveUntimedAsync(prop, cached) : ResolveTimedAsync(prop, cached);
+    }
 
     private async ValueTask<(bool Resolved, object? Value)> ResolveTimedAsync(InertiaProp prop, bool cached)
     {
@@ -1344,8 +1389,17 @@ internal sealed partial class PropsWriter
         }
         finally
         {
-            if (!cached && _capture is not null && prop.HasLoader) _capture.Loaded(Path);
-            _capture?.RecordDuration(Path, planned ? _planner!.Elapsed(prop) : Stopwatch.GetElapsedTime(started));
+            if (_capture is not null || _metrics is { DurationEnabled: true })
+            {
+                var elapsed = planned ? _planner!.Elapsed(prop) : Stopwatch.GetElapsedTime(started);
+                if (_capture is not null)
+                {
+                    if (!cached && prop.HasLoader) _capture.Loaded(Path);
+                    _capture.RecordDuration(Path, elapsed);
+                }
+
+                if (_metrics is { DurationEnabled: true } metrics) metrics.Time(elapsed);
+            }
         }
     }
 
@@ -1395,7 +1449,7 @@ internal sealed partial class PropsWriter
 
     private (bool Resolved, object? Value) Rescue(Exception exception)
     {
-        _capture?.Skip(Path, null, "rescued");
+        Skip(null, "rescued");
         var path = new string(Path);
         LogRescued(_owner.Logger, exception, path);
         ((_uncommon ??= new()).Rescued ??= []).Add(path);
@@ -1450,8 +1504,11 @@ internal sealed partial class PropsWriter
         return p is not null && !_isPartial && IsExcludedFromInitialResponse(p) ? Inclusion.Excluded : Inclusion.Resolved;
     }
 
-    private void RecordFiltered(InertiaProp? prop) =>
-        _capture?.Skip(Path, prop, _request.Except is { } except && (MatchesAny(except, Path) || LeadsToAny(except, Path)) ? "except" : "only");
+    private void RecordFiltered(InertiaProp? prop)
+    {
+        if (_capture is null && !MetricsAtTop) return;
+        Skip(prop, _request.Except is { } except && (MatchesAny(except, Path) || LeadsToAny(except, Path)) ? "except" : "only");
+    }
 
     // Optional and deferred props are never part of the initial response, nor are once props an Inertia client already has.
     private bool IsExcludedFromInitialResponse(InertiaProp prop) =>
@@ -1460,14 +1517,16 @@ internal sealed partial class PropsWriter
     // Props left out of the initial response still report their metadata.
     private void CollectExcludedMetadata(InertiaProp prop)
     {
-        _capture?.Skip(Path, prop, WasAlreadyLoadedByClient(prop) ? "once" : prop.Load == PropLoad.Deferred ? "deferred" : "optional");
+        var loaded = WasAlreadyLoadedByClient(prop);
+        if (_capture is not null || MetricsAtTop)
+            Skip(prop, loaded ? "once" : prop.Load == PropLoad.Deferred ? "deferred" : "optional");
         if (prop.Load == PropLoad.Eager)
         {
             CollectOnce(prop);
             return;
         }
 
-        if (prop.Load == PropLoad.Deferred && !WasAlreadyLoadedByClient(prop))
+        if (prop.Load == PropLoad.Deferred && !loaded)
         {
             (_deferredProps ??= []).Add((prop.Group, PathString()));
         }
@@ -1639,11 +1698,12 @@ internal sealed partial class PropsWriter
 
     // Sort references, never the public header array. Ordering '.' before every other character groups a
     // parent's entire subtree immediately after it, even with siblings such as "a!", "a.b" and "a0".
-    // Drop redundant subtrees so the two neighbours of a path suffice for both directions of the test.
+    // The first half keeps every selector, for LeadsTo; the second drops redundant subtrees, so the two neighbours of a path
+    // suffice for both directions of Find's test. Find, Matches and LeadsTo count towards the same probe threshold.
     private struct SelectorIndex
     {
         private string[]? _paths;
-        private int _count, _probes;
+        private int _all, _count, _probes;
 
         public void Clear()
         {
@@ -1652,53 +1712,72 @@ internal sealed partial class PropsWriter
         }
 
         public bool Matches(string[] filters, ReadOnlySpan<char> path) =>
-            _paths is null ? MatchesAny(filters, path) : Lookup(path) == Selection.Match;
+            Indexed(filters) ? Lookup(path) == Selection.Match : MatchesAny(filters, path);
 
         public bool LeadsTo(string[] filters, ReadOnlySpan<char> path) =>
-            _paths is null ? LeadsToAny(filters, path) : Lookup(path) switch
+            !Indexed(filters) ? LeadsToAny(filters, path) : Lookup(path) switch
             {
                 Selection.Descendant => true,
-                Selection.Match => LeadsToAny(filters, path), // An Always wrapper can bypass the parent exclusion.
+                Selection.Match => HasDescendant(path), // An Always wrapper can bypass the parent exclusion.
                 _ => false,
             };
 
         public Selection Find(string[] filters, ReadOnlySpan<char> path)
         {
-            if (_paths is null)
-            {
-                // A long header need not imply a wide page. Avoid renting and sorting for a handful of checks.
-                if (filters.Length < 16 || ++_probes <= 20)
-                    return MatchesAny(filters, path) ? Selection.Match : LeadsToAny(filters, path) ? Selection.Descendant : Selection.None;
+            if (Indexed(filters)) return Lookup(path);
+            return MatchesAny(filters, path) ? Selection.Match : LeadsToAny(filters, path) ? Selection.Descendant : Selection.None;
+        }
 
-                _paths = ArrayPool<string>.Shared.Rent(filters.Length);
-                var sorted = _paths.AsSpan(0, filters.Length);
-                filters.CopyTo(sorted);
-                sorted.Sort(static (a, b) => Compare(a, b));
-                foreach (var filter in sorted)
-                {
-                    if (_count == 0 || !Covers(sorted[_count - 1], filter)) sorted[_count++] = filter;
-                }
+        // A long header need not imply a wide page. Avoid renting and sorting for a handful of checks.
+        private bool Indexed(string[] filters)
+        {
+            if (_paths is not null) return true;
+            if (filters.Length < 16 || ++_probes <= 20) return false;
+
+            _all = filters.Length;
+            _paths = ArrayPool<string>.Shared.Rent(filters.Length * 2);
+            var all = _paths.AsSpan(0, _all);
+            filters.CopyTo(all);
+            all.Sort(static (a, b) => Compare(a, b));
+            var kept = _paths.AsSpan(_all, _all);
+            foreach (var filter in all)
+            {
+                if (_count == 0 || !Covers(kept[_count - 1], filter)) kept[_count++] = filter;
             }
 
-            return Lookup(path);
+            return true;
         }
 
         private readonly Selection Lookup(ReadOnlySpan<char> path)
         {
-            var paths = _paths!;
+            var paths = _paths.AsSpan(_all, _count);
+            var low = LowerBound(paths, path);
+            if (low < paths.Length && Compare(paths[low], path) == 0) return Selection.Match;
+            if (low > 0 && Covers(paths[low - 1], path)) return Selection.Match;
+            return low < paths.Length && Covers(path, paths[low]) ? Selection.Descendant : Selection.None;
+        }
+
+        // Whether a selector names a path below this one: the first selector ordered after it and its duplicates is in its subtree.
+        private readonly bool HasDescendant(ReadOnlySpan<char> path)
+        {
+            var all = _paths.AsSpan(0, _all);
+            var next = LowerBound(all, path);
+            while (next < all.Length && all[next].Length == path.Length && Compare(all[next], path) == 0) next++;
+            return next < all.Length && Covers(path, all[next]);
+        }
+
+        private static int LowerBound(ReadOnlySpan<string> paths, ReadOnlySpan<char> path)
+        {
             var low = 0;
-            var high = _count;
+            var high = paths.Length;
             while (low < high)
             {
                 var mid = (low + high) / 2;
-                var order = Compare(paths[mid], path);
-                if (order == 0) return Selection.Match;
-                if (order < 0) low = mid + 1;
+                if (Compare(paths[mid], path) < 0) low = mid + 1;
                 else high = mid;
             }
 
-            if (low > 0 && Covers(paths[low - 1], path)) return Selection.Match;
-            return low < _count && Covers(path, paths[low]) ? Selection.Descendant : Selection.None;
+            return low;
         }
 
         private static bool Covers(ReadOnlySpan<char> parent, ReadOnlySpan<char> child) =>

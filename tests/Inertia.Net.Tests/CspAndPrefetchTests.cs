@@ -103,6 +103,32 @@ public sealed class CspAndPrefetchTests : IDisposable
     }
 
     [Fact]
+    public async Task A_page_with_vite_tags_resolves_the_nonce_once_and_writes_it_on_every_tag()
+    {
+        _root.Write("app.html", "<html><head>@vite(\"src/app.tsx\")</head><body>@inertia</body></html>");
+        var calls = 0;
+        var harness = new Harness(o => o.CspNonce = http =>
+        {
+            calls++;
+            return http.Items["nonce"] as string;
+        }, contentRoot: _root.Path);
+        foreach (var nonce in new[] { "first", "second" })
+        {
+            calls = 0;
+            var context = harness.Context();
+            context.Items["nonce"] = nonce;
+            var html = await Harness.ExecuteAsync(context, Render("Home"));
+            Assert.Equal(1, calls);
+            Assert.Contains($"<link rel=\"stylesheet\" nonce=\"{nonce}\" href=\"/build/assets/app-1.css\">\n<script type=\"module\" nonce=\"{nonce}\" src=\"/build/assets/app-1.js\"></script>",
+                html, StringComparison.Ordinal);
+            Assert.Contains($"<script data-page=\"app\" nonce=\"{nonce}\"", html, StringComparison.Ordinal);
+        }
+
+        var plain = await Harness.ExecuteAsync(harness.Context(), Render("Home"));
+        Assert.DoesNotContain("nonce", plain, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void No_prefetch_script_by_default()
     {
         Assert.DoesNotContain("prefetch", Create().RenderTags(Context(), "src/app.tsx"), StringComparison.Ordinal);

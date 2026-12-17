@@ -81,3 +81,38 @@ public class PartialSelectorBenchmarks
 
     [Benchmark] public InertiaRequest ParseOnly() => new(_flat.Request.Headers);
 }
+
+/// <summary>
+/// An "only" partial reload naming 256 of 1,000 once props: every included once prop checks its metadata against the selector list.
+/// </summary>
+[MemoryDiagnoser]
+public class PartialOnceSelectorBenchmarks
+{
+    private DefaultHttpContext _context = null!;
+    private InertiaProps _props = null!;
+
+    [GlobalSetup]
+    public void Setup()
+    {
+        var services = BenchApp.CreateServices();
+        (_context, _props) = Fixture(services);
+    }
+
+    /// <summary>The page and request: 1,000 once props, 256 of them selected.</summary>
+    internal static (DefaultHttpContext Context, InertiaProps Props) Fixture(IServiceProvider services)
+    {
+        var props = new InertiaProps();
+        for (var i = 0; i < 1000; i++)
+        {
+            var value = i;
+            props["once" + i] = Once(() => value);
+        }
+
+        var only = string.Join(",", Enumerable.Range(0, 256).Select(i => "once" + (i * 3)));
+        var context = BenchApp.CreateContext(services, "/users", (InertiaHeaders.Inertia, "true"), (InertiaHeaders.Version, BenchApp.Version(services)),
+            (InertiaHeaders.PartialComponent, BenchApp.Component), (InertiaHeaders.PartialData, only));
+        return (context, props);
+    }
+
+    [Benchmark] public Task Once256Of1000() => Render(BenchApp.Component, _props).ExecuteAsync(_context);
+}

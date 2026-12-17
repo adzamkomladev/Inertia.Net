@@ -233,8 +233,8 @@ internal sealed partial class InertiaPageWriter
             var filtered = string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
             var onlyIndexed = filtered && propsWriter.IndexOnly(request.Only);
             var capture = DevToolsRecorder.Recording ? httpContext.Features.Get<DevToolsCapture>() : null;
-            if (capture is null && Metrics.PropWorkEnabled) capture = new DevToolsCapture("", 0, 0) { MetricsOnly = true };
-            var entries = BuildProps(httpContext, feature, props, request, pooledEntries, filtered, onlyIndexed ? propsWriter : null, capture,
+            var metrics = Metrics.PropWorkEnabled ? propsWriter.StartMetrics(Options.Mount) : null;
+            var entries = BuildProps(httpContext, feature, props, request, pooledEntries, filtered, onlyIndexed ? propsWriter : null, capture, metrics,
                 out var sharedCount, out var hasDotKey, out var defaultShares);
             if (hasDotKey)
             {
@@ -306,8 +306,9 @@ internal sealed partial class InertiaPageWriter
             {
                 capture.Partial = filtered;
                 capture.Measure(buffer.WrittenMemory.Span);
-                if (Metrics.PropWorkEnabled) capture.RecordMetrics(Metrics, Options.Mount);
             }
+
+            metrics?.Flush();
             RecordHints(component, hints, buffer, partial, propsWriter.SawParallel);
             return buffer;
         }
@@ -377,9 +378,9 @@ internal sealed partial class InertiaPageWriter
         // "GET //evil.example/x" would put a protocol-relative URL in the page: the client would treat it as another host's. One leading
         // slash is kept (the absolute form the version 409 uses would put the Host header in a cacheable page instead).
         if (pathBase.Length == 0 && path.StartsWith("//", StringComparison.Ordinal)) path = "/" + path.TrimStart('/');
-        if (pathBase.Length == 0 && path.Length == 0 && query.Length == 0)
+        if (pathBase.Length == 0 && query.Length == 0)
         {
-            writer.WriteStringValue("/");
+            writer.WriteStringValue(path.Length == 0 ? "/" : path);
             return;
         }
 
@@ -687,7 +688,7 @@ internal sealed partial class InertiaPageWriter
     // first sharedProps entries are the shared ones. Synchronous, so the Set local function captures its locals in a stack struct
     // instead of a heap closure.
     private List<PropEntry> BuildProps(HttpContext httpContext, InertiaFeature? feature, object? props, InertiaRequest request, List<PropEntry> entries, bool partial, PropsWriter? onlyIndex,
-        DevToolsCapture? capture, out int sharedProps, out bool dotKeys, out bool defaultShares)
+        DevToolsCapture? capture, PropWorkMetrics? metrics, out int sharedProps, out bool dotKeys, out bool defaultShares)
     {
         var propCount = props switch
         {
@@ -744,6 +745,7 @@ internal sealed partial class InertiaPageWriter
                 && !(onlyIndex?.OnlyNamesTop(key) ?? OnlyRequests(skipOnly, key)))
             {
                 capture?.Skip(key, value as InertiaProp, "only");
+                metrics?.Excluded(value as InertiaProp, "only");
                 return;
             }
 
@@ -768,7 +770,8 @@ internal sealed partial class InertiaPageWriter
         Set("errors", NoErrors, typeof(object), shared: true);
 
         object? SharedFactory(string key, Func<HttpContext, object?> factory, bool skip) =>
-            capture is null ? skip ? null : factory(httpContext) : capture.Shared(key, factory, httpContext, skip);
+            metrics is not null ? metrics.Shared(key, capture, factory, httpContext, skip)
+            : capture is null ? skip ? null : factory(httpContext) : capture.Shared(key, factory, httpContext, skip);
 
         feature = httpContext.Features.Get<InertiaFeature>();
         if (feature is { OmitSharedData: true }) feature.HeadHtml = null;

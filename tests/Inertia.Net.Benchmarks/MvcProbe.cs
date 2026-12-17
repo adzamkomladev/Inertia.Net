@@ -8,6 +8,7 @@ namespace Inertia.Net.Benchmarks;
 /// <summary>
 /// The <c>&lt;inertia /&gt;</c> tag helper output without SSR: the 1.1 string path (<c>GetBodyHtml()</c>, then Razor writes the string)
 /// against the streaming <c>IHtmlContent</c>, both written to a <see cref="StreamWriter"/> the way Razor's response writer encodes them.
+/// Then the model state filter's answer to an invalid Inertia form post (the redirect back, not executed).
 /// </summary>
 internal static class MvcProbe
 {
@@ -36,5 +37,23 @@ internal static class MvcProbe
                 }
             }
         }
+
+        var post = BenchApp.CreateContext(BenchApp.CreateServices(), "/users", (InertiaHeaders.Inertia, "true"));
+        post.Request.Method = HttpMethods.Post;
+        var action = new Microsoft.AspNetCore.Mvc.ActionContext(post, new Microsoft.AspNetCore.Routing.RouteData(),
+            new Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor { MethodInfo = typeof(MvcProbe).GetMethod(nameof(Save), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)! });
+        action.ModelState.AddModelError("Name", "The Name field is required.");
+        for (var repetition = 1; repetition <= 3; repetition++)
+        {
+            for (var i = 0; i < 1000; i++) InertiaModelStateFilter.Respond(action);
+            var before = GC.GetTotalAllocatedBytes(true);
+            var started = Stopwatch.GetTimestamp();
+            const int iterations = 50_000;
+            for (var i = 0; i < iterations; i++) InertiaModelStateFilter.Respond(action);
+            var elapsed = Stopwatch.GetElapsedTime(started);
+            Console.WriteLine($"run={repetition} invalid form: {(GC.GetTotalAllocatedBytes(true) - before) / iterations} B/request, {elapsed.TotalMicroseconds / iterations:F2} us/request");
+        }
     }
+
+    private static void Save(Filters form) => _ = form;
 }

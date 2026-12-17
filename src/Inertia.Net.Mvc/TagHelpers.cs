@@ -76,8 +76,13 @@ public sealed class ViteTagHelper(ViteAssets vite) : TagHelper
         var http = ViewContext.HttpContext;
         var assets = InertiaMountServices.Mount(http) is { } mount
             ? http.RequestServices.GetRequiredKeyedService<ViteAssets>(mount) : vite;
-        output.Content.SetHtmlContent(new Utf8HtmlContent(
-            assets.RenderTagsUtf8(http, entries, key, RazorInertiaRootView.TryGetContext(http)?.Component)));
+        // An Inertia page's nonce was resolved once for the request; a view of its own resolves it here.
+        var page = RazorInertiaRootView.TryGetContext(http);
+        var nonce = page is not null ? page.CspNonce : assets.ResolveNonce(http);
+        var tags = assets.RenderTagSet(http, entries, key, page?.Component, nonce);
+        output.Content.SetHtmlContent(http.Request.PathBase.HasValue
+            ? new Utf8HtmlContent(tags.With(nonce, http.Request.PathBase.ToUriComponent()))
+            : new TagSetHtmlContent(tags, nonce));
     }
 
     private const int MaxCachedEntryLists = 256;
