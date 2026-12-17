@@ -3,7 +3,8 @@
 // process over raw keep-alive sockets. eng/hosting-probe.sh publishes both builds and pins server and client to separate CPUs.
 // `load <url>` drives one URL of any server and prints a JSON line (benchmarks/frameworks/run.sh).
 // PROBE_MODE=ssr serves the React pages in ClientApp. The managed Node.js and Bun probe also accepts external and embedded
-// renderers for the matched SSR comparison. /__metrics reports GC counters and SSR outcomes.
+// renderers for the matched SSR comparison. /__metrics reports GC counters and SSR outcomes. PROBE_PROP_METRICS=1 also listens to every
+// Inertia.Net instrument (as AddMeter(InertiaDiagnostics.MeterName) or dotnet-counters do), with callbacks that do nothing.
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Security.Claims;
@@ -33,6 +34,7 @@ var todo = mode == "todo";
 var ssrPages = mode == "ssr";
 var commonBundle = Environment.GetEnvironmentVariable("PROBE_SSR_COMMON_BUNDLE") == "1";
 var inertia = mode == "inertia" || todo || ssrPages;
+using var propMetrics = inertia && Environment.GetEnvironmentVariable("PROBE_PROP_METRICS") == "1" ? AllMetrics.Listen() : null;
 if (inertia)
 {
     builder.Services.AddInertia(o =>
@@ -233,6 +235,25 @@ namespace Inertia.Net.HostingProbe
 
     /// <summary>The /__metrics answer: GC counters since startup, and inertia.ssr.outcomes counts by "outcome/reason".</summary>
     public sealed record ProbeMetrics(long AllocatedBytes, double GcPauseMs, int Gen0, int Gen1, int Gen2, Dictionary<string, long> SsrOutcomes, int PrewarmCompleted);
+
+    internal static class AllMetrics
+    {
+        public static MeterListener Listen()
+        {
+            var listener = new MeterListener
+            {
+                InstrumentPublished = (instrument, l) =>
+                {
+                    if (instrument.Meter.Name == InertiaDiagnostics.MeterName) l.EnableMeasurementEvents(instrument);
+                },
+            };
+            listener.SetMeasurementEventCallback<long>(static (_, _, _, _) => { });
+            listener.SetMeasurementEventCallback<double>(static (_, _, _, _) => { });
+            listener.SetMeasurementEventCallback<int>(static (_, _, _, _) => { });
+            listener.Start();
+            return listener;
+        }
+    }
 
     internal static class SsrOutcomes
     {

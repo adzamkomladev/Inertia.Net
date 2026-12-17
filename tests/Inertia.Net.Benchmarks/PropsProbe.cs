@@ -9,7 +9,9 @@ namespace Inertia.Net.Benchmarks;
 /// Props-writer probe. <c>--props-probe [filter]</c> prints B/op and user-mode instructions per render (min/median/max of 7 rounds, this
 /// thread only) for each row; <c>--props-probe check [filter]</c> prints a hash of every row's response body for byte-equality checks
 /// between commits. Rows: flat page props, shared × page props, <c>only</c> and <c>except</c> partial reloads, nested <c>only</c>, long
-/// strings and async props that yield.
+/// strings, async props that yield and 20 props with a 1,000-row list. <c>metrics</c> anywhere in the arguments (or
+/// <c>PROPS_METRICS=1</c>) first enables every instrument of the <c>Inertia.Net</c> meter, as <c>AddMeter(InertiaDiagnostics.MeterName)</c>
+/// or dotnet-counters do.
 /// </summary>
 internal static class PropsProbe
 {
@@ -20,6 +22,8 @@ internal static class PropsProbe
 
     public static async Task RunAsync(string[] args)
     {
+        using var listener = args.Contains("metrics") || Environment.GetEnvironmentVariable("PROPS_METRICS") == "1" ? ListenToMetrics() : null;
+        args = [.. args.Where(arg => arg != "metrics")];
         var check = args is ["check", ..];
         var filter = args.Skip(check ? 1 : 0).FirstOrDefault();
         foreach (var row in Rows())
@@ -72,6 +76,23 @@ internal static class PropsProbe
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"{row.Name}: {bytes} B/op; instr/op min {samples[0]:F0} median {samples[3]:F0} max {samples[^1]:F0}"));
         }
+    }
+
+    /// <summary>A listener on every <c>Inertia.Net</c> instrument whose callbacks do nothing: the cost is the adapter's.</summary>
+    internal static System.Diagnostics.Metrics.MeterListener ListenToMetrics()
+    {
+        var listener = new System.Diagnostics.Metrics.MeterListener
+        {
+            InstrumentPublished = (instrument, current) =>
+            {
+                if (instrument.Meter.Name == InertiaDiagnostics.MeterName) current.EnableMeasurementEvents(instrument);
+            },
+        };
+        listener.SetMeasurementEventCallback<long>(static (_, _, _, _) => { });
+        listener.SetMeasurementEventCallback<double>(static (_, _, _, _) => { });
+        listener.SetMeasurementEventCallback<int>(static (_, _, _, _) => { });
+        listener.Start();
+        return listener;
     }
 
     private static Task Execute(Row row)
@@ -169,5 +190,9 @@ internal static class PropsProbe
                 return props;
             }, 5_000, Async: true);
         }
+
+        var rows = Flat(20);
+        rows["rows"] = BenchApp.ObjectRows();
+        yield return new Row("flat 20 + 1000 rows", json, () => rows, 500);
     }
 }
