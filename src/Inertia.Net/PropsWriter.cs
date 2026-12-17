@@ -1517,15 +1517,16 @@ internal sealed partial class PropsWriter
     // Props left out of the initial response still report their metadata.
     private void CollectExcludedMetadata(InertiaProp prop)
     {
+        var loaded = WasAlreadyLoadedByClient(prop);
         if (_capture is not null || MetricsAtTop)
-            Skip(prop, WasAlreadyLoadedByClient(prop) ? "once" : prop.Load == PropLoad.Deferred ? "deferred" : "optional");
+            Skip(prop, loaded ? "once" : prop.Load == PropLoad.Deferred ? "deferred" : "optional");
         if (prop.Load == PropLoad.Eager)
         {
             CollectOnce(prop);
             return;
         }
 
-        if (prop.Load == PropLoad.Deferred && !WasAlreadyLoadedByClient(prop))
+        if (prop.Load == PropLoad.Deferred && !loaded)
         {
             (_deferredProps ??= []).Add((prop.Group, PathString()));
         }
@@ -1697,11 +1698,12 @@ internal sealed partial class PropsWriter
 
     // Sort references, never the public header array. Ordering '.' before every other character groups a
     // parent's entire subtree immediately after it, even with siblings such as "a!", "a.b" and "a0".
-    // Drop redundant subtrees so the two neighbours of a path suffice for both directions of the test.
+    // The first half keeps every selector, for LeadsTo; the second drops redundant subtrees, so the two neighbours of a path
+    // suffice for both directions of Find's test. Find, Matches and LeadsTo count towards the same probe threshold.
     private struct SelectorIndex
     {
         private string[]? _paths;
-        private int _count, _probes;
+        private int _all, _count, _probes;
 
         public void Clear()
         {
@@ -1710,53 +1712,72 @@ internal sealed partial class PropsWriter
         }
 
         public bool Matches(string[] filters, ReadOnlySpan<char> path) =>
-            _paths is null ? MatchesAny(filters, path) : Lookup(path) == Selection.Match;
+            Indexed(filters) ? Lookup(path) == Selection.Match : MatchesAny(filters, path);
 
         public bool LeadsTo(string[] filters, ReadOnlySpan<char> path) =>
-            _paths is null ? LeadsToAny(filters, path) : Lookup(path) switch
+            !Indexed(filters) ? LeadsToAny(filters, path) : Lookup(path) switch
             {
                 Selection.Descendant => true,
-                Selection.Match => LeadsToAny(filters, path), // An Always wrapper can bypass the parent exclusion.
+                Selection.Match => HasDescendant(path), // An Always wrapper can bypass the parent exclusion.
                 _ => false,
             };
 
         public Selection Find(string[] filters, ReadOnlySpan<char> path)
         {
-            if (_paths is null)
-            {
-                // A long header need not imply a wide page. Avoid renting and sorting for a handful of checks.
-                if (filters.Length < 16 || ++_probes <= 20)
-                    return MatchesAny(filters, path) ? Selection.Match : LeadsToAny(filters, path) ? Selection.Descendant : Selection.None;
+            if (Indexed(filters)) return Lookup(path);
+            return MatchesAny(filters, path) ? Selection.Match : LeadsToAny(filters, path) ? Selection.Descendant : Selection.None;
+        }
 
-                _paths = ArrayPool<string>.Shared.Rent(filters.Length);
-                var sorted = _paths.AsSpan(0, filters.Length);
-                filters.CopyTo(sorted);
-                sorted.Sort(static (a, b) => Compare(a, b));
-                foreach (var filter in sorted)
-                {
-                    if (_count == 0 || !Covers(sorted[_count - 1], filter)) sorted[_count++] = filter;
-                }
+        // A long header need not imply a wide page. Avoid renting and sorting for a handful of checks.
+        private bool Indexed(string[] filters)
+        {
+            if (_paths is not null) return true;
+            if (filters.Length < 16 || ++_probes <= 20) return false;
+
+            _all = filters.Length;
+            _paths = ArrayPool<string>.Shared.Rent(filters.Length * 2);
+            var all = _paths.AsSpan(0, _all);
+            filters.CopyTo(all);
+            all.Sort(static (a, b) => Compare(a, b));
+            var kept = _paths.AsSpan(_all, _all);
+            foreach (var filter in all)
+            {
+                if (_count == 0 || !Covers(kept[_count - 1], filter)) kept[_count++] = filter;
             }
 
-            return Lookup(path);
+            return true;
         }
 
         private readonly Selection Lookup(ReadOnlySpan<char> path)
         {
-            var paths = _paths!;
+            var paths = _paths.AsSpan(_all, _count);
+            var low = LowerBound(paths, path);
+            if (low < paths.Length && Compare(paths[low], path) == 0) return Selection.Match;
+            if (low > 0 && Covers(paths[low - 1], path)) return Selection.Match;
+            return low < paths.Length && Covers(path, paths[low]) ? Selection.Descendant : Selection.None;
+        }
+
+        // Whether a selector names a path below this one: the first selector ordered after it and its duplicates is in its subtree.
+        private readonly bool HasDescendant(ReadOnlySpan<char> path)
+        {
+            var all = _paths.AsSpan(0, _all);
+            var next = LowerBound(all, path);
+            while (next < all.Length && all[next].Length == path.Length && Compare(all[next], path) == 0) next++;
+            return next < all.Length && Covers(path, all[next]);
+        }
+
+        private static int LowerBound(ReadOnlySpan<string> paths, ReadOnlySpan<char> path)
+        {
             var low = 0;
-            var high = _count;
+            var high = paths.Length;
             while (low < high)
             {
                 var mid = (low + high) / 2;
-                var order = Compare(paths[mid], path);
-                if (order == 0) return Selection.Match;
-                if (order < 0) low = mid + 1;
+                if (Compare(paths[mid], path) < 0) low = mid + 1;
                 else high = mid;
             }
 
-            if (low > 0 && Covers(paths[low - 1], path)) return Selection.Match;
-            return low < _count && Covers(path, paths[low]) ? Selection.Descendant : Selection.None;
+            return low;
         }
 
         private static bool Covers(ReadOnlySpan<char> parent, ReadOnlySpan<char> child) =>

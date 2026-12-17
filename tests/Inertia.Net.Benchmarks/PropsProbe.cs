@@ -9,7 +9,7 @@ namespace Inertia.Net.Benchmarks;
 /// Props-writer probe. <c>--props-probe [filter]</c> prints B/op and user-mode instructions per render (min/median/max of 7 rounds, this
 /// thread only) for each row; <c>--props-probe check [filter]</c> prints a hash of every row's response body for byte-equality checks
 /// between commits. Rows: flat page props, shared × page props, <c>only</c> and <c>except</c> partial reloads, nested <c>only</c>, long
-/// strings, async props that yield and 20 props with a 1,000-row list. <c>metrics</c> anywhere in the arguments (or
+/// strings, async props that yield, 20 props with a 1,000-row list and 256 of 1,000 once props. <c>metrics</c> anywhere in the arguments (or
 /// <c>PROPS_METRICS=1</c>) first enables every instrument of the <c>Inertia.Net</c> meter, as <c>AddMeter(InertiaDiagnostics.MeterName)</c>
 /// or dotnet-counters do.
 /// </summary>
@@ -194,5 +194,8 @@ internal static class PropsProbe
         var rows = Flat(20);
         rows["rows"] = BenchApp.ObjectRows();
         yield return new Row("flat 20 + 1000 rows", json, () => rows, 500);
+
+        var (onceContext, onceProps) = PartialOnceSelectorBenchmarks.Fixture(plain);
+        yield return new Row("once 256 of 1000", onceContext, () => onceProps, 500);
     }
 }
