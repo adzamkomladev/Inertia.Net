@@ -159,8 +159,9 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
         command.Parameters.Add(new NpgsqlParameter<string>("channel", _options.Channel));
         if (!UsesTable(data.Length))
         {
-            command.CommandText = "SELECT pg_notify(@channel, @payload)";
-            command.Parameters.Add(new NpgsqlParameter<string>("payload", Encoding.UTF8.GetString(data.Span)));
+            // The UTF-8 bytes as they are: no UTF-16 copy of every message.
+            command.CommandText = "SELECT pg_notify(@channel, convert_from(@payload, 'UTF8'))";
+            command.Parameters.Add(new NpgsqlParameter<ReadOnlyMemory<byte>>("payload", NpgsqlDbType.Bytea) { TypedValue = data });
             await command.ExecuteNonQueryAsync(cancellationToken);
             return;
         }
@@ -174,10 +175,10 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
 
         command.CommandText = $"""
             WITH m AS (INSERT INTO {_table} (body) VALUES (@body) RETURNING id)
-            SELECT pg_notify(@channel, jsonb_set(@ref::jsonb, '{"{ref}"}', to_jsonb(m.id))::text) FROM m
+            SELECT pg_notify(@channel, jsonb_set(convert_from(@ref, 'UTF8')::jsonb, '{"{ref}"}', to_jsonb(m.id))::text) FROM m
             """;
         command.Parameters.Add(new NpgsqlParameter<ReadOnlyMemory<byte>>("body", NpgsqlDbType.Bytea) { TypedValue = data });
-        command.Parameters.Add(new NpgsqlParameter<string>("ref", Encoding.UTF8.GetString(LiveWire.Write(LiveWire.WithoutValues(message), origin, reference: 0))));
+        command.Parameters.Add(new NpgsqlParameter<byte[]>("ref", NpgsqlDbType.Bytea) { TypedValue = LiveWire.Write(LiveWire.WithoutValues(message), origin, reference: 0) });
         try
         {
             await command.ExecuteNonQueryAsync(cancellationToken);
@@ -265,26 +266,30 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
         _tableGate.Dispose();
     }
 
-    private async Task DispatchAsync(string payload, Func<ReadOnlyMemory<byte>, ValueTask> deliver, CancellationToken cancellationToken)
+    // The message a notification carries, and the row of its stored body (read with FetchAsync), if any.
+    private static byte[] Decode(string payload, out long? reference)
     {
         var data = Encoding.UTF8.GetBytes(payload);
-        if (payload.Contains("\"ref\"", StringComparison.Ordinal) && LiveWire.TryRead(data, out _, out _, out var reference) && reference is { } id)
+        reference = payload.Contains("\"ref\"", StringComparison.Ordinal) && LiveWire.TryRead(data, out _, out _, out var id) ? id : null;
+        return data;
+    }
+
+    private async Task<byte[]> FetchAsync(byte[] data, long id, CancellationToken cancellationToken)
+    {
+        try
         {
-            try
-            {
-                await using var connection = await _source.OpenConnectionAsync(cancellationToken);
-                await using var command = new NpgsqlCommand($"SELECT body FROM {_table} WHERE id = @id", connection);
-                command.Parameters.Add(new NpgsqlParameter<long>("id", id));
-                // A missing row (swept, lost in a failover) is not an error: the reference itself goes out, without values.
-                if (await command.ExecuteScalarAsync(cancellationToken) is byte[] body) data = body;
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                LogReadFailed(_logger, exception, id);
-            }
+            await using var connection = await _source.OpenConnectionAsync(cancellationToken);
+            await using var command = new NpgsqlCommand($"SELECT body FROM {_table} WHERE id = @id", connection);
+            command.Parameters.Add(new NpgsqlParameter<long>("id", id));
+            // A missing row (swept, lost in a failover) is not an error: the reference itself goes out, without values.
+            if (await command.ExecuteScalarAsync(cancellationToken) is byte[] body) return body;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogReadFailed(_logger, exception, id);
         }
 
-        await deliver(data);
+        return data;
     }
 
     private sealed class Listener(PostgresLiveBackplane backplane, Func<ReadOnlyMemory<byte>, ValueTask> deliver, Action missed) : IAsyncDisposable
@@ -293,7 +298,8 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
         // The listen loop only queues notifications, so it keeps up with the server; one reader keeps them in order. A null item is a
         // gap, queued behind the messages before it, so their (older) values cannot overwrite what the clients reload after the gap.
         private const int Capacity = 10_000;
-        private readonly LiveBackplaneInbox<string> _inbox = new(Capacity);
+        // Bounded in bytes too, like the Redis backplane's (a notification is at most 8,000 bytes, held as UTF-16).
+        private readonly LiveBackplaneInbox<string> _inbox = new(Capacity, static payload => payload.Length * sizeof(char), 64 * 1024 * 1024);
         private readonly TaskCompletionSource _firstAttempt = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private Task? _listen, _dispatch;
 
@@ -358,16 +364,60 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
             }
         }
 
+        /// <summary>The most stored bodies read at once, ahead of the message being delivered.</summary>
+        internal const int MaxFetches = 8;
+
+        // The most notifications taken from the inbox ahead of delivery, so that later bodies can be read while an earlier one loads.
+        private const int MaxAhead = 256;
+
+        // A taken notification: its message, a read of its stored body, or a gap (neither).
+        private readonly record struct Pending(byte[]? Data, Task<byte[]>? Fetch);
+
         private async Task DispatchAllAsync(CancellationToken stopping)
         {
+            // Delivered strictly in the order received; only the table reads overlap.
+            var pending = new Queue<Pending>();
+            var fetches = 0;
             try
             {
-                await foreach (var payload in _inbox.Reader.ReadAllAsync(stopping))
+                while (true)
                 {
+                    while (pending.Count < MaxAhead && fetches < MaxFetches && _inbox.Reader.TryRead(out var payload))
+                    {
+                        _inbox.Taken(payload);
+                        if (payload is null)
+                        {
+                            pending.Enqueue(default);
+                            continue;
+                        }
+
+                        var data = Decode(payload, out var reference);
+                        if (reference is { } id)
+                        {
+                            pending.Enqueue(new(data, backplane.FetchAsync(data, id, stopping)));
+                            fetches++;
+                        }
+                        else
+                        {
+                            pending.Enqueue(new(data, null));
+                        }
+                    }
+
+                    if (!pending.TryDequeue(out var next))
+                    {
+                        if (!await _inbox.Reader.WaitToReadAsync(stopping)) return;
+                        continue;
+                    }
+
                     try
                     {
-                        if (payload is null) missed();
-                        else await backplane.DispatchAsync(payload, deliver, stopping);
+                        if (next.Fetch is { } fetch)
+                        {
+                            fetches--;
+                            await deliver(await fetch);
+                        }
+                        else if (next.Data is { } data) await deliver(data);
+                        else missed();
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException || !stopping.IsCancellationRequested)
                     {
@@ -378,6 +428,21 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
                 // Stopping.
+            }
+            finally
+            {
+                foreach (var item in pending)
+                {
+                    if (item.Fetch is not { } fetch) continue;
+                    try
+                    {
+                        await fetch;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Cancelled with the listener.
+                    }
+                }
             }
         }
 
@@ -400,10 +465,10 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
             ? name
             : throw new ArgumentException($"'{name}' is not a valid channel name: use letters, digits and underscores (at most 63).", nameof(name));
 
-    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]{0,62}(\.[A-Za-z_][A-Za-z0-9_]{0,62})?$")]
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]{0,62}(\.[A-Za-z_][A-Za-z0-9_]{0,62})?\z")]
     private static partial Regex TableNamePattern();
 
-    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]{0,62}$")]
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]{0,62}\z")]
     private static partial Regex ChannelPattern();
 
     [LoggerMessage(20, LogLevel.Warning, "The PostgreSQL live backplane LISTEN connection failed; retrying in {Delay} s.")]

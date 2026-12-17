@@ -41,14 +41,15 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     private readonly Lock _gate = new();
 
     // The latest events in delivery order, so a stream that reconnects with Last-Event-ID gets what it missed instead of reloading.
-    // Ids are "{epoch}.{seq}": a resync or a restart starts a new epoch, and an id from another epoch (or instance) is not resumed.
     // Sequences are contiguous even across channels. A power-of-two ring lets a reconnect start at
     // its first missed event without scanning earlier events under the delivery lock.
     private Recent?[] _recent = [];
     private int _retained;
     private long _recentBytes;
     private long _seq;
-    private string _epoch = NewEpoch();
+    // Ids are sealed with this instance's keys (see SseEventIds): a resync or a restart changes them, so an id from before it (or
+    // from another instance) is not resumed.
+    private readonly SseEventIds _ids = new();
 
     public int Count => _connections.Count;
 
@@ -71,18 +72,47 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
                 members[connection.Id] = connection;
             }
 
-            var resumed = !string.IsNullOrEmpty(lastEventId) && TryResume(connection, lastEventId);
+            long last = 0, start = 0;
+            var resumed = !string.IsNullOrEmpty(lastEventId) && TryResume(connection, lastEventId, out last, out start);
             if (!string.IsNullOrEmpty(lastEventId)) _reconnects?.Add(1, new KeyValuePair<string, object?>("outcome", resumed ? "resumed" : "reload"));
-            // The stream's starting point, sent with `connected`: a stream that gets no event before it drops can still resume. A
-            // resumed stream keeps the id it came with until its replay arrives.
-            if (replayBytes > 0) connection.Position = resumed ? lastEventId : $"{_epoch}.{_seq}";
+            if (replayBytes > 0)
+            {
+                // Every id this stream sends ends with its token: the point its channels were authorized from, sealed with the set. A
+                // resumed stream keeps the start it came with, so the chain of streams stays bound to when the set was first authorized.
+                if (!resumed) start = last = _seq;
+                var token = _ids.Token(start, connection.Channels);
+                connection.IdSuffix = System.Text.Encoding.ASCII.GetBytes($".{token}\n\n");
+                // The stream's starting point, sent with `connected`: a stream that gets no event before it drops can still resume. A
+                // resumed stream keeps the position it came with until its replay arrives.
+                connection.Position = $"{_ids.Sequence(last)}.{token}";
+            }
+
             return resumed;
         }
     }
 
-    private bool TryResume(SseConnection connection, string lastEventId)
+    /// <summary>The id of event <paramref name="seq"/> as a stream on <paramref name="channels"/> opened at <paramref name="start"/> sees it.</summary>
+    internal string IdFor(long seq, long start, HashSet<string> channels)
     {
-        if (!TryParseId(lastEventId, out var last)) return false;
+        lock (_gate) return $"{_ids.Sequence(seq)}.{_ids.Token(start, channels)}";
+    }
+
+    /// <summary>The sequence an id carries, or -1 for an id this instance did not issue for <paramref name="channels"/>.</summary>
+    internal long SequenceOf(string id, HashSet<string> channels)
+    {
+        lock (_gate) return _ids.TryRead(id, channels, out var seq, out _) ? seq : -1;
+    }
+
+    private bool TryResume(SseConnection connection, string lastEventId, out long last, out long start)
+    {
+        // Only an id this instance issued to a stream on exactly these channels resumes, and only from after the point the earlier
+        // stream was authorized: a caller granted a channel since cannot replay its earlier events with an older id.
+        if (replayBytes == 0 || !_ids.TryRead(lastEventId, connection.Channels, out last, out start) || last < start || last > _seq)
+        {
+            last = start = 0;
+            return false;
+        }
+
         // The retained events are precisely (_seq - _retained, _seq].
         if (last < _seq - _retained) return false;
         if (last == _seq)
@@ -144,42 +174,45 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     }
 
     // A kept event. Its frame is encoded on first use (a subscriber here, or a replay): with a backplane every instance keeps every
-    // message, mostly for channels it has no stream on.
+    // message, mostly for channels it has no stream on. Such an event keeps a copy of its payload's bytes, not the parsed document,
+    // whose index can be several times larger: Size is what the event really holds.
     private sealed class Recent(long seq, LiveMessage message)
     {
         public long Seq { get; } = seq;
         public LiveChannel Channel { get; } = message.Channel;
         public JsonElement Payload { get; set; } = message.Payload;
+        public byte[]? Raw { get; set; }
         public byte[]? Frame { get; set; }
-        // Keep the conservative overhead allowance even after releasing the JSON document.
-        public int Size { get; set; } = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(message.Payload).Length + 400;
+        public int Size { get; set; } = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(message.Payload).Length + Overhead;
+
+        // The entry, its frame's id and the ring slot.
+        public const int Overhead = 400;
+
+        // Called once delivery is done: the message's document is not kept.
+        public void Release()
+        {
+            if (Frame is null && Raw is null) Raw = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(Payload).ToArray();
+            Payload = default;
+        }
     }
 
-    // Under _gate: the epoch is the entry's own, since a new epoch empties _recent.
+    // Under _gate: the ids are the entry's own, since new keys empty _recent. The frame ends inside its id: each stream adds its token.
     private byte[] Frame(Recent entry, string? key = null)
     {
         if (entry.Frame is null)
         {
-            entry.Frame = Event(key ?? entry.Channel.Key, entry.Payload, $"{_epoch}.{entry.Seq}");
+            var id = _ids.Sequence(entry.Seq);
+            entry.Frame = entry.Raw is { } raw ? Event(key ?? entry.Channel.Key, raw, default, id, open: true)
+                : Event(key ?? entry.Channel.Key, entry.Payload, id, open: true);
             entry.Payload = default;
+            entry.Raw = null;
             _recentBytes -= entry.Size;
-            entry.Size = entry.Frame.Length + 400;
+            entry.Size = entry.Frame.Length + Recent.Overhead;
             _recentBytes += entry.Size;
         }
 
         return entry.Frame;
     }
-
-    private bool TryParseId(string? id, out long seq)
-    {
-        seq = 0;
-        var dot = id?.LastIndexOf('.') ?? -1;
-        return replayBytes > 0 && dot > 0 && id.AsSpan(0, dot).SequenceEqual(_epoch)
-            && long.TryParse(id.AsSpan(dot + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out seq)
-            && seq <= _seq;
-    }
-
-    private static string NewEpoch() => Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4));
 
     public void Remove(SseConnection connection)
     {
@@ -225,6 +258,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
                 for (var i = 0; i < overflow; i++) Closed("overflow");
             }
 
+            entry?.Release();
             TrimReplay();
         }
 
@@ -247,7 +281,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
         // Events were lost: no stream may resume past the gap.
         lock (_gate)
         {
-            _epoch = NewEpoch();
+            _ids.Rotate();
             Array.Clear(_recent);
             _retained = 0;
             _recentBytes = 0;
@@ -281,10 +315,13 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     /// <summary>The longest reconnect delay a resync asks for.</summary>
     internal static readonly TimeSpan ResyncSpread = TimeSpan.FromSeconds(10);
 
-    // The whole SSE frame as SseFormatter writes it, "event: inertia\ndata: {json}\n[id: X\n]\n": the stream writes it as is.
-    internal static byte[] Event(string channel, JsonElement payload, string? id)
+    // The whole SSE frame as SseFormatter writes it, "event: inertia\ndata: {json}\n[id: X\n]\n": the stream writes it as is. An open
+    // frame stops after its id, for the stream to end with its own token (SseConnection.IdSuffix).
+    internal static byte[] Event(string channel, JsonElement payload, string? id, bool open = false) =>
+        Event(channel, System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload), payload, id, open);
+
+    private static byte[] Event(string channel, ReadOnlySpan<byte> raw, JsonElement payload, string? id, bool open)
     {
-        var raw = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(payload);
         // Sized for the whole event: Utf8JsonWriter asks for 4 KB more whenever the first buffer runs out.
         using var buffer = new PooledBufferWriter(raw.Length + channel.Length * 6 + 80);
         buffer.Write("event: inertia\ndata: "u8);
@@ -296,7 +333,13 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
             // The parsed bytes as they are, unless they hold a line break (an indented payload): an SSE data line must not contain one,
             // and WriteTo writes the value again without it. JSON strings escape CR and LF, so a break can only be whitespace.
             if (raw.IndexOfAny((byte)'\r', (byte)'\n') < 0) writer.WriteRawValue(raw, skipInputValidation: true);
-            else payload.WriteTo(writer);
+            else if (payload.ValueKind != JsonValueKind.Undefined) payload.WriteTo(writer);
+            else
+            {
+                var reader = new Utf8JsonReader(raw);
+                using var document = JsonDocument.ParseValue(ref reader);
+                document.RootElement.WriteTo(writer);
+            }
             writer.WriteEndObject();
         }
 
@@ -305,6 +348,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
         {
             buffer.Write("id: "u8);
             System.Text.EncodingExtensions.GetBytes(System.Text.Encoding.ASCII, id, buffer);
+            if (open) return buffer.WrittenMemory.Span.ToArray();
             buffer.Write("\n"u8);
         }
 
@@ -333,6 +377,12 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
 
     /// <summary>The event id the <c>connected</c> event carries, or null without replay.</summary>
     public string? Position { get; set; }
+
+    /// <summary>
+    /// Written after each <c>inertia</c> frame: with replay, the frame stops inside its id and this ends the id with the stream's
+    /// token, then the event. Empty without replay.
+    /// </summary>
+    public byte[] IdSuffix { get; set; } = [];
 
     /// <summary>Set before <see cref="Close"/> to send a <c>retry:</c> delay as the stream's last event.</summary>
     public TimeSpan? RetryAfter { get; set; }
@@ -423,4 +473,106 @@ internal sealed class SseCallerContext(HttpContext http, string connectionId) : 
     public override CancellationToken ConnectionAborted => http.RequestAborted;
 
     public override void Abort() => http.Abort();
+}
+
+/// <summary>
+/// Event ids, <c>{sequence}.{token}</c>. The sequence part is the event's position, encrypted, so ids reveal neither how many events
+/// this instance has delivered nor how many were published between two of a stream's events; it is shared by every stream that gets
+/// the event. The token is the stream's: the position its channels were authorized from and a MAC over that position and its exact
+/// channel set, encrypted. Both are AES blocks under this instance's random keys, replaced on a resync, so an id from another instance,
+/// from before a restart or resync, or for another set of channels does not resume. Not thread-safe: used under the transport's lock.
+/// </summary>
+internal sealed class SseEventIds
+{
+    private const int Block = 16;
+    private const int MacBytes = 8;
+    // The length of one Base64Url-encoded block.
+    private const int Encoded = 22;
+
+    private readonly System.Security.Cryptography.Aes _aes = System.Security.Cryptography.Aes.Create();
+    private byte[] _macKey = [];
+
+    public SseEventIds() => Rotate();
+
+    /// <summary>New keys: every id issued so far stops resuming.</summary>
+    public void Rotate()
+    {
+        _aes.Key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(Block);
+        _macKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+    }
+
+    /// <summary>An event's sequence: the first half of its id.</summary>
+    public string Sequence(long seq)
+    {
+        // The second half of the block stays zero: decryption checks it, so a token never passes for a sequence.
+        Span<byte> block = stackalloc byte[Block];
+        block.Clear();
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(block, seq);
+        return Seal(block);
+    }
+
+    /// <summary>A stream's token: the second half of each id it sends.</summary>
+    public string Token(long start, HashSet<string> channels)
+    {
+        Span<byte> block = stackalloc byte[Block];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(block, start);
+        Mac(start, channels, block[8..]);
+        return Seal(block);
+    }
+
+    /// <summary>Reads an id issued by <see cref="Sequence"/> and <see cref="Token"/> for exactly <paramref name="channels"/>.</summary>
+    public bool TryRead(string id, HashSet<string> channels, out long seq, out long start)
+    {
+        seq = start = 0;
+        Span<byte> sequence = stackalloc byte[Block];
+        Span<byte> token = stackalloc byte[Block];
+        if (id.Length != Encoded * 2 + 1 || id[Encoded] != '.' || !Open(id.AsSpan(0, Encoded), sequence) || !Open(id.AsSpan(Encoded + 1), token)
+            || System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(sequence[8..]) != 0)
+        {
+            return false;
+        }
+
+        seq = System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(sequence);
+        start = System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(token);
+        Span<byte> expected = stackalloc byte[MacBytes];
+        Mac(start, channels, expected);
+        return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(expected, token[8..]);
+    }
+
+    // The set in a canonical form: sorted, and each key length-prefixed so no two sets share an encoding.
+    private void Mac(long start, HashSet<string> channels, Span<byte> destination)
+    {
+        var keys = channels.ToArray();
+        Array.Sort(keys, StringComparer.Ordinal);
+        using var mac = System.Security.Cryptography.IncrementalHash.CreateHMAC(System.Security.Cryptography.HashAlgorithmName.SHA256, _macKey);
+        Span<byte> number = stackalloc byte[8];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(number, start);
+        mac.AppendData(number);
+        foreach (var key in keys)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(key);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(number, bytes.Length);
+            mac.AppendData(number);
+            mac.AppendData(bytes);
+        }
+
+        Span<byte> hash = stackalloc byte[32];
+        mac.GetHashAndReset(hash);
+        hash[..MacBytes].CopyTo(destination);
+    }
+
+    private string Seal(ReadOnlySpan<byte> block)
+    {
+        Span<byte> sealedBlock = stackalloc byte[Block];
+        _aes.EncryptEcb(block, sealedBlock, System.Security.Cryptography.PaddingMode.None);
+        return System.Buffers.Text.Base64Url.EncodeToString(sealedBlock);
+    }
+
+    private bool Open(ReadOnlySpan<char> text, Span<byte> block)
+    {
+        Span<byte> sealedBlock = stackalloc byte[Block];
+        if (!System.Buffers.Text.Base64Url.TryDecodeFromChars(text, sealedBlock, out var written) || written != Block) return false;
+        _aes.DecryptEcb(sealedBlock, block, System.Security.Cryptography.PaddingMode.None);
+        return true;
+    }
 }
