@@ -138,7 +138,8 @@ public sealed class CacheThroughputTests
     public async Task Failed_and_abandoned_reads_release_their_claim_without_losing_other_batch_hits()
     {
         var store = new PausedStore();
-        var h = new Harness(o => o.SharePendingCacheReads = true, configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var h = new Harness(o => o.SharePendingCacheReads = true, time, configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
         var cache = h.Services.GetRequiredService<IInertiaCache>();
         var reader = h.Services.GetRequiredService<InertiaCaching>();
         var metrics = h.Services.GetRequiredService<InertiaMetrics>();
@@ -159,6 +160,10 @@ public sealed class CacheThroughputTests
         var hits = await mixed;
         Assert.Null(hits[0]);
         Assert.True(hits[1]!.Value.Json.Span.SequenceEqual("9"u8));
+        // The failure starts a short back-off: the store is not read again until it ends, then once as a probe.
+        Assert.Null(await reader.GetPropAsync(a.Caching!, Token));
+        Assert.Equal(3, store.Calls.Count);
+        time.Advance(TimeSpan.FromSeconds(3));
         Assert.Null(await reader.GetPropAsync(a.Caching!, Token));
         Assert.Equal(4, store.Calls.Count);
     }

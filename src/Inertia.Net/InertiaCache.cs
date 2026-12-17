@@ -254,12 +254,18 @@ internal sealed partial class InertiaCaching
     private async ValueTask<ReadOnlyMemory<byte>?> ReadAsync(InertiaCacheKey key, string[] tags, CancellationToken cancellationToken, PropCaching? settings = null)
     {
         var local = settings?.AllowLocal == false ? null : Local;
-        if (settings is null && local?.TryGet(key, Now()) is { } hit) return hit;
         var generation = Local?.Generation ?? 0;
         if (_reads is not null) return await SharedReadAsync(key, tags, generation, local, settings, cancellationToken);
-        var value = await Store.GetAsync(key, cancellationToken);
-        if (value is null) return null;
-        if (local is not null && settings?.Accepts(value.Length) != false) local.Offer(key, tags, value, generation, Now());
+        ReadOnlyMemory<byte>? value;
+        if (key.Kind == InertiaCacheEntryKind.Prop && Fenced is { } fenced)
+        {
+            var read = await fenced.GetFencedAsync([key], cancellationToken);
+            value = read.Values[0];
+            if (value is null && read.Fence is { } fence) RecordMiss(key, fence);
+        }
+        else value = await Store.GetAsync(key, cancellationToken) is { } bytes ? bytes : (ReadOnlyMemory<byte>?)null;
+        if (value is not { } found) return null;
+        if (local is not null && settings?.Accepts(found.Length) != false) local.Offer(key, tags, found, generation, Now());
         return value;
     }
 
@@ -359,7 +365,16 @@ internal sealed partial class InertiaCaching
                 var immediate = memory.Get(key);
                 value = immediate is null ? null : immediate.AsMemory();
             }
-            else value = await ReadAsync(key, caching.Tags, cancellationToken, caching);
+            else if (BackingOff())
+            {
+                metrics?.RecordPropLookup("error", started, mount);
+                return null;
+            }
+            else
+            {
+                value = await ReadAsync(key, caching.Tags, cancellationToken, caching);
+                StoreHealthy();
+            }
             cancellationToken.ThrowIfCancellationRequested();
             CachedProp? hit = value is { } bytes && caching.Accepts(bytes.Length) && CacheEntry.TryReadProp(bytes, Now(), out var prop)
                 ? prop with { Stamp = stamp, Source = local is not null ? PropSource.Local : Store is MemoryInertiaCacheStore ? PropSource.Memory : PropSource.Store } : null;
@@ -456,7 +471,8 @@ internal sealed partial class InertiaCaching
 
         bool[]? read = null; // which keys the store answered: only those are offered to the local layer
         ulong failed = 0;
-        if (missing > 0)
+        if (missing > 0 && BackingOff()) failed = ~localSlots;
+        else if (missing > 0)
         {
             // Only the keys the local layer did not have, by position.
             var rest = missing == distinct ? distinct == count ? keys : keys[..distinct] : new InertiaCacheKey[missing];
@@ -482,7 +498,7 @@ internal sealed partial class InertiaCaching
                         var index = Array.IndexOf(slots, positions?[r] ?? r);
                         ids[r] = ReadIdentity(rest[r], stamps[index], generation);
                     }
-                    var results = await _reads.ReadAsync(Store, ids, cancellationToken);
+                    var results = await _reads.ReadAsync(Store, ids, cancellationToken, Fenced);
                     answers = new ReadOnlyMemory<byte>?[results.Length];
                     for (var r = 0; r < results.Length; r++)
                     {
@@ -491,15 +507,26 @@ internal sealed partial class InertiaCaching
                             failed |= 1UL << (positions?[r] ?? r);
                             LogStoreFailure(error, "read", rest[r]);
                         }
-                        else answers[r] = results[r].Value;
+                        else if ((answers[r] = results[r].Value) is null && results[r].Fence is { } fence) RecordMiss(rest[r], fence);
+                    }
+                }
+                else if (Fenced is { } fenced)
+                {
+                    var fencedRead = await fenced.GetFencedAsync(rest, cancellationToken);
+                    answers = fencedRead.Values;
+                    if (fencedRead.Fence is { } fence)
+                    {
+                        for (var r = 0; r < rest.Length; r++)
+                            if (answers[r] is null) RecordMiss(rest[r], fence);
                     }
                 }
                 else if (rest.Length == 1)
                 {
                     var one = await Store.GetAsync(rest[0], cancellationToken);
-                    answers = [one is null ? null : one];
+                    answers = [one is null ? (ReadOnlyMemory<byte>?)null : one];
                 }
                 else answers = await store.GetManyAsync(rest, cancellationToken);
+                if (failed == 0) StoreHealthy();
                 read = new bool[distinct];
                 for (var r = 0; r < rest.Length; r++)
                 {
@@ -751,16 +778,31 @@ internal sealed partial class InertiaCaching
         try
         {
             if (Mutating(key, tags) || (stamp is { } before && before != InvalidationStamp(key, tags)) || cancellationToken.IsCancellationRequested) return false;
+            if (observed == FailedObservation) return false;
+            if (Store is not MemoryInertiaCacheStore && BackingOff())
+            {
+                // As if the store had failed again, without waiting for it to.
+                outcome = "error";
+                return lease is null && observed is null && Current();
+            }
             if (lease is not null || observed is not null)
             {
-                if (observed == FailedObservation || (ifAbsent && observed?.Version is not null)) return false;
-                if (!await Coordinated.TryPublishAsync(key, value, new(expiration, tags), observed, lease, cancellationToken)) return false;
+                if (ifAbsent && observed?.Version is not null) return false;
+                var published = await Coordinated.TryPublishAsync(key, value, new(expiration, tags), observed, lease, cancellationToken);
+                StoreHealthy();
+                if (!published) return false;
             }
             else if (ifAbsent)
             {
-                if (!await ((IInertiaAddStore)Store).AddAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken)) return false;
+                var added = await ((IInertiaAddStore)Store).AddAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken);
+                StoreHealthy();
+                if (!added) return false;
             }
-            else await Store.SetAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken);
+            else
+            {
+                await Store.SetAsync(key, value, new InertiaCacheEntryOptions(expiration, tags), cancellationToken);
+                StoreHealthy();
+            }
             outcome = lease is not null || observed is not null || ifAbsent ? "admitted" : "unconfirmed";
         }
         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
@@ -822,7 +864,11 @@ internal sealed partial class InertiaCaching
                 var immediate = memory.Get(key);
                 return immediate is null ? null : immediate.AsMemory();
             }
-            return await ReadAsync(key, SsrTags, cancellationToken);
+            if (Local?.TryGet(key, Now()) is { } hit) return hit;
+            if (BackingOff()) return null;
+            var value = await ReadAsync(key, SsrTags, cancellationToken);
+            StoreHealthy();
+            return value;
         }
         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
         {
@@ -837,6 +883,7 @@ internal sealed partial class InertiaCaching
     // At most one message per interval, so a store that is down does not log once per cached prop of every page.
     private void LogStoreFailure(Exception exception, string operation, InertiaCacheKey key)
     {
+        StoreFailed();
         var now = _timeProvider.GetTimestamp();
         var next = Volatile.Read(ref _nextFailureLog);
         var due = now + (long)(FailureLogInterval.TotalSeconds * _timeProvider.TimestampFrequency);

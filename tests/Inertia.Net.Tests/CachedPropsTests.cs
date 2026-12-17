@@ -16,6 +16,82 @@ public sealed class CachedPropsTests
 
     private InertiaProp Stats(string key = "stats") => Prop(() => new User($"load {++_loads}")).Cache(key, TimeSpan.FromMinutes(5));
 
+    // An outage costs a timeout or two per page, not one per cached prop: after a failure the store is skipped for a short while,
+    // then probed once.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task After_a_store_failure_the_render_skips_the_store_for_a_short_while(bool bulk)
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var store = new FailingStore();
+        IInertiaCacheStore registered = bulk ? new FailingBulkStore(store) : store;
+        var harness = new Harness(timeProvider: time, configureServices: s => s.AddSingleton(registered));
+        InertiaProps Props()
+        {
+            var props = new InertiaProps();
+            for (var i = 0; i < 8; i++)
+            {
+                var index = i;
+                props[$"p{i}"] = Prop(() => index).Cache($"p{i}", TimeSpan.FromMinutes(1));
+            }
+            return props;
+        }
+
+        var page = await harness.PageAsync(Props());
+        Assert.Equal(7, (int?)page["props"]!["p7"]);
+        Assert.InRange(store.Calls, 1, 2);
+        var first = store.Calls;
+        await harness.PageAsync(Props());
+        Assert.Equal(first, store.Calls);
+        time.Advance(TimeSpan.FromSeconds(3));
+        page = await harness.PageAsync(Props());
+        Assert.Equal(3, (int?)page["props"]!["p3"]);
+        Assert.Equal(first + 1, store.Calls);
+    }
+
+    private class FailingStore : IInertiaCacheStore
+    {
+        public int Calls;
+
+        private ValueTask Fail()
+        {
+            Interlocked.Increment(ref Calls);
+            return ValueTask.FromException(new IOException("down"));
+        }
+
+        public async ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+        {
+            await Fail();
+            return null;
+        }
+
+        public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) => Fail();
+
+        public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken) => Fail();
+
+        public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken) => Fail();
+    }
+
+    private sealed class FailingBulkStore(FailingStore inner) : IInertiaCacheStore, IInertiaBulkPropStore
+    {
+        public ValueTask<byte[]?> GetAsync(InertiaCacheKey key, CancellationToken cancellationToken) => inner.GetAsync(key, cancellationToken);
+        public ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) => inner.SetAsync(key, value, options, cancellationToken);
+        public ValueTask RemoveAsync(InertiaCacheKey key, CancellationToken cancellationToken) => inner.RemoveAsync(key, cancellationToken);
+        public ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken) => inner.RemoveByTagAsync(tag, cancellationToken);
+
+        public async ValueTask<ReadOnlyMemory<byte>?[]> GetManyAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken)
+        {
+            await inner.GetAsync(keys[0], cancellationToken);
+            return new ReadOnlyMemory<byte>?[keys.Length];
+        }
+    }
+
+    [Fact]
+    public Task A_removal_of_another_prop_does_not_reject_a_fill_under_way() =>
+        CacheRemovalContract.VerifyAsync(share => (ServiceProvider)new Harness(o => o.Props.ShareCacheRecovery = share).Services,
+            TestContext.Current.CancellationToken);
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -39,7 +39,9 @@ public sealed class InertiaCacheObservation(InertiaCacheKey key, string generati
     /// <summary>Freshness deadline in Unix milliseconds; zero if unknown.</summary>
     public long FreshUntil { get; } = freshUntil;
 
-    internal static long Deadline(byte[]? value) => value is { Length: >= 18 } ? BinaryPrimitives.ReadInt64LittleEndian(value.AsSpan(2)) : 0;
+    internal static long Deadline(byte[]? value) => value is null ? 0 : Deadline(value.AsSpan());
+
+    internal static long Deadline(ReadOnlySpan<byte> value) => value.Length >= 18 ? BinaryPrimitives.ReadInt64LittleEndian(value[2..]) : 0;
 
     internal static bool CanPublish(InertiaCacheKey key, InertiaCacheEntryOptions options, InertiaCacheObservation? observed, InertiaCacheLease? lease)
     {
@@ -65,20 +67,56 @@ public sealed class InertiaCacheLease(string target, string token, string genera
     public DateTimeOffset? NextAttempt { get; } = nextAttempt;
 }
 
+// Optional for built-in coordinated stores: a batch of prop reads that also returns the prop invalidation fence, read in the same
+// round trip. A key read as missing then needs no separate observation before its loader starts.
+internal interface IInertiaFencedPropStore
+{
+    // Values as GetManyAsync returns them. Fence is null when it is unknown (not created yet, or the read could not include it).
+    ValueTask<FencedPropRead> GetFencedAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken);
+}
+
+internal readonly record struct FencedPropRead(ReadOnlyMemory<byte>?[] Values, string? Fence);
+
+// The prop fence also logs the stripes of recent single-key removals, so a removal of another key does not reject a fill.
+internal static class CacheFence
+{
+    public const int Stripes = 256;
+
+    // FNV-1a over UTF-16 code units: identical on every instance and version that knows stripes.
+    public static int Stripe(InertiaCacheKey key)
+    {
+        var hash = 2166136261;
+        foreach (var character in key.Value) hash = (hash ^ character) * 16777619;
+        return (int)((hash ^ (hash >> 16)) % Stripes);
+    }
+}
+
 internal sealed partial class InertiaCaching
 {
     private static readonly InertiaCacheObservation FailedObservation = new(default, "", null, 0);
+    private static readonly TimeSpan StoreBackoff = TimeSpan.FromSeconds(2);
+
+    // Per key slot: the fence read together with a miss, taken by the fill that follows. Another key in the slot falls back to observing.
+    private readonly InertiaCacheObservation?[] _misses = new InertiaCacheObservation?[1024];
+    private long _backoffUntil; // TimeProvider timestamp; zero while the store is healthy
 
     private IInertiaCoordinatedCacheStore Coordinated => Store as IInertiaCoordinatedCacheStore
         ?? throw new InvalidOperationException("Distributed cache coordination requires an IInertiaCoordinatedCacheStore.");
 
+    // The fenced read when the store has one and coordination is in use.
+    private IInertiaFencedPropStore? Fenced => Store is IInertiaFencedPropStore fenced
+        && Store is not ICacheCoordinationValidator { SupportsCoordination: false } ? fenced : null;
+
     internal async ValueTask<InertiaCacheObservation?> ObserveAsync(InertiaCacheKey key, CancellationToken cancellationToken)
     {
         if (Store is not IInertiaCoordinatedCacheStore store) return null;
+        if (store is ICacheCoordinationValidator { SupportsCoordination: false }) return null;
+        if (BackingOff()) return FailedObservation;
         try
         {
-            if (store is ICacheCoordinationValidator { SupportsCoordination: false }) return null;
-            return await store.ObserveAsync(key, cancellationToken);
+            var observed = await store.ObserveAsync(key, cancellationToken);
+            StoreHealthy();
+            return observed;
         }
         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
         {
@@ -86,6 +124,40 @@ internal sealed partial class InertiaCaching
             return FailedObservation;
         }
     }
+
+    /// <summary>
+    /// The observation a fill publishes against: the fence read together with this key's miss when there is one (observed before the
+    /// loader starts, so a removal since rejects the publication), otherwise a fresh observation.
+    /// </summary>
+    internal ValueTask<InertiaCacheObservation?> ObserveMissAsync(InertiaCacheKey key, CancellationToken cancellationToken)
+    {
+        ref var slot = ref _misses[Slot(key)];
+        var recorded = Volatile.Read(ref slot);
+        if (recorded is not null && recorded.Key == key && Interlocked.CompareExchange(ref slot, null, recorded) == recorded) return new(recorded);
+        return ObserveAsync(key, cancellationToken);
+    }
+
+    private void RecordMiss(InertiaCacheKey key, string fence) => Volatile.Write(ref _misses[Slot(key)], new InertiaCacheObservation(key, fence, null, 0));
+
+    // After a failure, skip render-path store calls for a short window; then let one call through as a probe.
+    private bool BackingOff()
+    {
+        var until = Volatile.Read(ref _backoffUntil);
+        if (until == 0) return false;
+        var now = _timeProvider.GetTimestamp();
+        if (now < until) return true;
+        // The probe moves the window on, so a probe that never reports back (cancelled) cannot keep the store skipped or unprobed.
+        return Interlocked.CompareExchange(ref _backoffUntil, now + Backoff, until) != until;
+    }
+
+    private long Backoff => (long)(StoreBackoff.TotalSeconds * _timeProvider.TimestampFrequency);
+
+    private void StoreHealthy()
+    {
+        if (Volatile.Read(ref _backoffUntil) != 0) Volatile.Write(ref _backoffUntil, 0);
+    }
+
+    private void StoreFailed() => Volatile.Write(ref _backoffUntil, Math.Max(1, _timeProvider.GetTimestamp() + Backoff));
 
     internal static string Identity(params ReadOnlySpan<string?> parts)
     {
