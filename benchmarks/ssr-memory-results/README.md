@@ -2,7 +2,33 @@
 
 ## React SSR and cache prewarm
 
-The [interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) compare the same React bundle on Home (`/`), `/todos` (25 rows), `/todos?perPage=100` and `/todos?perPage=1000`. Choose 1, 4 or 10 workers, .NET JIT or Native AOT, and any supported combination of the three checkboxes. The same settings apply to embedded V8 and QuickJS, managed Node.js and Bun, and separately launched Node.js and Bun sidecars.
+The [interactive SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks) compare the same React page across embedded V8 and QuickJS, managed Node.js and Bun, and separately launched Node.js and Bun sidecars. Choose the vCPU budget first. The first count is shared by the .NET app and **all** renderers. The second count is for the controller and load generator. Worker count is independent of CPU allocation.
+
+| App + driver | Recorded configurations | Trials | Data |
+|---|---|---:|---|
+| 2 + 2 | Home (`/`), `/todos`, `/todos?perPage=100`, `/todos?perPage=1000`; 1/4/10 workers; JIT and Native AOT | 2,160 | [December 14, GitHub Actions](render-cache.csv) |
+| 6 + 2 | Home (`/`), `/todos`, `/todos?perPage=100`, `/todos?perPage=1000`; 1/4/10 workers; JIT and Native AOT | 2,160 | [December 16–17, local Linux VM](render-cache-6-2.csv) |
+
+Each recorded combination has three fresh-process rounds per renderer and cache mode. Compare settings within the same run. The two hosts and counting methods differ; these rows cannot measure the isolated benefit of adding four vCPUs.
+
+### Inertia.Net 1.14.0 results: 6 app + 2 driver
+
+The 2,160 accepted trials recorded **104,019,034 successful responses** in the timed windows. Each route has 540 trials. The initial 90 trials measured 25 todos with four workers and Native AOT; the remaining 2,070 used the same binaries and CPU allocation. Two attempts on the 1,000-row route failed validation: a QuickJS timeout during uncached Native AOT load and missing first-visit HTML with managed Bun on JIT, prewarming and render-behind. Both used one worker. Fresh-process retries passed with unchanged settings. The CSV excludes the rejected attempts.
+
+The table below shows the **25-todo, four-worker, Native AOT** subset (22,853 bytes per full page). Each value is the median across three rounds. The first two columns compare an empty HTML cache with the same cache populated at startup. The last two measure sustained load after the sequential visits.
+
+| Renderer | First visit, empty (ms) | First visit, prewarmed (ms) | No cache (req/s) | Prewarmed (req/s) |
+|---|---:|---:|---:|---:|
+| V8 embedded | 25.16 | 3.27 | 6,177.0 | 18,318.6 |
+| QuickJS embedded | 16.30 | 3.51 | 493.8 | 17,556.0 |
+| Node.js sidecar | 25.29 | 2.90 | 3,508.2 | 14,849.0 |
+| Bun sidecar | 26.25 | 3.09 | 2,927.0 | 16,889.2 |
+| Node.js managed | 28.09 | 2.73 | 3,585.2 | 14,703.8 |
+| Bun managed | 30.72 | 2.07 | 3,126.0 | 15,201.4 |
+
+A render hit skips the JavaScript engine. Differences between cached rows are not measures of engine speed. This run measures startup prewarming, not the cost of recurring renewal or adaptive scaling.
+
+### Measurement conditions
 
 | CSV `cache` | HTML cache | Prewarm | Render-behind | First public response |
 |---|---|---|---|---|
@@ -16,20 +42,26 @@ All five use `SsrMode.Preferred`. `Required` would prevent render-behind on a mi
 
 The [December 14, 2026 run](https://github.com/adzamkomladev/Inertia.Net/actions/runs/49328529766) used Ubuntu 26.04 x64 runners with four vCPUs, .NET 10, Node.js 26.15.0 and Bun 1.4.4. CPU models varied across runners.
 
-[Raw rounds](render-cache.csv) · [Chart medians](../../docs/Inertia.Net.Docs/ClientApp/lib/generated-ssr-benchmarks.json)
+The 6+2 run used [Inertia.Net 1.14.0 (f325a93)](https://github.com/adzamkomladev/Inertia.Net/commit/f325a9316d2fd0ac3faed26c4f81a73aea683017) with the benchmark changes here, Linux x64 (AMD EPYC VM, kernel 6.8.0-155-generic), SDK 11.0.101, .NET 10.0.16, workstation GC, Node.js 26.15.0, Bun 1.4.5, React 19.3.1 and Inertia React 3.11.0. It used the Linux x64 native libraries from the 1.14.0 V8 and QuickJS packages. The shared `embedded.js` SHA-256 was `ec933b6b50e8b1d6d48ea62b7cadbf508f4c692ecfb78a30e71d7a2a8f0b1a01`. Affinity was 0–5 for app and renderers, 6–7 for controller and driver. Affinity is not a reservation of hypervisor time.
+
+[Chart medians](../../docs/Inertia.Net.Docs/ClientApp/lib/generated-ssr-benchmarks.json) · [Related SPA, worker-scaling and cache experiments](../../docs/evidence/perf-2026-12-16/README.md)
 
 ### Refresh the site from GitHub Actions
 
-Dispatch the [SSR benchmark workflow](../../.github/workflows/ssr-benchmark.yml) on the branch you want to measure with **3 rounds**. Each route and round runs on its own Linux x64 runner. A job measures 180 configurations (6 renderers × 2 builds × 3 worker counts × 5 settings). The combined artifact contains 2,160 trials and a runner report. Use a new download directory for each run:
+Dispatch the [SSR benchmark workflow](../../.github/workflows/ssr-benchmark.yml) with **3 rounds**, `app_vcpus` and `driver_vcpus` (defaults 2 and 2). The requested split must fit the runner. Use a larger runner or the local command below for 6+2. Each route and round runs on its own Linux x64 runner. A job measures 180 configurations (6 renderers × 2 builds × 3 worker counts × 5 settings). The combined artifact contains 2,160 trials and a runner report. Use a new download directory for each run:
 
 ```sh
 gh run download RUN_ID -n render-cache -D artifacts/ssr-RUN_ID
-cp artifacts/ssr-RUN_ID/render-cache.csv benchmarks/ssr-memory-results/render-cache.csv
+```
+
+Check `runner.txt` and the CPU columns. Keep the original data when adding another split. Copy the new CSV into this folder under its own name and declare the split, paths, workers and builds in `MATRICES` in `render-cache-docs.py`. For a replacement, archive the previous raw file and update the run links, timing method and hardware notes. Then regenerate:
+
+```sh
 python3 benchmarks/ssr-memory-results/render-cache-docs.py
 (cd docs/Inertia.Net.Docs && bun install --frozen-lockfile && bun run build)
 ```
 
-Check the run links and hardware notes against `runner.txt`. Commit the CSV and generated chart JSON with the updated guide, navigation, search and `llms` files. The generator rejects missing configurations, duplicate or incomplete rounds, invalid timings and inconsistent response sizes.
+Commit the CSV and generated chart JSON with the updated guide, navigation, search and `llms` files. The generator rejects mismatched CPU splits, missing configurations, duplicate or incomplete rounds, invalid timings and inconsistent response sizes. Only the original `render-cache.csv` lacks CPU columns. Its verified historical split is 2+2.
 
 ### Run locally
 
@@ -47,20 +79,23 @@ dotnet publish tests/Inertia.Net.HostingProbe -c Release -warnaserror \
 python3 benchmarks/ssr-memory-results/render-cache.py \
   artifacts/ssr-matrix/jit/Inertia.Net.HostingProbe.dll \
   artifacts/ssr-matrix/aot/Inertia.Net.HostingProbe \
-  benchmarks/ssr-memory-results/render-cache.csv \
-  --workers 1 4 10
-python3 benchmarks/ssr-memory-results/render-cache-docs.py
+  artifacts/ssr-matrix/render-cache-6-2.csv \
+  --app-vcpus 6 --driver-vcpus 2 --rounds 3
 ```
 
-Use `--workload '/todos?perPage=1000'` to limit a local measurement to one route. GitHub Actions uses `--first-round N --rounds 1` to split the three rounds and `merge-render-cache.py` to combine them. The order reverses on even rounds. Keep all rounds for a chart refresh.
+Specify both counts as positive integers, or omit both to split the allowed CPUs in half (the driver gets any remainder). The runner selects disjoint sets from the process's allowed CPU list and leaves extra CPUs unused. It refuses to oversubscribe. It verifies the controller, load driver, .NET host and renderer processes. Run one configuration at a time per machine.
+
+The command runs 2,160 trials: four routes × three worker counts × two builds × six renderers × five cache modes × three rounds. For a smaller diagnostic run, add `--workload /todos --workers 4 --build aot` and write to a different file. That subset is not a full chart refresh. `--workers 1 2 4 6 8 10` runs an extended sweep. Use `--seconds 30` for longer load windows. `--build aot` still needs the JIT DLL for the load driver. GitHub Actions uses `--first-round N --rounds 1` to split rounds and `merge-render-cache.py` to combine them. The order reverses on even rounds. Keep all rounds for a chart refresh.
 
 ### What each trial measures
 
-1. Start a new app. Embedded engines use one thread per worker, managed HTTP renderers one child per worker, and external sidecars one prestarted process per worker. The app and renderer share half the available CPUs, and the load client gets the rest. Runner hardware can vary between routes and rounds.
+1. Start a new app. Embedded engines use one thread per worker, managed HTTP renderers one child per worker, and external sidecars one prestarted process per worker. Runner hardware can vary between routes and rounds.
 2. Record `ready_ms` and `ready_mib` after the metrics endpoint responds and any prewarm finishes. This includes managed startup but excludes launching external sidecars.
 3. Time the first public document request (`first_ms`, `first_bytes`). For render-behind alone, verify the shell and deferred outcome, wait for the asynchronous render and confirm the cache hit with an untimed request. This wait is outside `first_ms`. `bytes` always describes the full SSR document.
 4. Time seven repeat visits (`repeat_p50_ms`). Check for identical HTML, correct table row counts and the expected counts of renders, cache hits and deferred responses. Errors and unexpected fallbacks fail the job. `peak_mib` combines process RSS samples every 50 ms from app launch through these visits.
 5. Measure `rps` with sixteen keep-alive connections, two seconds of warmup and at least five measured seconds, extending slow trials to target 40 completions. The gateway allows as many active renders as workers and a 30-second queue wait. Every uncached request renders; every cached request must hit. The charts keep the four cached configurations separate. Small throughput differences between them are not evidence that different work happens on a hit.
+
+The current driver counts successful responses **completed** in the measurement window, including requests already in flight at its start and excluding drain. `completed / seconds` gives `rps` to rounding. `load_p50_ms`, `load_p95_ms` and `load_p99_ms` use the full duration of those requests. All responses including warmup and drain are counted separately to check the server's outcome counters. The December 14 driver excluded requests started before the window, omitting up to 16 successes per trial. [Slow-page diagnostics](../../docs/plan-ssr-auto-prewarm-2026-12.md#a-throughput-counting-issue) explain why the historical numbers are left intact.
 
 The [v1.13.2 fixed-rate results](https://github.com/adzamkomladev/Inertia.Net/blob/v1.13.2/benchmarks/ssr-memory-results/render-cache.csv) for Home and 25 Todos measured uncached SSR at 50 requests/s. The expanded run uses sequential visits on all four URLs so the slowest renderer can render all 1,000 rows without queueing, then measures throughput under load in the same app process.
 

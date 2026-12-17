@@ -10,6 +10,14 @@ on:
         description: Rounds per configuration
         type: string
         default: "3"
+      app_vcpus:
+        description: vCPUs shared by the app and all renderers
+        type: string
+        default: "2"
+      driver_vcpus:
+        description: Separate vCPUs for the benchmark controller and load driver
+        type: string
+        default: "2"
 
 permissions:
   contents: read
@@ -52,6 +60,9 @@ jobs:
   benchmark:
     needs: natives
     runs-on: ubuntu-latest
+    env:
+      APP_VCPUS: ${{ inputs.app_vcpus }}
+      DRIVER_VCPUS: ${{ inputs.driver_vcpus }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -63,6 +74,10 @@ jobs:
           - { name: todos-100, path: '/todos?perPage=100', rows: 100 }
           - { name: todos-1000, path: '/todos?perPage=1000', rows: 1000 }
     steps:
+      - name: Check CPU requirements
+        run: |
+          [[ "$APP_VCPUS" =~ ^[1-9][0-9]*$ && "$DRIVER_VCPUS" =~ ^[1-9][0-9]*$ ]] || { echo "Both vCPU counts must be positive integers"; exit 1; }
+          (( APP_VCPUS + DRIVER_VCPUS <= $(nproc) )) || { echo "This runner cannot provide $APP_VCPUS + $DRIVER_VCPUS vCPUs"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -85,6 +100,7 @@ jobs:
         run: |
           {
             echo "route=${{ matrix.route.path }} round=${{ matrix.round }}"
+            echo "app_vcpus=$APP_VCPUS driver_vcpus=$DRIVER_VCPUS"
             git rev-parse HEAD
             uname -a
             lscpu
@@ -112,6 +128,7 @@ jobs:
             artifacts/ssr-matrix/jit/Inertia.Net.HostingProbe.dll \
             artifacts/ssr-matrix/aot/Inertia.Net.HostingProbe \
             artifacts/render-cache-${{ matrix.route.name }}-${{ matrix.round }}.csv \
+            --app-vcpus "$APP_VCPUS" --driver-vcpus "$DRIVER_VCPUS" \
             --first-round ${{ matrix.round }} --rounds 1 --workers 1 4 10 --workload "${{ matrix.route.path }}" \
             > artifacts/render-cache-${{ matrix.route.name }}-${{ matrix.round }}.log 2>&1 || {
               tail -n 80 artifacts/render-cache-${{ matrix.route.name }}-${{ matrix.round }}.log >&2

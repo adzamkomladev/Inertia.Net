@@ -2,6 +2,8 @@
   <Import Project="..\..\src\Inertia.Net\buildTransitive\Inertia.Net.props" Condition="Exists('..\..\src\Inertia.Net\buildTransitive\Inertia.Net.props')" />
   <PropertyGroup>
     <RootNamespace>InertiaDocs</RootNamespace>
+    <!-- Package mode uses the same explicit pins inside the checkout and in the standalone Docker context. -->
+    <ManagePackageVersionsCentrally Condition="'$(InertiaDocsPackage)' == 'true'">false</ManagePackageVersionsCentrally>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SpaRoot>ClientApp\</SpaRoot>
     <PublishAot>true</PublishAot>
@@ -11,8 +13,8 @@
     <ProjectReference Include="..\..\src\Inertia.Net\Inertia.Net.csproj" Condition="'$(InertiaDocsPackage)' != 'true'" />
     <!-- From a project reference the QuickJS library of this machine is used (eng/quickjs/build-native.sh <rid>); the package carries every platform's. -->
     <ProjectReference Include="..\..\src\Inertia.Net.Ssr.QuickJs\Inertia.Net.Ssr.QuickJs.csproj" Condition="'$(InertiaDocsPackage)' != 'true'" />
-    <PackageReference Include="Inertia.Net" Version="1.13.8" Condition="'$(InertiaDocsPackage)' == 'true'" />
-    <PackageReference Include="Inertia.Net.Ssr.QuickJs" Version="1.13.8" Condition="'$(InertiaDocsPackage)' == 'true'" />
+    <PackageReference Include="Inertia.Net" Version="1.14.0" Condition="'$(InertiaDocsPackage)' == 'true'" />
+    <PackageReference Include="Inertia.Net.Ssr.QuickJs" Version="1.14.0" Condition="'$(InertiaDocsPackage)' == 'true'" />
   </ItemGroup>
   <ItemGroup>
     <Content Remove="node_modules\**;ClientApp\**;ssr\**;package*.json;tsconfig*.json;vite.config.ts;scripts\**" />

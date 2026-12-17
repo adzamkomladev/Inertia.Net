@@ -1,0 +1,13 @@
+runtime,case,callers,reads,writes,loader_or_renderer_calls,successful
+10.0.16,prop-fresh,64,64,0,0,64
+10.0.16,prop-cold,64,128,1,1,64
+10.0.16,prop-failed,64,191,63,64,63
+10.0.16,ssr-fresh,64,64,0,0,64
+10.0.16,ssr-cold,64,65,1,1,64
+10.0.16,ssr-failed,64,128,63,64,63
+11.0.1,prop-fresh,64,64,0,0,64
+11.0.1,prop-cold,64,128,1,1,64
+11.0.1,prop-failed,64,191,63,64,63
+11.0.1,ssr-fresh,64,64,0,0,64
+11.0.1,ssr-cold,64,65,1,1,64
+11.0.1,ssr-failed,64,128,63,64,63

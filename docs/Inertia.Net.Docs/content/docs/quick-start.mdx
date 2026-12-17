@@ -10,11 +10,11 @@ Use this guide to add Inertia to an existing ASP.NET Core app. To create a new a
 Run these commands from the folder of your existing server project. Every app needs the core package:
 
 ```sh
-dotnet add package Inertia.Net --version 1.13.8
+dotnet add package Inertia.Net --version 1.14.0
 ```
 
 For MVC, also install `Inertia.Net.Mvc`. For FastEndpoints, install `Inertia.Net.FastEndpoints`.
-Use version `1.13.8` for each. You also need Node.js and Vite to build the client. See
+Use version `1.14.0` for each. You also need Node.js and Vite to build the client. See
 [installation](/docs/installation) for all packages, or [client setup](/docs/client-setup) for the frontend files.
 
 The **root template** is your HTML shell. A **page component** is the React, Vue or Svelte file that renders a screen.
@@ -258,7 +258,7 @@ Pass your own `resolve` and `setup` functions to `createInertiaApp`. The [client
 
 If your app has no Vite setup yet, follow the package and configuration steps in [Client setup](/docs/client-setup#install-the-client). Use `ClientApp/app.tsx` (React) or `ClientApp/app.ts` (Vue and Svelte) as the Vite entry to match the root template above.
 
-For the `createInertiaApp()` examples above, add `@inertiajs/vite@^3` as a development dependency. In `vite.config.ts`, import `inertia` from `@inertiajs/vite` and add `inertia()` after your framework plugin in the `plugins` array. The `inertia()` plugin resolves the page files under `ClientApp/pages`.
+For the `createInertiaApp()` examples above, add `@inertiajs/vite@^3.11.0` as a development dependency. In `vite.config.ts`, import `inertia` from `@inertiajs/vite` and add `inertia()` after your framework plugin in the `plugins` array. The `inertia()` plugin resolves the page files under `ClientApp/pages`.
 
 From the project directory, install dependencies and start Vite with your package manager:
 

@@ -5,7 +5,9 @@ section: Get started
 order: 5
 ---
 
-Use the Inertia.js v3 client for your framework. The [starter templates](/docs/first-10-minutes) include the client and Vite configuration. For [live props](/docs/live-props), use client version 3.11.0 or later. Older clients ignore `liveProps`.
+The [starter templates](/docs/first-10-minutes) include the client and Vite configuration. This guide pairs **Inertia.Net 1.14.0** with **Inertia.js 3.11.0**. Choose one framework. Its package brings in `@inertiajs/core` for you.
+
+**Upgrading an existing v3 app?** Update your framework package and, if installed, `@inertiajs/vite` together. For example, run `npm install @inertiajs/react@^3.11.0` and `npm install -D @inertiajs/vite@^3.11.0` for React with the plugin. Check the resolved versions with `npm ls @inertiajs/react @inertiajs/core @inertiajs/vite`. Commit the lockfile and rebuild browser and SSR assets together. Older clients ignore [live props](/docs/live-props), even when the response contains `liveProps`.
 
 ## Install the client
 
@@ -26,7 +28,7 @@ create one first with `npm init -y`, `bun init -y`, `pnpm init` or `yarn init`.
   <Tab label="React">
 
 ```sh
-npm install react react-dom @vitejs/plugin-react @inertiajs/react@^3
+npm install react react-dom @vitejs/plugin-react @inertiajs/react@^3.11.0
 npm install -D vite typescript @types/node @types/react @types/react-dom
 ```
 
@@ -34,7 +36,7 @@ npm install -D vite typescript @types/node @types/react @types/react-dom
   <Tab label="Vue">
 
 ```sh
-npm install vue @vitejs/plugin-vue @inertiajs/vue3@^3
+npm install vue @vitejs/plugin-vue @inertiajs/vue3@^3.11.0
 npm install -D vite typescript @types/node
 ```
 
@@ -42,7 +44,7 @@ npm install -D vite typescript @types/node
   <Tab label="Svelte">
 
 ```sh
-npm install svelte @sveltejs/vite-plugin-svelte @inertiajs/svelte@^3
+npm install svelte @sveltejs/vite-plugin-svelte @inertiajs/svelte@^3.11.0
 npm install -D vite typescript @types/node
 ```
 
@@ -328,6 +330,34 @@ createInertiaApp({
   </Tab>
 </Tabs>
 
+## Load page chunks on demand
+
+The manual resolvers above use `eager: true`, so the entry imports every page. For a larger app, remove that option and call the matching import function. For example, replace the React `resolve` callback with:
+
+```tsx
+resolve: async (name) => {
+  const pages = import.meta.glob<{ default: ResolvedComponent }>('./Pages/**/*.tsx')
+  const load = pages[`./Pages/${name}.tsx`]
+  if (!load) throw new Error(`Unknown page: ${name}`)
+  return (await load()).default
+},
+```
+
+In the production build, use the manifest keys to preload the current page and prefetch likely next pages. In the `AddInertia` callback:
+
+```csharp
+o.Vite.PageModule = name => $"resources/js/Pages/{name}.tsx";
+o.Vite.PreloadPageImports = true;
+o.Vite.Prefetch = VitePrefetch.Waterfall;
+o.Vite.PrefetchEntriesForPage = name => name == "Users/Index"
+    ? ["resources/js/Pages/Users/Show.tsx"] : [];
+o.Vite.PrefetchMaxFiles = 4;
+```
+
+`PreloadPageImports` follows static JavaScript imports of the current page, inspecting at most 256 references. Vite still handles CSS ordering. `PrefetchMaxFiles` counts distinct prefetched files, including stylesheets, separately from current-page preloads. Zero disables prefetch.
+
+`PrefetchEntriesForPage` narrows any global `PrefetchEntries` list. When the callback is configured, a missing component or a null or empty selection disables prefetch for that page. Results are cached by component, so use only the component name. These hints fetch assets, not page props.
+
 ## Pages
 
 A page file receives the props from `Render(...)` as normal component props.
@@ -410,11 +440,11 @@ npm run build        # or bun/pnpm/yarn run build
 dotnet publish -c Release
 ```
 
-You need Node to build the assets. At runtime, you need Node only when server-side rendering (SSR) is enabled.
+Build the assets before deploying. A browser-rendered app and [embedded SSR](/docs/embedded-ssr) need no Node.js or Bun process in production. [Managed SSR](/docs/ssr-node) needs the runtime you configured.
 
 ## Using @inertiajs/vite
 
-The `@inertiajs/vite` plugin also provides the SSR dev endpoint and page resolution. In `vite.config.ts`, add it before the hot-file plugin:
+Install the optional plugin with `npm install -D @inertiajs/vite@^3.11.0`. It provides the SSR dev endpoint and page resolution. In `vite.config.ts`, add it before the hot-file plugin:
 
 <Tabs>
   <Tab label="React">

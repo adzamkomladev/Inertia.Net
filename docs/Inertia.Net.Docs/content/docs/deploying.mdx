@@ -43,6 +43,16 @@ Live props need a backplane on several instances, or the clients of one instance
 
 Keep the SSR server on loopback on each instance. See [Server-side rendering](/docs/server-side-rendering). With [embedded SSR](/docs/embedded-ssr) each instance renders in its own process, so there is no SSR server to place or reach.
 
+## Rolling deployments
+
+Set `o.Ssr.Cache.RenderRevision` to a stable build ID shared by replicas of the same renderer. Change it when the SSR bundle changes, even if the Vite manifest and page JSON stay identical. This separates render entries, public Inertia output and [prewarm leases](/docs/ssr-cache#coordinate-multiple-instances) across releases. Rolling back to a previous ID can reuse its unexpired entries. The revision doesn’t change the client asset version or version your prop keys.
+
+When mixing 1.13.8 and 1.14.0 on the same Redis or PostgreSQL store:
+
+1. Disable `AddInertiaLocalCache()` on **older instances** before introducing new writers. The new prop format records the exact tag set. Older readers treat new values as misses; 1.14.0 can serve legacy values but won’t keep them locally without verified tags.
+2. Upgrade the core and store packages together on each host. Older hosts don’t participate in the new generation checks or leases. If you need strict isolation during overlap, use separate Redis prefixes or PostgreSQL tables and invalidate both during the rollout.
+3. Once all readers are upgraded, re-enable local caching. Use the same tags wherever a given prop key is read or written.
+
 ## Compression
 
 Page JSON and HTML compress five to ten times. Compress at the proxy, or in the app:
@@ -69,6 +79,61 @@ app.MapGet("/pricing", () => Render("Pricing", pricing)).CacheInertiaOutput(Time
 The output cache only stores anonymous GET and HEAD `200` responses without `Set-Cookie`. With `UseInertiaAntiforgery()`, use `CookieRefresh = Lazy`, or every GET sets the XSRF cookie and nothing is stored. Call it before `UseOutputCache()`: a cache hit skips the middleware that comes after it, so a first-time visitor would get no XSRF token. Entries are also keyed on the server's asset version, so the full reload after a deploy gets fresh HTML.
 
 A prefetch and the visit after it share one entry, so a prefetched page renders once; use `CacheInertiaOutputPerPurpose()` instead if your handler renders a prefetch differently. Stored pages carry a weak `ETag`, so a client that revalidates its copy gets a `304` without the body.
+
+**Keep the layers separate.** A complete output hit skips the endpoint, including prop and SSR cache lookups. `IInertiaCache.ClearSsrAsync()` doesn't evict that response. After changing pricing data, invalidate the data first. Then inject ASP.NET Core's `IOutputCacheStore` and call `await outputCache.EvictByTagAsync("pricing", cancellationToken)` for the example above.
+
+Both Inertia output policies skip storage for [render-behind](/docs/render-behind) shells, SSR fallbacks, stale props or renders, encrypted history and responses marked `private` or `no-store`. Intentional client-rendered pages can still be cached. Internal prewarm visits bypass lookup and storage. Check `inertia.output_cache.bypasses` by `inertia.cache.stage` and `inertia.cache.reason`.
+
+With `CacheInertiaOutput()`, place `UseResponseCompression()` **before** `UseOutputCache()` to store one uncompressed body and compress it for each client. If the page varies by language, tenant or another request value, key that variation explicitly or skip whole-response caching.
+
+### Cache compressed output
+
+For frequently served public pages, `CacheCompressedInertiaOutput()` trades extra storage for less compression work on hits. On this branch, reverse the order so the output cache sees the final bytes:
+
+```csharp
+builder.Services.AddOutputCache();
+builder.Services.AddResponseCompression();
+
+// After builder.Build():
+app.UseInertia();
+app.UseOutputCache();
+app.UseResponseCompression();
+app.MapGet("/pricing", () => Render("Pricing", pricing))
+    .CacheCompressedInertiaOutput(TimeSpan.FromMinutes(5), tags: ["pricing"]);
+```
+
+ASP.NET Core’s built-in provider negotiates the encoding, including identity (uncompressed), gzip, Brotli and supported .NET 11 encodings. HTTPS compression still needs explicit enablement. The cache keys on the selected encoding rather than the raw header and sends `Vary: Accept-Encoding`. HTML and Inertia JSON stay separate. Use `varyByPurpose: true` when a prefetch differs from a visit. One tag evicts all representations.
+
+Only anonymous GETs qualify. Cookies (even an XSRF cookie), authorization, ranges and HEAD requests bypass this policy. A custom negotiator, mismatched response encoding or unkeyed `Vary` header can prevent storage. Check a cookieless client with and without compression before enabling it broadly.
+
+### Invalidate related entries
+
+If a price appears in cached props, complete HTTP responses and rendered HTML, give the prop and endpoint the same dependency tag. With `AddOutputCache()` and the ordinary output middleware above, replace the pricing mapping with:
+
+```csharp
+// Before builder.Build():
+builder.Services.AddInertiaCacheDependency("pricing", "/pricing");
+
+// After builder.Build():
+var plans = new InertiaPropCache("public-plans", TimeSpan.FromMinutes(10),
+    tags: ["pricing"]);
+app.MapGet("/pricing", () => Render("Pricing", new InertiaProps
+{
+    ["plans"] = Prop(() => LoadPublicPlans()).Cache(plans),
+}).WithSsrCache(TimeSpan.FromMinutes(10)))
+    .CacheInertiaOutput(TimeSpan.FromMinutes(5))
+    .WithInertiaCacheDependency("pricing");
+```
+
+Use your own `LoadPublicPlans` loader. After the database transaction **commits**, inject `IInertiaCacheDependencies dependencies` and call:
+
+```csharp
+var failures = await dependencies.InvalidateAsync("pricing", cancellationToken);
+foreach (var (step, error) in failures)
+    logger.LogError(error, "Pricing invalidation failed at {Step}", step);
+```
+
+The group changes the output key generation before and after removing tagged props, so a late response can’t refill the current generation with old data. It evicts tagged output (plain or compressed) and queues a one-off SSR visit for each configured path. Omit paths if you only need invalidation. A failed prop removal skips rewarming. Retry the group on reported failures; an empty result doesn’t guarantee the background render succeeded. The visit uses normal prop caching and changed JSON gets a new SSR key.
 
 ## Asset caching
 

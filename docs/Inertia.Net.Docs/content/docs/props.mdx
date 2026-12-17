@@ -177,7 +177,7 @@ When the client already holds the key, it sends `X-Inertia-Except-Once-Props`. T
 
 ## Cached props
 
-`.Cache(key, duration)` keeps a prop's value as JSON in the cache. The default cache is the app's `IMemoryCache`. A cache hit costs neither the query nor serialization.
+`.Cache(key, duration)` keeps a prop's value as JSON. A fresh hit skips the loader and normally reuses the serialized bytes. The endpoint still runs. A remote hit may also transfer and decompress the value. See [which cache layer to use](/docs/performance#choose-a-cache-layer).
 
 ```csharp
 return Render("Dashboard", new InertiaProps
@@ -192,11 +192,31 @@ return Render("Dashboard", new InertiaProps
 Every request that uses a key gets the same value. Put the user, tenant or anything else the value depends on in the key. Keys live in their own cache space and cannot collide with the app's own entries.
 </Callout>
 
-The cached value must be plain data. `Cache(...)` on a loader that returns an `InertiaProp`, such as `Prop(() => Defer(...)).Cache(...)`, is reported at build time by [INERTIA004](/docs/page-records#compile-time-component-checks). Cache the inner prop instead.
+The cached value must be plain data. [INERTIA004](/docs/page-records#compile-time-component-checks) flags `Prop(() => Defer(...)).Cache(...)` because its loader returns another prop. Use `Defer(...).Cache(...)` directly, as in `orders` above. If an outer loader must return a prop, put `.Cache(...)` on the inner prop. In 1.14.0 the outer loader still runs to discover it, but a hit skips the inner loader.
 
 Caching only changes how a prop loads. Optional, deferred, merged, once and scroll props keep their behavior, and their metadata is written from the cache too. A parallel cached prop does not start its loader on a cache hit. A rescued failure is not cached.
 
-**Removing and replacing values.** Inject `IInertiaCache` where the data changes:
+### Reuse a cache key and policy
+
+Use an `InertiaPropCache` recipe when the page and the code that updates it need to agree on a key, lifetime and tags. `ScopedKey` hashes ordered, length-prefixed strings, so a separator in a tenant name cannot change where the next component begins.
+
+```csharp
+static InertiaPropCache CatalogKey(string tenant, string locale) => new(
+    InertiaPropCache.ScopedKey("catalog:v1", tenant, locale),
+    TimeSpan.FromMinutes(10), staleFor: TimeSpan.FromMinutes(2),
+    tags: [$"catalog:{tenant}"], maxBytes: 256 * 1024, useLocalCache: false);
+```
+
+```csharp
+["catalog"] = Prop<CatalogService, CatalogDto>((service, ct) =>
+    service.LoadAsync(tenant, locale, ct)).Cache(() => CatalogKey(tenant, locale)),
+```
+
+`.Cache(recipe)` takes an existing recipe. `.Cache(() => recipe)` builds it only for an included prop, once per prop per render. `useLocalCache: false` bypasses the optional per-process copy. `maxBytes` includes the encoded header, scroll metadata and tag digest. An oversized result can still be sent to the browser, but isn't cached. An explicit `SetPropAsync(recipe, value, ct)` throws if the entry is too large.
+
+### Remove or replace values
+
+Inject `IInertiaCache` where the data changes. With the recipe above, call `await cache.RemovePropAsync(CatalogKey(tenant, locale), ct)` after committing a change. To invalidate all locales, remove the tenant's catalog tag. String keys work too:
 
 ```csharp
 app.MapPost("/orders", async (OrderInput input, IInertiaCache cache, CancellationToken ct) =>
@@ -211,17 +231,48 @@ app.MapPost("/orders", async (OrderInput input, IInertiaCache cache, Cancellatio
 
 `ClearPropsAsync()` removes every cached prop. `ClearSsrAsync()` removes every cached render. `SetPropAsync` serializes the value the way a prop of that type is serialized, and takes the same `staleFor` and `tags`.
 
-The default store keeps cached props in the app's `IMemoryCache`, with no size limit of their own. Set `o.Props.CacheMaxBytes` to cap them. Cached props then go in a private cache, and the least recently used ones are evicted past the cap.
+### Refresh cached props
 
-**Stale-while-revalidate.** `staleFor` keeps serving a value after its duration. The first request that reads a stale value gets the stale value at once, and the loader runs after the response has been sent. After `duration + staleFor`, the loader runs during the request again.
+**Stale-while-revalidate.** `staleFor` lets readers use an older value after its fresh duration. A stale hit returns immediately and requests a background refresh. After `duration + staleFor`, a miss waits for the loader again.
 
-- When the response completes, Inertia.Net queues the refreshes on a bounded background worker. The response does not wait for the loader. Loaders that use `staleFor` must use singleton dependencies, or create an independent scope inside the loader with `IServiceScopeFactory.CreateAsyncScope()` or `IDbContextFactory<T>`. Do not capture request-scoped services or `HttpContext`. [INERTIA003](/docs/page-records#compile-time-component-checks) reports a `staleFor` loader that captures an `HttpContext` or a `DbContext`.
-- The worker accepts 64 pending refreshes and runs up to 4 at a time. It cancels each refresh after 30 seconds, and cancels all of them on host shutdown. When the queue is full, Inertia.Net drops the refresh and logs a warning. The stale value keeps its existing expiration. Monitor `inertia.cache.refresh.dropped`, tagged with `inertia.cache.kind=prop|ssr`.
-- One refresh runs per key and app instance at a time. A refresh that finds the value fresh again skips its loader.
+**Refresh ahead.** To start earlier, add `.RefreshAhead(...)` after `.Cache(...)`. Only an included hit near the end of freshness can trigger early renewal. The window must be positive and shorter than the fresh duration. Inertia.Net shortens it by up to 20% per key and deadline to spread the work. Neither policy runs a timer for idle keys.
+
+**Check a revision first.** If the data source exposes a cheap revision, use `.RefreshIfChanged(...)` with either trigger. Here `CatalogDto` includes a JSON property named `revision`, and the service reads the revision for the same tenant and locale:
+
+```csharp
+["catalog"] = Prop<CatalogService, CatalogDto>((service, ct) =>
+        service.LoadAsync(tenant, locale, ct))
+    .Cache(() => CatalogKey(tenant, locale))
+    .RefreshAhead(TimeSpan.FromMinutes(1))
+    .RefreshIfChanged("revision", (services, ct) =>
+        services.GetRequiredService<CatalogService>().ReadRevisionAsync(tenant, locale, ct),
+        invalidateTags: [$"catalog-summary:{tenant}"]),
+```
+
+`ReadRevisionAsync` returns `ValueTask<string?>`. The worker compares that string with the cached object's top-level JSON string or number (using the number's JSON text).
+
+- Equal: renew the cached JSON without running the full loader.
+- Different: reload and verify that the replacement carries the expected revision. Only after storing the changed value does the worker invalidate the dependent tags. These must differ from the prop's own tags.
+- Missing, blank or unconfirmed revision: leave the original deadline in place. A cold miss still runs the full loader.
+
+**Background work**
+
+- Use `Prop<TService, T>` as above to receive a fresh scope during refresh. Capture stable inputs such as tenant and locale strings, never request-scoped services or `HttpContext`. [INERTIA003](/docs/page-records#compile-time-component-checks) can flag a captured `HttpContext` or `DbContext` with an explicit `staleFor`.
+- When the response completes, Inertia.Net queues its refreshes as one job. Up to four workers run jobs concurrently. Each job processes its props in sequence and receives a cancellation signal after 30 seconds or on host shutdown. The instance reserves at most 64 prop refreshes. If work is dropped, the deadline stays unchanged. Monitor `inertia.cache.refresh.dropped` with `inertia.cache.kind=prop`.
+- A worker rechecks the backing store before loading and skips entries it finds removed, replaced or fully expired.
 - An `IInertiaCache` removal (`RemovePropAsync`, `RemoveByTagAsync`, `ClearPropsAsync`) can happen while a fill or refresh is running. If the loader started before the removal of its key or of one of its tags, on the same app instance, the fill or refresh does not store its value. The request still gets the value. Removing another key or tag does not affect the fill or refresh.
-- A refresh that fails is logged as a warning, and the stale value stays. The next stale read tries again.
+- A failed refresh leaves the existing deadline in place. Early and revision-based refreshes use a short cooldown before another attempt.
 
-To refresh a hot value before it gets old, give it a short `duration` and a long `staleFor`: readers keep getting the cached value while the refresh runs, so only the first miss ever waits for the loader. With a 200 ms loader under load, this took the slowest requests from about 200 ms to a few milliseconds.
+### Storage and concurrent reads
+
+The default store uses the app's `IMemoryCache`. Set `o.Props.CacheMaxBytes` for a private cache with a stored-byte budget. With that budget, `CacheAccountForOverhead = true` also charges estimated entry, key and tag-index costs, and `CacheMaxEntries` adds a hard entry count. Neither measures the process heap.
+
+These options are off by default:
+
+- `o.SharePendingCacheReads` on the default mount shares in-flight reads of immutable remote entries by key on one instance. Overlapping batches share only pending keys. Cancelling one waiter does not cancel the others.
+- `o.Props.ShareCacheRecovery` elects one replacement loader after a failed fill. Waiters can fail or rescue together instead of retrying independently.
+- `o.Props.ReuseCachedIntegerJson` reuses integer conversions for immutable private-memory or owned local entries. Local admission takes a private copy.
+- `o.SegmentLargeStrings` writes plain string props longer than 256 Ki UTF-16 code units in smaller segments to reduce temporary buffers. Custom string converters still receive the full string.
 
 **Another store.** Props and SSR renders live in an `IInertiaCacheStore`. Register your own singleton before or after `AddInertia()`:
 
@@ -235,6 +286,8 @@ builder.Services.AddSingleton<IInertiaCacheStore, MyRedisInertiaCacheStore>();
 builder.Services.AddInertiaRedisCache(o => o.Configuration = redis);
 builder.Services.AddInertiaLocalCache(o => o.MaxBytes = 64L << 20); // the default; MaxAge defaults to 1 minute
 ```
+
+Use the **same tags for a key on every read and write**, including `SetPropAsync`. In 1.14.0 the local cache checks the stored tag digest before admitting a copy. A reader with mismatched tags cannot populate a new local copy from that entry.
 
 Only fresh values are copied, so stale-while-revalidate still goes to the store. A removal or replacement made through `IInertiaCache` drops the copy at once on this instance and, through the [live backplane](/docs/live-props-at-scale), on the others, usually within a few milliseconds. Until that message arrives, another instance can still serve the old value. Without a backplane, or when a message is lost, `MaxAge` bounds how long a copy lives. A 16-prop page served from Redis took about 59% fewer instructions and no `MGET`. It is off by default because of that short window. `MaxBytes` counts each entry's overhead (about 160 bytes plus twice the key length) as well as its value, so raise it if you sized it from value bytes alone.
 

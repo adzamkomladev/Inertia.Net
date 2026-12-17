@@ -31,7 +31,10 @@ internal static class Bench
     // Latency at a fixed request rate, from when each request was due rather than when it was sent (no coordinated omission).
     private sealed record RateResult(int Target, double Rps, double P50Ms, double P95Ms, double P99Ms, long Errors);
 
-    private sealed record Load(double Rps, double P50Ms, double P95Ms, double P99Ms, double P999Ms, long Errors, double Seconds);
+    private sealed record Load(long Completed, double P50Ms, double P95Ms, double P99Ms, double P999Ms, long Errors, double Seconds, long TotalResponses)
+    {
+        public double Rps => Completed / Seconds;
+    }
 
     private static readonly Scenario[] Scenarios =
     [
@@ -244,9 +247,9 @@ internal static class Bench
             },
             expect, Option(options, "--status", 200));
         await sampler;
-        var requests = load.Rps * load.Seconds;
         Console.WriteLine(JsonSerializer.Serialize(new LoadReport(Math.Round(load.Rps, 1), Math.Round(load.P50Ms, 3), Math.Round(load.P95Ms, 3), Math.Round(load.P99Ms, 3),
-            Math.Round(load.P999Ms, 3), load.Errors, requests > 0 ? Math.Round((cpuEnd - cpuStart) / requests, 1) : 0, Math.Round(peak / 1048576.0, 1)), ProbeJsonContext.Default.LoadReport));
+            Math.Round(load.P999Ms, 3), load.Errors, load.Completed > 0 ? Math.Round((cpuEnd - cpuStart) / (double)load.Completed, 1) : 0, Math.Round(peak / 1048576.0, 1),
+            load.Completed, load.Seconds, load.TotalResponses), ProbeJsonContext.Default.LoadReport));
     }
 
     private static long CgroupCpuMicros(string cgroup) =>
@@ -454,10 +457,12 @@ internal static class Bench
     /// </summary>
     private static async Task<Load> LoadAsync(IPEndPoint endpoint, byte[] request, int connections, int rate, int warmup, int seconds, Action? measureStart, Action? measureEnd, byte[]? expect = null, int expectStatus = 200)
     {
-        var measuring = false;
+        var windowStart = long.MaxValue;
+        var windowTicks = seconds * Stopwatch.Frequency;
         var stop = false;
         var histograms = new long[connections][];
         var counts = new long[connections];
+        var responses = new long[connections];
         var errors = new long[connections];
         var interval = rate > 0 ? Stopwatch.Frequency * connections / rate : 0;
         var origin = Stopwatch.GetTimestamp();
@@ -493,12 +498,16 @@ internal static class Bench
                         begin = Stopwatch.GetTimestamp();
                     }
 
-                    var record = Volatile.Read(ref measuring);
                     var status = await connection.SendAsync(request);
-                    if (!record || Volatile.Read(ref stop)) continue;
+                    // Count by completion, including requests in flight at the warmup boundary. Drain outside the window.
+                    var completed = Stopwatch.GetTimestamp();
+                    responses[c]++;
+                    var start = Volatile.Read(ref windowStart);
+                    if (completed < start) continue;
+                    if (completed - start >= windowTicks) break;
                     // With expect: a 200 whose body lacks the marker (e.g. a page that was not server-rendered) counts as an error too.
                     if (status != expectStatus || (expect is not null && connection.LastBody.AsSpan().IndexOf(expect) < 0)) { errors[c]++; continue; }
-                    histogram[Math.Min(Bucket(Stopwatch.GetElapsedTime(begin).TotalMicroseconds), Buckets - 1)]++;
+                    histogram[Math.Min(Bucket(Stopwatch.GetElapsedTime(begin, completed).TotalMicroseconds), Buckets - 1)]++;
                     counts[c]++;
                 }
             }
@@ -511,12 +520,10 @@ internal static class Bench
 
         await Task.Delay(TimeSpan.FromSeconds(warmup));
         measureStart?.Invoke();
-        var measured = Stopwatch.GetTimestamp();
-        Volatile.Write(ref measuring, true);
+        Volatile.Write(ref windowStart, Stopwatch.GetTimestamp());
         await Task.Delay(TimeSpan.FromSeconds(seconds));
-        var elapsed = Stopwatch.GetElapsedTime(measured).TotalSeconds;
-        measureEnd?.Invoke();
         Volatile.Write(ref stop, true);
+        measureEnd?.Invoke();
         await Task.WhenAll(workers);
 
         var merged = new long[Buckets];
@@ -526,8 +533,8 @@ internal static class Bench
         }
 
         var total = counts.Sum();
-        return new Load(total / elapsed, Percentile(merged, total, 0.50) / 1000.0, Percentile(merged, total, 0.95) / 1000.0, Percentile(merged, total, 0.99) / 1000.0,
-            Percentile(merged, total, 0.999) / 1000.0, errors.Sum(), elapsed);
+        return new Load(total, Percentile(merged, total, 0.50) / 1000.0, Percentile(merged, total, 0.95) / 1000.0, Percentile(merged, total, 0.99) / 1000.0,
+            Percentile(merged, total, 0.999) / 1000.0, errors.Sum(), seconds, responses.Sum());
     }
 
     // Latency buckets 2% wide on a log scale, up to 10 s: bucket i holds [1.02^i, 1.02^(i+1)) µs. About 800 buckets per connection,

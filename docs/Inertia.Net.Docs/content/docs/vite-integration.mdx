@@ -25,10 +25,13 @@ For a Vite app that lazy-loads its pages, map the final Inertia component name t
 builder.Services.AddInertia(o =>
 {
     o.Vite.PageModule = component => $"ClientApp/pages/{component}.tsx";
+    o.Vite.PreloadPageImports = true; // also hint at the current page's static JS imports
 });
 ```
 
 Use the actual manifest paths and the correct extension for your frontend, such as `.vue` or `.svelte`. Return `null` for pages you want to skip. The HTML root template and Razor root view emit a module preload for the current page when its separate JavaScript chunk is reachable from the entry. The hint uses the same asset URL and nonce as other Vite tags. The dev server, eager bundles, and JSON visits need no hint. After-load prefetch continues to handle other page chunks.
+
+`PreloadPageImports` defaults to `false`. It inspects at most 256 import references per page and leaves stylesheet ordering to Vite. Check the browser waterfall before enabling it: early downloads also compete with the current page's critical assets.
 
 ## Development
 
@@ -96,8 +99,13 @@ Page components resolved with lazy `import.meta.glob` are separate chunks that t
 
 ```csharp
 o.Vite.Prefetch = VitePrefetch.Waterfall;   // PrefetchConcurrency (default 3) at a time
-o.Vite.Prefetch = VitePrefetch.Aggressive;  // all at once
+o.Vite.PrefetchMaxFiles = 4;               // include CSS in the file budget
+o.Vite.PrefetchEntriesForPage = component => component == "Orders/Index"
+    ? ["ClientApp/pages/Orders/Show.tsx"]
+    : [];
 ```
+
+`PrefetchEntries` limits eligible manifest keys globally. `PrefetchEntriesForPage` narrows that list per component; when configured, returning `null` or an empty array skips that page. The result is cached by component, so do not select files using request data. `PrefetchMaxFiles` defaults to unlimited; zero disables prefetch. Use `VitePrefetch.Aggressive` instead of `Waterfall` to start all selected downloads together.
 
 The tags get one small inline script. The script lists the chunks the entries can import later: dynamic imports, then their static imports and CSS. Chunks that are already loaded are left out. The script is rendered once per entry set.
 

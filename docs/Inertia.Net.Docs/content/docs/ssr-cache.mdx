@@ -22,7 +22,7 @@ return Render("Pricing", props)
 
 With the default cache options, the first visitor waits for the server to build the HTML. For the next ten minutes, anyone who requests the same page with the same data gets the saved HTML. After ten minutes, the next visitor waits for a new render. There’s no timer rendering pages that nobody visits.
 
-The library starts with caching off. The SSR starter templates set `o.Ssr.Cache.Duration` to one minute for the whole app. For a SaaS app, remove that global duration if you only want to cache selected routes. To turn off caching for just one response, use `.WithSsrCache(TimeSpan.Zero)`. That page still uses SSR. `.WithoutSsr()` turns off SSR itself.
+The library starts with caching off. The SSR starter templates set `o.Ssr.Cache.Duration` to one minute for the whole app. For a SaaS app, remove that global duration if you only want to cache selected routes. To turn off caching for just one response, use `.WithoutSsrCache()`. That page still uses SSR. `.WithoutSsr()` turns off SSR itself.
 
 ## Who should wait for the first render?
 
@@ -57,7 +57,7 @@ The address alone isn’t enough to identify a page. Inertia.Net uses the app mo
 
 - **Props shared across pages.** A signed-in user’s name makes their page different from an anonymous visitor’s. A timestamp that changes every request can prevent any reuse. Keep data the page needs; skip caching if it rarely repeats.
 - **URL and query string.** `/pricing` and `/pricing?currency=EUR` need separate copies.
-- **Component and asset version.** A new client build can change the version. If you change only the SSR bundle and a shared store survives the deploy, call `IInertiaCache.ClearSsrAsync()` to remove old renders when the version hasn’t changed.
+- **Component and asset version.** A new client build can change the version. If only the renderer changes, set a new [render revision](/docs/deploying#rolling-deployments). Setting `RenderRevision` or `PrewarmOrigin` also separates renders by request scheme and host.
 - **Development settings.** Vite’s dev server and embedded `ReloadBundleOnChange` bypass the render cache. Test with built assets.
 
 ## Render-behind
@@ -75,21 +75,70 @@ o.Ssr.Cache.PrewarmPaths.Add("/pricing");
 o.Ssr.Cache.PrewarmPaths.Add("/pricing?currency=EUR");
 ```
 
-When the app starts, it requests those two pages anonymously through your ASP.NET Core pipeline. Your endpoint runs, the server renders the page and the cache saves the result. A warmup request waits for a render on a miss even with render-behind enabled. It skips rendering if caching is off for that response.
+After startup, each URL gets an anonymous, cookie-free HTML GET in a fresh request scope through your ASP.NET Core pipeline. The endpoint and shared props run under the usual prop-cache rules. On a miss, the request waits for a render even with render-behind enabled. It skips rendering if caching is off for that response.
 
-Use real URLs, not route patterns. Don’t prewarm a dashboard that redirects anonymous visitors to sign-in. Visitors can arrive before warmup finishes. If HTML is essential, use `Required` on the route as well.
+Use concrete app-relative paths with an optional query and no fragment. Include the mount’s path prefix. Don’t prewarm a dashboard that redirects anonymous visitors to sign-in. Visitors can arrive before warmup finishes. If HTML is essential, use `Required` on the route as well.
 
 ### Why did the first customer still miss?
 
-A warmup request uses the server’s own address, such as `http://[::]:8080`. It doesn’t pass through your public proxy. If you build a canonical URL from `Request.Host` or `Request.Scheme`, warmup and real visitors may get different head tags and therefore different page JSON. Nothing failed, so you won’t see an error.
+The request runs in process, so it never passes through your proxy. By default it uses a server listener, which might be `http://[::]:8080`. Behind a proxy, set `o.Ssr.Cache.PrewarmOrigin = new Uri("https://example.com");` on the mount and [forward the public scheme and host](/docs/deploying#forwarded-headers) for real traffic. Put the path and query in `PrewarmPaths`, not the origin.
 
-Use a configured public origin for canonical and social links. Then request the same URL anonymously after startup. Look for `inertia.ssr.reason=cache` in [SSR outcomes](/docs/ssr-diagnostics#observability). The default cache belongs to one app instance. Another instance needs its own warmup or a shared cache store.
+Request the same URL anonymously after startup. Look for `inertia.ssr.reason=cache` in [SSR outcomes](/docs/ssr-diagnostics#observability). An internal request feature bypasses both lookup and storage in the Inertia output policies. Sending `X-Inertia-Prewarm: 1` from a browser cannot trigger that bypass or force a refresh.
 
 ### When warmup runs
 
-Startup warmup runs two anonymous HTML requests at a time with `X-Inertia-Prewarm: 1`. It waits up to 60 seconds for managed Node.js or Bun processes and embedded engines. If you run an external renderer, have it ready before the app starts. Redirects and failed paths are logged.
+By default, `PrewarmPaths` runs **once per startup**. The app waits up to 60 seconds for managed processes and embedded engines before the pass. Have external renderers ready at startup. Warming a URL doesn’t [warm every JavaScript worker](/docs/embedded-ssr#worker-warmup).
 
-To warm pages again after clearing the cache, inject `IInertiaSsrPrewarmer` and call `WarmAsync(["/pricing", "/pricing?currency=EUR"], cancellationToken)`.
+For a one-off pass after startup, inject `IInertiaSsrPrewarmer prewarmer`. `WarmAsync` uses the default mount’s origin setting and visits two distinct paths at a time. A fresh hit doesn’t restart the clock.
+
+```csharp
+await prewarmer.WarmAsync(["/pricing", "/pricing?currency=EUR"], cancellationToken);
+```
+
+### Renew without visitor traffic
+
+Keep the two paths above. On the pricing endpoint, use `.WithSsrCache(TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(5))`. Then add these settings inside `AddInertia`:
+
+```csharp
+var cache = o.Ssr.Cache;
+cache.AutoPrewarm = true;
+cache.RefreshAhead = TimeSpan.FromSeconds(30);
+cache.RefreshJitter = TimeSpan.FromSeconds(5);
+cache.RewarmAfterClear = true;
+cache.PrewarmConcurrency = 2; // set on the default mount
+```
+
+If the store confirms a write at noon, the next visit is due between **12:09:25 and 12:09:30**. The random extra lead spreads requests out. Total lead is capped at half the response’s fresh lifetime. With `RefreshAhead` at zero, renewal starts at expiry, jitter is ignored and a visitor can still miss while rendering.
+
+The scheduler rechecks the backing store after claiming the work. A newer fresh hit supplies its own deadline, including one left by another instance. Otherwise a due visit renders again even when the JSON is unchanged and still fresh. A confirmed replacement at 12:09:29 is fresh until 12:19:29. Changed JSON gets a different key.
+
+If renewal fails, the original matching page stays usable until 12:15 unless evicted or cleared. A successful HTTP response alone doesn’t confirm storage. Automatic retries back off independently per target with jitter up to one minute. Redirects, disabled caching, wrong mounts and other ineligible responses are checked again after five minutes. Check [prewarm status and readiness](/docs/ssr-diagnostics#prewarm-readiness) for each URL.
+
+One host scheduler wakes for the earliest deadline. It keeps timing and result data per distinct mount, origin and exact URL, without retaining requests or page bodies. Manual calls and visitor URLs never add targets. Disabled SSR or an empty list creates no schedule.
+
+`PrewarmConcurrency` limits configured visits across mounts. Each attempt has a 30-second budget, respects renderer and pending-byte limits and is cancelled on shutdown. The renderer queue prioritizes visitors but gives waiting background work a turn after eight foreground grants. A running render can still delay a visitor on a single worker.
+
+### After a clear or a data change
+
+`RewarmAfterClear` works independently of `AutoPrewarm`. A successful `IInertiaCache.ClearSsrAsync()` queues an immediate pass on the calling host without waiting for renders. Repeated clears coalesce pending work; an older attempt can’t restore the cleared generation. A failed clear doesn’t trigger this pass. Both options default to `false`.
+
+For a price change, invalidate cached data first. New page data already gives the render a new key. A complete output hit can skip the endpoint altogether, and clearing SSR doesn’t evict output. Use a [cache dependency](/docs/deploying#invalidate-related-entries) to invalidate tagged props and output together and queue a visit.
+
+### Coordinate multiple instances
+
+Private memory caches warm independently. With a shared [Redis](/docs/redis) or [PostgreSQL](/docs/postgres-cache) store, opt in on each host:
+
+```csharp
+builder.Services.AddInertiaDistributedPrewarm(); // 30-second lease
+```
+
+Before visiting the endpoint, a host claims a lease within the store namespace for the render revision, mount, origin and exact path with query. Peers can reuse the confirmed deadline. If the owner stops, another host can take over after expiry. The store checks the lease token and clear generation together before accepting a write, so a late owner can’t overwrite the replacement.
+
+This registration requires `IInertiaCoordinatedCacheStore` and fails startup with private memory or an unsupported store. Redis Cluster requires a shared hash tag in the key prefix. Manual `WarmAsync` calls don’t acquire scheduler leases.
+
+## One-off URLs
+
+Use `.WithoutSsrCache()` for pages unlikely to repeat. By default the first fill is stored. To try second-visit admission for selected requests, set `o.Ssr.Cache.AdmitOnRepeat = http => http.Request.Path.StartsWithSegments("/search");`. This can save memory on one-offs but cost both renders for URLs visited exactly twice. Prewarming, refreshes, joined demand and render-behind bypass the filter.
 
 ## Background memory budget
 

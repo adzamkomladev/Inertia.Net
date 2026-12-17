@@ -119,6 +119,21 @@ form.setValidationTimeout(3000)
 
 `Precognition-Validate-Only` selects which errors the server returns, by field. Nested paths work too. A precognitive request still runs the validator, so keep database rules cheap. Validate on blur for login and payment forms. This avoids showing an error while the user is still typing. `setValidationTimeout(3000)` raises the debounce interval for expensive rules. It is not the HTTP deadline.
 
+## Skip unrelated rules
+
+By default, `Precognition-Validate-Only` filters the errors returned, not the work a validator does. In 1.14.0, use `ShouldValidate` **inside the validator** to skip an expensive check. For example, guard an email lookup with `InertiaPrecognition.ShouldValidate(request, "email")`. A rule comparing two dates must name both:
+
+```csharp
+if (InertiaPrecognition.ShouldValidate(request, "startDate", "endDate"))
+{
+    ValidateDateRange(input);
+}
+```
+
+The rule runs if either field is selected. Parent and child paths match in both directions. Use client names, or pass JSON metadata to resolve CLR names and aliases: `InertiaPrecognition.ShouldValidate(request, AppJsonContext.Default.OrderInput, "Items[0].Email")`.
+
+The helper returns `true` for normal submits, endpoints without `InertiaPrecognitionMetadata`, an unrestricted validation request or a rule with no declared fields. Leave rules with unknown dependencies unconditional. Never gate authorization on client-supplied field names.
+
 ## Antiforgery and authorization
 
 `UseInertiaAntiforgery()` validates precognitive POSTs like other unsafe requests. The Inertia client sends the token automatically. Authorization middleware runs before endpoint filters, so protected forms validate only for authorized users.

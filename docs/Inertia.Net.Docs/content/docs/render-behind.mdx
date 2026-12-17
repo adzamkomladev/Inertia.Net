@@ -109,6 +109,10 @@ A crawler can be Maya. With `Preferred` and render-behind on, the first response
 
 For a SaaS pricing page, start with ordinary caching and prewarming. A public booking page that customers reach from a direct link can be a better candidate for render-behind if its data repeats. A private dashboard with different data for every customer rarely benefits: you could render a copy in the background that nobody ever uses.
 
+## Combining with output caching
+
+In 1.14.0 the [Inertia output policies](/docs/deploying#output-caching) skip the temporary shell, SSR fallbacks and stale responses. The next request can reach the endpoint and find the completed render. A proxy or custom output policy can still cache the shell independently. Internal [prewarm visits](/docs/ssr-cache#prewarm) bypass Inertia output caching and wait for a render on a miss.
+
 ## Check it in your browser
 
 1. Build the client and server bundles, stop Vite, and run the app. Use the ten-minute example above without prewarming. Open a new URL such as `/pricing?test=1` directly so there’s no saved copy for it.

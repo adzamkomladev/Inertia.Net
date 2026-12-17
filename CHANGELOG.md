@@ -7,6 +7,23 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-16
+
+### Added
+
+- Automatic SSR renewal before expiry and after clears, distributed leases for Redis and PostgreSQL, render revisions, readiness diagnostics and targeted renderer warmup. Fixed pools remain the default; adaptive embedded pools are experimental.
+- Opt-in compressed public output caching, dependency invalidation, active prop renewal and revision checks for unchanged data.
+- Prop work diagnostics, deferred visit assertions, typed reload paths, page preloads, field selection for Precognition and compiled EF Core cursor paging.
+
+### Fixed
+
+- Temporary SSR shells and fallbacks no longer enter Inertia output caches. Nested cached props honor their cache and local admission checks the tag set. Coordinated writes reject invalidated generations.
+- SSE replay batches writes. Each stream now limits queued bytes as well as event count.
+
+### Upgrading
+
+Update all Inertia.Net packages together. During mixed-version deployments disable local copies on older readers. New readers can serve legacy shared props without admitting them locally; old readers miss on new entries. Use a distinct `RenderRevision` for each SSR bundle, including when page JSON stays identical. Evict old output entries separately from the SSR cache. Review the 4 MiB `MaxQueuedBytes` default if streams carry large events. Stream lifetime remains unlimited by default.
+
 ## [1.13.8] - 2026-12-13
 
 No wire-format or protocol change. Response bytes are unchanged.

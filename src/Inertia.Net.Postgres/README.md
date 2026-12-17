@@ -6,7 +6,7 @@ the database you already have. It can publish inside your transaction, so client
 Native AOT compatible.
 
 ```sh
-dotnet add package Inertia.Net.Postgres
+dotnet add package Inertia.Net.Postgres --version 1.14.0
 ```
 
 ## Cache store
@@ -39,7 +39,13 @@ builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Confi
 
 With `AddInertiaPostgresCache`, the first write and every 1,024 successful writes after it signal a coalesced background sweep of at most 4,096 expired rows. Replicas use a nonblocking advisory lock on the table; writes do not wait for cleanup. If maintenance is handled separately, set `AutoRemoveExpired = false`. Reads still ignore expired rows.
 
-## Setup
+### Coordinate SSR renewal across replicas
+
+With the PostgreSQL cache registered, add `builder.Services.AddInertiaDistributedPrewarm()` to coordinate scheduled visits. The cache table also holds the leases and freshness records; no extra table or live backplane is required. The default lease lasts 30 seconds. A worker that loses its lease cannot publish its render under that lease.
+
+Configure `o.Ssr.Cache.PrewarmPaths` and set `o.Ssr.Cache.AutoPrewarm = true` for recurring renewal. Use the same public `PrewarmOrigin` and `RenderRevision` across replicas of a build. See [SSR caching](https://inertia-dotnet.temtem.dev/docs/ssr-cache).
+
+## Live backplane setup
 
 ```csharp
 // Web app: a transport, then the backplane.

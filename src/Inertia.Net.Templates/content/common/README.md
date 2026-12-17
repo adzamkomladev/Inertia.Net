@@ -1,6 +1,6 @@
 # InertiaStarter
 
-An ASP.NET Core Minimal API app with an Inertia.js v3 client, built on [Inertia.Net](https://inertia-dotnet.temtem.dev/).
+An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.0 with an Inertia.js client (`^3.11.0` in `package.json`).
 
 ## Run it
 
@@ -25,6 +25,8 @@ dotnet watch       # http://localhost:5180
 While Vite runs it writes `wwwroot/hot`, and the app serves the pages through it. To run Vite in a terminal of your own instead,
 start it first (the app then leaves it alone) or remove `o.Vite.StartDevServer = true` from `Program.cs`. For production, run the build command from
 your row to write `wwwroot/build`, then publish with `dotnet publish -c Release`.
+
+Open `/todos` and inspect the network requests. The first response includes the list. A partial reload fetches the deferred `stats` without running the list loader again. In `Program.cs`, `InertiaPropType` on `TodosPage` tells the TypeScript generator what each loader returns.
 
 To add a page, run `dotnet new inertia-page --component Users/Index` here (add `--framework vue` or `--framework svelte` for those
 clients). It writes the page record `UsersIndexPage.cs` and `ClientApp/pages/Users/Index`, typed from the record. Then add

@@ -23,6 +23,24 @@ are unavailable. Keep the read API private, because recorded entries can include
 
 The starter enables recording in Development. To add recording to an existing app, use the setup below.
 
+## Find unnecessary work
+
+Open the recorded entry for a [partial reload](/docs/partial-reloads). Under `propWork`, check the prop path, `included`, `reason`, `input` and `loaders`. A skipped loader should have zero calls. A skipped eager value may have already run a database query before the adapter saw it. Move that query inside `Prop(...)` and compare the next visit.
+
+`layer` and `outcome` describe cache work. `durationMs` records elapsed work, and `bytes` is present when the serialized size is known. Sensitive paths are omitted. `propWorkTruncated` indicates that the bounded report is incomplete. Use [visit assertions](/docs/testing#measure-a-whole-visit) to check a page together with its deferred requests.
+
+To warn about oversized JSON in Development, configure the recorder instead of calling the parameterless registration below:
+
+```csharp
+builder.Services.AddInertiaDevTools(o =>
+{
+    o.FullPageBudgetBytes = 128 * 1024;
+    o.PartialPageBudgetBytes = 16 * 1024;
+});
+```
+
+These are example limits in UTF-8 bytes before compression. Both default to `null`. Crossing a limit logs a warning without changing the response.
+
 ## Enable DevTools
 
 ```csharp

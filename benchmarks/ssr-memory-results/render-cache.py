@@ -38,6 +38,23 @@ def pinned(command, cpus):
     return ["taskset", "--cpu-list", ",".join(map(str, cpus)), *command]
 
 
+def cpu_split(cpus, app, driver):
+    """Choose disjoint sets from the CPUs allowed by the host/container."""
+    if app is None and driver is None:
+        app = len(cpus) // 2
+        driver = len(cpus) - app
+    if app is None or driver is None or min(app, driver) < 1:
+        raise ValueError("Specify both --app-vcpus and --driver-vcpus as positive integers")
+    if app + driver > len(cpus):
+        raise ValueError(f"Requested {app} app + {driver} driver vCPUs, but only {len(cpus)} are available")
+    return cpus[:app], cpus[app:app + driver]
+
+
+def verify_affinity(pid, cpus):
+    if os.sched_getaffinity(pid) != set(cpus):
+        raise RuntimeError(f"Unexpected CPU affinity for process {pid}; expected {cpus}")
+
+
 def port_range(count):
     """Reserve a consecutive block for all renderer listeners and the app."""
     # A health check can take a not-yet-started worker's port as its source port
@@ -98,15 +115,20 @@ def ready(check, child):
     raise RuntimeError(f"Readiness failed (process exit: {child.poll()})")
 
 
+def child_pids(pid):
+    children = set()
+    for thread in (Path("/proc") / str(pid) / "task").iterdir():
+        try:
+            children.update(map(int, (thread / "children").read_text().split()))
+        except FileNotFoundError:
+            pass
+    return children
+
+
 def rss(pid):
     try:
         proc = Path("/proc") / str(pid)
-        children = set()
-        for thread in (proc / "task").iterdir():
-            try:
-                children.update((thread / "children").read_text().split())
-            except FileNotFoundError:
-                pass
+        children = child_pids(pid)
         status = (proc / "status").read_text().splitlines()
         return next(int(line.split()[1]) for line in status if line.startswith("VmRSS:")) + sum(rss(child) for child in children)
     except (FileNotFoundError, ProcessLookupError, StopIteration):
@@ -144,7 +166,7 @@ def visit(base, path, deferred=False):
     return elapsed, body
 
 
-def run(host, driver, renderer, cache, workload, workers, server_cpus, driver_cpus):
+def run(host, driver, renderer, cache, workload, workers, server_cpus, driver_cpus, seconds):
     path, todo_rows = workload
     name, _, layout = renderer.partition("-")
     ssr_port = port_range(workers + 1)
@@ -235,23 +257,41 @@ def run(host, driver, renderer, cache, workload, workers, server_cpus, driver_cp
         # Throughput runs after the sequential visits. Uncached mode keeps rendering; the cached modes serve the entry
         # filled by the first visit or by startup prewarm. No --expect: /__metrics verifies the SSR outcome instead of
         # capturing every response body, which would make the client copy the 1,000-row HTML on every request.
+        for pid in pids:
+            verify_affinity(pid, server_cpus)
+        if layout == "managed":
+            children = child_pids(app.pid)
+            if len(children) != workers:
+                raise RuntimeError(f"Expected {workers} managed renderer processes, found {len(children)}")
+            for pid in children:
+                verify_affinity(pid, server_cpus)
         # A slow render needs a longer window to collect about 40 completions for a stable rate.
-        load_seconds = max(LOAD_SECONDS, math.ceil(40 * median(repeat_ms) / 1000))
+        load_seconds = max(seconds, math.ceil(40 * median(repeat_ms) / 1000))
         before = outcomes()
-        result = json.loads(subprocess.check_output(
-            pinned([*driver, "load", base + path, "--connections", str(LOAD_CONNECTIONS), "--rate", "0",
-                    "--warmup", str(LOAD_WARMUP_SECONDS), "--seconds", str(load_seconds)], driver_cpus),
-            env=dict(os.environ, DOTNET_gcServer="0"), text=True, timeout=60 + load_seconds))
+        # The driver inherits the controller's CPU set. Check the actual process before accepting a trial.
+        command = [*driver, "load", base + path, "--connections", str(LOAD_CONNECTIONS), "--rate", "0",
+                   "--warmup", str(LOAD_WARMUP_SECONDS), "--seconds", str(load_seconds)]
+        with subprocess.Popen(command, env=dict(os.environ, DOTNET_gcServer="0"), stdout=subprocess.PIPE, text=True) as load:
+            try:
+                verify_affinity(load.pid, driver_cpus)
+                stdout, _ = load.communicate(timeout=60 + load_seconds)
+            finally:
+                if load.poll() is None:
+                    load.kill()
+            if load.returncode:
+                raise subprocess.CalledProcessError(load.returncode, command)
+            result = json.loads(stdout)
         after = outcomes()
-        measured = result["rps"] * load_seconds
-        if (not result["rps"] or result["errors"] or after.get(counter, 0) - before.get(counter, 0) < measured * 0.95
+        if (not result["completed"] or result["errors"] or after.get(counter, 0) - before.get(counter, 0) != result["totalResponses"]
                 or set(after) != set(before)
                 or any(after[k] != before[k] for k in before if k != counter)):
             raise RuntimeError(f"Invalid throughput load at {path}: {result}, {before} -> {after}")
 
-        return dict(path=path, todo_rows=todo_rows, workers=workers, bytes=len(body), first_bytes=len(first_body), first_ms=first_ms,
+        return dict(app_vcpus=len(server_cpus), driver_vcpus=len(driver_cpus),
+                    path=path, todo_rows=todo_rows, workers=workers, bytes=len(body), first_bytes=len(first_body), first_ms=first_ms,
                     repeat_p50_ms=median(repeat_ms), rps=result["rps"], ready_ms=ready_ms, ready_mib=ready_mib,
-                    peak_mib=max(initial_samples))
+                    peak_mib=max(initial_samples), completed=result["completed"], seconds=result["seconds"],
+                    load_p50_ms=result["p50Ms"], load_p95_ms=result["p95Ms"], load_p99_ms=result["p99Ms"])
 
 
 def main():
@@ -261,19 +301,32 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--first-round", default=1, type=int, help="starting round number for parallel trials")
     parser.add_argument("--rounds", default=3, type=int)
-    parser.add_argument("--workers", type=int, nargs="+", default=list(WORKERS), choices=WORKERS)
+    parser.add_argument("--seconds", default=LOAD_SECONDS, type=int, help="minimum measured seconds per load (default: 5)")
+    parser.add_argument("--workers", type=int, nargs="+", default=list(WORKERS), choices=(1, 2, 4, 6, 8, 10))
     parser.add_argument("--workload", action="append", choices=[path for path, _ in WORKLOADS])
+    parser.add_argument("--build", choices=["jit", "aot"], help="limit the host build; the load driver always uses JIT")
+    parser.add_argument("--app-vcpus", type=int, help="CPUs shared by the app and renderers (default: half)")
+    parser.add_argument("--driver-vcpus", type=int, help="separate CPUs for the load driver (default: remaining half)")
     args = parser.parse_args()
+    if min(args.rounds, args.first_round, args.seconds) < 1:
+        parser.error("Round numbers, counts and load duration must be positive")
     driver = ["dotnet", str(args.jit.resolve())]
     cpus = sorted(os.sched_getaffinity(0))
-    server_cpus, driver_cpus = cpus[:len(cpus) // 2], cpus[len(cpus) // 2:]
-    if not server_cpus or not driver_cpus:
-        raise RuntimeError("The benchmark needs at least two CPUs for separate server and client affinity")
+    try:
+        server_cpus, driver_cpus = cpu_split(cpus, args.app_vcpus, args.driver_vcpus)
+    except ValueError as error:
+        parser.error(str(error))
+    print(f"App and renderers: {server_cpus}; load driver: {driver_cpus}", flush=True)
+    os.sched_setaffinity(0, driver_cpus)
+    verify_affinity(0, driver_cpus)
     builds = {"jit": driver, "aot": [str(args.aot.resolve())]}
+    if args.build:
+        builds = {args.build: builds[args.build]}
     workloads = tuple(workload for workload in WORKLOADS if not args.workload or workload[0] in args.workload)
     with args.output.open("w", newline="") as output:
-        columns = ("round", "renderer", "build", "cache", "path", "todo_rows", "workers", "bytes", "first_bytes",
-                   "first_ms", "repeat_p50_ms", "rps", "ready_ms", "ready_mib", "peak_mib")
+        columns = ("round", "app_vcpus", "driver_vcpus", "renderer", "build", "cache", "path", "todo_rows", "workers", "bytes", "first_bytes",
+                   "first_ms", "repeat_p50_ms", "rps", "ready_ms", "ready_mib", "peak_mib",
+                   "completed", "seconds", "load_p50_ms", "load_p95_ms", "load_p99_ms")
         writer = csv.DictWriter(output, fieldnames=columns, lineterminator="\n")
         writer.writeheader()
         for round_number in range(args.first_round, args.first_round + args.rounds):
@@ -282,7 +335,7 @@ def main():
                 order.reverse()
             for workload, workers, renderer, build, cache in order:
                 print(round_number, workload[0], workers, renderer, build, cache, flush=True)
-                row = run(builds[build], driver, renderer, cache, workload, workers, server_cpus, driver_cpus)
+                row = run(builds[build], driver, renderer, cache, workload, workers, server_cpus, driver_cpus, args.seconds)
                 rounded = {key: round(value, 3) if isinstance(value, float) else value for key, value in row.items()}
                 writer.writerow(dict(round=round_number, renderer=renderer, build=build, cache=cache, **rounded))
                 output.flush()

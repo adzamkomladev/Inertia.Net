@@ -1,6 +1,6 @@
 # Inertia.Net
 
-> Inertia.Net is a .NET 10 and .NET 11 server adapter for Inertia.js v3. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
+> Inertia.Net 1.14.0 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.11.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
 
 Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt. Agent conventions: https://inertia-dotnet.temtem.dev/docs/ai-agents.
 
@@ -14,6 +14,7 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 - [Quick start](https://inertia-dotnet.temtem.dev/docs/quick-start): Add Inertia.Net to an ASP.NET Core app, create the root template and render your first page.
 - [AI agents](https://inertia-dotnet.temtem.dev/docs/ai-agents): Give coding agents the context and conventions they need to build Inertia.Net pages correctly.
 - [Learn from Kitchen Sink](https://inertia-dotnet.temtem.dev/docs/kitchen-sink): Explore the official Inertia.js v3 demo, then use the same ideas in ASP.NET Core.
+- [Feature guide](https://inertia-dotnet.temtem.dev/docs/features): Find the right Inertia.Net feature for a page, a form, a slow query, a live dashboard or a public site.
 
 ## Essentials
 
@@ -53,7 +54,7 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 - [Caching and prewarming](https://inertia-dotnet.temtem.dev/docs/ssr-cache): Save the HTML for a public page, decide how long to reuse it and prepare it before customers arrive.
 - [Render-behind](https://inertia-dotnet.temtem.dev/docs/render-behind): See what the first visitor gets when there’s no saved HTML, how Vue displays the price and when to leave RenderBehind off.
 - [Failures and monitoring](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics): Diagnose client fallbacks, queue pressure and renderer outages.
-- [SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks): Compare caching, prewarming and render-behind on the same React page. See what the first visitor gets and what the server spends at startup.
+- [SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks): Select app and load-driver vCPUs, then compare caching, prewarming and render-behind on the same React page.
 
 ## Production
 

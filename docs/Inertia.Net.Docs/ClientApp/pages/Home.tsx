@@ -54,7 +54,9 @@ const included = [
   ['Minimal APIs, MVC and FastEndpoints', '/docs/pages-and-responses'],
   ['Validation errors and Precognition', '/docs/validation-and-errors'],
   ['Deferred, merged, once and infinite-scroll props', '/docs/props'],
-  ['Server-side rendering on Node or Bun', '/docs/server-side-rendering'],
+  ['Live props over SSE or SignalR', '/docs/live-props'],
+  ['SSR with QuickJS, V8, Node.js or Bun', '/docs/server-side-rendering'],
+  ['Caching, prewarming and render-behind', '/docs/ssr-cache'],
   ['Vite dev server, manifests and prefetching', '/docs/vite-integration'],
   ['CSRF, flash data and encrypted history', '/docs/csrf-and-antiforgery'],
   ['Generated TypeScript types', '/docs/typescript'],
@@ -141,7 +143,7 @@ export default function Home() {
                 </Link>
               </div>
               <div className="mt-6">
-                <InstallCommand command="dotnet new install Inertia.Net.Templates" />
+                <InstallCommand command="dotnet new install Inertia.Net.Templates@1.14.0" />
               </div>
             </div>
             <CodePreview />
@@ -213,7 +215,7 @@ export default function Home() {
           <div>
             <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Ready for production</h2>
             <p className="mt-3 leading-7 text-muted-foreground">
-              The adapter covers the whole Inertia v3 protocol and the parts a real app needs around it.
+              Explore the <Link className="font-medium text-primary hover:underline" href={routes.docs.show.url('features')}>feature guide</Link> for Inertia.js 3.11.0, from the first form submission to a live dashboard.
             </p>
           </div>
           <ul className="grid gap-x-8 sm:grid-cols-2">

@@ -210,6 +210,53 @@ var page = await response.AssertInertiaAsync(p => p.PageJsonAtMost(32 * 1024)
 
 The budget measures the original UTF-8 page JSON on both initial HTML and JSON visits. The HTML shell, SSR markup and HTTP compression do not count.
 
+## Measure a whole visit
+
+Moving a large prop into a deferred group makes the first response smaller. To see what the browser still has to download, use `MeasureVisitAsync` from `Inertia.Net.Testing` 1.14.0:
+
+```csharp
+var page = await (await client.InertiaGetAsync("/dashboard")).GetInertiaPageAsync();
+var visit = await page.MeasureVisitAsync(client);
+visit.PageJsonAtMost(96 * 1024)
+     .PropJsonAtMost("navigation", 8 * 1024);
+```
+
+The helper measures the starting page once, then sends one partial request per advertised deferred group, sequentially. `visit.Responses` starts with `Group == null`. Each response lists `PageJsonBytes`, `PropJsonBytes` and `RepeatedProps` (same top-level name and byte-identical value as an earlier response). Visit budgets count every delivery. `visit.ToString()` summarizes the responses without printing values.
+
+To count work too, reset your test counters before the initial GET. Replace the measurement call above with:
+
+```csharp
+var visit = await page.MeasureVisitAsync(client,
+    queries: group => queryCounter.ReadAndReset(),
+    loaders: group => loaderCounter.ReadAndReset());
+```
+
+The callbacks run after each response, including the starting page. Supply your own isolated counters, for example an EF Core command interceptor. `visit.Queries` and `visit.Loaders` are null without their respective callbacks.
+
+## Diagnose large responses
+
+For warnings while developing, set separate thresholds on the [DevTools recorder](/docs/devtools):
+
+```csharp
+builder.Services.AddInertiaDevTools(o =>
+{
+    o.FullPageBudgetBytes = 64 * 1024;
+    o.PartialPageBudgetBytes = 16 * 1024;
+});
+```
+
+These are per-response Development warnings. They don't reject a response. Inspect [prop work](/docs/partial-reloads#check-selectors-and-skipped-work) for the individual paths, even when the response body was too large to retain.
+
+Without DevTools, subscribe to the `Inertia.Net` meter. `inertia.props.decisions`, `inertia.props.loaders`, `inertia.props.duration` (seconds) and `inertia.props.size` (UTF-8 bytes) group work without prop names. Parent sizes include children, so don't sum them to estimate page size. For delayed renewals, compare `inertia.cache.refresh.lag` (seconds waiting for a worker), `inertia.cache.refresh.active` and `inertia.cache.refresh.dropped`.
+
+For cache investigations, filter on `inertia.cache.kind=prop`:
+
+| Question | Instruments |
+|---|---|
+| Are entries being stored and reused? | `inertia.cache.stores` by outcome, `inertia.cache.rejected` (bytes), `inertia.cache.retained` (estimated bytes) and `inertia.cache.evicted.unused` |
+| How much data comes back from the store? | `inertia.cache.transferred` (encoded bytes) and `inertia.cache.decoded` (decoded bytes) |
+| Are requests waiting on the same work? | `inertia.cache.joined`, `inertia.cache.waiters` and `inertia.cache.producer.retries` |
+
 ## Test a visit with retained once props
 
 ```csharp

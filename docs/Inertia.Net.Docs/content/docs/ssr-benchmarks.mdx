@@ -1,6 +1,6 @@
 ---
 title: SSR benchmarks
-description: Compare caching, prewarming and render-behind on the same React page. See what the first visitor gets and what the server spends at startup.
+description: Select app and load-driver vCPUs, then compare caching, prewarming and render-behind on the same React page.
 section: Server-side rendering (SSR)
 order: 8
 ---
@@ -11,11 +11,28 @@ Try **Prewarm** and watch the first visit change. Then switch **Measure** to **S
 
 <SsrBenchmarks />
 
-These are recorded GitHub Actions measurements. Changing a setting selects another trial, not a prediction or a live load test. Each number is the median of three trials. Small differences can be run-to-run noise.
+Each number is the median of three recorded trials. The controls only offer combinations we measured. Small differences can be run-to-run noise.
+
+### Choose the CPU budget
+
+The first number is the number of vCPUs **shared by ASP.NET Core and all its renderers**. The second is reserved by the benchmark for the controller and load driver. A worker is a JavaScript engine thread or process. Four workers can share two vCPUs; they don't get two each.
+
+| vCPUs | Where it ran | What you can compare |
+|---|---|---|
+| 2 app + 2 driver | GitHub Actions, December 14 | Home and 25, 100 or 1,000 todos. 1, 4 or 10 workers. JIT or Native AOT. |
+| 6 app + 2 driver | Linux VM, December 16–17 | Home and 25, 100 or 1,000 todos. 1, 4 or 10 workers. JIT or Native AOT. Includes latency under load. |
+
+Compare cache settings **within a run**. Hardware, runtime versions and the throughput counting method differ across runs. Switching from 2 to 6 app vCPUs doesn't isolate the effect of adding CPUs.
+
+### What changed on the first visit?
+
+On Inertia.Net 1.14.0 with **6 app + 2 driver** vCPUs, four workers and Native AOT, the first public visit to 25 todos took **25.16 ms** with an empty HTML cache and **3.27 ms** after prewarming on embedded V8. On QuickJS the corresponding medians were **16.30 ms** and **3.51 ms**. Both cases returned the full 22,853-byte page.
+
+Try the same settings with 1,000 todos. On embedded V8 the medians were **63.75 ms** and **4.74 ms**. Startup paid for the initial render. This measures a prewarmed URL, not automatic renewal or adaptive worker sizing.
 
 ### Where did the time go?
 
-Choose **25 todos**, **1 worker**, **JIT** and look at **QuickJS**. In this run, the first visitor waited **86.21 ms** with caching alone. With prewarming, that request took **2.96 ms**, but startup went from **278.52 ms to 362.07 ms**. The app spent about 84 ms more getting ready so the visitor waited about 83 ms less.
+Choose **2 app + 2 driver**, **25 todos**, **1 worker**, **JIT** and look at **QuickJS**. In this run, the first visitor waited **86.21 ms** with caching alone. With prewarming, that request took **2.96 ms**, but startup went from **278.52 ms to 362.07 ms**. The app spent about 84 ms more getting ready so the visitor waited about 83 ms less.
 
 With render-behind instead of prewarming, the first response took **64.39 ms**. It sent **5.81 KiB** of page data and surrounding HTML instead of the **22.32 KiB** rendered document. The browser still had to draw the list. Switching on both features gave **2.94 ms** and the full document. The 0.02 ms difference from prewarming alone is too small to draw a conclusion from.
 
@@ -38,10 +55,11 @@ To see the difference between the last two rows, select **Cache + render-behind*
 ## Read the measurements
 
 - **First visit** times the first public request through the entire response, including the work to load the page data. It excludes startup. A quick response without HTML can still take longer to display on a phone.
-- **Repeat visit** is the median of seven more full page loads. With caching on, they start after the saved HTML is available. They don’t measure visitors racing the background render.
-- **Throughput** counts completed requests per second under load. With caching off, every request renders. All four cached setups serve hits here, so differences between them don’t measure how quickly they fill the cache.
+- **Early repeat visit** is the median of seven more sequential page loads. An uncached request may be the first render on a different worker. With caching on, repeats start after the saved HTML is available. They don’t measure visitors racing the background render or latency under load.
+- **Throughput** measures successful requests per second under load. The 6+2 run counts responses completed in the timed window, including requests already in flight at its start. The earlier 2+2 run counted only requests that also started in the window. That can omit up to 16 responses per trial and matters most for slow uncached pages. With caching off, every request renders. All four cached setups serve hits here.
+- **Latency under load** is available for 6+2. In each trial, 50%, 95% or 99% of timed responses completed within the corresponding p50, p95 or p99. The chart shows the median of the three trial percentiles. Each setup is driven as fast as it can go, so the request rates can differ.
 - **Startup to ready** runs from .NET process launch until the app answers the metrics request and any prewarm finishes. Separate sidecars start before this clock. Managed processes start inside it.
-- **Peak memory** adds the resident memory of the .NET host and renderer processes, sampled every 50 ms from app launch through the sequential visits. It includes prewarming and excludes the load test.
+- **Peak memory before load** adds the resident memory of the .NET host and renderer processes, sampled every 50 ms from app launch through the sequential visits. It includes prewarming and excludes the load test.
 - **First response size** measures the document body in KiB. It excludes JavaScript, stylesheets and other downloads. Render-behind still sends the page data.
 
 These are full page loads, not Inertia link visits. The probe uses the same URL and data, an in-memory cache lasting one hour when enabled, and no stale period. It doesn’t measure cache expiry, database latency, JavaScript download time or browser rendering.
@@ -52,10 +70,10 @@ The same React bundle runs inside ASP.NET Core with V8 or QuickJS, or over local
 
 The [December 14, 2026 run](https://github.com/adzamkomladev/Inertia.Net/actions/runs/49328529766) used Ubuntu 26.04 x64 runners with four vCPUs, .NET 10, Node.js 26.15.0 and Bun 1.4.4. CPU models varied across runners.
 
-Each route and round gets its own GitHub-hosted Linux runner. All six renderers, three worker counts, two .NET builds and five cache settings run on that runner. The app and renderer share half the available CPUs. The load client uses the other half. Compare settings on the same page because hardware and load vary across runners.
+Each route and round in the 2+2 run used its own runner. The 6+2 run used a single eight-vCPU Linux x64 VM with .NET 10, Node.js 26.15.0 and Bun 1.4.5. The benchmark pinned the app and renderers to CPUs 0–5, and the controller and load driver to 6–7. Its CSV includes the timed completion count and p50, p95 and p99 latency under load.
 
 Each trial starts a fresh app in `Preferred` mode. The probe checks the first response, the SSR outcome counters, rendered row counts and repeat responses. For a render-behind miss, an extra untimed request confirms that HTML is cached. A fallback caused by an error fails the trial.
 
 The load test uses 16 keep-alive connections, two seconds of warmup and at least five measured seconds. Slow routes get more time to target 40 completions. `Ssr.Concurrency.MaxActive` matches the worker count and the queue timeout is 30 seconds. These settings measure a busy renderer, not the library defaults.
 
-[Commands and methodology](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/ssr-memory-results#react-ssr-and-cache-prewarm) · [Raw rounds](https://github.com/adzamkomladev/Inertia.Net/blob/main/benchmarks/ssr-memory-results/render-cache.csv)
+[Commands and methodology](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/ssr-memory-results#react-ssr-and-cache-prewarm) · [2+2 rounds](https://github.com/adzamkomladev/Inertia.Net/blob/main/benchmarks/ssr-memory-results/render-cache.csv) · [6+2 rounds](https://github.com/adzamkomladev/Inertia.Net/blob/main/benchmarks/ssr-memory-results/render-cache-6-2.csv)

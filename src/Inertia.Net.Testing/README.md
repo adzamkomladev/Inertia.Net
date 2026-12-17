@@ -3,7 +3,7 @@
 Test helpers for [Inertia.Net](https://inertia-dotnet.temtem.dev/): Laravel-style fluent assertions over Inertia responses, for any test framework. It parses JSON responses and the first-visit HTML `<script data-page>`, and throws `InertiaAssertionException` when an assertion fails.
 
 ```sh
-dotnet add package Inertia.Net.Testing
+dotnet add package Inertia.Net.Testing --version 1.14.0
 ```
 
 ```csharp
@@ -23,14 +23,14 @@ var deferred = await page.LoadDeferredPropsAsync(client, "sidebar");
 var only = await page.ReloadOnlyAsync(client, "users");
 ```
 
-For form redirects, keep cookies and disable automatic redirects on the client. This example uses the sample's contact form:
-
 Optional file checks use `new AssertableInertia(page, options)`: set `InertiaTestingOptions.EnsurePagesExist = true` and add
 the page folders to `PageDirectories`. The default extensions cover React, Vue and Svelte. `Component(name, false)` skips
 the check; `true` forces it. Without test options, component assertions check names only.
 
 When a response sets `preserveBigIntegers`, ordinary `Where` and `HasFlash` assertions compare `$bigint` markers as integers.
 The raw page remains unchanged; without the flag, an app-authored marker remains an ordinary object.
+
+For form redirects, keep cookies and disable automatic redirects on the client. This example uses the sample's contact form:
 
 ```csharp
 client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
@@ -108,6 +108,19 @@ using var next = await page.VisitWithOncePropsAsync(client, "/other-page");
 ```
 
 The budget measures the original UTF-8 JSON, excluding the HTML shell, SSR markup and compression. The once-prop helper sends the page version and keys whose values the page actually received and still holds; pass a `TimeProvider` to test expiry. Use the same cookie-enabled client.
+
+### Budget a visit including deferred groups
+
+For the samples' Users page, check the combined cost of loading the list and fetching the deferred stats:
+
+```csharp
+using var response = await client.InertiaGetAsync("/users");
+var page = await response.GetInertiaPageAsync();
+var visit = await page.MeasureVisitAsync(client);
+visit.PageJsonAtMost(64 * 1024).PropJsonAtMost("users", 32 * 1024);
+```
+
+`MeasureVisitAsync` counts the existing page, then sends one partial request per deferred group in sequence. `visit.Responses` lists each response's JSON bytes, top-level prop sizes and `RepeatedProps` (same name and byte-identical value seen earlier). The combined budget counts every delivery. Optional `queries` and `loaders` callbacks can read and reset test counters after each response; they receive `null` for the first page and the group name thereafter.
 
 ### Test live form validation
 

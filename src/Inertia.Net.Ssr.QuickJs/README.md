@@ -6,6 +6,12 @@ no Node.js or Bun server to install, start, supervise or call over HTTP, so you 
 compiler, so rendering is usually slower than on Node.js: pair it with the response cache. The
 [Embedded SSR docs](https://inertia-dotnet.temtem.dev/docs/embedded-ssr) explain when to choose it and how it works.
 
+For Inertia.Net 1.14.0 and Inertia.js 3.11.0:
+
+```sh
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.0
+```
+
 The example sets four workers explicitly. The default is half the available processors, bounded to 1–8 workers. Check [worker sizing](https://inertia-dotnet.temtem.dev/docs/embedded-ssr#workers-and-failures), [page modes](https://inertia-dotnet.temtem.dev/docs/ssr-modes) and [render metrics](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics#observability) before tuning.
 
 ```csharp
@@ -75,7 +81,7 @@ Vue (`createSSRApp` with `renderToString` from `vue/server-renderer`) and Svelte
 same, with the same globals. [samples/MinimalApi.React.QuickJs](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples/MinimalApi.React.QuickJs)
 is a complete React app. `dotnet new inertia --ssr-engine quickjs` scaffolds the entry and the Vite config for React, Vue and Svelte.
 
-The 1.13 template builds the classic script with `vite build --mode embedded-ssr` through the main Vite config. The shared render helper revives tagged integers into `bigint` when the page opts into `PreserveBigIntegers`. The scaffold includes Web API shims and `npm run ssr:embedded` to run that same bundle in a Node sidecar. On Linux x64 with glibc 2.39 or later, choose `--ssr-engine v8` to generate the same assets with V8 registered in .NET.
+The template builds the classic script with `vite build --mode embedded-ssr` through the main Vite config. The shared render helper revives tagged integers into `bigint` when the page opts into `PreserveBigIntegers`. The scaffold includes Web API shims and `npm run ssr:embedded` to run that same bundle in a Node sidecar. On Linux x64 with glibc 2.39 or later or Windows x64 or arm64, choose `--ssr-engine v8` to generate the same assets with V8 registered in .NET.
 
 Enable `ReloadBundleOnChange` to use newly built bundles in Development. To debug the embedded renderer, stop the Vite dev server and rebuild with `npx vite build --mode embedded-ssr --watch`. Enable `LogJavaScriptConsole` for bounded JavaScript messages with component context. [Embedded SSR guide](https://inertia-dotnet.temtem.dev/docs/embedded-ssr)
 
@@ -94,6 +100,12 @@ Enable `ReloadBundleOnChange` to use newly built bundles in Development. To debu
 - While the Vite dev server runs, pages render through it, as without this package.
 - If the bundle or the native library is missing, or the bundle does not load within `StartupTimeout` (default 10 seconds),
   startup logs it and pages render on the client (`Preferred`); with `SsrMode.Required` startup fails.
+
+## Warm and size workers
+
+Set `o.Ssr.WorkerWarmupPath = "/"` inside `AddInertia` to exercise each new QuickJS runtime with an anonymous page. This discards the HTML. To save rendered pages for visitors, configure [SSR cache prewarming](https://inertia-dotnet.temtem.dev/docs/ssr-cache) separately.
+
+Fixed workers are the default. To try adaptive sizing instead of `q.Workers`, set `o.Ssr.ExperimentalAdaptivePool = new SsrAdaptivePoolOptions { MinWorkers = 1, MaxWorkers = 4 }`. The pool can add workers when requests queue and retire idle extras. A positive `o.Ssr.Concurrency.MaxActive` also caps growth. Budget for a separate runtime per worker.
 
 ## Platforms
 

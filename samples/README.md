@@ -1,5 +1,7 @@
 # Samples and the shared sample contract
 
+The samples reference the adapter projects in this checkout. The latest published adapter is **Inertia.Net 1.14.0**. Each sample requests its Inertia.js client at `^3.11.0`; the npm lockfiles select **3.11.0**.
+
 | Sample | Backend | Client | Backend port | Vite dev port |
 |---|---|---|---|---|
 | `MinimalApi.React` | Minimal API | React 19 | 5101 | 5173 |
@@ -7,13 +9,19 @@
 | `FastEndpoints.Svelte` | FastEndpoints | Svelte 5 | 5103 | 5175 |
 | `MinimalApi.React.QuickJs` | Minimal API, embedded SSR with QuickJS | React 19 | 5104 | 5176 |
 
-All samples implement **exactly** the contract below, so the one Playwright suite in
-[`tests/e2e`](../tests/e2e) (`specs/sample.spec.ts`) runs unchanged against each of them:
-`SAMPLE=react|vue|svelte npx playwright test`.
+The first three samples implement the shared contract below. From [`tests/e2e`](../tests/e2e), run
+`SAMPLE=react npx playwright test` for the React sample, or replace `react` with `vue` or `svelte`.
 `MinimalApi.React.QuickJs` is not part of the contract: it has two pages and its own spec
 (`SAMPLE=react-quickjs npx playwright test specs/quickjs.spec.ts`).
 
-The QuickJS sample builds its browser assets and `ssr/embedded.js` with one Vite config. The Users page demonstrates BigInt revival above JavaScript's safe integer range. After building the sample, run `npm run test:ssr` to check the shared runtime and run the embedded bundle under Node. To generate a separate sample using V8 on Linux x64, run `dotnet new inertia --ssr-engine v8 --framework react`.
+The QuickJS sample builds its browser assets and `ssr/embedded.js` with one Vite config. The Users page demonstrates BigInt revival above JavaScript's safe integer range. After building the sample, run `npm run test:ssr` to check the shared runtime and run the embedded bundle under Node.
+
+To generate a separate V8 app on Linux x64 (glibc 2.39+) or Windows x64 or arm64, run these commands in an empty directory:
+
+```sh
+dotnet new install Inertia.Net.Templates@1.14.0
+dotnet new inertia --ssr-engine v8 --framework react
+```
 
 The .NET project of a sample builds without Node (`dotnet build`); the frontend is built separately
 inside the sample, writing `wwwroot/build` with a Vite manifest. npm, Bun, pnpm and Yarn are supported:
@@ -49,6 +57,8 @@ All samples enable `o.State.RememberPreviousUrl = true`. The shared `specs/back.
 
 ## Pagination
 
+`/feed` and `/live` use `Scroll(() => ...)` for in-memory pagination. `/feed/cursor` uses `Scroll(ct => ...)` and passes the cancellation token to EF Core. A partial reload that requests only `counter` on `/live` skips the posts loader entirely. Compare the [Minimal API](MinimalApi.React/Program.cs), [MVC](Mvc.Vue/Controllers/PagesController.cs) and [FastEndpoints](FastEndpoints.Svelte/Endpoints/Pages.cs) feed handlers.
+
 | Route | Component | Contract |
 |---|---|---|
 | `GET /feed/cursor` | `Feed/Cursor` | 50 posts ordered by descending `id`, 10 per cursor page. `<InfiniteScroll data="posts">` renders `data-testid="post"`. EF Core queries a seeded in-memory SQLite database with keyset predicates; the paginator supplies opaque cursors. |
@@ -83,9 +93,10 @@ backplane, so two instances share live events. Start two, publish on one and wat
 
 ```sh
 docker run -d --rm -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:18-alpine
-export LIVE_BACKPLANE=postgres POSTGRES_URL="Host=localhost;Username=postgres;Password=postgres"
-dotnet run --project samples/MinimalApi.React --urls http://localhost:5100 &
-dotnet run --project samples/MinimalApi.React --urls http://localhost:5200 &
+export E2E=1 LIVE_BACKPLANE=postgres POSTGRES_URL="Host=localhost;Username=postgres;Password=postgres"
+dotnet build samples/MinimalApi.React -c Release
+dotnet run --project samples/MinimalApi.React -c Release --no-build --no-launch-profile --urls http://localhost:5100 &
+dotnet run --project samples/MinimalApi.React -c Release --no-build --no-launch-profile --urls http://localhost:5200 &
 curl -X POST http://localhost:5100/__e2e/live/increment-with-value   # with E2E=1; the counter on :5200/live goes up
 ```
 
@@ -104,6 +115,8 @@ rate-limit buckets: 30 sliding-window validations per minute and five fixed-wind
 `specs/precognition.spec.ts` covers field errors, validation beyond the strict submission limit and both rejection paths.
 The E2E reset hook resets this counter and the rate-limit partitions too. The MVC sample maps `/login` as a Minimal API endpoint beside its controllers, because
 `WithInertiaPrecognition()` builds on Minimal API validation.
+
+In the [FastEndpoints login demo](FastEndpoints.Svelte/LoginDemo.cs), the POST endpoint carries `InertiaPrecognitionMetadata`. The validator uses `InertiaPrecognition.ShouldValidate` to skip password rules when the browser asks to validate only `email`, and vice versa. A normal submit runs both sets of rules.
 
 ## CSRF
 
@@ -138,7 +151,7 @@ Seed users: `1 Ada Lovelace`, `2 Grace Hopper`, `3 Alan Turing`.
   `ClientApp/types/inertia.d.ts` (shared props and flash data), rewritten when the app starts in Development and committed so the
   build type-checks without running the app.
 
-## SSR
+## Managed Node SSR (shared contract)
 
 Enabled with the environment variable `INERTIA_SSR=1`:
 - the `build` script (run with any package manager above) also builds the SSR bundle (`ssr/ssr.js`);

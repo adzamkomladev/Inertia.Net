@@ -104,7 +104,7 @@ Add the type to your `JsonSerializerContext` and chain it with `ConfigureHttpJso
 
 ## SSR does not run and there is no error
 
-SSR falls back to client rendering on any failure. Look for the warnings `Inertia SSR failed (...)` and `Inertia SSR skipped (...)`. The first includes the server's hint.
+In `Preferred` mode, SSR falls back to client rendering on failure. `Required` mode fails the request. Look for the warnings `Inertia SSR failed (...)` and `Inertia SSR skipped (...)`. The first includes the server's hint.
 
 Check these points:
 
@@ -164,6 +164,12 @@ Precognitive POSTs pass through rate limiting. Use separate bounded partitions f
 ## 'Location' is a type but is used like a variable
 
 The imported static `Location` name may collide with a type. Call `Inertia.Net.Inertia.Location(url)` explicitly, or opt out with `<InertiaNetImplicitUsings>false</InertiaNetImplicitUsings>` and add your own imports. See [Configuration](/docs/configuration#name-collisions).
+
+## Prewarm succeeded but the public page still misses
+
+Compare the public URL and query order, origin, mount, page JSON, asset version and `RenderRevision` with the anonymous warmup request. Personalized props can legitimately change the key. Check [prewarm diagnostics](/docs/ssr-diagnostics): `unconfirmed` means the render wasn't confirmed in storage. Check entry size and capacity before adding workers.
+
+`PrewarmPaths` alone warms at startup. Enable `AutoPrewarm` for scheduled renewal or `RewarmAfterClear` for a successful SSR clear. If old HTML persists after a clear, check the separate [HTTP output cache](/docs/deploying) and any reverse proxy.
 
 ## A cached prop loader runs every request
 

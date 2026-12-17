@@ -1,10 +1,10 @@
 # Inertia.Net.Mvc
 
-MVC integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/), a .NET 10 and .NET 11 server adapter for the Inertia.js v3 protocol. Install it next to `Inertia.Net`:
+MVC integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.0 on .NET 10 and .NET 11 with Inertia.js 3.11.0. Install it next to `Inertia.Net`:
 
 ```sh
-dotnet add package Inertia.Net
-dotnet add package Inertia.Net.Mvc
+dotnet add package Inertia.Net --version 1.14.0
+dotnet add package Inertia.Net.Mvc --version 1.14.0
 ```
 
 ```csharp
@@ -36,6 +36,8 @@ public sealed class UsersController : Controller
 - **Razor Pages:** with `AddRazorPages().AddInertiaMvc()` the validation filter also runs before page handlers; `return this.InertiaView(props);` renders the page's own component (`Pages/Users/Index.cshtml` renders `Users/Index`), and `this.Inertia(component, props)` renders any component.
 - **Action components:** `return this.InertiaView(props);` renders `{Controller}/{Action}` (`{Area}/...` in an area); change the rule with `AddInertiaMvc(o => o.ComponentResolver = ctx => ...)`.
 - Not Native AOT compatible (MVC is not).
+
+For partial reloads, put database work inside a loader. The [Vue sample controller](https://github.com/adzamkomladev/Inertia.Net/blob/main/samples/Mvc.Vue/Controllers/PagesController.cs) returns `IResult` directly and passes `Scroll(ct => ...)` the EF Core query. The query runs only when the visit includes `posts`.
 
 Documentation:
 - [Quick start (MVC)](https://github.com/adzamkomladev/Inertia.Net#mvc)

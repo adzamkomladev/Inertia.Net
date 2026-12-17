@@ -1,5 +1,7 @@
 # Framework comparison
 
+For the December 2026 docs comparison, see the [1.14.0 embedded V8 results, EF Core trials and pinned workflow](results/2026-12-17/). The default setup and November results below use Node for .NET SSR.
+
 The same small app, built five ways, measured the same way:
 
 | App | Stack | Folder |
