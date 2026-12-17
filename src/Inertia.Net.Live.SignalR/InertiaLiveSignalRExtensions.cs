@@ -49,6 +49,8 @@ public static class InertiaLiveSignalRExtensions
                 "InertiaLiveSignalROptions.MaxChannelNameLength must be positive.")
             .Validate(o => o.MaxConnectionLifetime is null || o.MaxConnectionLifetime > TimeSpan.Zero,
                 "InertiaLiveSignalROptions.MaxConnectionLifetime must be positive.")
+            .Validate(o => o.MaxQueuedEvents > 0, "InertiaLiveSignalROptions.MaxQueuedEvents must be positive.")
+            .Validate(o => o.MaxQueuedBytes > 0, "InertiaLiveSignalROptions.MaxQueuedBytes must be positive.")
             .ValidateOnStart();
 
         services.AddSignalR().AddJsonProtocol(o =>

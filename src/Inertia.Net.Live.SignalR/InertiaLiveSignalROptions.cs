@@ -36,6 +36,20 @@ public sealed class InertiaLiveSignalROptions
     /// </summary>
     public TimeSpan? MaxConnectionLifetime { get; set; }
 
+    /// <summary>
+    /// The most events written to one connection that its client has not read yet. A connection past it (or past
+    /// <see cref="MaxQueuedBytes"/>) is aborted: its client reconnects, subscribes again and reloads its live props, and the events
+    /// held for it are released. Defaults to 256; must be positive. Applies with SignalR's own lifetime manager; with SignalR's
+    /// scale-out (Redis, Azure SignalR) that manager delivers the events.
+    /// </summary>
+    public int MaxQueuedEvents { get; set; } = 256;
+
+    /// <summary>
+    /// The most payload bytes written to one connection that its client has not read yet; see <see cref="MaxQueuedEvents"/>.
+    /// Defaults to 4 MiB; must be positive. One event larger than this aborts every connection that receives it.
+    /// </summary>
+    public long MaxQueuedBytes { get; set; } = 4 * 1024 * 1024;
+
     internal Func<IServiceProvider, ILiveChannelAuthorizer>? AuthorizerFactory { get; private set; }
 
     /// <summary>Uses <typeparamref name="TAuthorizer"/>, created per hub invocation with constructor injection, to authorize channels.</summary>

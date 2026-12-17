@@ -83,6 +83,7 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
                     {
                         try
                         {
+                            Connections?.Leave(Context, key);
                             await Groups.RemoveFromGroupAsync(Context.ConnectionId, key, Context.ConnectionAborted);
                             subscriptions.Channels.Remove(key);
                         }
@@ -102,6 +103,7 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
             if (subscribed) return true;
             await Groups.AddToGroupAsync(Context.ConnectionId, key, Context.ConnectionAborted);
             subscriptions.Channels.Add(key);
+            Connections?.Join(Context, key);
             return true;
         }
         finally
@@ -120,6 +122,7 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
         try
         {
             if (!subscriptions.Channels.Contains(key)) return;
+            Connections?.Leave(Context, key);
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, key, Context.ConnectionAborted);
             subscriptions.Channels.Remove(key);
         }

@@ -531,14 +531,18 @@ public sealed class LiveSignalRResyncTests
         Assert.All(contexts, c => Assert.True(c.Aborted));
     }
 
-    // A group send that never completes (a client that stopped reading) must not hold the relay's next delivery.
+    // A send that never completes (a client that stopped reading) must not hold the relay's next delivery.
     [Fact]
-    public async Task A_delivery_does_not_wait_for_a_stalled_group_send()
+    public async Task A_delivery_does_not_wait_for_a_stalled_send()
     {
         using var services = new ServiceCollection().BuildServiceProvider();
         var stalled = new TaskCompletionSource();
         var hub = new StalledHub(stalled.Task);
-        var transport = new SignalRLiveTransport(hub, new SignalRLiveConnections(), services, Microsoft.Extensions.Options.Options.Create(new InertiaLiveSignalROptions()),
+        var connections = new SignalRLiveConnections();
+        var caller = new FakeCaller("c");
+        connections.Add(caller);
+        connections.Join(caller, "public:stall");
+        var transport = new SignalRLiveTransport(hub, connections, services, Microsoft.Extensions.Options.Options.Create(new InertiaLiveSignalROptions()),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<SignalRLiveTransport>.Instance);
         var message = new LiveMessage(new LiveEvent("Changed", LiveChannel.Public("stall")), JsonDocument.Parse("{}").RootElement);
 
@@ -547,21 +551,82 @@ public sealed class LiveSignalRResyncTests
         stalled.SetException(new IOException("gone")); // a later failure is observed, not thrown
     }
 
-    private sealed class StalledHub(Task send) : IHubContext<InertiaLiveHub>
+    [Fact]
+    public async Task A_connection_past_its_queue_limits_is_aborted_and_the_others_keep_receiving()
     {
-        private readonly StalledClients _clients = new(send);
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var stalled = new TaskCompletionSource();
+        var hub = new StalledHub(stalled.Task, healthy: "fast");
+        var connections = new SignalRLiveConnections();
+        var (slow, fast, other) = (new FakeCaller("slow"), new FakeCaller("fast"), new FakeCaller("other"));
+        foreach (var caller in new[] { slow, fast, other })
+        {
+            connections.Add(caller);
+            connections.Join(caller, "public:stall");
+        }
+
+        var payload = JsonDocument.Parse("""{"v":"0123456789"}""").RootElement; // 18 bytes
+        var transport = new SignalRLiveTransport(hub, connections, services,
+            Microsoft.Extensions.Options.Options.Create(new InertiaLiveSignalROptions { MaxQueuedEvents = 4, MaxQueuedBytes = 1024 }),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SignalRLiveTransport>.Instance);
+        var message = new LiveMessage(new LiveEvent("Changed", LiveChannel.Public("stall")), payload);
+        for (var i = 0; i < 4; i++) await transport.DeliverAsync(message, TestContext.Current.CancellationToken);
+        Assert.False(slow.Aborted);
+        await transport.DeliverAsync(message, TestContext.Current.CancellationToken);
+        Assert.True(slow.Aborted);
+        Assert.True(other.Aborted);
+        Assert.False(fast.Aborted);
+        Assert.Equal(5, hub.SendsTo("fast"));
+        Assert.Equal(4, hub.SendsTo("slow"));
+        await transport.DeliverAsync(message, TestContext.Current.CancellationToken);
+        Assert.Equal(4, hub.SendsTo("slow")); // nothing more is queued for it while it closes
+        Assert.Equal(6, hub.SendsTo("fast"));
+
+        // Completed sends free the budget, so a client that catches up is not aborted.
+        var catching = new FakeCaller("catching");
+        connections.Add(catching);
+        connections.Join(catching, "public:stall");
+        stalled.SetResult();
+        for (var i = 0; i < 20; i++) await transport.DeliverAsync(message, TestContext.Current.CancellationToken);
+        Assert.False(catching.Aborted);
+
+        // A byte budget smaller than one event aborts on that event.
+        var small = new SignalRLiveTransport(hub, connections, services,
+            Microsoft.Extensions.Options.Options.Create(new InertiaLiveSignalROptions { MaxQueuedBytes = 15 }),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SignalRLiveTransport>.Instance);
+        await small.DeliverAsync(message, TestContext.Current.CancellationToken);
+        Assert.True(catching.Aborted);
+    }
+
+    private sealed class StalledHub(Task send, string? healthy = null) : IHubContext<InertiaLiveHub>
+    {
+        private readonly StalledClients _clients = new(send, healthy);
         public int Sends => _clients.Sends;
+        public int SendsTo(string id) => _clients.PerConnection.GetValueOrDefault(id);
         public IHubClients Clients => _clients;
         public IGroupManager Groups => throw new NotSupportedException();
     }
 
-    private sealed class StalledClients(Task send) : IHubClients, IClientProxy
+    private sealed class StalledClients(Task send, string? healthy) : IHubClients, IClientProxy
     {
         public int Sends;
-        public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default) { Sends++; return send; }
+        public Dictionary<string, int> PerConnection { get; } = [];
+        private string? _target;
+        public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
+        {
+            Sends++;
+            if (_target is not null) PerConnection[_target] = PerConnection.GetValueOrDefault(_target) + 1;
+            return _target is not null && _target == healthy ? Task.CompletedTask : send;
+        }
+
         public IClientProxy All => this;
         public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => this;
-        public IClientProxy Client(string connectionId) => this;
+        public IClientProxy Client(string connectionId)
+        {
+            _target = connectionId;
+            return this;
+        }
+
         public IClientProxy Clients(IReadOnlyList<string> connectionIds) => this;
         public IClientProxy Group(string groupName) => this;
         public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => this;
@@ -581,5 +646,90 @@ public sealed class LiveSignalRResyncTests
         public override Microsoft.AspNetCore.Http.Features.IFeatureCollection Features { get; } = new Microsoft.AspNetCore.Http.Features.FeatureCollection();
         public override CancellationToken ConnectionAborted => _aborted.Token;
         public override void Abort() => _aborted.Cancel();
+    }
+}
+
+/// <summary>A hub client that keeps its connection alive but stops reading, over a real WebSocket.</summary>
+public sealed class LiveSignalRBackpressureTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_client_that_stops_reading_is_aborted_while_a_reading_client_gets_every_event()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        builder.Services.AddInertia();
+        builder.Services.AddInertiaLive().AddSignalR();
+        await using var app = builder.Build();
+        app.UseWebSockets();
+        app.MapInertiaLiveHub();
+        await app.StartAsync(Ct);
+        var address = app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features
+            .Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.First();
+
+        // The stalled client: the SignalR JSON handshake and a subscription by hand, then only pings, never a read.
+        using var stalled = new System.Net.WebSockets.ClientWebSocket();
+        await stalled.ConnectAsync(new Uri(address.Replace("http", "ws", StringComparison.Ordinal) + "/inertia-live"), Ct);
+        async Task SendAsync(string text) =>
+            await stalled.SendAsync(System.Text.Encoding.UTF8.GetBytes(text + "\u001e"), System.Net.WebSockets.WebSocketMessageType.Text, true, Ct);
+        var buffer = new byte[4096];
+        await SendAsync("""{"protocol":"json","version":1}""");
+        await stalled.ReceiveAsync(buffer, Ct);
+        await SendAsync("""{"type":1,"invocationId":"1","target":"Subscribe","arguments":["public","stats"]}""");
+        await stalled.ReceiveAsync(buffer, Ct);
+        using var stopPinging = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var pinging = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    await SendAsync("""{"type":6}""");
+                    await Task.Delay(500, stopPinging.Token);
+                }
+            }
+            catch (Exception)
+            {
+                // Aborted by the server, or the test ended.
+            }
+        }, Ct);
+
+        var received = new ConcurrentQueue<int>();
+        var count = 0;
+        const int events = 2000, batch = 100;
+        await using var reader = new HubConnectionBuilder().WithUrl(address + "/inertia-live", o => o.Transports = HttpTransportType.WebSockets).Build();
+        reader.On<string, JsonElement>(InertiaLiveHub.ClientMethod, (_, payload) =>
+        {
+            received.Enqueue(payload.GetProperty("__inertia").GetProperty("props").GetProperty("n").GetInt32());
+            Interlocked.Increment(ref count);
+        });
+        await reader.StartAsync(Ct);
+        Assert.True(await reader.InvokeAsync<bool>("Subscribe", "public", "stats", Ct));
+
+        var connections = app.Services.GetRequiredService<SignalRLiveConnections>();
+        Assert.Equal(2, connections.All.Count());
+        Assert.Equal(2, connections.Members("public:stats").Length);
+        var live = app.Services.GetRequiredService<IInertiaLive>();
+        var value = new string('x', 16 * 1024);
+        // In batches the reading client keeps up with (1.6 MB each, within its 4 MiB budget); the stalled one falls behind for good.
+        for (var i = 0; i < events; i++)
+        {
+            await live.PublishAsync(new LiveEvent("E", LiveChannel.Public("stats")), new Dictionary<string, object> { ["n"] = i, ["v"] = value }, cancellationToken: Ct);
+            if ((i + 1) % batch != 0) continue;
+            for (var wait = 0; wait < 600 && Volatile.Read(ref count) < i + 1; wait++) await Task.Delay(50, Ct);
+        }
+
+        Assert.Equal(Enumerable.Range(0, events), received);
+        Assert.Equal(HubConnectionState.Connected, reader.State);
+        // Without a bound the stalled connection held every event (about 16 KB each) for as long as it kept pinging.
+        // SignalR can defer OnDisconnected until the stalled socket closes. Check the abort directly.
+        Assert.Equal(reader.ConnectionId, Assert.Single(connections.All, c => !c.ConnectionAborted.IsCancellationRequested).ConnectionId);
+        await stopPinging.CancelAsync();
+        stalled.Abort();
+        await pinging;
+        await reader.StopAsync(Ct);
+        await app.StopAsync(Ct);
     }
 }
