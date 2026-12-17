@@ -1,5 +1,27 @@
 # Same-host cached prop comparison
 
+## Shared cache: reading Redis command counts
+
+The standalone Redis 8.12.2 trials below used the same six app/store CPUs
+and two driver CPUs. The table shows medians of three fresh processes
+per version. Each hot trial started with a new measured key; the driver
+warmed a different key. Each unique request used a separate key.
+
+| Workload | Width | Bursts/s | Requests | Producers (both) | GET 1.13.8 | GET 1.14.0 | EVALSHA 1.14.0 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Hot | 1 | 2 | 60 | 1 | 60 | 64 | 2 |
+| Hot | 16 | 2 | 960 | 1 | 960 | 964 | 2 |
+| Hot | 64 | 2 | 3,840 | 1 | 3,840 | 3,844 | 2 |
+| Unique | 1 | 5 | 150 | 150 | 150 | 750 | 300 |
+
+Both versions executed one `SET` per producer. The 1.14.0 counts include
+the cost of checking for intervening writes or invalidation. On this path,
+the [observation and conditional publication scripts](https://github.com/adzamkomladev/Inertia.Net/blob/v1.14.0/src/Inertia.Net.Redis/RedisCacheCoordination.cs)
+each read the generation and entry. That accounts for four extra `GET`
+commands per producer, not per hit. Redis command statistics include
+commands executed **inside** a script. The 750 `GET` counts for 150 unique
+keys do not represent 750 client round trips.
+
 ## Matched memory results, 17 December 2026
 
 [Accepted trials](memory-matched-2026-12-17.csv) · [Ranges and medians](memory-summary-2026-12-17.csv) · [Rejected retries](memory-rejected-2026-12-17.csv)
