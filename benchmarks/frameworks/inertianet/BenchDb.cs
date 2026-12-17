@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace InertiaNetBench;
 
@@ -36,7 +37,6 @@ public sealed class Submission
 /// <summary>The queries behind the routes.</summary>
 public sealed class BenchData(BenchDb db)
 {
-    internal static readonly string? Variant = Environment.GetEnvironmentVariable("EF_VARIANT");
     public Task<Page<TodoItem>> TodosAsync(PageRequest request, CancellationToken ct) =>
         db.Todos.OrderByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id)
             .Select(t => new TodoItem(t.Id, t.Title, t.Done, t.Priority, t.Assignee, t.DueAt))
@@ -52,12 +52,6 @@ public sealed class BenchData(BenchDb db)
 
     public async Task AddSubmissionAsync(string title, int priority, string assignee, DateOnly due, CancellationToken ct)
     {
-        if (Variant == "insert")
-        {
-            await db.Database.ExecuteSqlAsync(
-                $"INSERT INTO submissions (title, priority, assignee, due_at) VALUES ({title}, {priority}, {assignee}, {due})", ct);
-            return;
-        }
         db.Submissions.Add(new Submission { Title = title, Priority = priority, Assignee = assignee, DueAt = due });
         await db.SaveChangesAsync(ct);
     }
@@ -65,7 +59,14 @@ public sealed class BenchData(BenchDb db)
 
 internal static class BenchDataServices
 {
-    public static IServiceCollection AddBenchData(this IServiceCollection services, string connectionString) =>
-        services.AddDbContextPool<BenchDb>(o => o.UseNpgsql(connectionString +
-            (BenchData.Variant is "prepared" or "insert" ? ";Max Auto Prepare=16;Auto Prepare Min Usages=3" : ""))).AddScoped<BenchData>();
+    public static IServiceCollection AddBenchData(this IServiceCollection services, string connectionString)
+    {
+        // Reuse plans for the small set of recurring queries and tracked inserts on each pooled connection.
+        var settings = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            MaxAutoPrepare = 16,
+            AutoPrepareMinUsages = 3,
+        };
+        return services.AddDbContextPool<BenchDb>(o => o.UseNpgsql(settings.ConnectionString)).AddScoped<BenchData>();
+    }
 }

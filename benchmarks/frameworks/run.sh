@@ -160,7 +160,6 @@ build() { # framework mode
 }
 
 app_env() { # framework mode cpus -> docker run -e arguments, one per line
-  printf -- '-e\n%s\n' "EF_VARIANT=${EF_VARIANT:-original}"
   local ssr=0
   [ "$2" = ssr ] && ssr=1
   printf -- '-e\n%s\n' "BENCH_TUNED=$([[ $1 == *-tuned ]] && echo 1 || echo 0)"
