@@ -43,6 +43,8 @@ jobs:
   build:
     needs: [quickjs-native, v8-native]
     runs-on: ubuntu-latest
+    outputs:
+      packages-sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,12 +85,17 @@ jobs:
       # Enable V8 during restore too, so --no-build packing has its API validation baseline.
       - run: dotnet build Inertia.Net.slnx -c Release -warnaserror -p:Version="$VERSION" -p:PackV8=true
 
-      # Pack the native engines only after verifying that their distributable assets are present.
+      # Pack the native engines only after verifying that their distributable assets are present. The SHA-256 of every package is
+      # recorded as a step output before the tests run npm packages in this workspace; a step cannot change an earlier step's
+      # outputs, so the upload and the attest and publish jobs check the packages against it.
       - name: Pack
+        id: pack
         run: |
           for project in src/*/*.csproj; do
             dotnet pack "$project" -c Release --no-build -warnaserror -p:Version="$VERSION" -p:RequireQuickJsNatives=true -p:PackV8=true -o artifacts/packages
           done
+          cd artifacts/packages
+          { echo 'sha256<<EOF_SHA256'; sha256sum -- *.*nupkg; echo 'EOF_SHA256'; } >> "$GITHUB_OUTPUT"
 
       - name: Check the package set
         run: |
@@ -111,6 +118,12 @@ jobs:
       - name: Test release packages in clean consumers
         run: bash eng/test-packages.sh artifacts/packages "$VERSION"
 
+      - name: Check the packages are the ones packed
+        working-directory: artifacts/packages
+        env:
+          PACKED: ${{ steps.pack.outputs.sha256 }}
+        run: diff -u <(printf '%s\n' "$PACKED") <(sha256sum -- *.*nupkg)
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
@@ -131,12 +144,18 @@ jobs:
           name: packages
           path: artifacts/packages
 
+      - name: Check the packages are the ones packed
+        working-directory: artifacts/packages
+        env:
+          PACKED: ${{ needs.build.outputs.packages-sha256 }}
+        run: diff -u <(printf '%s\n' "$PACKED") <(sha256sum -- *.*nupkg)
+
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: artifacts/packages/*.nupkg
 
   publish:
-    needs: attest
+    needs: [build, attest]
     runs-on: ubuntu-latest
     # Publishing needs approval: add required reviewers to the "release" environment (Settings > Environments), so a pushed
     # tag alone cannot publish. NuGet trusts this repository, workflow and environment (trusted publishing); no stored API key.
@@ -150,6 +169,13 @@ jobs:
         with:
           name: packages
           path: artifacts
+
+      # The symbol packages are not attested: check them, with the packages, against the hashes recorded at pack time.
+      - name: Check the packages are the ones packed
+        working-directory: artifacts
+        env:
+          PACKED: ${{ needs.build.outputs.packages-sha256 }}
+        run: diff -u <(printf '%s\n' "$PACKED") <(sha256sum -- *.*nupkg)
 
       - name: Verify the packages came from this release workflow and tag
         env:
