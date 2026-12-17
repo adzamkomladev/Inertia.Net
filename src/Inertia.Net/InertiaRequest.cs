@@ -1,3 +1,4 @@
+using System.Buffers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
 
@@ -186,7 +187,7 @@ public readonly struct InertiaRequest
         MergeIntentPrepend = string.Equals(headers[InertiaHeaders.InfiniteScrollMergeIntent], "prepend", StringComparison.Ordinal);
         IsPrefetch = string.Equals(headers[InertiaHeaders.Purpose], "prefetch", StringComparison.OrdinalIgnoreCase);
         IsPrecognition = string.Equals(headers[InertiaPrecognition.Header], "true", StringComparison.OrdinalIgnoreCase);
-        SocketId = TrimmedOrNull(headers[InertiaHeaders.SocketId]);
+        SocketId = SocketIdOrNull(headers[InertiaHeaders.SocketId]);
     }
 
     /// <summary>The request carries <c>X-Inertia</c>.</summary>
@@ -223,13 +224,19 @@ public readonly struct InertiaRequest
     public bool IsPrecognition { get; }
 
     /// <summary>
-    /// The client's live-props connection id (<c>X-Socket-Id</c>), trimmed; null when absent, blank or longer than 128 characters.
+    /// The client's live-props connection id (<c>X-Socket-Id</c>), trimmed; null when absent, blank, longer than 64 characters,
+    /// or containing a character other than an ASCII letter, digit, <c>-</c>, <c>_</c>, <c>.</c> or <c>:</c>.
     /// Client-supplied: use it only to leave that connection out of a broadcast (<see cref="IInertiaLive"/>'s <c>exceptSocketId</c>),
     /// never to identify a user.
     /// </summary>
     public string? SocketId { get; }
 
-    private static string? TrimmedOrNull(StringValues values)
+    // Transport ids (SignalR, SSE, Pusher-style "123.456") are short and plain: anything else is ignored.
+    internal const int MaxSocketIdLength = 64;
+    private static readonly SearchValues<char> SocketIdCharacters =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.:");
+
+    private static string? SocketIdOrNull(StringValues values)
     {
         string? value = values;
         if (string.IsNullOrWhiteSpace(value))
@@ -238,7 +245,7 @@ public readonly struct InertiaRequest
         }
 
         var trimmed = value.AsSpan().Trim();
-        if (trimmed.Length > 128)
+        if (trimmed.Length > MaxSocketIdLength || trimmed.ContainsAnyExcept(SocketIdCharacters))
         {
             return null;
         }

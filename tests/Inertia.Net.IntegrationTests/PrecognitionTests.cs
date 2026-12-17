@@ -112,6 +112,13 @@ public sealed class PrecognitionTests
         // Only valid fields were asked for: success although others are invalid.
         var ok = await PostAsync(client, "/precog", new { name = "", email = "a@b.c" }, only: "email");
         Assert.Equal(HttpStatusCode.NoContent, ok.StatusCode);
+
+        // Like the other header lists, an oversized list is ignored: every field is validated.
+        var many = string.Join(',', Enumerable.Range(0, InertiaRequest.MaxListEntries).Select(i => $"f{i}"));
+        var capped = await PostAsync(client, "/precog", new { name = "", email = "" }, only: "email," + many);
+        Assert.Equal(["email", "name"], (await ErrorsAsync(capped)).Select(e => e.Key).Order());
+        var atCap = await PostAsync(client, "/precog", new { name = "", email = "" }, only: "email," + many[(many.IndexOf(',', StringComparison.Ordinal) + 1)..]);
+        Assert.Equal(["email"], (await ErrorsAsync(atCap)).Select(e => e.Key));
     }
 
     [Fact]
@@ -223,6 +230,8 @@ public sealed class PrecognitionTests
         request.Headers[InertiaPrecognition.ValidateOnlyHeader] = "items.1";
         Assert.True(InertiaPrecognition.ShouldValidate(request, schema, "Items[1].Email"));
         request.Headers[InertiaPrecognition.ValidateOnlyHeader] = " , ";
+        Assert.True(InertiaPrecognition.ShouldValidate(request, "unrelated"));
+        request.Headers[InertiaPrecognition.ValidateOnlyHeader] = string.Join(',', Enumerable.Range(0, InertiaRequest.MaxListEntries + 1).Select(i => $"f{i}"));
         Assert.True(InertiaPrecognition.ShouldValidate(request, "unrelated"));
     }
 

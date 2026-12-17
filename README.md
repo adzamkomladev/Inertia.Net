@@ -1811,7 +1811,8 @@ await live.PublishAsync(OrderEvents.Updated(order.Id), new { order = OrderDto.Fr
 - **Every subscriber of the channel receives the same values.** Only publish values that everyone allowed on the channel may see.
   Otherwise, publish without values, so that each client reloads its own data.
 - `exceptSocketId` leaves one connection out. The client sends its socket id in the `X-Socket-Id` header. Read the id with
-  `HttpContext.InertiaRequest().SocketId`. The client supplies this id, so Inertia.Net only ever uses it to exclude a connection.
+  `HttpContext.InertiaRequest().SocketId`. The client supplies this id, so Inertia.Net only ever uses it to exclude a connection. An id longer than 64 characters,
+  or with characters other than ASCII letters, digits, `-`, `_`, `.` and `:`, reads as null.
 - A [cached](#cached-props) live prop reloads the cached value. Remove the cached value with `IInertiaCache` before you publish.
 - **Channels with many subscribers:** a publish without values makes every subscriber reload at once. Publish values when
   everyone may see them. Otherwise make the prop `.Cache(...)` and call `RemovePropAsync` before publishing: the first reload fills

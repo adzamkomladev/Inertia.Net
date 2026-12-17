@@ -78,6 +78,10 @@ public static class InertiaPrecognition
         // Multiple rules and the final error filter share one parse, scoped to this request.
         if (request.HttpContext.Features.Get<Selection>() is { } cached && cached.Header == only)
             return cached.Fields;
+        // Like the partial reload lists, a longer list (no client sends one) is ignored: everything is validated and returned.
+        var entries = 0;
+        foreach (var range in only.AsSpan().Split(','))
+            if (!only.AsSpan()[range].Trim().IsEmpty && ++entries > InertiaRequest.MaxListEntries) return null;
         var fields = only.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Select(f => InertiaValidationFilter.ToClientPath(f, null)).ToHashSet(StringComparer.Ordinal);
         if (fields.Count == 0) return null;
