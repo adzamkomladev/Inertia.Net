@@ -34,6 +34,8 @@ jobs:
         part: ${{ fromJSON('{"routes":["--routes home","--routes todos25","--routes todos100","--routes dashboard","--routes new","--routes create","--routes invalid","--routes compute","--routes parallel"],"frameworks":["--frameworks inertianet","--frameworks inertianet-aot","--frameworks nextjs","--frameworks tanstack","--frameworks nuxt","--frameworks laravel"],"none":[""]}')[inputs.split] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -64,6 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: benchmarks/frameworks/merge.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

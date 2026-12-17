@@ -13,9 +13,11 @@ updates:
   - package-ecosystem: npm
     directories:
       - /samples/MinimalApi.React
+      - /samples/MinimalApi.React.QuickJs
       - /samples/Mvc.Vue
       - /samples/FastEndpoints.Svelte
       - /tests/e2e
+      - /tests/Inertia.Net.HostingProbe/ClientApp
       # Benchmark apps: never shipped, but their lockfiles still install on benchmark runs.
       - /benchmarks/frameworks/*
       # No lockfile here: these ranges reach every generated app.
@@ -35,6 +37,34 @@ updates:
       interval: weekly
     groups:
       docs-minor-patch:
+        update-types: [minor, patch]
+
+  # The Temporal crate linked into the embedded V8 library. Its versions follow the pinned Rusty V8 release's Cargo lockfile
+  # (eng/v8/README.md), so only security updates are opened here; version updates come with a Rusty V8 bump.
+  - package-ecosystem: cargo
+    directory: /eng/v8/temporal
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+
+  # Base images of the docs site and the framework benchmark apps.
+  - package-ecosystem: docker
+    directories:
+      - /docs/Inertia.Net.Docs
+      - /benchmarks/frameworks/*
+    schedule:
+      interval: weekly
+    groups:
+      docker-minor-patch:
+        update-types: [minor, patch]
+
+  # The Laravel benchmark app (never shipped).
+  - package-ecosystem: composer
+    directory: /benchmarks/frameworks/laravel
+    schedule:
+      interval: weekly
+    groups:
+      composer-minor-patch:
         update-types: [minor, patch]
 
   # Workflow actions are pinned to commit SHAs with the version in a comment; Dependabot updates both.
