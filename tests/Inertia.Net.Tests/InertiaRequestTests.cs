@@ -33,14 +33,20 @@ public class InertiaRequestTests
     [InlineData("   ", null)]
     [InlineData("1234.5678", "1234.5678")]
     [InlineData("  abc  ", "abc")]
+    [InlineData("Ab9-_:.z", "Ab9-_:.z")]
+    [InlineData("a b", null)]
+    [InlineData("a\"b", null)]
+    [InlineData("a<b>", null)]
+    [InlineData("caf\u00e9", null)]
+    [InlineData("a\u0000b", null)]
     public void Socket_id_is_trimmed_and_blank_means_null(string header, string? expected)
     {
         Assert.Equal(expected, Parse(InertiaHeaders.SocketId, header).SocketId);
     }
 
     [Theory]
-    [InlineData(128, true)]
-    [InlineData(129, false)]
+    [InlineData(64, true)]
+    [InlineData(65, false)]
     public void Socket_id_is_bounded_after_trimming(int length, bool accepted)
     {
         var value = new string('a', length);

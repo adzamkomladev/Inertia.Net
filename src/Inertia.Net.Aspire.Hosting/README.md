@@ -21,7 +21,8 @@ builder.Build().Run();
   `.WithInertiaVite(configureVite: vite => vite.WithPnpm())`. Pass `appDirectory` when `package.json` is not in the project's
   directory, and `runScriptName` for a script other than `dev`.
 - The app gets the URL as `Inertia__Vite__DevServerUrl`, which Inertia.Net reads as `o.Vite.DevServerUrl` when the code leaves it
-  unset (default mount only). The app then never starts a dev server of its own, so `o.Vite.StartDevServer` can stay on for
+  unset (default mount only) and in the Development environment only: keep a launch profile that sets
+  `ASPNETCORE_ENVIRONMENT=Development`. The app then never starts a dev server of its own, so `o.Vite.StartDevServer` can stay on for
   `dotnet watch` without Aspire.
 - The app waits for Vite to start. With SSR enabled, first visits render through the Vite dev server, so no Node SSR resource is
   needed while developing.

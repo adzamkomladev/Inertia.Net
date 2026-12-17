@@ -43,6 +43,8 @@ public abstract class ErrorPagesTests<THost> where THost : IConformanceHost
         Assert.Equal("request", (string?)page["props"]!["requestShared"]);
         Assert.Empty(page["props"]!["errors"]!.AsObject());
         Assert.Contains("X-Inertia", response.Header("Vary"));
+        // Without X-Inertia, Accept picks the error page over the API response.
+        Assert.Equal(!inertia, response.Headers.Vary.Contains("Accept"));
         await response.AssertInertiaAsync(p => p.Status(404).Component("Error"), TestContext.Current.CancellationToken);
     }
 
@@ -131,6 +133,7 @@ public abstract class ErrorPagesTests<THost> where THost : IConformanceHost
         using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal("", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Contains("Accept", response.Headers.Vary);
     }
 
     [Theory]
@@ -259,6 +262,7 @@ public abstract class ErrorPagesTests<THost> where THost : IConformanceHost
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Null(response.Header(InertiaHeaders.Inertia));
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("Accept", response.Headers.Vary);
     }
 
     [Theory]

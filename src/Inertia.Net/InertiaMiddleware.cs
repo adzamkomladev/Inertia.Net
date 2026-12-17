@@ -205,14 +205,26 @@ internal sealed class InertiaMiddleware
     internal static bool IsOtherOrigin(HttpRequest request, string location)
     {
         // A local path: Uri would only read it as a file: URL (Unix) or fail (Windows), both same-origin, after allocating.
-        if (location.Length > 0 && location[0] == '/' && (location.Length == 1 || location[1] != '/'))
+        if (location.Length > 0 && location[0] == '/' && (location.Length == 1 || location[1] is not ('/' or '\\' or '\t' or '\n' or '\r')))
         {
             return false;
         }
 
-        if (location.StartsWith("//", StringComparison.Ordinal))
+        // Browsers parse the URL first: they trim leading and trailing C0 controls and spaces, drop tabs and newlines, and read a
+        // backslash as a slash, so /\host, \\host, \/host, ///host and " //host" are all protocol-relative.
+        location = location.Trim(UrlTrimmed);
+        if (location.AsSpan().ContainsAny('\t', '\n', '\r'))
         {
-            location = request.Scheme + ":" + location;
+            location = location.Replace("\t", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal).Replace("\r", "", StringComparison.Ordinal);
+        }
+
+        if (location is ['/' or '\\', '/' or '\\', ..])
+        {
+            location = request.Scheme + "://" + location.TrimStart('/', '\\');
+        }
+        else if (location is ['/' or '\\', ..])
+        {
+            return false;
         }
 
         if (!Uri.TryCreate(location, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
@@ -227,6 +239,8 @@ internal sealed class InertiaMiddleware
             || (!string.Equals(uri.Host, host, StringComparison.OrdinalIgnoreCase) && !string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase))
             || uri.Port != requestPort;
     }
+
+    private static readonly char[] UrlTrimmed = [.. Enumerable.Range(0, 0x21).Select(static c => (char)c)];
 
     // Symfony's Response::isRedirect() codes (minus 201): a 304 or 300 is not a redirect.
     private static bool IsRedirect(int statusCode) => statusCode is 301 or 302 or 303 or 307 or 308;

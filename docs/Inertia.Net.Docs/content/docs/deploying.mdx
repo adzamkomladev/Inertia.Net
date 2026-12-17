@@ -72,17 +72,19 @@ Pages that are the same for every visitor can be cached whole. `CacheInertiaOutp
 builder.Services.AddOutputCache();
 app.UseInertia();
 app.UseInertiaAntiforgery(o => o.CookieRefresh = XsrfCookieRefresh.Lazy); // if used: before UseOutputCache
-app.UseOutputCache();   // after UseInertia
+app.UseAuthentication(); // if used: before UseOutputCache
+app.UseAuthorization();
+app.UseOutputCache();   // after UseInertia and authentication
 app.MapGet("/pricing", () => Render("Pricing", pricing)).CacheInertiaOutput(TimeSpan.FromMinutes(5), "pricing");
 ```
 
-The output cache only stores anonymous GET and HEAD `200` responses without `Set-Cookie`. With `UseInertiaAntiforgery()`, use `CookieRefresh = Lazy`, or every GET sets the XSRF cookie and nothing is stored. Call it before `UseOutputCache()`: a cache hit skips the middleware that comes after it, so a first-time visitor would get no XSRF token. Entries are also keyed on the server's asset version, so the full reload after a deploy gets fresh HTML.
+The output cache only stores anonymous GET and HEAD `200` responses without `Set-Cookie`. Put `UseOutputCache()` after `UseAuthentication()` and `UseAuthorization()`: before them, a signed-in visitor can be served the cached anonymous page. The Inertia policies never look up or store a response when any identity on `HttpContext.User` is authenticated, including a second scheme next to an anonymous primary identity, or a user authenticated by middleware that runs after the cache. With `UseInertiaAntiforgery()`, use `CookieRefresh = Lazy`, or every GET sets the XSRF cookie and nothing is stored. Call it before `UseOutputCache()`: a cache hit skips the middleware that comes after it, so a first-time visitor would get no XSRF token. Entries are also keyed on the server's asset version, so the full reload after a deploy gets fresh HTML.
 
 A prefetch and the visit after it share one entry, so a prefetched page renders once; use `CacheInertiaOutputPerPurpose()` instead if your handler renders a prefetch differently. Stored pages carry a weak `ETag`, so a client that revalidates its copy gets a `304` without the body.
 
 **Keep the layers separate.** A complete output hit skips the endpoint, including prop and SSR cache lookups. `IInertiaCache.ClearSsrAsync()` doesn't evict that response. After changing pricing data, invalidate the data first. Then inject ASP.NET Core's `IOutputCacheStore` and call `await outputCache.EvictByTagAsync("pricing", cancellationToken)` for the example above.
 
-Both Inertia output policies skip storage for [render-behind](/docs/render-behind) shells, SSR fallbacks, stale props or renders, encrypted history and responses marked `private` or `no-store`. Intentional client-rendered pages can still be cached. Internal prewarm visits bypass lookup and storage. Check `inertia.output_cache.bypasses` by `inertia.cache.stage` and `inertia.cache.reason`.
+Both Inertia output policies skip storage for authenticated users, [render-behind](/docs/render-behind) shells, SSR fallbacks, stale props or renders, encrypted history and responses marked `private` or `no-store`. Intentional client-rendered pages can still be cached. Internal prewarm visits bypass lookup and storage. Check `inertia.output_cache.bypasses` by `inertia.cache.stage` and `inertia.cache.reason`.
 
 With `CacheInertiaOutput()`, place `UseResponseCompression()` **before** `UseOutputCache()` to store one uncompressed body and compress it for each client. If the page varies by language, tenant or another request value, key that variation explicitly or skip whole-response caching.
 

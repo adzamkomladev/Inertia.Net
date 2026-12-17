@@ -162,7 +162,7 @@ await live.PublishAsync(OrderEvents.Updated(order.Id), new OrderProps(dto), AppJ
 
 - **Without values**, every client reloads the live props that listen to the event, each with its own request and its own data.
 - **With values**, the props named in the values are updated in place. The values are keyed by prop path (`"auth.user"` stays a flat key). Values use the page serializer options, so they match what a reload returns. Under Native AOT, the type needs to be in your registered JSON context, like any prop type.
-- **`exceptSocketId`** leaves one connection out, usually the client that made the change. The client sends its id as `X-Socket-Id`, and `HttpContext.InertiaRequest().SocketId` reads it. The client supplies the header, so it is only ever used to exclude a connection.
+- **`exceptSocketId`** leaves one connection out, usually the client that made the change. The client sends its id as `X-Socket-Id`, and `HttpContext.InertiaRequest().SocketId` reads it. The client supplies the header, so it is only ever used to exclude a connection. An id longer than 64 characters, or with characters other than ASCII letters, digits, `-`, `_`, `.` and `:`, reads as null.
 
 ### Channels with many subscribers
 

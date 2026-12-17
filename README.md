@@ -941,7 +941,9 @@ builder.AddDotnetProject("web", "../Web/Web.csproj") // or AddProject<Projects.W
 ```
 
 The app receives `Inertia__Vite__DevServerUrl`. Inertia.Net reads the configuration key `Inertia:Vite:DevServerUrl` as
-`o.Vite.DevServerUrl` when code leaves it unset (default mount only), so any orchestrator or environment can set it. With the URL set,
+`o.Vite.DevServerUrl` when code leaves it unset (default mount only), so any orchestrator or environment can set it. It is read in the
+Development environment only (the usual launch profile sets it): elsewhere the app logs a warning at startup and ignores it, so a
+leftover variable never makes production pages load scripts from another origin. A value set in code applies in any environment. With the URL set,
 the app never starts a dev server of its own, so `o.Vite.StartDevServer` can stay on for plain `dotnet watch`. The app waits for Vite
 to start, and with SSR enabled, Vite also renders the first visits. `WithInertiaVite(appDirectory, runScriptName, configureVite)`
 takes another directory, another script, or configures the Vite resource (`vite => vite.WithPnpm()`). `aspire publish` adds nothing:
@@ -1809,7 +1811,8 @@ await live.PublishAsync(OrderEvents.Updated(order.Id), new { order = OrderDto.Fr
 - **Every subscriber of the channel receives the same values.** Only publish values that everyone allowed on the channel may see.
   Otherwise, publish without values, so that each client reloads its own data.
 - `exceptSocketId` leaves one connection out. The client sends its socket id in the `X-Socket-Id` header. Read the id with
-  `HttpContext.InertiaRequest().SocketId`. The client supplies this id, so Inertia.Net only ever uses it to exclude a connection.
+  `HttpContext.InertiaRequest().SocketId`. The client supplies this id, so Inertia.Net only ever uses it to exclude a connection. An id longer than 64 characters,
+  or with characters other than ASCII letters, digits, `-`, `_`, `.` and `:`, reads as null.
 - A [cached](#cached-props) live prop reloads the cached value. Remove the cached value with `IInertiaCache` before you publish.
 - **Channels with many subscribers:** a publish without values makes every subscriber reload at once. Publish values when
   everyone may see them. Otherwise make the prop `.Cache(...)` and call `RemovePropAsync` before publishing: the first reload fills
@@ -2206,7 +2209,7 @@ builder.Services.AddInertia(o => o.State.RememberPreviousUrl = true);
 
 `Back()` and the middleware's empty-response redirect check the same-host `Referer` first, then the remembered URL, then the fallback. `context.Inertia().PreviousUrl` reads the remembered URL. It returns `null` when the option is disabled, or when the URL is absent or invalid. The remembered URL is user-controlled input, and it is validated as a relative path.
 
-Only successful page GET renders with status 200 are remembered, including initial HTML visits. Partial reloads, prefetches, Precognition, non-GET requests and error pages are excluded. The value is the relative `PathBase + Path + QueryString`, without scheme or host. It is stored in the plain `.Inertia.Previous` session cookie. The cookie is `HttpOnly`, `SameSite=Lax`, `Path=/` and essential, and `Secure` follows `o.State.CookieSecurePolicy`. The cookie is written only when the URL changes. Set `o.State.PreviousUrlCookieName` to change the cookie name. The name must differ from `o.State.CookieName`.
+Only successful page GET renders with status 200 are remembered, including initial HTML visits. Partial reloads, prefetches, Precognition, non-GET requests and error pages are excluded. The value is the relative `PathBase + Path + QueryString`, without scheme or host. It is stored in the plain `.Inertia.Previous` session cookie. The cookie is `HttpOnly`, `SameSite=Lax`, `Path=/` and essential, and `Secure` follows `o.State.CookieSecurePolicy`. The cookie is written only when the URL changes. A URL whose cookie value would exceed 2,048 characters is not remembered, and a longer cookie value is ignored. Set `o.State.PreviousUrlCookieName` to change the cookie name. The name must differ from `o.State.CookieName`.
 
 This cookie is used with both cookie and session state stores. The remembered URL is **per browser, not per tab**: the most recent page render wins across tabs. The `Referer` still takes precedence when available.
 
@@ -3065,11 +3068,16 @@ builder.Services.AddOutputCache();
 // ...
 app.UseInertia();
 app.UseInertiaAntiforgery(o => o.CookieRefresh = XsrfCookieRefresh.Lazy); // if used: before UseOutputCache
-app.UseOutputCache();   // after UseInertia
+app.UseAuthentication(); // if used: before UseOutputCache
+app.UseAuthorization();
+app.UseOutputCache();   // after UseInertia and authentication
 app.MapGet("/pricing", () => Render("Pricing", pricing)).CacheInertiaOutput(TimeSpan.FromMinutes(5), "pricing");
 ```
 
 The output cache's own rules still apply: only GET and HEAD, only anonymous requests, only `200` responses without `Set-Cookie`.
+Put `UseOutputCache()` after `UseAuthentication()` and `UseAuthorization()`: before them, a signed-in visitor can be served the cached
+anonymous page. The Inertia policies never look up or store a response when any identity on `HttpContext.User` is authenticated,
+including a second scheme next to an anonymous primary identity, or a user authenticated by middleware that runs after the cache.
 With `UseInertiaAntiforgery()`, set `CookieRefresh = Lazy` or every GET sets the XSRF cookie and nothing is stored, and call it
 before `UseOutputCache()`: a cache hit skips the middleware after it, so a first-time visitor would get no token. Entries are also
 keyed on the server's asset version, so the reload after a deploy gets fresh HTML. Evict by tag with
@@ -3756,7 +3764,7 @@ configuration too, because build-time generation cannot run an arbitrary runtime
 | `BuildDirectory` | `"build"` | Vite output directory under `PublicDirectory`; also the URL prefix. |
 | `ManifestPath` | `null` | Manifest path relative to the content root. `null` means `{PublicDirectory}/{BuildDirectory}/.vite/manifest.json` first, then `manifest.json`. |
 | `HotFilePath` | `null` | Hot file relative to the content root. `null` means `{PublicDirectory}/hot`. Read in Development only. |
-| `DevServerUrl` | `null` | Dev server origin, for example `http://localhost:5173`. When set, dev tags always render and the hot file is ignored. Read from the configuration key `Inertia:Vite:DevServerUrl` when left null (default mount). |
+| `DevServerUrl` | `null` | Dev server origin, for example `http://localhost:5173`. When set, dev tags always render and the hot file is ignored. Read from the configuration key `Inertia:Vite:DevServerUrl` when left null (default mount, Development only). |
 | `AssetBaseUrl` | `null` | Replaces `{PathBase}/{BuildDirectory}` as the URL prefix of built assets (CDN). |
 | `Prefetch` | `None` | `Waterfall` or `Aggressive`: prefetch the code-split chunks after load. |
 | `PrefetchConcurrency` | `3` | Number of chunks that `Waterfall` downloads at a time. |
