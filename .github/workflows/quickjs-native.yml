@@ -29,6 +29,8 @@ jobs:
           - { rid: win-x64, runner: ubuntu-latest, mingw: true }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The pinned sources, keyed by the script that pins them.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -77,6 +79,8 @@ jobs:
       INERTIA_QUICKJS_TEST_REQUIRE_NATIVE: "1" # a missing library fails the tests instead of skipping them
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
