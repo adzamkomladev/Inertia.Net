@@ -117,7 +117,7 @@ internal sealed class CompressedInertiaOutputPolicy : IOutputCachePolicy
         var request = http.Request;
         var accept = request.Headers.AcceptEncoding;
         var remember = accept.Count <= 1 && !http.Response.Headers.ContainsKey(HeaderNames.ContentRange)
-            && ReferenceEquals(_negotiator ??= provider, provider);
+            && ReferenceEquals(Interlocked.CompareExchange(ref _negotiator, provider, null) ?? provider, provider);
         var key = remember ? (accept.ToString(), request.IsHttps, !string.IsNullOrEmpty(request.Headers[InertiaHeaders.Inertia])) : default;
         if (remember && _negotiated.TryGetValue(key, out var known)) return known;
 
@@ -198,7 +198,7 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
             return ValueTask.CompletedTask;
         }
 
-        // The default policy only checks the primary identity, and only if authentication already ran.
+        // Older ASP.NET Core versions only checked the primary identity, and only if authentication already ran.
         if (CompressedInertiaOutputPolicy.IsAuthenticated(context.HttpContext))
         {
             context.AllowCacheLookup = false;

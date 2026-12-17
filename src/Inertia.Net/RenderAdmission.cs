@@ -50,27 +50,37 @@ internal sealed class RenderAdmission(long budget, TimeProvider time)
 
     internal void Hit(InertiaCacheKey key)
     {
+        if (_slots.Length == 0) return;
+        // Most hits are not the first hit after a second miss: test the slot before taking the lock that misses contend on.
+        var hash = Hash(key);
+        if (!IsRepeat(Volatile.Read(ref _slots[hash % _slots.Length]), hash, Now())) return;
         lock (_gate)
         {
-            if (_slots.Length != 0 && Touch(key, hit: true)) ThirdVisits++;
+            if (Touch(key, hit: true)) ThirdVisits++;
         }
     }
 
+    private static uint Hash(InertiaCacheKey key) => (uint)StringComparer.Ordinal.GetHashCode(key.Value);
+
+    private uint Now() => (uint)time.GetUtcNow().ToUnixTimeSeconds();
+
+    private static bool IsRepeat(long slot, uint hash, uint now) =>
+        slot != 0 && unchecked(now - (uint)slot) < LifetimeSeconds && (uint)(slot >> 32) == hash;
+
     private bool Touch(InertiaCacheKey key, bool hit)
     {
-        var hash = (uint)StringComparer.Ordinal.GetHashCode(key.Value);
+        var hash = Hash(key);
         ref var slot = ref _slots[hash % _slots.Length];
-        var now = (uint)time.GetUtcNow().ToUnixTimeSeconds();
-        var recent = slot != 0 && unchecked(now - (uint)slot) < LifetimeSeconds;
-        var repeat = recent && (uint)(slot >> 32) == hash;
+        var now = Now();
+        var repeat = IsRepeat(slot, hash, now);
         if (hit)
         {
-            if (repeat) slot = 0;
+            if (repeat) Volatile.Write(ref slot, 0);
             return repeat;
         }
         if (repeat) SecondVisits++;
         else if (slot != 0) Evictions++;
-        slot = ((long)hash << 32) | now;
+        Volatile.Write(ref slot, ((long)hash << 32) | now);
         return repeat;
     }
 }

@@ -21,10 +21,12 @@ internal sealed class PropRefreshSettings
     public bool Due(PropCaching caching, long deadline, TimeProvider time)
     {
         if (BeforeExpiry == TimeSpan.Zero || deadline == long.MaxValue) return false;
-        // Stable for every hit on this generation. No sleeping worker, timer, or registry of idle keys.
         var window = (long)BeforeExpiry.TotalMilliseconds;
+        var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+        if (now < deadline - window) return false; // jitter only moves the start later
+        // Stable for every hit on this generation. No sleeping worker, timer, or registry of idle keys.
         var jitter = (uint)HashCode.Combine(caching.Key, deadline) % (1 + window / 5);
-        return time.GetUtcNow().ToUnixTimeMilliseconds() >= deadline - window + jitter;
+        return now >= deadline - window + jitter;
     }
 }
 
@@ -48,9 +50,17 @@ internal sealed class PropRefresh(InertiaProp prop, string path, CachedProp hit,
     private readonly PropCaching _settings = prop.Caching!;
     private readonly long _stamp = hit.Stamp;
     private readonly long _deadline = hit.FreshUntil;
-    // Do not retain response or leased cache bytes past the walk.
-    private readonly byte[]? _digest = prop.Refresh is null ? null : SHA256.HashData(hit.Json.Span);
+    // Hashed once this response wins the claim (see Claimed), then the bytes are dropped: never retained past the response.
+    private ReadOnlyMemory<byte> _json = prop.Refresh is null ? default : hit.Json;
+    private byte[]? _digest;
     private int _started;
+
+    // Only a claimed refresh needs the digest of the value it saw.
+    public void Claimed()
+    {
+        if (prop.Refresh is not null) _digest = SHA256.HashData(_json.Span);
+        _json = default;
+    }
 
     public InertiaCacheKey Key => _settings.StoreKey;
     public string[] Tags => _settings.Tags;

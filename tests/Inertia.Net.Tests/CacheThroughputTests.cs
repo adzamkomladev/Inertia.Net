@@ -286,6 +286,35 @@ public sealed class CacheThroughputTests
         foreach (var key in keys) Assert.Null(await store.GetAsync(key, Token));
     }
 
+    // Ten times the cap in unique keys: the cap holds throughout and new keys keep being admitted.
+    [Fact]
+    public async Task Entry_cap_stays_bounded_under_a_stream_of_unique_keys()
+    {
+        const int cap = 64;
+        var clock = new FakeTimeProvider();
+        var h = new Harness(o =>
+        {
+            o.Props.CacheMaxBytes = 1024 * 1024;
+            o.Props.CacheMaxEntries = cap;
+        }, clock);
+        var store = (MemoryInertiaCacheStore)h.Services.GetRequiredService<IInertiaCacheStore>();
+        var admitted = 0;
+        for (var i = 0; i < cap * 10; i++)
+        {
+            var key = new InertiaCacheKey(InertiaCacheEntryKind.Prop, $"unique-{i}");
+            await store.SetAsync(key, [1], new(Minute, [InertiaCacheTags.Props]), Token);
+            if (store.Get(key) is not null) admitted++;
+            if (i % 97 == 0) clock.Advance(TimeSpan.FromMilliseconds(250));
+        }
+
+        var live = 0;
+        for (var i = 0; i < cap * 10; i++)
+            if (store.Get(new(InertiaCacheEntryKind.Prop, $"unique-{i}")) is not null) live++;
+        Assert.InRange(live, 1, cap);
+        Assert.NotNull(store.Get(new(InertiaCacheEntryKind.Prop, $"unique-{cap * 10 - 1}")));
+        Assert.True(admitted > cap * 9, $"{admitted} admitted");
+    }
+
     private sealed class Pool : ArrayPool<byte>
     {
         public int Returned;

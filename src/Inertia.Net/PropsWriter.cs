@@ -1952,6 +1952,7 @@ internal sealed class PropRefreshes(InertiaPageWriter owner)
                 if (owner.Refreshes.TryReserveProp())
                 {
                     item.Claim = claim;
+                    item.Claimed();
                     continue;
                 }
                 owner.Caching.EndRefresh(item.Key, claim);

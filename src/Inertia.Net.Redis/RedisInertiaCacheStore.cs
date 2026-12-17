@@ -311,7 +311,8 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
                     else if (!item.IsNull) DropUnreadable(keys[i], (byte[])item!);
                 }
 
-                return new(values, fenced ? PropGeneration(stored[0]) : null);
+                // Only a miss needs the fence: a page of hits allocates no string for it.
+                return new(values, fenced && Array.IndexOf(values, null) >= 0 ? PropGeneration(stored[0]) : null);
             }
             catch (RedisServerException ex) when (ex.Message.StartsWith("NOPERM", StringComparison.Ordinal)
                 || ex.Message.StartsWith("ERR unknown command", StringComparison.Ordinal))

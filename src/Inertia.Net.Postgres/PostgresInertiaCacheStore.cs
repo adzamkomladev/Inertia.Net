@@ -246,20 +246,21 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
         command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = names });
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var values = new ReadOnlyMemory<byte>?[keys.Length];
-        string? fence = null;
+        byte[]? fence = null;
         while (await reader.ReadAsync(cancellationToken))
         {
             var slot = reader.GetInt32(0) - 1 - offset;
             var bytes = reader.GetFieldValue<byte[]>(1);
             if (slot < 0)
             {
-                fence = Generation(bytes);
+                fence = bytes;
                 continue;
             }
             _metrics?.Transfer(keys[slot].Kind, "postgres", bytes.Length, bytes.Length);
             values[slot] = bytes;
         }
-        return new(values, fence);
+        // Only a miss needs the fence.
+        return new(values, fence is not null && Array.IndexOf(values, null) >= 0 ? Generation(fence) : null);
     }
 
     public async ValueTask SetAsync(InertiaCacheKey key, byte[] value, InertiaCacheEntryOptions options, CancellationToken cancellationToken) =>
