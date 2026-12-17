@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <EnableDefaultContentItems>false</EnableDefaultContentItems>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants Condition="'$(Adapter)' == '1.14.0'">$(DefineConstants);SEGMENTATION</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Inertia.Net" Version="[$(Adapter)]" />
+    <PackageReference Include="Inertia.Net" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <Compile Include="Program.cs;obj/probe/*.cs" />
+    <Content Include="obj/probe/app.html" Link="app.html" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
