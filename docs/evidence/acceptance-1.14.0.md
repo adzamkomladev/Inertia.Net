@@ -58,6 +58,10 @@ Clear only local entries of the affected kind on the caller and peers. With a wa
 
 The local scan removes only the exact entry it observed. A replacement during the scan must survive. A [backplane gap](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/tests/Inertia.Net.Tests/InertiaLocalCacheTests.cs#L170) is different: the subscriber cannot determine which mutations it missed and clears both kinds.
 
+The [direct local-tier comparison](../../benchmarks/clear-matched/local/README.md) covered 46,448 cycles in 12 fresh processes. With 4,096 props among 100,000 entries, a per-kind index cut median clear time from 8.69 to 0.84 ms. With 100,000 props it raised clear time from 42.38 to 49.54 ms and refill-plus-clear from 118.66 to 165.78 ms. The prototype uses extra memory and assumes implied tags only. It is not a drop-in replacement for the shipping scan.
+
+The [memory store](../../benchmarks/clear-matched/README.md) is a separate layer. Its indexed path also helped sparse clears (13.35 to 1.43 ms), but increased median refill time from 0.78 to 7.23 ms. When every entry matched, median clear time rose from 50.67 to 106.35 ms.
+
 ### C5 · Partial store failure
 
 Preserve still-fresh local slots after an unrelated remote batch fails. Recheck generation and time after awaiting; only failed slots become errors/misses. A local `42` stays `42`, its loader returning `71` runs zero times. Test duplicates, out-of-order results, cancellation, expiry, replacement and the throwing explicit `IInertiaCache` API.
@@ -237,6 +241,10 @@ dotnet test --project tests/Inertia.Net.Redis.Tests -c Release --no-build -- \
   --filter-method '*Two_app_instances_share_cached_props_and_invalidation' \
   --filter-method '*Prop_fences_stay_safe_with_1_14_0_peers'
 ```
+
+The [store trials](../../benchmarks/clear-matched/summary.csv) covered 17,066 cycles across 24 processes, including Redis and the memory store. With 4,096 props, the median Redis kind clear took 31.58 ms in an otherwise empty database and 187.50 ms with 95,904 unrelated keys. Scanning 100,000 unrelated keys without any matching props still took 152.05 ms and 98 `SCAN` calls. Even this no-match control issues one `UNLINK` for the fence.
+
+With the same 4,096 props and 95,904 unrelated keys, maintaining an explicit Redis tag index reduced median clear time to 50.73 ms but raised median refill time from 58.56 to 111.25 ms. The indexed control removes tagged entries, not an entire kind. This is a cost comparison, not a proposal to drop generation fencing or change clear semantics.
 
 ### I3 · Optional store contract
 
