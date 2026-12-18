@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants Condition="'$(Adapter)' == '1.14.0'">$(DefineConstants);CURRENT</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageVersion Include="Inertia.Net.EntityFrameworkCore" Version="[$(Adapter)]" />
+    <PackageVersion Include="Inertia.Net" Version="[$(Adapter)]" />
+    <PackageReference Include="Inertia.Net.EntityFrameworkCore" />
+    <PackageReference Include="Inertia.Net" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+</Project>
