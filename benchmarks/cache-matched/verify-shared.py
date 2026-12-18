@@ -70,8 +70,8 @@ def check_local(row):
 
 
 def check_postgres(row):
-    """Reconcile single-prop lookups and publication statements on a warm schema."""
-    if row["store"] != "postgres" or row["scenario"] not in ("hot", "unique", "pairs", "shift"):
+    """Reconcile single and batched lookups and publication statements on a warm schema."""
+    if row["store"] != "postgres" or row["scenario"] not in ("hot", "unique", "pairs", "shift", "partial"):
         return
     server, = row["servers"]
     lookups = sum(n for name, n in server["metrics"].items()
@@ -81,6 +81,11 @@ def check_postgres(row):
     coordinated = row["version"] == "1.14.0"
     # One 1.13.8 INSERT can publish multiple queued values.
     inserts = calls.get("insert", 0)
+    # Each partial request combines two initial lookups in one SELECT. Rechecks are individual.
+    if row["scenario"] == "partial":
+        lookups -= row["offered"]
+        if producers != 3:
+            raise ValueError("Unexpected PostgreSQL partial reload producer count")
     if (lookups < row["offered"]
             or calls.get("select") != lookups + (2 * producers if coordinated else 0)
             or calls.get("with", 0) != (producers if coordinated else 0)

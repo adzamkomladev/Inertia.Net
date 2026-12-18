@@ -157,6 +157,22 @@ publication with a statement starting with `WITH`. The median 11,521
 `SELECT` statements comprise 3,841 lookups and 7,680 observation reads.
 Each unique-key trial also recorded six `DELETE` statements for cleanup.
 
+For partial reloads at width 64, each 1.14.0 trial selected two props per
+request. PostgreSQL handled 19,200 logical lookups with 9,600 batch reads
+and six observation reads. Of 128 misses, 125 joined work in progress.
+Only three producers ran. The same three keys were produced on 1.13.8,
+with 9,621, 9,600 and 9,600 `SELECT` calls across the three trials.
+
+### Interrupted runs
+
+The [two earlier Redis rows](interrupted-redis-2026-12-17.jsonl) came
+from an incomplete attempt under Node 26.15.1. Both missed burst
+deadlines (30 and 2 respectively). A host exited during the next trial,
+and a local-plus-Redis timeout left no complete row. Neither attempt
+contributes to the matched results or the rejected full schedules.
+The matched campaign used Node 26.15.0. The expiry recoveries described
+above preserved completed rows from that campaign.
+
 ## Matched memory results, 17 December 2026
 
 [Accepted trials](memory-matched-2026-12-17.csv) · [Ranges and medians](memory-summary-2026-12-17.csv) · [Rejected retries](memory-rejected-2026-12-17.csv)
@@ -315,13 +331,16 @@ Run `python3 verify-shared.py NEW_DIR/accepted.jsonl NEW_DIR/rejected.jsonl NEW_
 to verify the exported files offline. The verifier also reads `.jsonl.gz`.
 It checks the higher-rate attempts preceding each accepted retry, equal
 traffic to both hosts in peer trials and the summary ranges. For standalone
-Redis and same-slot Cluster hot, unique, pairs, shift and partial trials it also checks producers
-and reconciles logical lookups with `GET`, two-key `MGET` and script reads.
+Redis and same-slot Cluster hot, unique, pairs, shift and partial trials
+it also checks producers and reconciles logical lookups with `GET`,
+two-key `MGET` and script reads.
 For local-plus-Redis trials other than expiry and clear, it checks backing
 writes and, on 1.14.0, reconciles reads with misses, local offers and
 script reads across both hosts. These command checks assume the dedicated
-Redis instance and the measured package versions. It recomputes
-the summaries from the raw trials in both Python and Node.
+Redis instance and the measured package versions. For PostgreSQL hot,
+unique, pairs, shift and partial trials, the verifier checks SQL calls
+against lookup and producer counts. It recomputes the summaries from
+the raw trials in both Python and Node.
 
 `memory` is private memory capped at 32 MiB; `local` adds a 32 MiB local copy
 to standalone Redis. `peers` alternates requests between two fresh processes
