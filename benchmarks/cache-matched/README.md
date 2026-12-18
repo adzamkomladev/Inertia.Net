@@ -67,6 +67,23 @@ trial, the store counters recorded one admitted write and one rejected
 write. Conditional publication prevented a second write in these races;
 it did not prevent the second process from computing the value.
 
+### Expiry and explicit clears
+
+Across 72 matched trials on standalone Redis and local-plus-Redis, both
+versions ran one producer per expiry or clear at widths 1, 16 and 64.
+With a 250 ms TTL and two bursts per second, each 30-second trial recorded
+60 producers and 60 Redis `SET` commands. Clearing once per second produced
+30 values. Redis counted 30 `SET` commands on 1.13.8 and 60 on 1.14.0:
+`ClearPropsAsync` deletes the generation key, so the first observation
+after each clear also stores a new generation.
+
+The driver aborted three trials when the gap after the preceding burst
+fell below 270 ms. The standalone width-64 group retained four completed
+rows; local widths 16 and 64 retained three and one respectively. Recovery
+verified those eight rows byte for byte and ran only the ten missing rows
+at the same rate on fresh Redis instances. Aborted trials contributed no
+timings.
+
 ## Matched memory results, 17 December 2026
 
 [Accepted trials](memory-matched-2026-12-17.csv) · [Ranges and medians](memory-summary-2026-12-17.csv) · [Rejected retries](memory-rejected-2026-12-17.csv)
