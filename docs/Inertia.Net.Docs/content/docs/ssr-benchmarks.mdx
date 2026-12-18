@@ -1,11 +1,13 @@
 ---
 title: SSR benchmarks
-description: Select app and load-driver vCPUs, then compare caching, prewarming and render-behind on the same React page.
+description: Compare caching, prewarming and render-behind, then explore adaptive V8 and QuickJS throughput, CPU and memory.
 section: Server-side rendering (SSR)
 order: 8
 ---
 
 Try **Prewarm** and watch the first visit change. Then switch **Measure** to **Startup to ready**. The app still had to build the HTML. It just did the work before the visitor arrived.
+
+Looking for embedded worker sizing? [Play the adaptive pool benchmark](#adaptive-pool-performance) to see throughput, CPU and memory as V8 and QuickJS grow.
 
 ## Results by route
 
@@ -35,6 +37,18 @@ Try the same settings with 1,000 todos. On embedded V8 the medians were **63.75 
 Choose **2 app + 2 driver**, **25 todos**, **1 worker**, **JIT** and look at **QuickJS**. In this run, the first visitor waited **86.21 ms** with caching alone. With prewarming, that request took **2.96 ms**, but startup went from **278.52 ms to 362.07 ms**. The app spent about 84 ms more getting ready so the visitor waited about 83 ms less.
 
 With render-behind instead of prewarming, the first response took **64.39 ms**. It sent **5.81 KiB** of page data and surrounding HTML instead of the **22.32 KiB** rendered document. The browser still had to draw the list. Switching on both features gave **2.94 ms** and the full document. The 0.02 ms difference from prewarming alone is too small to draw a conclusion from.
+
+## Adaptive pool performance
+
+This separate Inertia.Net 1.14.0 test follows the [experimental adaptive pool](/docs/embedded-ssr#experimental-adaptive-pools) as demand adds workers. The route and CPU controls above don't change this recording. Both engines rendered the same 25-row React page without an HTML cache on .NET 10 JIT, with six app vCPUs and two driver vCPUs.
+
+<AdaptivePool />
+
+**What changed?** From one to ten workers, V8 rose from 653 to 5,967 responses/s and QuickJS from 105 to 711. At ten workers QuickJS used about 52% less peak resident memory. CPU measures average cores used by the app and renderer together. Peak RSS is the largest sample of their combined resident memory in each window.
+
+**How we measured it.** Each fresh process started at one worker. Bursts created queue pressure between measurements. The pool chose when to grow, with a one-second cooldown, five-second idle timeout and a ten-worker ceiling. At each displayed size we used one client per worker, warmed up for one second and measured five seconds of completed responses. We verified all 54 growth transitions and 36 windows across three runs per engine, with 308,456 timed responses.
+
+**How to read it.** Client concurrency and process age increased with worker count. The shared-cache benchmark ran on the same host. These medians describe observed throughput, not isolated maximum capacity or a comparison with fixed pools. For example, V8 at six workers ranged from 1,460 to 4,225 responses/s. [See the ranges, raw traces and reproduction steps](https://github.com/adzamkomladev/Inertia.Net/blob/4a660b5bcebb0ded0872a475e9caf1d6d6c33f5e/benchmarks/ssr-memory-results/adaptive.md).
 
 ## What changes for the visitor?
 

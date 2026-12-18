@@ -21,6 +21,8 @@ Both embedded engines support .NET 10 and .NET 11 and Native AOT. JavaScript sti
 
 See [SSR benchmarks](/docs/ssr-benchmarks) for QuickJS, V8, Node.js and Bun measurements with .NET JIT and Native AOT.
 
+[Watch V8 and QuickJS grow from one to ten workers](#adaptive-pool-performance) and compare throughput, CPU and memory at each step.
+
 ## Why the app needs embedded.js
 
 An Inertia page starts as JSON containing a component name, props and page metadata. QuickJS and V8 can execute JavaScript, and they need your application's code to turn that JSON into HTML. `ssr/embedded.js` is the server bundle containing the renderer, the page components and their dependencies.
@@ -157,6 +159,16 @@ o.Ssr.ExperimentalAdaptivePool = new SsrAdaptivePoolOptions
 ```
 
 The pool starts at the minimum. Sustained queueing can add workers when CPU and memory allow. A positive `Concurrency.MaxActive` also caps growth. Keep the minimum within that limit and both worker counts between 1 and 64. Extra idle workers drain before retirement. Compare queue delay, memory and worker churn against a fixed pool under the same load.
+
+## Adaptive pool performance
+
+Watch the pool grow under load, or select a worker count. These are **observed workers**, not configured limits. For this test, each engine started with one worker and could grow to ten. The app and its workers shared six vCPUs. The load driver used two more.
+
+<AdaptivePool />
+
+At ten workers, V8 served **5,967 responses/s** using **4.68 cores** and **311 MiB** of peak resident memory. QuickJS served **711 responses/s** using **5.44 cores** and **148 MiB**. V8 delivered more responses here, while QuickJS used less memory. RSS includes the whole app, not just the workers.
+
+The client count rose with the pool size and another benchmark shared the host. These observations don't establish an optimal worker count. See [how we measured adaptive growth](/docs/ssr-benchmarks#adaptive-pool-performance) before choosing limits.
 
 ## Troubleshooting
 

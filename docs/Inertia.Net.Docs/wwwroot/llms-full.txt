@@ -5658,6 +5658,8 @@ Both embedded engines support .NET 10 and .NET 11 and Native AOT. JavaScript sti
 
 See [SSR benchmarks](/docs/ssr-benchmarks) for QuickJS, V8, Node.js and Bun measurements with .NET JIT and Native AOT.
 
+[Watch V8 and QuickJS grow from one to ten workers](#adaptive-pool-performance) and compare throughput, CPU and memory at each step.
+
 ## Why the app needs embedded.js
 
 An Inertia page starts as JSON containing a component name, props and page metadata. QuickJS and V8 can execute JavaScript, and they need your application's code to turn that JSON into HTML. `ssr/embedded.js` is the server bundle containing the renderer, the page components and their dependencies.
@@ -5794,6 +5796,29 @@ o.Ssr.ExperimentalAdaptivePool = new SsrAdaptivePoolOptions
 ```
 
 The pool starts at the minimum. Sustained queueing can add workers when CPU and memory allow. A positive `Concurrency.MaxActive` also caps growth. Keep the minimum within that limit and both worker counts between 1 and 64. Extra idle workers drain before retirement. Compare queue delay, memory and worker churn against a fixed pool under the same load.
+
+## Adaptive pool performance
+
+Watch the pool grow under load, or select a worker count. These are **observed workers**, not configured limits. For this test, each engine started with one worker and could grow to ten. The app and its workers shared six vCPUs. The load driver used two more.
+
+| Engine | Workers | Responses/s | App cores | Peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| V8 | 1 | 652.71 | 1.37 | 134.62 |
+| V8 | 2 | 1156.77 | 1.82 | 160.11 |
+| V8 | 4 | 2705.74 | 2.97 | 202.78 |
+| V8 | 6 | 3625.57 | 3.71 | 240.59 |
+| V8 | 8 | 4769.40 | 4.25 | 276.52 |
+| V8 | 10 | 5966.96 | 4.68 | 310.65 |
+| QuickJS | 1 | 105.36 | 1.28 | 92.63 |
+| QuickJS | 2 | 232.56 | 1.96 | 98.13 |
+| QuickJS | 4 | 443.95 | 3.75 | 111.06 |
+| QuickJS | 6 | 562.34 | 4.69 | 121.81 |
+| QuickJS | 8 | 592.51 | 5.11 | 133.43 |
+| QuickJS | 10 | 711.28 | 5.44 | 148.06 |
+
+At ten workers, V8 served **5,967 responses/s** using **4.68 cores** and **311 MiB** of peak resident memory. QuickJS served **711 responses/s** using **5.44 cores** and **148 MiB**. V8 delivered more responses here, while QuickJS used less memory. RSS includes the whole app, not just the workers.
+
+The client count rose with the pool size and another benchmark shared the host. These observations don't establish an optimal worker count. See [how we measured adaptive growth](/docs/ssr-benchmarks#adaptive-pool-performance) before choosing limits.
 
 ## Troubleshooting
 
@@ -6352,9 +6377,11 @@ Tag values are bounded: they contain no URLs, component names or user data. The 
 
 URL: https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks
 
-> Select app and load-driver vCPUs, then compare caching, prewarming and render-behind on the same React page.
+> Compare caching, prewarming and render-behind, then explore adaptive V8 and QuickJS throughput, CPU and memory.
 
 Try **Prewarm** and watch the first visit change. Then switch **Measure** to **Startup to ready**. The app still had to build the HTML. It just did the work before the visitor arrived.
+
+Looking for embedded worker sizing? [Play the adaptive pool benchmark](#adaptive-pool-performance) to see throughput, CPU and memory as V8 and QuickJS grow.
 
 ## Results by route
 
@@ -7828,6 +7855,31 @@ Try the same settings with 1,000 todos. On embedded V8 the medians were **63.75 
 Choose **2 app + 2 driver**, **25 todos**, **1 worker**, **JIT** and look at **QuickJS**. In this run, the first visitor waited **86.21 ms** with caching alone. With prewarming, that request took **2.96 ms**, but startup went from **278.52 ms to 362.07 ms**. The app spent about 84 ms more getting ready so the visitor waited about 83 ms less.
 
 With render-behind instead of prewarming, the first response took **64.39 ms**. It sent **5.81 KiB** of page data and surrounding HTML instead of the **22.32 KiB** rendered document. The browser still had to draw the list. Switching on both features gave **2.94 ms** and the full document. The 0.02 ms difference from prewarming alone is too small to draw a conclusion from.
+
+## Adaptive pool performance
+
+This separate Inertia.Net 1.14.0 test follows the [experimental adaptive pool](/docs/embedded-ssr#experimental-adaptive-pools) as demand adds workers. The route and CPU controls above don't change this recording. Both engines rendered the same 25-row React page without an HTML cache on .NET 10 JIT, with six app vCPUs and two driver vCPUs.
+
+| Engine | Workers | Responses/s | App cores | Peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| V8 | 1 | 652.71 | 1.37 | 134.62 |
+| V8 | 2 | 1156.77 | 1.82 | 160.11 |
+| V8 | 4 | 2705.74 | 2.97 | 202.78 |
+| V8 | 6 | 3625.57 | 3.71 | 240.59 |
+| V8 | 8 | 4769.40 | 4.25 | 276.52 |
+| V8 | 10 | 5966.96 | 4.68 | 310.65 |
+| QuickJS | 1 | 105.36 | 1.28 | 92.63 |
+| QuickJS | 2 | 232.56 | 1.96 | 98.13 |
+| QuickJS | 4 | 443.95 | 3.75 | 111.06 |
+| QuickJS | 6 | 562.34 | 4.69 | 121.81 |
+| QuickJS | 8 | 592.51 | 5.11 | 133.43 |
+| QuickJS | 10 | 711.28 | 5.44 | 148.06 |
+
+**What changed?** From one to ten workers, V8 rose from 653 to 5,967 responses/s and QuickJS from 105 to 711. At ten workers QuickJS used about 52% less peak resident memory. CPU measures average cores used by the app and renderer together. Peak RSS is the largest sample of their combined resident memory in each window.
+
+**How we measured it.** Each fresh process started at one worker. Bursts created queue pressure between measurements. The pool chose when to grow, with a one-second cooldown, five-second idle timeout and a ten-worker ceiling. At each displayed size we used one client per worker, warmed up for one second and measured five seconds of completed responses. We verified all 54 growth transitions and 36 windows across three runs per engine, with 308,456 timed responses.
+
+**How to read it.** Client concurrency and process age increased with worker count. The shared-cache benchmark ran on the same host. These medians describe observed throughput, not isolated maximum capacity or a comparison with fixed pools. For example, V8 at six workers ranged from 1,460 to 4,225 responses/s. [See the ranges, raw traces and reproduction steps](https://github.com/adzamkomladev/Inertia.Net/blob/4a660b5bcebb0ded0872a475e9caf1d6d6c33f5e/benchmarks/ssr-memory-results/adaptive.md).
 
 ## What changes for the visitor?
 

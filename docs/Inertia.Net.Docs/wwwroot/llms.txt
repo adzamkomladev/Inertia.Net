@@ -54,7 +54,7 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 - [Caching and prewarming](https://inertia-dotnet.temtem.dev/docs/ssr-cache): Save the HTML for a public page, decide how long to reuse it and prepare it before customers arrive.
 - [Render-behind](https://inertia-dotnet.temtem.dev/docs/render-behind): See what the first visitor gets when there’s no saved HTML, how Vue displays the price and when to leave RenderBehind off.
 - [Failures and monitoring](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics): Diagnose client fallbacks, queue pressure and renderer outages.
-- [SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks): Select app and load-driver vCPUs, then compare caching, prewarming and render-behind on the same React page.
+- [SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks): Compare caching, prewarming and render-behind, then explore adaptive V8 and QuickJS throughput, CPU and memory.
 
 ## Production
 

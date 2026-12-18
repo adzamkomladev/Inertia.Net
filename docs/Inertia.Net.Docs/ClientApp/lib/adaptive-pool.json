@@ -1,0 +1,8 @@
+[
+  { "workers": 1, "V8": { "rps": 652.71, "cores": 1.37, "rss": 134.62 }, "QuickJS": { "rps": 105.36, "cores": 1.28, "rss": 92.63 } },
+  { "workers": 2, "V8": { "rps": 1156.77, "cores": 1.82, "rss": 160.11 }, "QuickJS": { "rps": 232.56, "cores": 1.96, "rss": 98.13 } },
+  { "workers": 4, "V8": { "rps": 2705.74, "cores": 2.97, "rss": 202.78 }, "QuickJS": { "rps": 443.95, "cores": 3.75, "rss": 111.06 } },
+  { "workers": 6, "V8": { "rps": 3625.57, "cores": 3.71, "rss": 240.59 }, "QuickJS": { "rps": 562.34, "cores": 4.69, "rss": 121.81 } },
+  { "workers": 8, "V8": { "rps": 4769.40, "cores": 4.25, "rss": 276.52 }, "QuickJS": { "rps": 592.51, "cores": 5.11, "rss": 133.43 } },
+  { "workers": 10, "V8": { "rps": 5966.96, "cores": 4.68, "rss": 310.65 }, "QuickJS": { "rps": 711.28, "cores": 5.44, "rss": 148.06 } }
+]
