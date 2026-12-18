@@ -126,12 +126,23 @@ With a 250 ms TTL and two bursts per second, each 30-second trial recorded
 `ClearPropsAsync` deletes the generation key, so the first observation
 after each clear also stores a new generation.
 
-The driver aborted three trials when the gap after the preceding burst
-fell below 270 ms. The standalone width-64 group retained four completed
-rows; local widths 16 and 64 retained three and one respectively. Recovery
-verified those eight rows byte for byte and ran only the ten missing rows
-at the same rate on fresh Redis instances. Aborted trials contributed no
-timings.
+The driver aborted seven trial attempts when the gap after the preceding
+burst fell below 270 ms. Each restart continued at the first missing
+trial at the same rate. The table lists the number of completed rows at
+each interruption, in order. A repeated count means the retry stopped
+before completing another trial.
+
+| Store | Width | Completed rows at each interruption |
+|---|---:|---|
+| Redis | 64 | 4, 4, 5 |
+| Local + Redis | 16 | 3 |
+| Local + Redis | 64 | 1, 3 |
+| Redis Cluster | 1 | 0 |
+
+The initial eight saved rows across the first three groups survived a
+restart on fresh Redis instances. All six nonempty checkpoints matched
+the corresponding prefixes of the final raw files byte for byte. Aborted
+attempts contributed no timings.
 
 ### PostgreSQL: cost of publishing a new key
 
@@ -162,6 +173,12 @@ request. PostgreSQL handled 19,200 logical lookups with 9,600 batch reads
 and six observation reads. Of 128 misses, 125 joined work in progress.
 Only three producers ran. The same three keys were produced on 1.13.8,
 with 9,621, 9,600 and 9,600 `SELECT` calls across the three trials.
+
+In all six 1.14.0 PostgreSQL peer trials at widths 16 and 64, two
+producers ran. App counters recorded two publication attempts, one
+admission and one rejection per trial. `pg_stat_statements` reported
+one `WITH` call per trial. Use the app counters to count attempts.
+Both versions ran 60 producers per expiry trial and 30 per clear trial.
 
 ### Interrupted runs
 
@@ -337,9 +354,9 @@ two-key `MGET` and script reads.
 For local-plus-Redis trials other than expiry and clear, it checks backing
 writes and, on 1.14.0, reconciles reads with misses, local offers and
 script reads across both hosts. These command checks assume the dedicated
-Redis instance and the measured package versions. For PostgreSQL hot,
-unique, pairs, shift and partial trials, the verifier checks SQL calls
-against lookup and producer counts. It recomputes the summaries from
+Redis instance and the measured package versions. For PostgreSQL the
+verifier checks SQL calls against lookup, producer and publication
+counts across all eight workloads. It recomputes the summaries from
 the raw trials in both Python and Node.
 
 `memory` is private memory capped at 32 MiB; `local` adds a 32 MiB local copy

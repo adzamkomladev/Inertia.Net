@@ -71,16 +71,31 @@ def check_local(row):
 
 def check_postgres(row):
     """Reconcile single and batched lookups and publication statements on a warm schema."""
-    if row["store"] != "postgres" or row["scenario"] not in ("hot", "unique", "pairs", "shift", "partial"):
+    if row["store"] != "postgres":
         return
-    server, = row["servers"]
-    lookups = sum(n for name, n in server["metrics"].items()
+    lookups = sum(n for server in row["servers"] for name, n in server["metrics"].items()
                   if name.startswith("inertia.cache.prop.lookups/"))
     producers = row["producers"]
     calls = row["calls"]
     coordinated = row["version"] == "1.14.0"
     # One 1.13.8 INSERT can publish multiple queued values.
     inserts = calls.get("insert", 0)
+    if row["scenario"] == "clear":
+        clears = row["seconds"]
+        if producers != clears or inserts != clears or calls.get("delete") != clears * (2 if coordinated else 1):
+            raise ValueError("Unexpected PostgreSQL clear counts")
+    if row["scenario"] == "expiry" and producers != row["seconds"] * row["hz"]:
+        raise ValueError("Unexpected PostgreSQL expiry count")
+    # A rejected peer attempt need not appear as a completed SQL statement.
+    publications = calls.get("with", 0)
+    if coordinated:
+        def count(outcome):
+            return sum(s["metrics"].get("inertia.cache.stores/store/" + outcome, 0) for s in row["servers"])
+
+        admitted = 1 if row["scenario"] == "peers" else producers
+        if (count("attempt") != producers or count("admitted") != admitted
+                or count("rejected") != producers - admitted or not admitted <= publications <= producers):
+            raise ValueError("Unexpected PostgreSQL publication counts")
     # Each partial request combines two initial lookups in one SELECT. Rechecks are individual.
     if row["scenario"] == "partial":
         lookups -= row["offered"]
@@ -88,8 +103,7 @@ def check_postgres(row):
             raise ValueError("Unexpected PostgreSQL partial reload producer count")
     if (lookups < row["offered"]
             or calls.get("select") != lookups + (2 * producers if coordinated else 0)
-            or calls.get("with", 0) != (producers if coordinated else 0)
-            or (not coordinated and not 1 <= inserts <= producers)):
+            or (not coordinated and (publications or not 1 <= inserts <= producers))):
         raise ValueError(f"Unexpected PostgreSQL work: {row['scenario']}/{row['width']}/{row['round']}")
 
 
