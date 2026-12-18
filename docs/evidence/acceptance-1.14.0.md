@@ -28,6 +28,8 @@ dotnet test --project tests/Inertia.Net.Tests -c Release --no-build -- \
   --filter-class '*SsrGatewayTests'
 ```
 
+After adding the final-writer regression in [0fa7cc8](https://github.com/adzamkomladev/Inertia.Net/commit/0fa7cc8adbca974a1f568df50936b02fd05ce0c5), the Release solution build with warnings as errors passed. The new test passed independently on both runtimes. The full local solution run had 5,414 passes, zero failures and 327 skips: QuickJS 114, Redis 86, PostgreSQL 69, MongoDB 48, core 6 and EF 4. The separate [real-store partition checks](prewarm-partition.md) ran with the services configured.
+
 **Limits:** K6 measures aggregate managed contention rather than exclusive lock hold time. R5 accepted 100 foreground arrivals/s, not 600. W4's five-second growth windows are observations; use the separate fixed-offer sweeps for load comparisons. The browser prefetch result assumes a correct prediction.
 
 ### C1 · Temporary output
@@ -53,6 +55,8 @@ Verify canonical tag identity before local admission. A read without `tenant:7` 
 Clear only local entries of the affected kind on the caller and peers. With a warm prop and render, clearing either must leave the other a zero-store-read hit. Keep a conservative full flush on a backplane gap. After release benchmark scans vs per-kind indexes at high occupancy.
 
 [InertiaLocalCache.cs](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/src/Inertia.Net/InertiaLocalCache.cs#L158) · [Clearing one kind preserves the other locally and on peers](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/tests/Inertia.Net.Tests/InertiaLocalCacheTests.cs#L211)
+
+The local scan removes only the exact entry it observed. A replacement during the scan must survive. A [backplane gap](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/tests/Inertia.Net.Tests/InertiaLocalCacheTests.cs#L170) is different: the subscriber cannot determine which mutations it missed and clears both kinds.
 
 ### C5 · Partial store failure
 
@@ -166,6 +170,8 @@ Concurrent writes, cancellation, pool return and clearing are tested. Hold trans
 
 The [additional fault-path test](../../tests/Inertia.Net.Tests/CacheThroughputTests.cs#L339) closes the response while the last asynchronous writer still has a borrow. Disposal must reject new borrows immediately but defer clearing and returning the array until that writer exits, even on an I/O failure.
 
+The [completed-reply comparison](../../benchmarks/lease-matched/README.md) validated 1,821,641 writes across 18 trials. At 16 workers borrowing reduced median allocation from 137,437 to 11,260 B/write, but idle live large-object heap grew from 0.56 to 3.68 MiB. Taking an owned copy cost 137,552 B/write. The serial ordinary allocation summary excludes one impossible reading. This tests taking a local copy on each GET, not a local hit rate. The higher retention and the need to copy escaping values support keeping the prototype out of the shipping transport.
+
 ### K5 · Cached integer mode
 
 `ReuseCachedIntegerJson` reuses a weak decision only for privately owned bytes with a matching writer, mode, depth and slice. The small-ID comparison is an isolated writer result. HTTP and retention measurements showed overlapping CPU and allocation ranges.
@@ -192,7 +198,7 @@ Retain full SHA-256 over mount and page identity. The exact-byte key shortcut ha
 
 [InertiaCache.cs](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/src/Inertia.Net/InertiaCache.cs#L279) · [Ssr keys match known vectors on every thread](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/tests/Inertia.Net.Tests/SsrCacheTests.cs#L102) · [Original hashing and comparison costs](perf-2026-12-16/cache-writer.csv)
 
-**Why hold:** the proposed shortcut retained page bytes for equality checks. The recorded repeated-route throughput ranges overlapped (2,036–3,600 vs 2,897–3,313 requests/s) and sampled peak RSS increased from 143.5 to 168.0 MiB. The key hashes the mount and full page; revision-aware keys also bind the request. The following three guards match the pre-release baseline `b45d5b2` (whole files for the first two, parser section for the third):
+**Why hold:** the proposed shortcut retained page bytes for equality checks. In the [original exploratory runs](perf-2026-12-16/cache.csv) (`plus`, SSR, 1,000 rows, `props` vs `props-memo`), throughput ranges overlapped (2,036–3,600 vs 2,897–3,313 requests/s). Median sampled process peak RSS was 143.5 vs 168.0 MiB. These three-second windows do not establish a speedup or isolate the size of the retained page. The key hashes the mount and full page; revision-aware keys also bind the request. The following three guards match the pre-release baseline `b45d5b2` (whole files for the first two, parser section for the third):
 
 - [1 MiB pool ceiling](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/src/Inertia.Net/PooledBufferWriter.cs#L16) · [Exact unpooled allocation above the ceiling](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/tests/Inertia.Net.Tests/PooledBufferWriterTests.cs#L48)
 - [Strict live decoding](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/src/Inertia.Net/LiveBackplane.cs#L129) · [Invalid wire messages rejected](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/tests/Inertia.Net.Tests/LiveBackplaneTests.cs#L402)
@@ -220,6 +226,17 @@ diff -u <(parser b45d5b2) <(parser 5c4291f)
 Pending reads, fills and refreshes separate on invalidation. Shared conditional writes reject outdated generations. Dependency output checks repair missed local notifications. Physical deletes and Redis scans remain; compare their cost after release.
 
 [InertiaCache.cs](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/src/Inertia.Net/InertiaCache.cs#L728) · [Peer invalidations and backplane gaps retire fill and refresh claims before reuse](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/tests/Inertia.Net.Tests/InertiaLocalCacheTests.cs#L26)
+
+The [Redis clear path](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/src/Inertia.Net.Redis/RedisInertiaCacheStore.cs#L547) invalidates the fence before scanning primaries. It also removes explicit memberships in the cleared tag, even on entries of another kind. The [600-entry regression](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/tests/Inertia.Net.Redis.Tests/RedisCacheStoreTests.cs#L383) checks surviving keys and tag indexes across batches. The [mixed-version regression](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/tests/Inertia.Net.Redis.Tests/RedisCacheStoreTests.cs#L591) checks that a deletion by a 1.14.0 peer prevents an older fill from publishing.
+
+With a dedicated loopback Redis instance, the two checks above and [two-instance prop invalidation](https://github.com/adzamkomladev/Inertia.Net/blob/5c4291f5d8912bf0edff6a292237aad67b365e04/tests/Inertia.Net.Redis.Tests/RedisCacheStoreTests.cs#L407) passed on both .NET 10 and 11: **6 passed, 0 failed, 0 skipped**. This was a separate run from the solution totals above. To reproduce after the Release build, set `REDIS_URL` to a disposable standalone instance and run:
+
+```sh
+dotnet test --project tests/Inertia.Net.Redis.Tests -c Release --no-build -- \
+  --filter-method '*Clearing_a_kind_removes_more_than_a_batch_with_their_tags_and_leaves_the_other_kind' \
+  --filter-method '*Two_app_instances_share_cached_props_and_invalidation' \
+  --filter-method '*Prop_fences_stay_safe_with_1_14_0_peers'
+```
 
 ### I3 · Optional store contract
 
