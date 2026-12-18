@@ -1,5 +1,40 @@
 # P8: Home → Contacts prefetch
 
+## Results · 18 December 2026
+
+[Raw windows](matched.jsonl.gz) · [Per-round counts, medians and ranges](summary.jsonl)
+
+Across 72 windows, 2,103 cold SPA journeys passed validation. With a correct
+prediction and 500 ms dwell on the constrained connection, the Contacts
+script transferred before the click. Only the JSON request remained on
+the network after it. The table shows medians of three window medians
+on 1.14.0, **off → on**. Bytes are encoded bodies, excluding headers.
+
+| Client | Home FCP ms | Click to form ms | Initial transfers | Initial bytes | After-click bytes | Whole journey bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| React | 504 → 496 | 194.0 → 107.5 | 6 → 7 | 147,859 → 148,840 | 877 → 164 | 148,736 → 149,004 |
+| Vue | 430 → 428 | 197.3 → 112.6 | 4 → 5 | 92,415 → 93,599 | 1,082 → 165 | 93,497 → 93,764 |
+| Svelte | 408 → 416 | 193.0 → 110.3 | 5 → 6 | 82,166 → 83,554 | 1,283 → 165 | 83,449 → 83,719 |
+
+The form appeared about 83–87 ms sooner, close to one simulated round trip.
+The 1.13.8 global allowlist also moved the form forward (React 194.9 → 109.7,
+Vue 198.9 → 112.0, Svelte 196.4 → 112.2 ms). This is a benefit of fetching
+the right script early, not an upgrade speedup. Unconstrained 1.14.0
+navigation medians changed by at most 5 ms. Home FCP did not consistently
+improve. A visitor who never clicks still pays for the early transfer.
+
+The 12 separate data-saver smoke controls verified suppression on 1.14.0
+and the original waterfall on 1.13.8. The archive substitutes a common
+host label for the machine name and preserves the original fingerprint.
+To reproduce the summary from this directory:
+
+```sh
+gzip -dc matched.jsonl.gz > /tmp/prefetch-windows.jsonl
+node verify.mjs /tmp/prefetch-windows.jsonl | cmp - summary.jsonl
+```
+
+## Reproduce the study
+
 Run from the repository root with the [matched browser prerequisites](../README.md#reproduce),
 Node 26.15.0, Playwright 1.64.1 and its Chromium. Use an otherwise idle host.
 
