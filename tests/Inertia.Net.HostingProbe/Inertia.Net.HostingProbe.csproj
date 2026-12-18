@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <!-- What a package consumer gets from buildTransitive/: global usings for Inertia.Net and its static Inertia class. -->
-  <Import Project="..\..\src\Inertia.Net\buildTransitive\Inertia.Net.props" />
+  <Import Project="..\..\src\Inertia.Net\buildTransitive\Inertia.Net.props" Condition="'$(HostingProbePackageVersion)' == ''" />
   <PropertyGroup>
     <RootNamespace>Inertia.Net.HostingProbe</RootNamespace>
     <!-- eng/hosting-probe.sh publishes it twice: framework-dependent (JIT) and, with -p:HostingProbeAot=true, Native AOT. -->
@@ -16,15 +16,22 @@
   <PropertyGroup Condition="'$(HostingProbeAot)' == 'true'">
     <DefineConstants>$(DefineConstants);HOSTING_PROBE_AOT</DefineConstants>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(HostingProbePackageVersion)' == ''">
     <ProjectReference Include="..\..\src\Inertia.Net\Inertia.Net.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(HostingProbePackageVersion)' != ''">
+    <PackageReference Include="Inertia.Net" VersionOverride="$(HostingProbePackageVersion)" />
+    <PackageReference Include="Inertia.Net.Ssr.QuickJs;Inertia.Net.Ssr.V8" VersionOverride="$(HostingProbePackageVersion)"
+                      Condition="'$(HostingProbeEmbeddedSsr)' == 'true'" />
   </ItemGroup>
   <PropertyGroup Condition="'$(HostingProbeEmbeddedSsr)' == 'true'">
     <DefineConstants>$(DefineConstants);HOSTING_PROBE_EMBEDDED_SSR</DefineConstants>
   </PropertyGroup>
-  <ItemGroup Condition="'$(HostingProbeEmbeddedSsr)' == 'true'">
+  <ItemGroup Condition="'$(HostingProbeEmbeddedSsr)' == 'true' and '$(HostingProbePackageVersion)' == ''">
     <ProjectReference Include="../../src/Inertia.Net.Ssr.QuickJs/Inertia.Net.Ssr.QuickJs.csproj" />
     <ProjectReference Include="../../src/Inertia.Net.Ssr.V8/Inertia.Net.Ssr.V8.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(HostingProbeEmbeddedSsr)' == 'true'">
     <None Include="../../src/Inertia.Net.Templates/content/quickjs/common/ssr-embedded.mjs" Link="ssr-embedded.mjs"
           CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
