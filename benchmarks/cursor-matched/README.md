@@ -1,5 +1,40 @@
 # P10 · Matched EF cursor paging
 
+## Results · 18 December 2026
+
+[Raw trials and query plans](trials.tar.gz) · [Counts, medians and ranges](summary.txt)
+
+The 18 fresh processes read 2,561,344 pages with exactly 2,561,344 SQL
+readers. All 108 plan probes passed the ordering, cursor and index checks.
+The table gives medians of three trials per row. CPU excludes the separate
+PostgreSQL server process. Compare within each provider.
+
+| Provider | Version and pager | Pages/s | B/page | App CPU µs/page | p95 µs | p99 µs |
+|---|---|---:|---:|---:|---:|---:|
+| SQLite | 1.13.8 regular | 6,867.83 | 26,521 | 147.02 | 231 | 359 |
+| SQLite | 1.14.0 regular | 7,141.08 | 26,073 | 140.01 | 227 | 378 |
+| SQLite | 1.14.0 compiled | 12,752.30 | 12,024 | 78.43 | 143 | 194 |
+| PostgreSQL | 1.13.8 regular | 681.40 | 27,871 | 903.58 | 2,949 | 4,966 |
+| PostgreSQL | 1.14.0 regular | 736.57 | 27,444 | 854.17 | 2,592 | 4,121 |
+| PostgreSQL | 1.14.0 compiled | 849.43 | 13,400 | 633.56 | 2,338 | 3,852 |
+
+On 1.14.0, compilation reduced median managed allocation per page by
+54% on SQLite and 51% on PostgreSQL. It did not reduce the query count
+or remove the tie-breaking filter. The regular pager throughput ranges
+overlapped between releases. PostgreSQL's 1.13.8 p99 varied from 3,815
+to 14,018 µs; do not infer a release latency ranking.
+
+The archive replaces the hostname and local runtime directory with
+generic labels. Reproduce the summary offline from this directory:
+
+```sh
+mkdir -p results/published
+tar -xzf trials.tar.gz -C results/published
+python3 verify.py results/published | cmp - summary.txt
+```
+
+## Reproduce the study
+
 Run from this directory on Linux x64 with CPUs 0–7 available, Python 3, taskset,
 Docker, the repository SDK and .NET 10 ASP.NET Core runtime. Keep other load off
 the host. The builds resolve exact published Inertia.Net and EF adapter versions
@@ -74,8 +109,8 @@ scores while leaving work proportional to the tie group. The ID predicate breaks
 ties; an index-only plan can still visit the heap for visibility checks. Compare
 these plan details before attributing any difference to query compilation.
 
-In the six-case smoke check, all three arms used covering searches on SQLite
+Across all three rounds, all three arms used covering searches on SQLite
 3.54.0. PostgreSQL 18.7 used the same score bounds (`<= 390` next, `>= 390`
 previous) and removed 24 and 40 rows respectively. Those add up to the 64
 tenant rows tied at the boundary. Compilation did not eliminate that residual
-work. These are fixture observations only; use the full checkpoints for timing.
+work. Different tie distributions or indexes can change that cost.
