@@ -1,5 +1,36 @@
 # K6 · Private prop cache under pressure
 
+## Results · 18 December 2026
+
+[18 raw trials](trials/) · [All medians and ranges](summary.csv)
+
+All 6,480,000 lookups completed. The table reports medians of three fresh
+processes per row. Wait is aggregate managed contention across threads in
+one 30-second window. Concurrent waits overlap, so the sum can exceed 30 s.
+
+| Workload | Version and accounting | Hits | Retained MiB | Hit percentage points/MiB | Repeat misses | Wait s | Late batches |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Hot | 1.13.8 default | 79.79% | 4.74 | 16.82 | 53,568 | 0.65 | 0 |
+| Hot | 1.14.0 default | 79.79% | 4.75 | 16.79 | 53,568 | 0.71 | 0 |
+| Hot | 1.14.0 cost | 79.79% | 2.09 | 38.22 | 53,568 | 94.19 | 39 |
+| Shift | 1.13.8 default | 44.52% | 3.56 | 12.49 | 175,147 | 2.84 | 0 |
+| Shift | 1.14.0 default | 45.97% | 3.57 | 12.94 | 169,930 | 2.18 | 7 |
+| Shift | 1.14.0 cost | 61.22% | 2.28 | 26.58 | 115,041 | 36.17 | 8 |
+
+**The smaller working set came with more contention.** In the hot case
+the opt-in kept the same hit percentage, but aggregate wait rose from
+0.47–1.62 s to 80.90–105.78 s on 1.14.0. In the shifting case it avoided
+repeat misses, but aggregate wait still rose. The most delayed hot trial
+had 175 late batches out of 3,600, close to the 5% rejection threshold.
+These controls change the cap and accounting together. They do not prove
+that a specific lock caused the difference or that the opt-in reduces
+request latency. The configured 2 MiB limit applies to charged entries,
+not the entire live heap.
+
+To reproduce the published CSV offline, run `python3 study.py verify --dir trials`.
+
+## Reproduce the study
+
 Linux, .NET 10, Python 3 and `taskset`. Run from this directory on an otherwise
 idle host with CPUs 0–7 available. The runner pins itself to 6–7 and each
 fresh .NET process (including its six load threads) to 0–5. Run one study
