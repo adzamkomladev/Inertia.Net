@@ -38,6 +38,20 @@ Of 32 misses, 29 joined work already in progress. Only three producers
 ran, one for each selected key (`a`, `b`, `c`). The 1.13.8 trials also
 ran three producers; they did not report the same join counter.
 
+### Local copies of a hot Redis key
+
+With the 32 MiB local cache enabled, each width-64 trial served 9,600
+requests at five bursts per second. Both versions ran one producer and
+issued one Redis `SET` per trial. Redis counted 125, 124 and 128 `GET`
+commands in the three 1.13.8 trials and 132, 130 and 132 in 1.14.0.
+The standalone hot trials above ran at a different rate.
+
+The local cache fills on reads. Concurrent readers can offer copies of
+the same value. In round two on 1.14.0, the 130 `GET` commands break down
+into 40 misses, 86 reads that offered a local copy and four script reads.
+Of those 86 offers, 62 were admitted and 24 rejected. These counts measure
+write attempts for one key, not the number of distinct keys retained.
+
 ### Redis peer writes
 
 At widths 16 and 64, two processes shared the same cold key. In all six
