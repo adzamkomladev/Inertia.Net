@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
@@ -505,6 +506,33 @@ public sealed class RedisCacheStoreTests
     }
 
     private static readonly string? ClusterUrl = Environment.GetEnvironmentVariable("REDIS_CLUSTER_URL");
+
+    private sealed class PartitionTunnel(StorePartition partition) : StackExchange.Redis.Configuration.Tunnel
+    {
+        public override ValueTask<EndPoint?> GetSocketConnectEndpointAsync(EndPoint endpoint, CancellationToken cancellationToken)
+            => ValueTask.FromResult<EndPoint?>(partition.Route(endpoint));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Partitioned_prewarm_owner_is_fenced_after_reconnect(bool cluster)
+    {
+        var url = cluster ? ClusterUrl : Url;
+        Assert.SkipWhen(url is null, "REDIS_URL or REDIS_CLUSTER_URL is not set");
+        var prefix = "{" + _prefix + "}:";
+        await using var partition = new StorePartition(ex => ex is RedisConnectionException);
+        var options = ConfigurationOptions.Parse(url);
+        options.Tunnel = new PartitionTunnel(partition);
+        options.BacklogPolicy = BacklogPolicy.FailFast;
+        options.ReconnectRetryPolicy = new LinearRetry(100);
+        using var connection = await ConnectionMultiplexer.ConnectAsync(options);
+        if (cluster) Assert.Contains(connection.GetServers(), server => server.ServerType == ServerType.Cluster);
+        await using var owner = new ServiceCollection().AddSingleton<IConnectionMultiplexer>(connection)
+            .AddInertiaRedisCache(o => o.KeyPrefix = prefix).BuildServiceProvider();
+        await using var peer = App(url, prefix);
+        await CacheCoordinationContract.VerifyPartitionAsync(Store(owner), Store(peer), partition, Ct);
+    }
 
     [Fact]
     public async Task A_rejected_admission_cannot_publish_a_peer_deadline()
