@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Inertia.Net.Benchmarks</AssemblyName>
+    <DefaultItemExcludes>$(DefaultItemExcludes);local/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Inertia.Net.Redis/Inertia.Net.Redis.csproj" />
+  </ItemGroup>
+</Project>
