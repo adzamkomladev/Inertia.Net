@@ -58,6 +58,30 @@ in each 1.13.8 trial and 128, 127 and 125 in 1.14.0. Counting only
 `MGET` omits single-key reads: Redis also recorded 3, 3 and 63 `GET`
 commands in 1.13.8 and 12 script reads in each 1.14.0 trial.
 
+### Allocation and memory after load
+
+On 1.14.0, adding a local copy reduced median managed allocation from
+10,542 to 6,978 bytes per request for the shifting workload, which reuses
+eight keys and sends every fifth request to a new key. Unique keys gave
+the local cache no opportunity for reuse. On that workload, both store
+configurations allocated more per request on 1.14.0 than on 1.13.8.
+
+All rows below used two bursts of 64 requests per second, with 3,840
+responses per trial. Values are medians of three trials. RSS measures the
+app process after five idle seconds. The managed heap measurement follows
+a forced collection. Neither includes Redis server memory.
+
+| Workload | Store | Version | Allocated B/request | Idle RSS (MiB) | Collected heap (MiB) |
+|---|---|---|---:|---:|---:|
+| Unique | Redis | 1.13.8 | 14,623 | 124.51 | 3.14 |
+| Unique | Redis | 1.14.0 | 19,144 | 134.59 | 3.18 |
+| Unique | Local + Redis | 1.13.8 | 14,817 | 123.88 | 3.14 |
+| Unique | Local + Redis | 1.14.0 | 19,169 | 138.39 | 3.35 |
+| Shift | Redis | 1.13.8 | 9,359 | 122.46 | 3.12 |
+| Shift | Redis | 1.14.0 | 10,542 | 120.27 | 3.07 |
+| Shift | Local + Redis | 1.13.8 | 5,793 | 115.40 | 3.11 |
+| Shift | Local + Redis | 1.14.0 | 6,978 | 116.22 | 3.11 |
+
 ### Redis peer writes
 
 At widths 16 and 64, two processes shared the same cold key. In all six
