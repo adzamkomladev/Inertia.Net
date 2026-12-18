@@ -180,6 +180,20 @@ admission and one rejection per trial. `pg_stat_statements` reported
 one `WITH` call per trial. Use the app counters to count attempts.
 Both versions ran 60 producers per expiry trial and 30 per clear trial.
 
+### Injected store failures
+
+The outage fixture throws immediately on every read and write. At width
+64 and five bursts per second, each hot-key trial returned 9,600 valid
+responses. The three 1.14.0 trials ran 4,248, 3,858 and 4,244 producers.
+The other 5,352, 5,742 and 5,356 requests joined work already in progress.
+Every attempted write failed. Joining reduced duplicate computations
+while requests overlapped; it could not provide a later cache hit.
+
+With unique keys, all six width-64 trials ran one producer per request
+at two bursts per second. The read error counter includes rechecks, so
+it can exceed the response count. These results cover immediate exceptions,
+not the time spent waiting for a network timeout.
+
 ### Interrupted runs
 
 The [two earlier Redis rows](interrupted-redis-2026-12-17.jsonl) came

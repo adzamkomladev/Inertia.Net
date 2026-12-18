@@ -107,6 +107,22 @@ def check_postgres(row):
         raise ValueError(f"Unexpected PostgreSQL work: {row['scenario']}/{row['width']}/{row['round']}")
 
 
+def check_outage(row):
+    if row["store"] != "outage":
+        return
+    server, = row["servers"]
+    metrics = server["metrics"]
+    selected = row["offered"] * (2 if row["scenario"] == "partial" else 1)
+    producers = row["producers"]
+    if not 0 < producers <= selected or metrics.get("inertia.cache.prop.lookups//error", 0) < selected:
+        raise ValueError("Missing outage reads or invalid producer count")
+    if row["version"] == "1.14.0" and not (
+            metrics.get("inertia.cache.stores/store/attempt") == producers
+            == metrics.get("inertia.cache.stores/store/error")
+            and producers + metrics.get("inertia.cache.joined//", 0) == selected):
+        raise ValueError("Unbalanced outage joins or failed writes")
+
+
 def read(path):
     with (gzip.open(path, "rt") if path.suffix == ".gz" else path.open()) as stream:
         return [json.loads(line) for line in stream]
@@ -127,6 +143,7 @@ def check_attempts(accepted, rejected):
                 check_redis(r)
                 check_local(r)
                 check_postgres(r)
+                check_outage(r)
             attempts[key, r["hz"], selected].append(r)
     for key, rates in collector["schedules"]():
         for hz in rates:
