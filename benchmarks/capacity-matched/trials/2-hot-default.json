@@ -1,0 +1,41 @@
+{
+  "key": [
+    2,
+    "hot",
+    "default"
+  ],
+  "driver": [
+    6,
+    7
+  ],
+  "package": "sha512-i9E3Czh2e1QHfBJsW5v97YsFI8jxfVUavbHV6s44Ebo7oxRVpzZnuURvxEuHOOyvzdork3YqZfm7IFRigHnMGA==",
+  "binary": "f1d9f5e6b1eee324f80d7093a56df1d106e037020d35ec8d48c300047c5764fe",
+  "runtime": "10.0.16",
+  "pid": 2869219,
+  "processors": 6,
+  "affinity": 63,
+  "adapter": "1.14.0.0",
+  "shift": false,
+  "cost": false,
+  "seconds": 30,
+  "idleSeconds": 5,
+  "length": 512,
+  "budget": 2097152,
+  "result": {
+    "hits": 287232,
+    "repeats": 53568,
+    "late": 0,
+    "operations": 360000,
+    "elapsedMs": 30000.9954,
+    "waits": 2014,
+    "waitNs": 468905949,
+    "allocatedBytes": 146550952,
+    "pauseMs": 70.414,
+    "cpuMs": 3200.624,
+    "idleRss": 101040128,
+    "idleHeap": 5431624,
+    "entries": 3891,
+    "charge": 512
+  },
+  "releasedHeap": 447872
+}

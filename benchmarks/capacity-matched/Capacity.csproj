@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <AdapterVersion Condition="'$(AdapterVersion)' == ''">1.14.0</AdapterVersion>
+    <DefineConstants Condition="'$(AdapterVersion)' == '1.14.0'">$(DefineConstants);K6</DefineConstants>
+    <DefaultItemExcludes>$(DefaultItemExcludes);out/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Inertia.Net" Version="[$(AdapterVersion)]" />
+  </ItemGroup>
+</Project>
