@@ -124,10 +124,10 @@ async function trial(spec, agent) {
     for (let i = -4; i < 0; i++) await burst(i);
     await stats();
     const a = await stats();
-    const start = performance.now();
-    const stop = start + seconds * 1000;
+    const epoch = performance.now();
+    const stop = epoch + seconds * 1000;
     for (let tick = 0; tick < bursts; tick++) {
-        const due = start + tick * period;
+        const due = epoch + tick * period;
         while (performance.now() < due) await sleep(due - performance.now());
         lag.push(performance.now() - due);
         await burst(tick, due);
