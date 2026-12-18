@@ -52,6 +52,12 @@ into 40 misses, 86 reads that offered a local copy and four script reads.
 Of those 86 offers, 62 were admitted and 24 rejected. These counts measure
 write attempts for one key, not the number of distinct keys retained.
 
+For width-64 partial reloads at five bursts per second, both versions
+produced three values per 9,600 requests. Redis recorded 64 `MGET` calls
+in each 1.13.8 trial and 128, 127 and 125 in 1.14.0. Counting only
+`MGET` omits single-key reads: Redis also recorded 3, 3 and 63 `GET`
+commands in 1.13.8 and 12 script reads in each 1.14.0 trial.
+
 ### Redis peer writes
 
 At widths 16 and 64, two processes shared the same cold key. In all six
@@ -221,8 +227,10 @@ It checks the higher-rate attempts preceding each accepted retry, equal
 traffic to both hosts in peer trials and the summary ranges. For standalone
 Redis hot, unique, pairs, shift and partial trials it also checks producers
 and reconciles logical lookups with `GET`, two-key `MGET` and script reads.
-These command checks assume the dedicated Redis instance and the measured
-package versions. It recomputes
+For local-plus-Redis trials other than expiry and clear, it checks backing
+writes and, on 1.14.0, reconciles reads with misses, local offers and
+script reads across both hosts. These command checks assume the dedicated
+Redis instance and the measured package versions. It recomputes
 the summaries from the raw trials in both Python and Node.
 
 `memory` is private memory capped at 32 MiB; `local` adds a 32 MiB local copy

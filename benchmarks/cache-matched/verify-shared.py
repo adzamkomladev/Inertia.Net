@@ -37,6 +37,34 @@ def check_redis(row):
         raise ValueError(f"Unexpected Redis work: {scenario}/{row['width']}/{row['round']}/{row['version']}")
 
 
+def check_local(row):
+    """Balance local offers, backing-store writes and Redis reads for non-expiring keys."""
+    if row["store"] != "local" or row["scenario"] in ("expiry", "clear"):
+        return
+    calls = row["calls"]
+    producers = row["producers"]
+    if row["version"] == "1.13.8":
+        if calls["cmdstat_set"] != producers:
+            raise ValueError("Unexpected local backing-store write count")
+        return
+
+    def total(name):
+        return sum(server["metrics"].get(name, 0) for server in row["servers"])
+
+    for tier in ("store", "local"):
+        prefix = f"inertia.cache.stores/{tier}/"
+        if total(prefix + "attempt") != total(prefix + "admitted") + total(prefix + "rejected"):
+            raise ValueError(f"Unbalanced {tier} admission counters")
+    # Partial visits select two props. A single remote key uses GET instead of MGET.
+    reads = calls.get("cmdstat_get", 0) + 2 * calls.get("cmdstat_mget", 0)
+    misses = total("inertia.cache.prop.lookups//miss")
+    offers = total("inertia.cache.stores/local/attempt")
+    if (reads != misses + offers + 4 * producers
+            or total("inertia.cache.stores/store/attempt") != producers
+            or total("inertia.cache.stores/store/admitted") != calls["cmdstat_set"]):
+        raise ValueError(f"Unexpected local Redis work: {row['scenario']}/{row['width']}/{row['round']}")
+
+
 def read(path):
     with (gzip.open(path, "rt") if path.suffix == ".gz" else path.open()) as stream:
         return [json.loads(line) for line in stream]
@@ -55,6 +83,7 @@ def check_attempts(accepted, rejected):
                 raise ValueError(f"Unequal peer traffic: {key}")
             if selected:
                 check_redis(r)
+                check_local(r)
             attempts[key, r["hz"], selected].append(r)
     for key, rates in collector["schedules"]():
         for hz in rates:
