@@ -5,6 +5,48 @@ namespace Inertia.Net;
 
 internal static class CacheCoordinationContract
 {
+    public static async Task VerifyPartitionAsync(IInertiaCacheStore first, IInertiaCacheStore second,
+        StorePartition partition, CancellationToken token)
+    {
+        var a = Assert.IsAssignableFrom<IInertiaCoordinatedCacheStore>(first);
+        var b = Assert.IsAssignableFrom<IInertiaCoordinatedCacheStore>(second);
+        var ttl = TimeSpan.FromMinutes(1);
+        var key = new InertiaCacheKey(InertiaCacheEntryKind.Ssr, "3.partition");
+        var options = new InertiaCacheEntryOptions(ttl, [InertiaCacheTags.Ssr]);
+        var old = await a.TryAcquireAsync("partition", TimeSpan.FromSeconds(1), token);
+        Assert.NotNull(old);
+        Assert.Null(await b.TryAcquireAsync("partition", ttl, token));
+        await partition.DisconnectAsync(a, token);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        InertiaCacheLease? winner;
+        while ((winner = await b.TryAcquireAsync("partition", ttl, timeout.Token)) is null)
+            await Task.Delay(50, timeout.Token);
+
+        // Resume while the successor still holds the lease: even its release must be token-checked.
+        await partition.ReconnectAsync(a, token);
+        Assert.False(await a.TryPublishAsync(key, [9], options, null, old, token));
+        await a.ReleaseAsync(old, token);
+        Assert.Null(await a.TryAcquireAsync("partition", ttl, token));
+        var next = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 30_000);
+        var entry = new byte[20];
+        entry[0] = 2;
+        BinaryPrimitives.WriteInt64LittleEndian(entry.AsSpan(2), next.ToUnixTimeMilliseconds() + 5000);
+        Assert.True(await b.TryPublishAsync(key, entry, options, null, winner, token));
+        Assert.True(await b.CompleteAsync(winner, key, next, token));
+        Assert.False(await a.CompleteAsync(old, key, next.AddMinutes(1), token));
+        await b.ReleaseAsync(winner, token);
+        Assert.Equal(entry, await a.GetAsync(key, token));
+        var reader = await a.TryAcquireAsync("partition", ttl, token);
+        Assert.NotNull(reader);
+        Assert.Equal(next, reader.NextAttempt);
+        await a.ReleaseAsync(reader, token);
+
+        // Also resume a real in-flight renderer after the successor has finished and released.
+        await PrewarmHostContract.VerifyAsync(first, second, token, partition);
+    }
+
     public static async Task VerifyAsync(IInertiaCacheStore first, IInertiaCacheStore second, Func<ServiceProvider> connect, CancellationToken token)
     {
         var a = Assert.IsAssignableFrom<IInertiaCoordinatedCacheStore>(first);

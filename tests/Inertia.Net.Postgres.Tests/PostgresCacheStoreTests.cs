@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -32,6 +33,23 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     }
 
     private static InertiaCacheKey Prop(string key) => new(InertiaCacheEntryKind.Prop, key);
+
+    [Fact]
+    public async Task Partitioned_prewarm_owner_is_fenced_after_reconnect()
+    {
+        var peer = Store();
+        await using var partition = new StorePartition(ex => ex is NpgsqlException { IsTransient: true });
+        var options = new NpgsqlConnectionStringBuilder(Url);
+        var route = partition.Route(new DnsEndPoint(options.Host!, options.Port));
+        options.Host = route.Address.ToString();
+        options.Port = route.Port;
+        await using var owner = new ServiceCollection().AddInertiaPostgresCache(o =>
+        {
+            o.ConnectionString = options.ConnectionString;
+            o.TableName = _table;
+        }).BuildServiceProvider();
+        await CacheCoordinationContract.VerifyPartitionAsync(owner.GetRequiredService<IInertiaCacheStore>(), peer, partition, Ct);
+    }
 
     [Fact]
     public async Task Shared_coordination_fences_clears_and_owner_takeover()
