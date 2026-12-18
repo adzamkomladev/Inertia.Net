@@ -1,5 +1,46 @@
 # R5 — foreground SSR during one simultaneous renewal wave
 
+## Results · 18 December 2026
+
+[Raw trials and summary](trials.tar.gz) · [Paired latency ranges](paired.csv) · [Excluded attempts](excluded.tar.gz)
+
+All 27,000 foreground requests rendered successfully at 100/s. Each
+automatic run renewed all 512 targets without a drop, retry or failed
+write. The last write arrived 109, 181 and 217 ms after the common
+deadline. Only 11, 19 and 22 foreground requests began during those
+waves. A full window contains 3,000 requests; the deadline second contains
+100. Values below are medians of three trials, with latency in ms.
+
+| Version and policy | Full p95 | Full p99 | Deadline second p95 | Deadline second p99 | Driver lag p99 | Idle RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 1.13.8 startup | 3.90 | 7.33 | 3.08 | 4.18 | 2.30 | 153.1 |
+| 1.14.0 startup | 4.21 | 7.16 | 3.57 | 6.48 | 2.34 | 154.0 |
+| 1.14.0 automatic | 4.86 | 9.56 | 4.20 | 5.74 | 4.48 | 156.2 |
+
+With renewal enabled, 13, 33 and 32 renders entered the slot queue
+across both traffic classes. Median per-run p99 queue wait was 6.88 ms
+and scheduler start lag p99 was 178.96 ms. Full-window foreground p99
+ranges overlapped (7.00–7.84 ms startup only, 6.16–10.49 ms automatic
+on 1.14.0). The short wave and variable driver lag preclude a latency
+ranking. These observations do not establish behavior at saturation.
+
+The original 600/s schedule at `8f6e96d` was abandoned. Its baseline
+passed, but two startup-only 1.14.0 trials exceeded driver lag limits
+and a third dropped two offers. We retained all four traces and restarted
+every arm at 100/s with the same lag thresholds. One round-three 1.13.8
+trial at 100/s also exceeded the limits (p99 35.14 ms, max 144.08 ms).
+Only that trial was replaced at the same rate. The archives use generic
+host and runtime directory labels. To verify the accepted results offline:
+
+```sh
+mkdir -p out/published
+tar -xzf trials.tar.gz -C out/published
+node run.mjs verify full out/published
+python3 compare.py out/published | cmp - paired.csv
+```
+
+## Reproduce the study
+
 Run on an otherwise idle Linux x64 host with CPUs 0–7 available, the repository SDK,
 .NET 10, Node 26 and Python 3. From `benchmarks/renewal-matched`:
 
@@ -35,7 +76,7 @@ min/median/max across rounds. Keep the manifest, checkpoints and summary togethe
 
 - Three rounds: 1.13.8 startup-only (`old`), 1.14.0 startup-only (`off`), 1.14.0
   automatic (`on`); reverse round two. Compare `on` to `off` for the policy effect,
-  `off` to `old` for the release change. Smoke runs one 3 s round, due at 2 s,
+  `off` to `old` for the release change. Smoke runs one 3 s round at 600/s, due at 2 s,
   with 400 ms idle. Smoke results are functional checks only.
 - App and packaged embedded V8 on 0–5, Node driver on 6–7; affinity checked.
   Two workers, two active slots, 128 queued, 2 s queue timeout. Required SSR
@@ -49,7 +90,7 @@ min/median/max across rounds. Keep the manifest, checkpoints and summary togethe
   produce one common deadline at +20 s, verified via public diagnostics. The
   actual scheduler revisits endpoints two at a time; each must advance its
   deadline and report `stored`. No invalidation, simulated render or manual refresh.
-- Open-loop 600 requests/s for 30 s, identical uncached visitor IDs and absolute
+- Open-loop 100 requests/s for 30 s, identical uncached visitor IDs and absolute
   offsets in every mode. Linux monotonic time aligns the host and driver.
   Drain straddlers. At 128 outstanding or after window close count a driver drop;
   never shift the schedule. Reject drops, bad bodies, errors, unexpected SSR

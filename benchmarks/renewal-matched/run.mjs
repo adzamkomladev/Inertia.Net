@@ -12,7 +12,7 @@ const [action, profile, dir] = process.argv.slice(2)
 assert(['run', 'verify'].includes(action) && ['smoke', 'full'].includes(profile) && dir,
   'node run.mjs run|verify smoke|full OUTPUT')
 const smoke = profile === 'smoke'
-const targets = 512, rate = 600, seconds = smoke ? 3 : 30
+const targets = 512, rate = smoke ? 600 : 100, seconds = smoke ? 3 : 30
 const due = smoke ? 2 : 20, idle = smoke ? 0.4 : 5
 const modes = ['old', 'off', 'on']
 const order = smoke ? modes : [...modes, ...modes.toReversed(), ...modes]
@@ -212,6 +212,7 @@ if (action === 'run') {
 const env = read(manifest)
 assert.deepEqual(env.source, source)
 assert.equal(env.profile, profile)
+assert.equal(env.rate, rate)
 assert.deepEqual(env.order, order)
 const rows = []
 for (const [index, mode] of order.entries()) {
