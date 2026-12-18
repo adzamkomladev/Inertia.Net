@@ -988,6 +988,8 @@ o.Vite.PrefetchMaxFiles = 4;
 
 `PreloadPageImports` follows static JavaScript imports of the current page, inspecting at most 256 references. Vite still handles CSS ordering. `PrefetchMaxFiles` counts distinct prefetched files, including stylesheets, separately from current-page preloads. Zero disables prefetch.
 
+[Compare SPA and SSR paint and mount times](/docs/vite-integration#why-preloading-helps-spa-and-ssr-differently) for React, Vue and Svelte before choosing which imports to preload.
+
 `PrefetchEntriesForPage` narrows any global `PrefetchEntries` list. When the callback is configured, a missing component or a null or empty selection disables prefetch for that page. Results are cached by component, so use only the component name. These hints fetch assets, not page props.
 
 ## Pages
@@ -7875,7 +7877,7 @@ The load test uses 16 keep-alive connections, two seconds of warmup and at least
 
 URL: https://inertia-dotnet.temtem.dev/docs/vite-integration
 
-> Manifest tags, the dev-server hot file, asset base URLs, prefetching and CSP nonces.
+> Vite manifest tags, SPA and SSR preload timings, prefetching, the dev server, asset URLs and CSP nonces.
 
 `ViteAssets` renders the tags for the `@vite(...)` token and the `<vite />` tag helper. It is a singleton, and you can also use it directly as `vite.RenderTags(httpContext, "resources/js/app.tsx")`.
 
@@ -7903,7 +7905,43 @@ builder.Services.AddInertia(o =>
 
 Use the actual manifest paths and the correct extension for your frontend, such as `.vue` or `.svelte`. Return `null` for pages you want to skip. The HTML root template and Razor root view emit a module preload for the current page when its separate JavaScript chunk is reachable from the entry. The hint uses the same asset URL and nonce as other Vite tags. The dev server, eager bundles, and JSON visits need no hint. After-load prefetch continues to handle other page chunks.
 
-`PreloadPageImports` defaults to `false`. It inspects at most 256 import references per page and leaves stylesheet ordering to Vite. Check the browser waterfall before enabling it: early downloads also compete with the current page's critical assets.
+`PreloadPageImports` defaults to `false`. It inspects at most 256 import references per page and leaves stylesheet ordering to Vite.
+
+### Why preloading helps SPA and SSR differently
+
+**In an SPA, JavaScript builds the page. With SSR, the HTML already contains the page.** Fetching JavaScript earlier can move both the first visible content and the client mount earlier in an SPA. With SSR it can bring hydration forward even when the visitor sees the page at the same time.
+
+A lazy page can introduce a chain of requests. The browser loads the app, discovers `Home`, then learns that `Home` needs `Layout`. Each discovery can cost another network round trip. `PageModule` tells the browser about `Home` in the HTML. `PreloadPageImports` adds `modulepreload` hints for its static imports too, so downloads can overlap. A hint starts fetching a module; it doesn't run the app.
+
+Entry only: App → Home → Layout. With static imports: App, Home and Layout can download in parallel.
+
+**First contentful paint (FCP)** is when the browser first paints content such as text or an image. **Mount** is the framework callback recorded by the benchmark. With SSR, the framework hydrates the existing HTML to connect client behavior. Mount is a useful milestone, but it doesn't prove every interaction is ready.
+
+### Cold visits in React, Vue and Svelte
+
+Choose a framework to compare the same cold `Home` visit with entry hints alone and with the page plus its static imports. The bars start at navigation and animate at one-sixth speed. The numbers are medians of three window medians on Inertia.Net 1.14.0, with 80 ms simulated latency and a 10 Mbit/s download limit.
+
+| Client | Mode | Entry FCP (ms) | Page + imports FCP (ms) | Entry mount (ms) | Page + imports mount (ms) |
+|---|---|---:|---:|---:|---:|
+| React | SPA | 508 | 416 | 496 | 401 |
+| React | SSR | 120 | 130 | 479 | 422 |
+| Vue | SPA | 430 | 332 | 414 | 315 |
+| Vue | SSR | 124 | 120 | 414 | 309 |
+| Svelte | SPA | 418 | 326 | 399 | 312 |
+| Svelte | SSR | 124 | 124 | 404 | 310 |
+
+**SPA:** With static imports, first content appeared 92 ms earlier in React, 98 ms earlier in Vue and 92 ms earlier in Svelte. Preloading just the page didn't consistently help: React mounted at 496 ms with entry hints, 509 ms with the page alone and 401 ms with its imports too.
+
+**SSR:** React already painted at 120 ms with entry hints, long before mount at 479 ms. With static imports it mounted at 422 ms, but painted at 130 ms. Vue painted 4 ms earlier and Svelte was unchanged. Those small differences point in different directions. The results don't establish that hints make SSR paint faster or slower.
+
+The [browser study](https://github.com/adzamkomladev/Inertia.Net/tree/b97df9afcd39ee9e20a9c4703d256d116fc9dd3c/benchmarks/browser-matched) covered 13,948 cold and warm visits. The unthrottled SPA mount ranges overlapped. Manual hints on 1.13.8 produced similar gains, so upgrading alone doesn't explain the difference.
+
+### Which assets should I preload?
+
+- **Lazy SPA pages:** Try the current page and its static imports first if your network waterfall shows late layout or shared-module requests.
+- **SSR pages:** Use hints when visitors can see the page but have to wait for client controls. [HTML prewarming](/docs/ssr-cache#prewarm) can save server rendering time before the response; module hints help the browser fetch JavaScript once the HTML arrives.
+- **Image-heavy pages:** Extra JavaScript can compete with critical CSS, fonts or the main image. Compare FCP and Largest Contentful Paint (LCP) on a constrained connection. Skip hints for pages where visual content arrives later.
+- **Warm visits:** Let the browser reuse cached assets. The warm journeys in this study transferred only HTML and JSON. For likely next pages, use targeted prefetching instead of preloading unrelated chunks on every visit.
 
 ## Development
 

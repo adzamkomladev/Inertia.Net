@@ -1,0 +1,13 @@
+@media (prefers-reduced-motion: no-preference) {
+  .preload-playing .preload-bar {
+    transform-origin: left;
+    animation-name: preload-elapsed;
+    animation-fill-mode: backwards;
+    animation-timing-function: linear;
+  }
+}
+
+@keyframes preload-elapsed {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}

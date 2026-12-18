@@ -356,6 +356,8 @@ o.Vite.PrefetchMaxFiles = 4;
 
 `PreloadPageImports` follows static JavaScript imports of the current page, inspecting at most 256 references. Vite still handles CSS ordering. `PrefetchMaxFiles` counts distinct prefetched files, including stylesheets, separately from current-page preloads. Zero disables prefetch.
 
+[Compare SPA and SSR paint and mount times](/docs/vite-integration#why-preloading-helps-spa-and-ssr-differently) for React, Vue and Svelte before choosing which imports to preload.
+
 `PrefetchEntriesForPage` narrows any global `PrefetchEntries` list. When the callback is configured, a missing component or a null or empty selection disables prefetch for that page. Results are cached by component, so use only the component name. These hints fetch assets, not page props.
 
 ## Pages

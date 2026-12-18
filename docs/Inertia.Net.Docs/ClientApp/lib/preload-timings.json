@@ -1,0 +1,8 @@
+[
+  { "client": "React", "mode": "SPA", "entry": { "mount": 496, "paint": 508 }, "imports": { "mount": 401, "paint": 416 } },
+  { "client": "React", "mode": "SSR", "entry": { "mount": 479, "paint": 120 }, "imports": { "mount": 422, "paint": 130 } },
+  { "client": "Vue", "mode": "SPA", "entry": { "mount": 414, "paint": 430 }, "imports": { "mount": 315, "paint": 332 } },
+  { "client": "Vue", "mode": "SSR", "entry": { "mount": 414, "paint": 124 }, "imports": { "mount": 309, "paint": 120 } },
+  { "client": "Svelte", "mode": "SPA", "entry": { "mount": 399, "paint": 418 }, "imports": { "mount": 312, "paint": 326 } },
+  { "client": "Svelte", "mode": "SSR", "entry": { "mount": 404, "paint": 124 }, "imports": { "mount": 310, "paint": 124 } }
+]
