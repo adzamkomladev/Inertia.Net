@@ -38,6 +38,15 @@ Of 32 misses, 29 joined work already in progress. Only three producers
 ran, one for each selected key (`a`, `b`, `c`). The 1.13.8 trials also
 ran three producers; they did not report the same join counter.
 
+### Redis peer writes
+
+At widths 16 and 64, two processes shared the same cold key. In all six
+trials per version each process ran one producer. Redis recorded two
+`SET` commands per trial with 1.13.8 and one with 1.14.0. In each 1.14.0
+trial, the store counters recorded one admitted write and one rejected
+write. Conditional publication prevented a second write in these races;
+it did not prevent the second process from computing the value.
+
 ## Matched memory results, 17 December 2026
 
 [Accepted trials](memory-matched-2026-12-17.csv) · [Ranges and medians](memory-summary-2026-12-17.csv) · [Rejected retries](memory-rejected-2026-12-17.csv)
@@ -178,6 +187,19 @@ It stops at the first successful rate per group. Once complete, pass
 `--export NEW_DIR` to write the audited trials, rejected schedules and
 summaries with the machine name replaced by `host-1`. Keep original logs
 and interrupted files separately.
+
+After an interruption, `--resume FILE` checks the saved prefix against the
+host, configuration and version order. It prints only the missing trials
+for one store, scenario, width and rate. Use the same binaries and store
+configuration, keep the original file and combine it with the suffix:
+
+```bash
+file=redis-expiry-64-2.jsonl
+APP_CPUS=0-5 STORES=redis CASES=expiry WIDTHS=64 BURSTS_PER_SECOND=2 \
+  taskset -c 6-7 node run.mjs --resume "$file" > suffix.jsonl
+cat "$file" suffix.jsonl > complete.jsonl
+node summarize.mjs < complete.jsonl
+```
 
 Run `python3 verify-shared.py NEW_DIR/accepted.jsonl NEW_DIR/rejected.jsonl NEW_DIR/summary.jsonl`
 to verify the exported files offline. The verifier also reads `.jsonl.gz`.
