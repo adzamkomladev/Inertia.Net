@@ -1,5 +1,43 @@
 # Same-host cached prop comparison
 
+## Shared cache results, 17–18 December 2026
+
+[Accepted trials](shared-2026-12-18/accepted.jsonl.gz) · [Rejected schedules](shared-2026-12-18/rejected.jsonl.gz) · [Ranges and medians](shared-2026-12-18/summary.jsonl.gz)
+
+All 111 groups matched across 1.13.8 and 1.14.0. Each group contains three
+fresh trials per version. The 666 accepted trials completed 1,618,740
+responses within their 30-second windows. Both versions returned equal
+response sizes in every pair. A matched schedule means every burst met
+its deadline, not that every burst started on time.
+
+| Store | Accepted trials | Timed responses | Trials with maximum start lag over 10 ms | Rejected schedules |
+|---|---:|---:|---:|---:|
+| Redis | 144 | 275,760 | 41 | 15 |
+| Local + Redis | 144 | 409,860 | 55 | 6 |
+| Redis Cluster | 144 | 253,080 | 49 | 17 |
+| PostgreSQL | 144 | 385,200 | 25 | 11 |
+| Injected outage | 90 | 294,840 | 25 | 3 |
+
+Both versions ran at the first matched rate: 54 groups at five bursts/s,
+50 at two and seven at one. The 52 rejected schedules contain 312 rows,
+214 missed burst deadlines and 71 responses completed during drain.
+Compare versions within each group. Different rates and scheduling delays
+make these unsuitable for ranking peak throughput.
+
+The Linux x64 host used six vCPUs (0–5) for apps and stores and two (6–7)
+for the Node 26.15.0 driver. Redis 8.12.2 ran without persistence.
+PostgreSQL 18.7 used `pg_stat_statements`. The adaptive worker study
+shared these CPUs during part of the outage tests, including the width-64
+pairs and width-1 shift groups (07:44:39–07:49:18 UTC on 18 December).
+Other development work also overlapped the outage tests.
+
+Verify the archives from this directory using Python and Node:
+
+```sh
+dir=shared-2026-12-18
+python3 verify-shared.py "$dir/accepted.jsonl.gz" "$dir/rejected.jsonl.gz" "$dir/summary.jsonl.gz"
+```
+
 ## Shared cache: reading Redis command counts
 
 The standalone Redis 8.12.2 trials below used the same six app/store CPUs
