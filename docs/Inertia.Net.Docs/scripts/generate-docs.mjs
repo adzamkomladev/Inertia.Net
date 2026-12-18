@@ -152,6 +152,18 @@ const benchmarkTable = [
   '```',
 ].join('\n')
 sourceBySlug.set('ssr-benchmarks', sourceBySlug.get('ssr-benchmarks').replace('<SsrBenchmarks />', benchmarkTable))
+const poolSteps = JSON.parse(await fs.readFile(path.join(output, 'adaptive-pool.json'), 'utf8'))
+const poolTable = [
+  '| Engine | Workers | Responses/s | App cores | Peak RSS (MiB) |',
+  '|---|---:|---:|---:|---:|',
+  ...['V8', 'QuickJS'].flatMap(engine => poolSteps.map(step => {
+    const { rps, cores, rss } = step[engine]
+    return `| ${engine} | ${step.workers} | ${rps.toFixed(2)} | ${cores.toFixed(2)} | ${rss.toFixed(2)} |`
+  })),
+].join('\n')
+for (const slug of ['embedded-ssr', 'ssr-benchmarks']) {
+  sourceBySlug.set(slug, sourceBySlug.get(slug).replace('<AdaptivePool />', poolTable))
+}
 const timings = JSON.parse(await fs.readFile(path.join(output, 'preload-timings.json'), 'utf8'))
 const preloadTable = [
   '| Client | Mode | Entry FCP (ms) | Page + imports FCP (ms) | Entry mount (ms) | Page + imports mount (ms) |',

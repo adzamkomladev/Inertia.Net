@@ -10,6 +10,7 @@ import { CodeBlock } from './CodeBlock'
 import { Kbd } from './ui/kbd'
 import { Steps, Step } from './Steps'
 import { SsrBenchmarks } from './SsrBenchmarks'
+import { AdaptivePool } from './AdaptivePool'
 import { PreloadTiming, PreloadWaterfall } from './PreloadTiming'
 import { Tabs, Tab } from './Tabs'
 import { BrandMark, brandOf } from './Brands'
@@ -108,6 +109,7 @@ export const mdxComponents = {
   Kbd,
   Bars,
   SsrBenchmarks,
+  AdaptivePool,
   PreloadTiming,
   PreloadWaterfall,
   Contenders,

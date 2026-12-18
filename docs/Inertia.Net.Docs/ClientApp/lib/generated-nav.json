@@ -1459,6 +1459,11 @@
           "depth": 2
         },
         {
+          "id": "adaptive-pool-performance",
+          "text": "Adaptive pool performance",
+          "depth": 2
+        },
+        {
           "id": "troubleshooting",
           "text": "Troubleshooting",
           "depth": 2
@@ -1664,7 +1669,7 @@
       "slug": "ssr-benchmarks",
       "url": "/docs/ssr-benchmarks",
       "title": "SSR benchmarks",
-      "description": "Select app and load-driver vCPUs, then compare caching, prewarming and render-behind on the same React page.",
+      "description": "Compare caching, prewarming and render-behind, then explore adaptive V8 and QuickJS throughput, CPU and memory.",
       "section": "Server-side rendering (SSR)",
       "order": 8,
       "headings": [
@@ -1687,6 +1692,11 @@
           "id": "where-did-the-time-go",
           "text": "Where did the time go?",
           "depth": 3
+        },
+        {
+          "id": "adaptive-pool-performance",
+          "text": "Adaptive pool performance",
+          "depth": 2
         },
         {
           "id": "what-changes-for-the-visitor",
