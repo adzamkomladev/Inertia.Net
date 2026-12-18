@@ -133,6 +133,30 @@ verified those eight rows byte for byte and ran only the ten missing rows
 at the same rate on fresh Redis instances. Aborted trials contributed no
 timings.
 
+### PostgreSQL: cost of publishing a new key
+
+On PostgreSQL 18.7, a hot key needed one producer per trial. With a new
+key for every request, 1.14.0 executed more SQL statements and allocated
+more managed memory in the app. Each row shows medians of three trials
+at width 64. Compare versions within a workload: the hot group ran at
+five bursts per second and the unique group at two.
+
+| Workload | Version | Requests | Producers | `SELECT` | `INSERT` | `WITH` | Allocated B/request |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Hot | 1.13.8 | 9,600 | 1 | 9,600 | 1 | 0 | 9,903 |
+| Hot | 1.14.0 | 9,600 | 1 | 9,602 | 0 | 1 | 10,221 |
+| Unique | 1.13.8 | 3,840 | 3,840 | 3,840 | 186 | 0 | 16,940 |
+| Unique | 1.14.0 | 3,840 | 3,840 | 11,521 | 0 | 3,840 | 26,935 |
+
+The harness groups `pg_stat_statements` calls by leading keyword. These
+are statement counts, not row counts.
+[1.13.8 batches queued writes](https://github.com/adzamkomladev/Inertia.Net/blob/v1.13.8/src/Inertia.Net.Postgres/PostgresInertiaCacheStore.cs)
+into multi-row inserts. In [1.14.0](https://github.com/adzamkomladev/Inertia.Net/blob/v1.14.0/src/Inertia.Net.Postgres/PostgresCacheCoordination.cs),
+each producer reads the generation and entry, then attempts conditional
+publication with a statement starting with `WITH`. The median 11,521
+`SELECT` statements comprise 3,841 lookups and 7,680 observation reads.
+Each unique-key trial also recorded six `DELETE` statements for cleanup.
+
 ## Matched memory results, 17 December 2026
 
 [Accepted trials](memory-matched-2026-12-17.csv) · [Ranges and medians](memory-summary-2026-12-17.csv) · [Rejected retries](memory-rejected-2026-12-17.csv)

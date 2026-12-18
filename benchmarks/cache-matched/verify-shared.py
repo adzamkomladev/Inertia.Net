@@ -69,6 +69,25 @@ def check_local(row):
         raise ValueError(f"Unexpected local Redis work: {row['scenario']}/{row['width']}/{row['round']}")
 
 
+def check_postgres(row):
+    """Reconcile single-prop lookups and publication statements on a warm schema."""
+    if row["store"] != "postgres" or row["scenario"] not in ("hot", "unique", "pairs", "shift"):
+        return
+    server, = row["servers"]
+    lookups = sum(n for name, n in server["metrics"].items()
+                  if name.startswith("inertia.cache.prop.lookups/"))
+    producers = row["producers"]
+    calls = row["calls"]
+    coordinated = row["version"] == "1.14.0"
+    # One 1.13.8 INSERT can publish multiple queued values.
+    inserts = calls.get("insert", 0)
+    if (lookups < row["offered"]
+            or calls.get("select") != lookups + (2 * producers if coordinated else 0)
+            or calls.get("with", 0) != (producers if coordinated else 0)
+            or (not coordinated and not 1 <= inserts <= producers)):
+        raise ValueError(f"Unexpected PostgreSQL work: {row['scenario']}/{row['width']}/{row['round']}")
+
+
 def read(path):
     with (gzip.open(path, "rt") if path.suffix == ".gz" else path.open()) as stream:
         return [json.loads(line) for line in stream]
@@ -88,6 +107,7 @@ def check_attempts(accepted, rejected):
             if selected:
                 check_redis(r)
                 check_local(r)
+                check_postgres(r)
             attempts[key, r["hz"], selected].append(r)
     for key, rates in collector["schedules"]():
         for hz in rates:
