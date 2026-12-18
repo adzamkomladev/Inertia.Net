@@ -23,7 +23,7 @@ counts and pause milliseconds are per window; CPU is per completed write.
 | 1 | ordinary | 742 (711–842) | 137,365* | 1,690 | 160 | 238/236/236 | 1,264 |
 | 1 | leased | 909 (895–1,072) | 11,250 | 1,218 | 147 | 117/0/0 | 83 |
 | 1 | owned | 801 (712–1,022) | 137,464 | 1,487 | 149 | 302/293/293 | 1,282 |
-| 16 | ordinary | 4,147 (4,071–4,750) | 137,437 | 652 | 37 | 828/796/796 | 5,080 |
+| 16 | ordinary | 4,147 (4,070–4,750) | 137,437 | 652 | 37 | 828/796/796 | 5,080 |
 | 16 | leased | 8,798 (5,476–9,383) | 11,260 | 313 | 26 | 449/100/0 | 477 |
 | 16 | owned | 5,471 (5,385–5,526) | 137,552 | 525 | 31 | 1,067/956/952 | 4,471 |
 
@@ -52,7 +52,9 @@ during the snapshot. No individual object lifetimes were traced.
 
 Every client uses the same StackExchange.Redis multiplexer, GETs the same
 key on every iteration and waits for the entire Redis value before decoding.
-No pooled destination is given to Redis. The fixture is a deterministic
+All arms use `StringGetAsync` to hold transport costs constant, rather
+than the shipping single-read path's `StringGetLeaseAsync`. This isolates
+ownership of the decoded array, not the transport buffer. The fixture is a deterministic
 2,048-item array (126,210 JSON bytes; 126,232 including the prop header).
 The shipping Redis encoder writes it once per process with threshold 1,024.
 The benchmark binds internal Redis codec methods to delegates at startup.
