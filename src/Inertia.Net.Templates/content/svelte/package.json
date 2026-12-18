@@ -25,9 +25,10 @@
     "svelte": "^5.60.2"
   },
   "devDependencies": {
+    "@sveltejs/ts-content-mapper": "^0.2.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@types/node": "^26.6.12",
-    "@typescript/native": "npm:typescript@^7.0.2",
+    "@typescript/native": "npm:typescript@^7.1.2",
     //#if (embeddedSsr)
     "core-js": "^3.51.0",
     //#endif
