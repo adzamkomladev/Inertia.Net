@@ -7,6 +7,10 @@ counted producers during periodic clears. Neither timed a kind clear with
 100,000 live keys. This study uses the stores at `5c4291f5d8912bf0edff6a292237aad67b365e04`
 through project references. No release implementation is patched.
 
+For the optional L1, see the [direct `InertiaLocalCache.InvalidateTag`
+comparison](local/README.md). Run `python3 verify.py --local` for its
+separate dataset.
+
 ## Results
 
 [24 processes](summary.csv) · [17,066 timed cycles](cycles.csv.gz).

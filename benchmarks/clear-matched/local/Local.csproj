@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Inertia.Net.Benchmarks</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Inertia.Net/Inertia.Net.csproj" />
+    <Compile Include="obj/IndexedLocalCache.cs" />
+  </ItemGroup>
+  <Target Name="GenerateIndex" BeforeTargets="CoreCompile">
+    <Exec Command="python3 index.py" />
+  </Target>
+</Project>

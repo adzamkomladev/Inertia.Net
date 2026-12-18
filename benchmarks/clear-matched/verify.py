@@ -1,13 +1,17 @@
+import argparse
 import csv
 import gzip
 from itertools import groupby
 from math import ceil
 from pathlib import Path
 from statistics import median
-import sys
 
 
 root = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser()
+parser.add_argument("--local", action="store_true")
+parser.add_argument("--write", action="store_true")
+args = parser.parse_args()
 arms = {
     "sparse-scan": (4096, 95904),
     "sparse-index": (4096, 95904),
@@ -18,6 +22,9 @@ arms = {
     "redis-index": (4096, 95904),
     "redis-empty": (0, 100000),
 }
+if args.local:
+    root /= "local"
+    arms = {name: counts for name, counts in arms.items() if not name.startswith("redis-")}
 
 
 def require(condition, detail):
@@ -34,7 +41,10 @@ def summarize(arm, trial, position, rows):
         require((x["round"], x["position"], x["cycle"]) == (trial, position, cycle), row)
         require((x["targets"], x["others"]) == (targets, others), row)
         require(x["hz"] == 1_000_000_000, row)
-        if arm in {"redis-small", "redis-scan", "redis-empty"}:
+        if args.local:
+            require("scan" not in x and "unlink" not in x, row)
+            x["scan"] = 0
+        elif arm in {"redis-small", "redis-scan", "redis-empty"}:
             require(x["unlink"] == targets + 1, row)
         else:
             require(x["unlink"] == (targets if arm == "redis-index" else 0), row)
@@ -49,10 +59,11 @@ def summarize(arm, trial, position, rows):
         scans.append(x["scan"])
     require(elapsed >= 30000, (arm, trial, elapsed))
     p95 = sorted(clears)[ceil(0.95 * len(clears)) - 1]
-    return [median(clears), p95, median(fills), median(totals), median(scans)]
+    return [median(clears), p95, median(fills), median(totals)] + ([] if args.local else [median(scans)])
 
 
-summary = "arm,round,cycles,clear_ms,clear_p95_ms,fill_ms,fill_plus_clear_ms,scan_calls\n"
+summary = "arm,round,cycles,clear_ms,clear_p95_ms,fill_ms,fill_plus_clear_ms"
+summary += "\n" if args.local else ",scan_calls\n"
 with gzip.open(root / "cycles.csv.gz", "rt") as source:
     groups = groupby(csv.DictReader(source), key=lambda r: (r["round"], r["arm"]))
     trials = {arm: [] for arm in arms}
@@ -69,8 +80,8 @@ for arm, values in trials.items():
     summary += f"{arm},median,," + ",".join(f"{median(col):.4f}" for col in zip(*values)) + "\n"
 
 path = root / "summary.csv"
-if sys.argv[1:] == ["--write"]:
+if args.write:
     path.write_text(summary)
 else:
-    require(not sys.argv[1:] and path.read_text() == summary, "summary does not match cycles")
+    require(path.read_text() == summary, "summary does not match cycles")
 print(summary, end="")
