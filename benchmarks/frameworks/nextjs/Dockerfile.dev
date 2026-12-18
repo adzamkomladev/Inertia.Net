@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Dev-server cold start (run.sh --dev), with dependencies installed and nothing built. Build from benchmarks/frameworks:
 #   docker build -f nextjs/Dockerfile.dev .
-FROM node:24.24.0-bookworm-slim
+FROM node:26.15.0-bookworm-slim
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY nextjs/package.json nextjs/package-lock.json ./

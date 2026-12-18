@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Runtime-only image: run.sh runs `npm ci && BENCH_MODE=ssr|spa npm run build` on the host first; this copies the standalone output
 # onto Alpine. Build from this folder: docker build .
-FROM node:24.24.0-alpine3.24
+FROM node:26.15.0-alpine3.24
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=8080 HOSTNAME=0.0.0.0
 COPY .next/standalone ./
