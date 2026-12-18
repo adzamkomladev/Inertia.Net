@@ -1989,13 +1989,18 @@
       "slug": "performance",
       "url": "/docs/performance",
       "title": "Performance",
-      "description": "Memory, requests per second and CPU with and without Inertia, hosting guidance, payload limits and the design choices behind the adapter.",
+      "description": "Memory, throughput and CPU with and without Inertia, plus measured tradeoffs for caching, prefetch, cursor paging and SSR renewal.",
       "section": "Production",
       "order": 7,
       "headings": [
         {
           "id": "choose-a-cache-layer",
           "text": "Choose a cache layer",
+          "depth": 2
+        },
+        {
+          "id": "measured-tradeoffs",
+          "text": "Measured tradeoffs",
           "depth": 2
         },
         {
