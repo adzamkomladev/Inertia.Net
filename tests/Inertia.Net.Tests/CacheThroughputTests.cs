@@ -336,6 +336,31 @@ public sealed class CacheThroughputTests
     }
 
     [Fact]
+    public async Task Leased_decode_returns_the_cleared_buffer_once_when_the_last_write_faults()
+    {
+        using var buffer = new PooledBufferWriter(128);
+        CacheEntry.BeginProp(buffer, null);
+        using (var json = new System.Text.Json.Utf8JsonWriter(buffer)) json.WriteStringValue("private");
+        var bytes = CacheEntry.EndProp(buffer, null, 0, 100, 200, ["tag", InertiaCacheTags.Props], out _);
+        var encoded = new byte[BrotliEncoder.GetMaxCompressedLength(bytes.Length)];
+        Assert.True(BrotliEncoder.TryCompress(bytes, encoded, out var length));
+        var pool = new Pool();
+        using var lease = DecodedCacheLease.DecodeBrotli(encoded.AsSpan(0, length), bytes.Length, pool)!;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var slow = new SlowStream(release.Task);
+        var pending = lease.WritePropAsync(slow, 0, Token).AsTask();
+        Assert.False(pending.IsCompleted);
+        lease.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => lease.Copy());
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => lease.WritePropAsync(slow, 0, Token).AsTask());
+        Assert.Equal(0, pool.Returned);
+        release.SetException(new IOException("response closed"));
+        await Assert.ThrowsAsync<IOException>(() => pending);
+        lease.Dispose();
+        Assert.Equal(1, pool.Returned);
+    }
+
+    [Fact]
     public async Task Leased_decode_clears_after_the_last_async_writer_even_if_another_is_cancelled()
     {
         using var buffer = new PooledBufferWriter(128);
