@@ -1709,7 +1709,7 @@
       "slug": "vite-integration",
       "url": "/docs/vite-integration",
       "title": "Vite",
-      "description": "Manifest tags, the dev-server hot file, asset base URLs, prefetching and CSP nonces.",
+      "description": "Vite manifest tags, SPA and SSR preload timings, prefetching, the dev server, asset URLs and CSP nonces.",
       "section": "Production",
       "order": 2,
       "headings": [
@@ -1722,6 +1722,21 @@
           "id": "preload-the-current-page",
           "text": "Preload the current page",
           "depth": 2
+        },
+        {
+          "id": "why-preloading-helps-spa-and-ssr-differently",
+          "text": "Why preloading helps SPA and SSR differently",
+          "depth": 3
+        },
+        {
+          "id": "cold-visits-in-react-vue-and-svelte",
+          "text": "Cold visits in React, Vue and Svelte",
+          "depth": 3
+        },
+        {
+          "id": "which-assets-should-i-preload",
+          "text": "Which assets should I preload?",
+          "depth": 3
         },
         {
           "id": "development",

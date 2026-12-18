@@ -152,6 +152,16 @@ const benchmarkTable = [
   '```',
 ].join('\n')
 sourceBySlug.set('ssr-benchmarks', sourceBySlug.get('ssr-benchmarks').replace('<SsrBenchmarks />', benchmarkTable))
+const timings = JSON.parse(await fs.readFile(path.join(output, 'preload-timings.json'), 'utf8'))
+const preloadTable = [
+  '| Client | Mode | Entry FCP (ms) | Page + imports FCP (ms) | Entry mount (ms) | Page + imports mount (ms) |',
+  '|---|---|---:|---:|---:|---:|',
+  ...timings.map(({ client, mode, entry, imports }) =>
+    `| ${client} | ${mode} | ${entry.paint} | ${imports.paint} | ${entry.mount} | ${imports.mount} |`),
+].join('\n')
+sourceBySlug.set('vite-integration', sourceBySlug.get('vite-integration')
+  .replace('<PreloadWaterfall />', 'Entry only: App → Home → Layout. With static imports: App, Home and Layout can download in parallel.')
+  .replace('<PreloadTiming />', preloadTable))
 
 const llmsFull = [
   '# Inertia.Net documentation',

@@ -58,7 +58,7 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 
 ## Production
 
-- [Vite](https://inertia-dotnet.temtem.dev/docs/vite-integration): Manifest tags, the dev-server hot file, asset base URLs, prefetching and CSP nonces.
+- [Vite](https://inertia-dotnet.temtem.dev/docs/vite-integration): Vite manifest tags, SPA and SSR preload timings, prefetching, the dev server, asset URLs and CSP nonces.
 - [Asset versioning](https://inertia-dotnet.temtem.dev/docs/asset-versioning): Tell the client when its JavaScript and CSS are stale, and reload once when they are.
 - [CSRF protection](https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery): Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.
 - [Deploying behind a proxy](https://inertia-dotnet.temtem.dev/docs/deploying): Forwarded headers, secure cookies, compression, asset caching and multi-instance state.
