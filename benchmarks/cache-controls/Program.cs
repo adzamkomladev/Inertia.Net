@@ -22,7 +22,7 @@ builder.Services.AddInertia(o =>
 });
 if (!recovery)
 {
-    builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect($"127.0.0.1:{args[2]}"));
+    builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect($"127.0.0.1:{args[2]},allowAdmin=true"));
     builder.Services.AddInertiaRedisCache(o => o.KeyPrefix = "{controls}:");
 }
 
