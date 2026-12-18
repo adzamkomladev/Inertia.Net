@@ -198,7 +198,7 @@ function verify(row, index) {
         if (row.spec.version === '1.14.0')
             assert.equal(row.metrics['inertia.cache.producer.retries'], row.producers - bursts);
         assert.deepEqual(row.firstRetryMs, distribution(row.waves.map(w => Math.min(...w.gaps))));
-        } else {
+    } else {
         assert.equal(row.redis.version, rows[0].redis.version);
         const unique = scenario === 'unique';
         assert.equal(row.producers, unique ? offered : 0);
