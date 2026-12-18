@@ -15,7 +15,7 @@ process.chdir(import.meta.dirname);
 const smoke = profile === 'smoke';
 const config = {
     profile, host: hostname(), node: process.version, appCpus: '0-5', driverCpus: '6-7',
-    seconds: smoke ? 1 : 30, idleSeconds: smoke ? 1 : 5, width: 32, hz: 10,
+    seconds: smoke ? 1 : 30, idleSeconds: smoke ? 1 : 5, width: 32, hz: smoke ? 10 : 2,
 };
 const { width, hz, seconds, idleSeconds } = config;
 const offered = width * hz * seconds;
@@ -126,7 +126,7 @@ async function trial(spec) {
         const startLagUs = [];
         const start = performance.now();
         async function until(due) {
-            while (performance.now() < due) await sleep(due - performance.now());
+            while (performance.now() < due) await sleep(Math.max(0, due - performance.now()));
         }
         for (let burst = 0; burst < hz * seconds; burst++) {
             const due = start + burst * 1000 / hz;
@@ -156,6 +156,10 @@ try { text = readFileSync(checkpoint, 'utf8'); }
 catch (error) { if (action !== 'run' || error.code !== 'ENOENT') throw error; }
 assert(!text || text.endsWith('\n'), 'Truncated checkpoint; inspect final row');
 const rows = text.split('\n').slice(0, -1).map(line => JSON.parse(line));
+// A published trace has a common anonymized host label. Resume still requires the original machine.
+if (action === 'verify' && rows[0]?.spec.host === 'linux-x64-6plus2') {
+    for (const spec of plan) spec.host = 'linux-x64-6plus2';
+}
 for (const [i, row] of rows.entries()) {
     assert.deepEqual(row.spec, plan[i]);
     assert.deepEqual(row.result, metrics(row.spec, row.raw));
