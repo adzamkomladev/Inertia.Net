@@ -38,6 +38,20 @@ Of 32 misses, 29 joined work already in progress. Only three producers
 ran, one for each selected key (`a`, `b`, `c`). The 1.13.8 trials also
 ran three producers; they did not report the same join counter.
 
+### Redis Cluster: one slot on three primaries
+
+The three Redis 8.12.2 primaries reported all 16,384 slots healthy. The
+fixture uses the `{matched}` hash tag, so every trial targets slot 16,145.
+The host checks the topology and sums command statistics across primaries.
+This tests same-slot operations, not throughput spread across shards.
+
+At width 64 and five bursts per second, each unique-key trial completed
+9,600 requests with 9,600 producers and 9,600 `SET` commands on both
+versions. Median `GET` counts were 9,643 on 1.13.8 and 48,003 on 1.14.0.
+The latter comprised 9,603 logical lookups and 38,400 script reads.
+Standalone Redis used two bursts per second for that group, so the raw
+command totals are not directly comparable across topologies.
+
 ### Local copies of a hot Redis key
 
 With the 32 MiB local cache enabled, each width-64 trial served 9,600
@@ -266,7 +280,7 @@ Run `python3 verify-shared.py NEW_DIR/accepted.jsonl NEW_DIR/rejected.jsonl NEW_
 to verify the exported files offline. The verifier also reads `.jsonl.gz`.
 It checks the higher-rate attempts preceding each accepted retry, equal
 traffic to both hosts in peer trials and the summary ranges. For standalone
-Redis hot, unique, pairs, shift and partial trials it also checks producers
+Redis and same-slot Cluster hot, unique, pairs, shift and partial trials it also checks producers
 and reconciles logical lookups with `GET`, two-key `MGET` and script reads.
 For local-plus-Redis trials other than expiry and clear, it checks backing
 writes and, on 1.14.0, reconciles reads with misses, local offers and

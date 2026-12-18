@@ -16,15 +16,19 @@ SERVER_FIELDS = ("cpuMs", "gcPauseMs", "idleRss", "idleHeap", "collectedHeap")
 
 
 def check_redis(row):
-    """Reconcile the standalone Redis fixtures that do not clear, expire or share across hosts."""
+    """Reconcile standalone and same-slot Cluster trials without a local cache."""
     scenario = row["scenario"]
-    if row["store"] != "redis" or scenario not in ("hot", "unique", "pairs", "shift", "partial"):
+    if row["store"] not in ("redis", "cluster"):
+        return
+    calls = row["calls"]
+    if row["store"] == "cluster" and calls.get("cmdstat_info", 0) < 3:
+        raise ValueError("Missing Redis Cluster command statistics for the three primaries")
+    if scenario not in ("hot", "unique", "pairs", "shift", "partial"):
         return
     requests = row["offered"]
     keys = {"hot": 1, "unique": requests, "pairs": requests // 2,
             "shift": 8 + requests // 5, "partial": 3}[scenario]
     server, = row["servers"]
-    calls = row["calls"]
     metrics = server["metrics"]
     lookups = sum(n for name, n in metrics.items() if name.startswith("inertia.cache.prop.lookups/"))
     batch = calls.get("cmdstat_mget", 0)
