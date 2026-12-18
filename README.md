@@ -3628,7 +3628,9 @@ await followed.AssertInertiaAsync(p => p.HasErrors().HasError("name").HasError("
 
 ## Performance
 
-This section reports benchmark results for Inertia.Net and gives performance guidance. The full write-ups are in three places:
+For the 1.14.0 comparisons, see [measured tradeoffs](https://inertia-dotnet.temtem.dev/docs/performance#measured-tradeoffs) for cache settings, compressed output, browser prefetch, compiled cursor paging and SSR renewal. Each study links to its raw trials and verification instructions.
+
+For broader performance guidance, see:
 
 - the [framework comparison](https://inertia-dotnet.temtem.dev/docs/framework-comparison) on the docs site
 - [benchmarks/frameworks](benchmarks/frameworks/README.md), for the method and raw results of the framework comparison

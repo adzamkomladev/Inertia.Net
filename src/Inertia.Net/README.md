@@ -6,6 +6,8 @@ Build React, Vue or Svelte pages with ASP.NET Core and [Inertia.js v3](https://i
 
 Current release: **Inertia.Net 1.14.1** for **Inertia.js 3.11.0**. Keep the adapter packages at the same version.
 
+Before enabling optional cache policies, compare the [measured tradeoffs](https://inertia-dotnet.temtem.dev/docs/performance#measured-tradeoffs) for repeated reads, failed loads and one-off URLs.
+
 ## Start a new app
 
 With the .NET 10 SDK and Node.js 22.12 or later, run the following commands to create a working React app.

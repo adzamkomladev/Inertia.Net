@@ -8579,7 +8579,7 @@ The Node server, `Ssr.Urls` and SSR through the Vite dev server stop working, an
 
 URL: https://inertia-dotnet.temtem.dev/docs/performance
 
-> Memory, requests per second and CPU with and without Inertia, hosting guidance, payload limits and the design choices behind the adapter.
+> Memory, throughput and CPU with and without Inertia, plus measured tradeoffs for caching, prefetch, cursor paging and SSR renewal.
 
 Start with the visit that feels slow. Opening a URL directly requests HTML. An Inertia link normally requests JSON. A poll or deferred group can ask for just a few props. Each path does different work.
 
@@ -8602,6 +8602,22 @@ See [SSR benchmarks](/docs/ssr-benchmarks) to select a vCPU budget, worker count
 **Example: a slow public catalog.** An SSR hit can still rebuild every row. In an earlier [1,000-row React test](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/evidence/perf-2026-12-16/cache.csv), caching the list as well as the render reduced median managed allocation from 349,918 to 15,547 bytes per HTML request. The server still wrote an 861,081-byte response. Check transfer size and compression too.
 
 These are local .NET 10 measurements with six vCPUs for the app and two for the driver, 16 connections and three short rounds. They illustrate the work avoided. Measure your own query counts, response bytes, allocations and latency at the same request rate before deciding whether another cache is worthwhile.
+
+## Measured tradeoffs
+
+These December 2026 studies used six application CPUs and two driver CPUs. Each linked benchmark includes three 30-second trials per configuration and the observed ranges. The comparisons below use **1.14.0 with and without the option**. The separate 1.13.8 controls give release context.
+
+| Workload | What changed | What to check in your app |
+|---|---|---|
+| [Overlapping Redis reads](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/cache-controls) | Sharing a pending hot-key read cut median GETs from 960 to 65. | Serial requests and independent keys saved no GETs. |
+| [Failed prop loads](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/cache-controls) | Sharing recovery reduced producer attempts from 16 to 2 per wave, including the failed leader. | The median delay to the first retry rose from 0.45 to 15.35 ms. |
+| [Private cache at capacity](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/capacity-matched) | Cost accounting plus an entry cap reduced estimated hot-set retention from 4.75 to 2.09 MiB. | Aggregate managed contention across threads rose from 0.71 to 94.19 seconds per window. |
+| [SSR cache admission](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/admission-matched) | Waiting for a repeat reduced collected managed heap from 7.18 to 3.28 MiB with hot URLs and one-offs. | If each URL gets exactly two visits, the second fills the cache and nobody uses it. Hits fell from 50% to zero. |
+| [Large JSON and compressed output](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/http-retention) | String segmentation cut allocation by 43% without reducing median live byte-array size. Caching compressed variants cut app CPU by 24%. | Variants retained 51,223 extra live array bytes for one catalog. Cached integer reuse showed no clear HTTP benefit. |
+| [Compiled cursor paging](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/cursor-matched) | Allocation per page fell 54% on SQLite and 51% on PostgreSQL. | Both pagers still ran one query per page. Check index use and ties in your sort key. |
+| [Next-page prefetch](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/browser-matched/prefetch) | On a constrained connection the predicted Contacts form appeared 83–87 ms sooner after the click. | The browser fetched an extra script before the click, even if the visitor stayed on Home. |
+
+**Automatic SSR renewal.** At 100 foreground requests/s, [three V8 renewal waves](https://github.com/adzamkomladev/Inertia.Net/tree/main/benchmarks/renewal-matched) each refreshed 512 targets without dropping work. Foreground p99 ranges overlapped. The driver missed deadlines at 600/s, so these results cannot predict performance there. Separate [partition tests](https://github.com/adzamkomladev/Inertia.Net/blob/main/docs/evidence/prewarm-partition.md) verified that a reconnected owner could not overwrite the winning render after takeover on Redis, Redis Cluster or PostgreSQL.
 
 ## Measuring prop caches
 
