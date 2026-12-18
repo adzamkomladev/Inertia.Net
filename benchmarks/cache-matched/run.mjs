@@ -5,9 +5,13 @@ import { once } from 'node:events';
 import { Agent, request } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import { hostname } from 'node:os';
 import { readFileSync } from 'node:fs';
 
+const resume = process.argv[2] === '--resume' && process.argv.length === 4;
+if (!resume && process.argv.length !== 2) throw Error('Usage: node run.mjs [--resume FILE]');
+const checkpoint = resume ? resolve(process.argv[3]) : null;
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 const env = process.env;
 function positive(value) {
@@ -28,6 +32,28 @@ const seconds = positive(env.SECONDS_PER_TRIAL ?? 30);
 const rounds = positive(env.ROUNDS ?? 3);
 const idle = positive(env.IDLE_SECONDS ?? 5);
 const versions = ['1.13.8', '1.14.0'];
+const requestedHz = positive(env.BURSTS_PER_SECOND ?? 10);
+const frequency = scenario => scenario === 'expiry' ? Math.min(2, requestedHz) : requestedHz;
+let completed = 0;
+if (checkpoint) {
+    if (stores.length !== 1 || scenarios.length !== 1 || widths.length !== 1)
+        throw Error('Resume requires exactly one store, scenario and width');
+    const text = readFileSync(checkpoint, 'utf8');
+    if (text && !text.endsWith('\n')) throw Error('Truncated checkpoint; inspect the last row');
+    for (const line of text.split('\n').slice(0, -1)) {
+        const row = JSON.parse(line);
+        const round = Math.floor(completed / 2) + 1;
+        const version = (round % 2 ? versions : versions.toReversed())[completed % 2];
+        if (round > rounds || row.round !== round || row.version !== version ||
+            row.host !== hostname() || row.appCpus !== env.APP_CPUS || row.store !== stores[0] ||
+            row.scenario !== scenarios[0] || row.width !== widths[0] || row.hz !== frequency(scenarios[0]) ||
+            row.seconds !== seconds || row.idle !== idle || row.offered !== seconds * row.hz * row.width ||
+            row.diagnostic !== (seconds < 30 || rounds < 3) ||
+            row.matched !== (row.missedBursts === 0 && row.timed === row.offered))
+            throw Error(`Incompatible checkpoint row ${completed + 1}`);
+        completed++;
+    }
+}
 const children = new Set();
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
     for (const child of children) child.kill();
@@ -89,8 +115,7 @@ async function trial(version, store, scenario, width, round) {
     const clear = () => send(agent, hosts[0] + '/clear', {}, 'POST');
     const expiry = scenario === 'expiry';
     const batch = scenario === 'partial';
-    const requestedHz = positive(env.BURSTS_PER_SECOND ?? 10);
-    const hz = expiry ? Math.min(2, requestedHz) : requestedHz;
+    const hz = frequency(scenario);
     const period = 1000 / hz;
     const timings = [], lag = [], rssKiB = [];
     let bytes = 0, timed = 0, missed = 0;
@@ -182,6 +207,10 @@ for (const store of stores) for (const scenario of scenarios) for (const width o
     if (store === 'memory' && scenario === 'peers') continue;
     for (let round = 1; round <= rounds; round++) {
         for (const version of round % 2 ? versions : versions.toReversed()) {
+            if (completed > 0) {
+                completed--;
+                continue;
+            }
             try {
                 console.error({ store, scenario, width, round, version });
                 console.log(JSON.stringify(await trial(version, store, scenario, width, round)));
