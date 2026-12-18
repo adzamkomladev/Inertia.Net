@@ -98,16 +98,27 @@ a forced collection. Neither includes Redis server memory.
 
 ### Redis peer writes
 
-At widths 16 and 64, two processes shared the same cold key. In all six
-trials per version each process ran one producer. Redis recorded two
-`SET` commands per trial with 1.13.8 and one with 1.14.0. In each 1.14.0
-trial, the store counters recorded one admitted write and one rejected
-write. Conditional publication prevented a second write in these races;
-it did not prevent the second process from computing the value.
+At widths 16 and 64, two processes split traffic equally and shared one
+cold key. Each row totals six trials per version (three per width).
+The rates matched between versions within each group but varied across
+stores. The counts describe concurrent writes, not relative throughput.
+
+| Store | Bursts/s at 16 / 64 | Producers 1.13.8 | `SET` 1.13.8 | Producers 1.14.0 | `SET` 1.14.0 |
+|---|---|---:|---:|---:|---:|
+| Redis | 2 / 2 | 12 | 12 | 12 | 6 |
+| Local + Redis | 5 / 5 | 11 | 11 | 12 | 6 |
+| Redis Cluster | 2 / 1 | 10 | 10 | 12 | 6 |
+
+In all 18 trials on 1.14.0 the two processes each ran one producer.
+The store counters recorded one admitted write and one rejected write
+per trial. Conditional publication prevented a second write in these
+races; it did not prevent the second process from computing the value.
+On 1.13.8, three trials had only one producer. Whenever both ran, both
+wrote the value.
 
 ### Expiry and explicit clears
 
-Across 72 matched trials on standalone Redis and local-plus-Redis, both
+Across 108 matched trials on all three Redis configurations, both
 versions ran one producer per expiry or clear at widths 1, 16 and 64.
 With a 250 ms TTL and two bursts per second, each 30-second trial recorded
 60 producers and 60 Redis `SET` commands. Clearing once per second produced
