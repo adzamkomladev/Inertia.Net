@@ -4,7 +4,7 @@
 #   docker build --target jit-ssr|jit-spa|aot-ssr|aot-spa .
 # Only the SSR images carry Node (Alpine's musl build), for the SSR process Inertia.Net starts; SPA mode never runs it.
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-alpine3.24 AS jit-spa
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.1-alpine3.24 AS jit-spa
 WORKDIR /app
 COPY publish/jit ./
 COPY wwwroot/build wwwroot/build
