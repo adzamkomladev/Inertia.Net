@@ -3,7 +3,7 @@
 # Build from benchmarks/frameworks: docker build -f laravel/Dockerfile.dev .
 FROM node:24.24.0-bookworm-slim AS node
 
-FROM dunglas/frankenphp:1.13.5-php8.5-trixie
+FROM dunglas/frankenphp:1.14.1-php8.5-trixie
 RUN install-php-extensions pdo_pgsql redis-6.3.0 pcntl zip
 COPY --from=composer:2.11.2 /usr/bin/composer /usr/bin/composer
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
