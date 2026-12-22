@@ -46,6 +46,33 @@ public sealed class RedisCacheStoreTests
     private static InertiaCacheEntryOptions Entry(TimeSpan? ttl = null, params string[] tags) => new(ttl ?? TimeSpan.FromMinutes(1), tags);
 
     [Fact]
+    public async Task Indexed_kind_clears_drain_batches_without_scanning_and_reject_pending_fills()
+    {
+        Assert.SkipWhen(Url is null, "REDIS_URL is not set");
+        await using var redis = await ConnectionMultiplexer.ConnectAsync(Url!);
+        var profile = new ProfilingSession();
+        redis.RegisterProfiler(() => profile);
+        using var services = new ServiceCollection().AddSingleton<IConnectionMultiplexer>(redis).BuildServiceProvider();
+        using var store = new RedisInertiaCacheStore(Microsoft.Extensions.Options.Options.Create(
+            new InertiaRedisCacheOptions { KeyPrefix = _prefix, IndexKindTags = true }), services);
+        await using var peer = App(configure: o => o.IndexKindTags = true);
+        var pending = await store.ObserveAsync(Key("pending"), Ct);
+        var ssr = new InertiaCacheKey(InertiaCacheEntryKind.Ssr, "render");
+        await store.SetAsync(ssr, [1], Entry(tags: "shared"), Ct);
+        var keys = Enumerable.Range(0, 257).Select(i => Key($"prop-{i}")).ToArray();
+        await Task.WhenAll(keys.Select(key => store.SetAsync(key, [2], Entry(tags: "shared"), Ct).AsTask()));
+        Assert.True(await store.AddAsync(Key("plain"), [3], Entry(), Ct));
+        await store.RemoveByTagAsync(InertiaCacheTags.Props, Ct);
+        Assert.False(await store.TryPublishAsync(Key("pending"), [4], Entry(), pending, null, Ct));
+        foreach (var key in keys) Assert.Null(await Store(peer).GetAsync(key, Ct));
+        Assert.Null(await Store(peer).GetAsync(Key("plain"), Ct));
+        Assert.Equal([1], await Store(peer).GetAsync(ssr, Ct));
+        await store.RemoveByTagAsync(InertiaCacheTags.Ssr, Ct);
+        Assert.Null(await Store(peer).GetAsync(ssr, Ct));
+        Assert.DoesNotContain(profile.FinishProfiling(), command => command.Command is "SCAN" or "KEYS");
+    }
+
+    [Fact]
     public async Task Disposing_the_host_closes_the_owned_connection()
     {
         var app = App();

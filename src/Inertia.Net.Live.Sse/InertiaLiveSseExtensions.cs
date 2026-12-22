@@ -80,7 +80,8 @@ public static class InertiaLiveSseExtensions
         var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
         // On shutdown (a deploy), every stream ends with a spread-out retry: delay instead of all clients reconnecting at once.
         stopping.Register(static state => ((SseLiveConnections)state!).CloseAll("shutdown"), connections);
-        return endpoints.MapGet(pattern, http => ConnectAsync(http, options.CurrentValue, origin, connections, clock, stopping));
+        return endpoints.MapGet(pattern, http => ConnectAsync(http, options.CurrentValue, origin, connections, clock, stopping))
+            .WithMetadata(new InertiaLiveEndpointMetadata());
     }
 
     private static async Task ConnectAsync(HttpContext http, InertiaLiveSseOptions options, LiveOrigin origin, SseLiveConnections connections, TimeProvider clock, CancellationToken stopping)

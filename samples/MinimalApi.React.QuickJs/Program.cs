@@ -9,6 +9,7 @@ builder.Services.AddInertia(o =>
 {
     o.Share("appName", "Inertia.Net QuickJS sample");
     o.Vite.PageModule = component => $"ClientApp/pages/{component}.tsx";
+    o.Vite.PreloadPageImports = true;
     // Server-side rendering inside this process: ssr/embedded.js (npm run build) runs in QuickJS. No Node.js at run time.
     o.Ssr.UseQuickJs(q => q.Workers = 2);
 });

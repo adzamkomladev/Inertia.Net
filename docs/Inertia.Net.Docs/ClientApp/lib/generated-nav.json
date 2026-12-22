@@ -144,9 +144,14 @@
       "order": 4,
       "headings": [
         {
-          "id": "upgrading-to-1141",
-          "text": "Upgrading to 1.14.1",
+          "id": "upgrading-to-1142",
+          "text": "Upgrading to 1.14.2",
           "depth": 2
+        },
+        {
+          "id": "if-upgrading-from-before-1141",
+          "text": "If upgrading from before 1.14.1",
+          "depth": 3
         },
         {
           "id": "choose-packages-by-feature",
@@ -2121,6 +2126,11 @@
         {
           "id": "live-backplane",
           "text": "Live backplane",
+          "depth": 2
+        },
+        {
+          "id": "frequent-full-clears",
+          "text": "Frequent full clears",
           "depth": 2
         }
       ]

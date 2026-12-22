@@ -25,6 +25,34 @@ public sealed class LiveBackplaneTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Connecting_between_a_redirect_and_its_target_leaves_the_state_cookie_intact(bool sse)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddInertia();
+        if (sse) builder.Services.AddInertiaLive().AddSse();
+        else builder.Services.AddInertiaLive().AddSignalR();
+        await using var app = builder.Build();
+        app.UseInertia();
+        app.MapGet("/flash", () => Inertia.Back("/next").WithFlash("toast", "saved"));
+        if (sse) app.MapInertiaLiveSse("/events");
+        else app.MapInertiaLiveHub("/events");
+        await app.StartAsync(Ct);
+
+        using var client = app.GetTestClient();
+        using var redirect = await client.GetAsync("/flash", Ct);
+        var cookie = Assert.Single(redirect.Headers.GetValues("Set-Cookie"));
+        client.DefaultRequestHeaders.Add("Cookie", cookie.Split(';')[0]);
+        using var connection = sse
+            ? await client.GetAsync("/events?channel=public:stats", HttpCompletionOption.ResponseHeadersRead, Ct)
+            : await client.PostAsync("/events/negotiate?negotiateVersion=1", null, Ct);
+        connection.EnsureSuccessStatusCode();
+        Assert.False(connection.Headers.Contains("Set-Cookie"));
+    }
+
     private static async Task<WebApplication> SseHostAsync(FakeBackplane backplane, Action<WebApplicationBuilder>? configure = null)
     {
         var builder = WebApplication.CreateSlimBuilder();

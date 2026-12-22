@@ -124,6 +124,15 @@ public sealed class InertiaHead
         }
     }
 
+    // Inertia 3.12 decodes these five entities before invoking the title callback, then escapes its result.
+    // HtmlEncoder's hex references for apostrophes and non-ASCII text would appear literally after that round trip.
+    private static string EncodeTitle(string text) => text
+        .Replace("&", "&amp;", StringComparison.Ordinal)
+        .Replace("<", "&lt;", StringComparison.Ordinal)
+        .Replace(">", "&gt;", StringComparison.Ordinal)
+        .Replace("\"", "&quot;", StringComparison.Ordinal)
+        .Replace("'", "&#39;", StringComparison.Ordinal);
+
     /// <summary>The tags as HTML, in the order their keys were first set, every name and value HTML-encoded.</summary>
     internal string[] ToHtml(string? titleTemplate)
     {
@@ -140,7 +149,7 @@ public sealed class InertiaHead
             var dataKey = encoder.Encode(key);
             html[i++] = kind switch
             {
-                Kind.Title => $"<title data-inertia=\"{dataKey}\">{encoder.Encode(titleTemplate is null ? value : string.Format(System.Globalization.CultureInfo.InvariantCulture, titleTemplate, value))}</title>",
+                Kind.Title => $"<title data-inertia=\"{dataKey}\">{EncodeTitle(titleTemplate is null ? value : string.Format(System.Globalization.CultureInfo.InvariantCulture, titleTemplate, value))}</title>",
                 Kind.Meta => $"<meta name=\"{encoder.Encode(name)}\" content=\"{encoder.Encode(value)}\" data-inertia=\"{dataKey}\">",
                 Kind.Property => $"<meta property=\"{encoder.Encode(name)}\" content=\"{encoder.Encode(value)}\" data-inertia=\"{dataKey}\">",
                 Kind.Alternate => $"<link rel=\"alternate\" hreflang=\"{encoder.Encode(name)}\" href=\"{encoder.Encode(value)}\" data-inertia=\"{dataKey}\">",
