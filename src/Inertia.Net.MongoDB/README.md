@@ -4,7 +4,7 @@ Pagination for [Inertia.Net](https://inertia-dotnet.temtem.dev/) on MongoDB find
 values as `Inertia.Net.EntityFrameworkCore`, built from `IFindFluent<T, T>`.
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.14.1
+dotnet add package Inertia.Net.MongoDB --version 1.14.2
 ```
 
 ```csharp

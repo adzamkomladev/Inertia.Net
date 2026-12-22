@@ -43,12 +43,24 @@ public sealed class HeadTests : IDisposable
 
         Assert.Equal(
             [
-                "<title data-inertia=\"title\">Tom &amp; &quot;Jerry&quot; &lt;3 &#xE9;</title>",
+                "<title data-inertia=\"title\">Tom &amp; &quot;Jerry&quot; &lt;3 é</title>",
                 "<meta name=\"description\" content=\"a &lt; b &amp; &quot;c&quot;\" data-inertia=\"description\">",
                 "<meta property=\"og:title\" content=\"x&quot;&gt;&lt;script&gt;\" data-inertia=\"og:title\">",
                 "<link rel=\"canonical\" href=\"https://e.test/?a=1&amp;b=&quot;2&quot;\" data-inertia=\"canonical\">",
             ],
             Head(page));
+    }
+
+    [Fact]
+    public async Task Server_titles_use_only_entities_the_client_can_decode()
+    {
+        _root.Write("app.html", "<html><head>@inertiaHead</head><body>@inertia</body></html>");
+        var harness = new Harness(o => o.Head.TitleTemplate = "{0} + 日本語", contentRoot: _root.Path);
+        var html = await Harness.ExecuteAsync(harness.Context(), Render("Home").WithHead(h =>
+            h.Title("Café & Joe's </title> &#39;")));
+        const string expected = """<title data-inertia="title">Café &amp; Joe&#39;s &lt;/title&gt; &amp;#39; + 日本語</title>""";
+        Assert.Equal([expected], Head(Harness.ParsePage(html)));
+        Assert.Contains(expected, html, StringComparison.Ordinal);
     }
 
     [Fact]

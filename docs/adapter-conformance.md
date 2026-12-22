@@ -6,6 +6,8 @@ a requirement for a .NET API with the same name.
 
 The 16 December 2026 compatibility check uses the [published 3.11.0 client](https://github.com/inertiajs/inertia/releases/tag/v3.11.0) for React, Vue and Svelte. It adds `liveProps`. The [client development branch](https://github.com/inertiajs/inertia/tree/528b219ab02dbbe193321d000af01826aeb73343) and [Laravel reference](https://github.com/inertiajs/inertia-laravel/tree/c62b763b87d8daa9f8f90789dd29ffdf21f33fc6) are pinned here for comparison. An unreleased branch change is not a client requirement.
 
+The [3.11.0 to 3.12.0 changes](https://github.com/inertiajs/inertia/compare/v3.11.0...v3.12.0) keep the same page fields, Inertia headers and SSR response format. The samples use 3.12.0. The new infinite scroll failure flags belong to client slots.
+
 ## Reference applications
 
 The official v3 example is [Kitchen Sink](https://demo-v3.inertiajs.com), with [source](https://github.com/inertiajs/demo-v3).

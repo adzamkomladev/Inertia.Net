@@ -7,6 +7,26 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.14.2] - 2026-12-22
+
+### Security
+
+- Aspire Hosting requires YamlDotNet 18.1.2 (GHSA-r5w3-c3gf-w53h). Refresh es-toolkit in the sample and documentation locks and postcss-selector-parser in the documentation build.
+
+### Fixed
+
+- Server-managed titles preserve Unicode, apostrophes and plus signs through Inertia.js 3.12.0 SSR and client navigation.
+- SignalR and SSE connections leave pending validation errors and flash data for the next page visit.
+
+### Performance
+
+- Samples and new starters preload the current page’s static imports. Set `Vite.PreloadPageImports` to false to disable these extra hints.
+- Redis can maintain kind tag sets with `IndexKindTags` for frequent full clears. The default still scans. See the Redis package README for deployment and memory requirements.
+
+### Upgrading
+
+Update Inertia.Net packages together. The starters and examples use Inertia.js 3.12.0 and refreshed frontend dependencies. Update your client adapter and Vite plugin together and rebuild client and SSR assets. Return plain text from custom title callbacks. Live props still require 3.11.0 or later.
+
 ## [1.14.1] - 2026-12-17
 
 ### Security

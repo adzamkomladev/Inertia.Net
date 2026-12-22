@@ -21,6 +21,12 @@ public sealed class InertiaRedisCacheOptions
     /// </summary>
     public string KeyPrefix { get; set; } = "inertia.net:";
 
+    /// <summary>
+    /// Maintain tag sets for full prop and SSR clears instead of scanning the database. Trades write cost and memory for
+    /// faster clears. Uses a separate cache namespace. Enable on all hosts together with a noeviction Redis policy.
+    /// </summary>
+    public bool IndexKindTags { get; set; }
+
     /// <summary>The Redis database number; -1 for the connection's default.</summary>
     public int Database { get; set; } = -1;
 
@@ -42,7 +48,7 @@ public sealed class InertiaRedisCacheOptions
 /// Keeps cached props and SSR renders in Redis, so every app instance shares them. An entry is a string with the entry's expiration;
 /// each tag is a set of entry keys that lives as long as its longest entry, and each entry has an index of its tags. Storing an entry
 /// and removing one (or a batch of a tag's entries) are each a single script, so an entry is never left half stored or half removed.
-/// The kind tags (<see cref="InertiaCacheTags.Props"/>, <see cref="InertiaCacheTags.Ssr"/>) are not stored, since the key already says
+/// By default the kind tags (<see cref="InertiaCacheTags.Props"/>, <see cref="InertiaCacheTags.Ssr"/>) are not stored, since the key already says
 /// the kind: an entry with no other tag is one <c>SET</c>, and clearing a kind scans its keys. Keys live under
 /// <c>{KeyPrefix}v2:</c>; the version changes whenever the stored format does, so instances of an older version are never confused.
 /// Errors are not swallowed: while a page renders, Inertia.Net logs a failing store and renders without the cache, and
@@ -214,7 +220,7 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
         _metrics = (InertiaMetrics?)services.GetService(typeof(InertiaMetrics));
         _options = options.Value;
         _ownsConnection = _options.Configuration is not null;
-        _prefix = _options.KeyPrefix + Version;
+        _prefix = _options.KeyPrefix + (_options.IndexKindTags ? "v2-indexed:" : Version);
         _propKey = Utf8(_prefix + "inertia:prop:");
         _ssrKey = Utf8(_prefix + "inertia:ssr:");
         _propTagsKey = Utf8(_prefix + "tags:inertia:prop:");
@@ -508,13 +514,14 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
         return (int)await Database.ScriptEvaluateAsync((ifAbsent ? Add : Set).ExecutableScript, keys, args) == 1;
     }
 
-    // The entry's own tags: the tag its kind implies is left out (a prop explicitly tagged inertia:ssr is indexed like any other tag).
-    private static IReadOnlyList<string> OwnTags(InertiaCacheKey key, IReadOnlyList<string> tags)
+    // By default the tag its kind implies is left out (a prop explicitly tagged inertia:ssr is indexed like any other tag).
+    private IReadOnlyList<string> OwnTags(InertiaCacheKey key, IReadOnlyList<string> tags)
     {
-        if (tags.Count == 0) return tags;
         var implied = key.Kind == InertiaCacheEntryKind.Ssr ? InertiaCacheTags.Ssr : InertiaCacheTags.Props;
-        if (tags is [var only] && only == implied) return [];
-        var own = new List<string>(tags.Count);
+        if (tags.Count == 0) return _options.IndexKindTags ? [implied] : tags;
+        if (tags is [var only] && only == implied) return _options.IndexKindTags ? tags : [];
+        var own = new List<string>(_options.IndexKindTags ? tags.Count + 1 : tags.Count);
+        if (_options.IndexKindTags) own.Add(implied);
         foreach (var tag in tags)
         {
             if (tag != implied && !own.Contains(tag)) own.Add(tag);
@@ -549,7 +556,7 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
         ArgumentNullException.ThrowIfNull(tag);
         cancellationToken.ThrowIfCancellationRequested();
         var kind = tag == InertiaCacheTags.Ssr ? "ssr" : "prop";
-        if (tag is InertiaCacheTags.Props or InertiaCacheTags.Ssr)
+        if (!_options.IndexKindTags && tag is (InertiaCacheTags.Props or InertiaCacheTags.Ssr))
         {
             // Every entry of the kind, then (below) the entries of the other kind that carry the tag explicitly.
             await Database.KeyDeleteAsync(kind == "ssr" ? _ssrFence : _propFence);

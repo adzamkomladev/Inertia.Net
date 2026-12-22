@@ -15,6 +15,7 @@
     <PackageVersion Include="MongoDB.Driver" Version="3.13.0" />
     <PackageVersion Include="Npgsql" Version="10.0.3" />
     <PackageVersion Include="Aspire.Hosting.JavaScript" Version="17.0.0" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
   </ItemGroup>
   <!-- Per-framework versions: EF Core 11 and the ASP.NET Core 11 packages target net11.0 only. "!= net11.0" also covers the outer, framework-less evaluation. -->

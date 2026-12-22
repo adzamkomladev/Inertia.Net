@@ -5,7 +5,7 @@ shared by every app instance, and `IInertiaCache.RemoveByTagAsync` removes them 
 Use a properly sized Redis instance with the `noeviction` policy when tag invalidation must be reliable. Redis eviction can discard a tag index while its cached value survives until expiration.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.14.1
+dotnet add package Inertia.Net.Redis --version 1.14.2
 ```
 
 ```csharp
@@ -24,7 +24,7 @@ builder.Services.AddInertiaRedisCache(o =>
   slot; otherwise key by key). If an ACL denies `MGET` (`NOPERM`) or a proxy does not know it, the store reads key by key from then on.
 - Values of 1 KB or more are stored Brotli-compressed when that makes them smaller (`CompressionThreshold`, `null` to turn it off).
   SSR HTML and large JSON props typically shrink several times, in Redis memory and on the network.
-- The built-in `inertia:props` and `inertia:ssr` tags are not stored. An untagged prop can be filled with `SET NX`, and
+- By default the built-in `inertia:props` and `inertia:ssr` tags are not stored. An untagged prop can be filled with `SET NX`, and
   clearing all props or all SSR renders scans their keys (`SCAN` + `UNLINK`), a rare admin operation.
 - Keys live under `{KeyPrefix}v2:`. 1.11 changed the stored format, so during a rolling deploy older instances and 1.11
   instances do not read each other's entries; the old ones expire on their own. Invalidation does not cross versions either: an entry that
@@ -67,3 +67,9 @@ builder.Services.AddInertiaLive().AddSse().AddRedisBackplane(o =>
 - A publish fails with the Redis error if Redis is down. The backplane is checked by the Native AOT smoke test.
 
 See [Live props at scale](https://inertia-dotnet.temtem.dev/docs/live-props-at-scale).
+
+## Frequent full clears
+
+Set `o.IndexKindTags = true` in `AddInertiaRedisCache` to clear props or renders through Redis sets in batches of 256. This avoids scanning unrelated keys but adds writes and memory for each entry. Prefer ordinary application tags for subsets. Leave the option off for occasional full clears.
+
+Use Redis with `noeviction`. Evicting a set or reverse index independently can leave entries outside a clear until their TTL expires. Enable or disable this option on all hosts together. Indexed hosts use `{KeyPrefix}v2-indexed:` for entries and coordination, so changing modes starts cold. Invalidate both namespaces during a mixed rollout and use a fresh prefix on rollback to avoid reusing stale entries.

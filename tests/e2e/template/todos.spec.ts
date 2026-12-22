@@ -1,4 +1,13 @@
 import { expect, test } from '@playwright/test'
+import { productionURL } from './playwright.config'
+
+test('the first visit preloads the todo page and its shared layout', async ({ request }) => {
+  const response = await request.get(productionURL + '/todos')
+  expect(response.ok()).toBe(true)
+  const html = await response.text()
+  expect(html).toMatch(/<link rel="modulepreload" href="[^"]*\/Index-[^"]+\.js"/)
+  expect(html).toMatch(/<link rel="modulepreload" href="[^"]*\/Layout-[^"]+\.js"/)
+})
 
 test('the deferred stats reload skips the todo list loader', async ({ page }) => {
   const statsResponse = page.waitForResponse((response) => response.request().headers()['x-inertia-partial-data'] === 'stats')

@@ -107,6 +107,7 @@ public static class InertiaLiveSignalRExtensions
         var options = endpoints.ServiceProvider.GetRequiredService<IOptions<InertiaLiveSignalROptions>>();
         var origin = endpoints.ServiceProvider.GetRequiredService<LiveOrigin>();
         var builder = endpoints.MapHub<InertiaLiveHub>(pattern, o => o.CloseOnAuthenticationExpiration = true);
+        builder.WithMetadata(new InertiaLiveEndpointMetadata());
         builder.DisableAntiforgery();
         builder.Add(endpoint =>
         {

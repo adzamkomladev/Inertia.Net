@@ -1,9 +1,9 @@
 # Inertia.Net.Templates
 
-`dotnet new` templates for ASP.NET Core apps with [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.1 and [Inertia.js](https://inertiajs.com) 3.11.0. The starter references NuGet packages at `1.14.1` and requests `^3.11.0` for the chosen client adapter.
+`dotnet new` templates for ASP.NET Core apps with [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.2 and [Inertia.js](https://inertiajs.com) 3.12.0. The starter references NuGet packages at `1.14.2` and requests `^3.12.0` for the chosen client adapter.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.1
+dotnet new install Inertia.Net.Templates@1.14.2
 dotnet new inertia -n MyApp                       # React (default)
 cd MyApp
 npm install

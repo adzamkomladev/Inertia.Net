@@ -63,6 +63,14 @@ builder.Services.AddInertia(o =>
         ? new AuthUser(http.User.FindFirstValue(ClaimTypes.Name)!, http.User.FindFirstValue(ClaimTypes.Email)!)
         : null));
 #endif
+#if (framework == "react")
+    o.Vite.PageModule = component => $"ClientApp/pages/{component}.tsx";
+#elif (framework == "vue")
+    o.Vite.PageModule = component => $"ClientApp/pages/{component}.vue";
+#else
+    o.Vite.PageModule = component => $"ClientApp/pages/{component}.svelte";
+#endif
+    o.Vite.PreloadPageImports = true;
     o.Vite.Prefetch = VitePrefetch.Waterfall; // fetch the other pages' chunks once a page has loaded
     o.Vite.StartDevServer = true; // Development only: dotnet watch also runs the package's dev script (Vite) and stops it with the app
     // Development only: rendering a component without a page file fails fast, and ClientApp/types/inertia.d.ts (from these

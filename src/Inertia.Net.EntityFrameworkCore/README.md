@@ -3,7 +3,7 @@
 Page EF Core queries with [Inertia.Net](https://inertia-dotnet.temtem.dev/docs/pagination). Install this package alongside an EF Core provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.1
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.2
 ```
 
 The following uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token.

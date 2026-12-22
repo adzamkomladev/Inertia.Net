@@ -143,7 +143,7 @@ export default function Home() {
                 </Link>
               </div>
               <div className="mt-6">
-                <InstallCommand command="dotnet new install Inertia.Net.Templates@1.14.1" />
+                <InstallCommand command="dotnet new install Inertia.Net.Templates@1.14.2" />
               </div>
             </div>
             <CodePreview />
@@ -215,7 +215,7 @@ export default function Home() {
           <div>
             <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Ready for production</h2>
             <p className="mt-3 leading-7 text-muted-foreground">
-              Explore the <Link className="font-medium text-primary hover:underline" href={routes.docs.show.url('features')}>feature guide</Link> for Inertia.js 3.11.0, from the first form submission to a live dashboard.
+              Explore the <Link className="font-medium text-primary hover:underline" href={routes.docs.show.url('features')}>feature guide</Link> for Inertia.js 3.12.0, from the first form submission to a live dashboard.
             </p>
           </div>
           <ul className="grid gap-x-8 sm:grid-cols-2">

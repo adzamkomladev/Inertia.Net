@@ -7,7 +7,7 @@ This is the reference that Inertia.Net follows. It was compiled from:
 
 When this document and the Laravel adapter disagree, Laravel wins. The exceptions are the deliberate deviations listed at the end.
 
-The [client release used by the samples](https://github.com/inertiajs/inertia/releases/tag/v3.11.0) is **3.11.0**, which introduced live props. The [conformance map](adapter-conformance.md) records the source revisions used for comparison. The .NET adapter has its own package version.
+The [client release used by the samples](https://github.com/inertiajs/inertia/releases/tag/v3.12.0) is **3.12.0**. Live props require 3.11.0 or later. The [conformance map](adapter-conformance.md) records the source revisions used for comparison. The .NET adapter has its own package version.
 
 ## 1. Page object
 
@@ -282,7 +282,7 @@ All three (and validation errors) are stored in the state store when a response 
 | preserveFragment | the same mechanism | `preserveFragment: true` on the next rendered page |
 | encryptHistory | global option, or per request | not persisted |
 
-The state is kept (not consumed) when the response is a version-mismatch 409. A prefetch (`Purpose: prefetch`) neither loads nor consumes it, even when the prefetch handler redirects with new state: the prefetched page renders without flash and with empty errors, so the visit that follows still gets them.
+The mapped SignalR and SSE endpoints skip loading pending page state, so negotiation and reconnects leave it for the next visit. The state is kept (not consumed) when the response is a version-mismatch 409. A prefetch (`Purpose: prefetch`) neither loads nor consumes it, even when the prefetch handler redirects with new state: the prefetched page renders without flash and with empty errors, so the visit that follows still gets them.
 
 `ForgetFlashed(keys)` removes current or restored flash values before rendering or redirecting. An exact key wins over a dot path.
 Nested removal copies the value rather than mutating the caller's object. Removing the last key omits `flash`; remaining values

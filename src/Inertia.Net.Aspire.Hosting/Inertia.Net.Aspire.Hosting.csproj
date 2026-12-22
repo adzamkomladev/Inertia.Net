@@ -7,5 +7,7 @@
   <ItemGroup>
     <!-- Used by the AppHost only: the app itself reads the dev server from configuration (Inertia:Vite:DevServerUrl). -->
     <PackageReference Include="Aspire.Hosting.JavaScript" />
+    <!-- Aspire 17.0.0 resolves YamlDotNet 18.1.0 (GHSA-r5w3-c3gf-w53h). -->
+    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
 </Project>

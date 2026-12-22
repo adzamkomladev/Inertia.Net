@@ -274,6 +274,7 @@ jobs:
         working-directory: samples/${{ matrix.dir }}
         run: |
           npm ci
+          npm audit --audit-level=high
           npm run build
       - name: Test the shared embedded runtime
         if: matrix.quickjs
@@ -318,6 +319,7 @@ jobs:
         working-directory: docs/Inertia.Net.Docs
         run: |
           bun install --frozen-lockfile
+          bun audit --audit-level=high
           bun run build
 
   # dotnet new inertia options (--ssr, --live, --aot): create the app, regenerate its types, build the server and the client.
@@ -395,6 +397,7 @@ jobs:
         working-directory: ${{ runner.temp }}/Starter
         run: |
           npm install --no-audit --no-fund
+          npm audit --audit-level=high
           npm run build
           test -f ssr/${{ (matrix.quickjs || matrix.v8) && 'embedded' || 'ssr' }}.js
           npm run lint
@@ -496,6 +499,7 @@ jobs:
         working-directory: ${{ runner.temp }}/Starter
         run: |
           npm install --no-audit --no-fund
+          npm audit --audit-level=high
           npm run build
           npm run lint
           npm run format:check

@@ -127,7 +127,7 @@ await fs.writeFile(path.join(output, 'generated-search.json'), `${JSON.stringify
 
 // llms.txt (https://llmstxt.org) and the full plain-text docs for coding agents.
 const siteUrl = 'https://inertia-dotnet.temtem.dev'
-const summary = 'Inertia.Net 1.14.1 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.11.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.'
+const summary = 'Inertia.Net 1.14.2 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.'
 const llmsIndex = [
   '# Inertia.Net',
   '',
