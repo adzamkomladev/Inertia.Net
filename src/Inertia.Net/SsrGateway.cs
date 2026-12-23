@@ -308,7 +308,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
                     deadline.Token.ThrowIfCancellationRequested();
                     if (shared is not null && CacheEntry.TryReadRender(shared, _timeProvider.GetUtcNow().ToUnixTimeMilliseconds(), out var recovered)) return Cached(recovered, scheduleRefresh: false);
                     if (await _caching.GetRenderAsync(key, deadline.Token) is { } stored) return Cached(stored);
-                    return Fail(mode, SsrFailure.RenderError, "render", "The shared SSR fill and its replacement produced no render.", null, null);
+                    return Fail(mode, SsrFailure.RenderError, "render", null, null);
                 }
                 retry = true;
             }
@@ -329,7 +329,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         }
         catch (OperationCanceledException) when (!http.RequestAborted.IsCancellationRequested)
         {
-            return Fail(mode, SsrFailure.Timeout, "timeout", "The SSR cache fill exceeded Ssr.Timeout.", null, null);
+            return Fail(mode, SsrFailure.Timeout, "timeout", null, null);
         }
 
         SsrRender Cached(CachedRender hit, bool scheduleRefresh = true)
@@ -538,7 +538,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         }
 
         LogAttempt(attempt);
-        return Fail(mode, attempt.Failure, attempt.Type, attempt.Message, attempt.Hint, attempt.Inner);
+        return Fail(mode, attempt.Failure, attempt.Type, attempt.Hint, attempt.Inner);
     }
 
     private void Complete(Activity? activity, long started, SsrRender? render, SsrFailure? failure)
@@ -1195,7 +1195,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         return mode == SsrMode.Required ? throw new InertiaSsrException(PublicFailureMessage(failure), failure.Name()) : null;
     }
 
-    private SsrRender? Fail(SsrMode mode, SsrFailure failure, string type, string message, string? hint, Exception? inner)
+    private SsrRender? Fail(SsrMode mode, SsrFailure failure, string type, string? hint, Exception? inner)
     {
         _metrics.RecordOutcome(mode == SsrMode.Required ? "error" : "fallback", failure.Name(), _mount);
         return mode == SsrMode.Required

@@ -166,7 +166,7 @@ export function Sequence({ actors, messages, caption }: { actors: Actor[]; messa
     const codeLines = m.code ? chunk(m.code, Math.max(8, Math.floor((codeRoom - 20) / MONO))) : []
     const codeH = codeLines.length ? 14 + codeLines.length * 15 : 0
     const h = self ? labelH + 22 : labelH + 26 + (codeH ? codeH + 10 : 0)
-    const row = { m, i, self, lines, labelH, codeLines, codeH, y, h, span }
+    const row = { m, i, self, lines, labelH, codeLines, codeH, y }
     y += h
     return row
   })
@@ -244,7 +244,7 @@ export function Sequence({ actors, messages, caption }: { actors: Actor[]; messa
             )
           })}
 
-          {rows.map(({ m, i, self, lines, labelH, codeLines, codeH, y: ry, span }) => {
+          {rows.map(({ m, i, self, lines, labelH, codeLines, codeH, y: ry }) => {
             const x1 = cx(m.from)
             const x2 = cx(m.to)
             const labelW = Math.min(Math.max(...lines.map((l) => l.length)) * CHAR + 38, W - 16)

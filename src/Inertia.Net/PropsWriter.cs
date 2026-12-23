@@ -234,7 +234,7 @@ internal sealed partial class PropsWriter
 
         if (_planner is null)
         {
-            var cancelled = false;
+            bool cancelled;
             try { await WriteEntriesAsync(props); }
             finally
             {

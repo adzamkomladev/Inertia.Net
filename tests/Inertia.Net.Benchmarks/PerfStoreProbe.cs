@@ -60,7 +60,7 @@ internal static class PerfStoreProbe
             // warm: fill the fixed keys and JIT
             for (var i = 0; i < 30; i++) await Render(BenchApp.Component, Page(-1 - i)).ExecuteAsync(ctx);
             var n = props >= 64 ? 150 : 400;
-            var before = await Stats(kind, connection, mux);
+            var before = await Stats(mux);
             var alloc0 = GC.GetTotalAllocatedBytes(true);
             var lat = new double[n];
             for (var i = 0; i < n; i++)
@@ -71,7 +71,7 @@ internal static class PerfStoreProbe
             }
 
             var alloc = (GC.GetTotalAllocatedBytes(true) - alloc0) / n;
-            var after = await Stats(kind, connection, mux);
+            var after = await Stats(mux);
             Array.Sort(lat);
             var commands = string.Join(", ", after.Where(p => p.Value - before.GetValueOrDefault(p.Key) > 0)
                 .Select(p => $"{p.Key}={(p.Value - before.GetValueOrDefault(p.Key)) / (double)n:F2}"));
@@ -80,7 +80,7 @@ internal static class PerfStoreProbe
         }
     }
 
-    private static async Task<Dictionary<string, long>> Stats(string kind, string connection, ConnectionMultiplexer? mux)
+    private static async Task<Dictionary<string, long>> Stats(ConnectionMultiplexer? mux)
     {
         var result = new Dictionary<string, long>();
         if (mux is not null)
@@ -141,11 +141,11 @@ internal static class PerfStoreProbe
 
             await Task.WhenAll(pending);
             var fillMs = Stopwatch.GetElapsedTime(fill).TotalMilliseconds;
-            var before = await Stats(kind, connection, mux);
+            var before = await Stats(mux);
             var t0 = Stopwatch.GetTimestamp();
             await cache.RemoveByTagAsync(prefix + "orders");
             var ms = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
-            var after = await Stats(kind, connection, mux);
+            var after = await Stats(mux);
             var commands = string.Join(", ", after.Where(p => p.Value - before.GetValueOrDefault(p.Key) > 0).Select(p => $"{p.Key}={p.Value - before.GetValueOrDefault(p.Key)}"));
             var left = await store.GetAsync(new InertiaCacheKey(InertiaCacheEntryKind.Prop, prefix + "k0"), default);
             Console.WriteLine($"{kind} tag removal of {count} keys (3 tags each): {ms:F1} ms; commands: {commands}; k0 left={left is not null}; fill {fillMs:F0} ms ({fillMs * 1000 / count:F1} us/set pipelined)");

@@ -1919,8 +1919,6 @@ public sealed class CachedPropsTests
 
         public void Release() => _release.TrySetResult();
 
-        public int Started => Volatile.Read(ref _started);
-
         public async Task WaitForWritesAsync(int count)
         {
             var deadline = DateTime.UtcNow.AddSeconds(10);

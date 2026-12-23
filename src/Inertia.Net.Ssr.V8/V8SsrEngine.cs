@@ -15,7 +15,6 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
     private readonly BlockingCollection<Job> _jobs = new(ssr.ExperimentalAdaptivePool?.MaxWorkers ?? options.Workers);
     private SsrAdaptivePool<Worker>? _adaptive;
     private byte[]? _warmPage;
-    internal int WarmWorkers => _workers.Count(w => w.Warm) + (_adaptive?.Snapshot().Count(w => w.Warm) ?? 0);
     private readonly Lock _lifecycle = new();
     private Worker[] _workers = [];
     private byte[] _source = [];

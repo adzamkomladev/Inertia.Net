@@ -152,9 +152,6 @@ internal sealed partial class InertiaPageWriter
     /// <summary>The Development pages check, or null while it is off (no per-render lookup).</summary>
     public PageComponentCheck? Pages { get; }
 
-    /// <summary>Writer options whose output is valid JSON and safe inside a <c>&lt;script&gt;</c> element.</summary>
-    public JsonWriterOptions HtmlWriterOptions => _htmlWriterOptions;
-
     /// <summary>
     /// Writer options for the page <c>&lt;script&gt;</c> of an HTML response. Only <c>&lt;</c> needs escaping there, and
     /// <see cref="PooledBufferWriter.EscapeHtmlScriptData"/> escapes every one after the page is written, so values keep the short JSON

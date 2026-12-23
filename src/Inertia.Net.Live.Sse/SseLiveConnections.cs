@@ -51,8 +51,6 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     // from another instance) is not resumed.
     private readonly SseEventIds _ids = new();
 
-    public int Count => _connections.Count;
-
     internal SseConnection[] Snapshot() => [.. _connections.Values];
 
     /// <summary>Registers <paramref name="connection"/>; with a <paramref name="lastEventId"/> still in the buffer, sets what it missed.</summary>

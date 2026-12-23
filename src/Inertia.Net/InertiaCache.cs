@@ -469,7 +469,6 @@ internal sealed partial class InertiaCaching
             }
         }
 
-        bool[]? read = null; // which keys the store answered: only those are offered to the local layer
         ulong failed = 0;
         if (missing > 0 && BackingOff()) failed = ~localSlots;
         else if (missing > 0)
@@ -527,7 +526,7 @@ internal sealed partial class InertiaCaching
                 }
                 else answers = await store.GetManyAsync(rest, cancellationToken);
                 if (failed == 0) StoreHealthy();
-                read = new bool[distinct];
+                var read = new bool[distinct]; // Only store hits are eligible for the local layer.
                 for (var r = 0; r < rest.Length; r++)
                 {
                     if (answers[r] is not { } answer) continue;
@@ -536,7 +535,7 @@ internal sealed partial class InertiaCaching
                     read[k] = true;
                 }
 
-                Offer();
+                Offer(read);
             }
             catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
             {
@@ -570,14 +569,14 @@ internal sealed partial class InertiaCaching
         }
         return hits;
 
-        void Offer()
+        void Offer(bool[] read)
         {
             if (Local is not { } layer) return;
             var now = Now();
             for (var i = 0; i < count; i++)
             {
                 var slot = slots[i];
-                if (!read![slot] || (bypassLocal & (1UL << slot)) != 0) continue;
+                if (!read[slot] || (bypassLocal & (1UL << slot)) != 0) continue;
                 var caching = props[i].Caching!;
                 if (!caching.Accepts(values[slot]!.Value.Length)) continue;
                 if (distinct != count && !CanOffer(i, caching)) continue;
