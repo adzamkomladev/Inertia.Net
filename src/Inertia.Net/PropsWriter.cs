@@ -67,6 +67,7 @@ internal sealed partial class PropsWriter
     private List<(string Path, LiveSpec Spec)>? _liveProps; // kept across renders: cleared, not dropped
     private PropsPlanner? _planner;
     private readonly PendingStores _stores = new();
+    private DeferredStores? _deferred;
     private IServiceProvider? _services;
     private HashSet<string>? _onlyTops; // the top-level segments of a long "only" list; kept across renders, cleared
     private HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _onlyTopLookup;
@@ -132,7 +133,7 @@ internal sealed partial class PropsWriter
     /// Starts a render into <paramref name="buffer"/> and returns its JSON writer, kept for the next render with the same options. With
     /// <paramref name="plan"/> the walk starts the <see cref="InertiaProp.Parallel"/> loaders first.
     /// </summary>
-    public Utf8JsonWriter Begin(IBufferWriter<byte> buffer, bool htmlSafe, InertiaRequest request, string component, bool plan, IServiceProvider services, CancellationToken cancellationToken, bool broadcast = false, DevToolsCapture? capture = null)
+    public Utf8JsonWriter Begin(IBufferWriter<byte> buffer, bool htmlSafe, InertiaRequest request, string component, bool plan, IServiceProvider services, CancellationToken cancellationToken, bool broadcast = false, DevToolsCapture? capture = null, DeferredStores? deferred = null)
     {
         var writer = htmlSafe
             ? _htmlWriter ??= new Utf8JsonWriter(buffer, _owner.HtmlPageWriterOptions)
@@ -145,6 +146,7 @@ internal sealed partial class PropsWriter
         _isPartial = string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
         _broadcast = broadcast;
         _capture = capture;
+        _deferred = deferred;
         _cancellationToken = cancellationToken;
         _plan = plan;
         _localStore = false;
@@ -172,6 +174,7 @@ internal sealed partial class PropsWriter
         _services = null;
         _cancellationToken = default;
         _stores.End();
+        _deferred = null;
         // Kept for the next render of this pooled writer: cleared, and dropped only when large.
         Reset(ref _mergeProps);
         Reset(ref _prependProps);
@@ -226,7 +229,7 @@ internal sealed partial class PropsWriter
     [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask WritePropsAsync(List<PropEntry> props)
     {
-        _stores.Begin(_owner.Caching.WriteSequence); // before any lookup of this render
+        _stores.Begin(_owner.Caching.WriteSequence, _deferred); // before any lookup of this render
         if (_plan)
         {
             Plan(props);

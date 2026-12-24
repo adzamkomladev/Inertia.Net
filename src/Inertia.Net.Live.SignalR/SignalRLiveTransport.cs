@@ -66,6 +66,7 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
         var members = _connections.Members(key);
         if (members.Length == 0) return default;
         var bytes = System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(message.Payload).Length;
+        if (members.Length > 1 && TrySendShared(key, message, members, bytes)) return default;
         foreach (var member in members)
         {
             if (member.Context.ConnectionId == message.ExceptSocketId) continue;
@@ -112,11 +113,62 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
         return default;
     }
 
+    // Every subscriber has read all its events: one group send, so SignalR serializes the event once for all of them. When some
+    // subscriber is still behind, each gets its own send, so its limits apply to it alone.
+    private bool TrySendShared(string key, LiveMessage message, SignalRLiveConnections.Connection[] members, int bytes)
+    {
+        if (_maxQueuedEvents < 2 || bytes > _maxQueuedBytes / 2) return false; // the shared reservation must leave room for the next event
+        foreach (var member in members)
+        {
+            if (!member.Idle) return false;
+        }
+
+        foreach (var member in members) member.Reserve(bytes);
+        Task send;
+        try
+        {
+            var clients = message.ExceptSocketId is { } except ? _hub.Clients.GroupExcept(key, [except]) : _hub.Clients.Group(key);
+            send = clients.SendAsync(InertiaLiveHub.ClientMethod, key, message.Payload, CancellationToken.None);
+        }
+        catch
+        {
+            foreach (var member in members) member.Release(bytes);
+            throw;
+        }
+
+        if (send.IsCompleted)
+        {
+            _ = send.Exception;
+            foreach (var member in members) member.Release(bytes);
+        }
+        else
+        {
+            _ = send.ContinueWith(t =>
+            {
+                _ = t.Exception;
+                foreach (var member in members) member.Release(bytes);
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+
+        return true;
+    }
+
     public ValueTask ResyncAsync(CancellationToken cancellationToken = default)
     {
         // The client reconnects at once and then reloads its live props: abort over a spread, like the SSE transport's retry delays,
         // so the reloads after a backplane failover do not arrive together.
         foreach (var connection in _connections.All) _ = AbortLaterAsync(connection, TimeSpan.FromMilliseconds(Random.Shared.Next(0, (int)ResyncSpread.TotalMilliseconds)));
+        return default;
+    }
+
+    public ValueTask DisconnectAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        _connections.Disconnected();
+        foreach (var connection in _connections.All)
+        {
+            if (connection.UserIdentifier == userId) connection.Abort();
+        }
+
         return default;
     }
 
@@ -136,8 +188,18 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
 }
 
 /// <summary>The hub connections open on this instance, indexed by channel, so a publish reaches its subscribers and a gap aborts them all.</summary>
-internal sealed class SignalRLiveConnections
+internal sealed class SignalRLiveConnections(LivePresence? presence = null)
 {
+    private int _disconnects;
+
+    /// <summary>
+    /// How many times a user was disconnected: read when a connection's request arrives and compared once the connection is registered,
+    /// since a disconnect in between could not see it.
+    /// </summary>
+    public int Disconnects => Volatile.Read(ref _disconnects);
+
+    public void Disconnected() => Interlocked.Increment(ref _disconnects);
+
     private readonly ConcurrentDictionary<string, Connection> _connections = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Channel> _channels = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
@@ -167,6 +229,7 @@ internal sealed class SignalRLiveConnections
             if (!_connections.TryGetValue(context.ConnectionId, out var connection) || !connection.Channels.Add(key)) return;
             if (!_channels.TryGetValue(key, out var channel)) _channels.Add(key, channel = new());
             channel.Members.Add(connection);
+            presence?.Join(key, context.UserIdentifier);
             channel.Snapshot = null;
         }
     }
@@ -182,6 +245,7 @@ internal sealed class SignalRLiveConnections
     // Under _gate.
     private void Leave(Connection connection, string key)
     {
+        presence?.Leave(key, connection.Context.UserIdentifier);
         if (!_channels.TryGetValue(key, out var channel)) return;
         channel.Members.Remove(connection);
         channel.Snapshot = null;
@@ -224,6 +288,14 @@ internal sealed class SignalRLiveConnections
             if (count <= maxEvents && total <= maxBytes) return true;
             Release(bytes);
             return false;
+        }
+
+        public bool Idle => Volatile.Read(ref _events) == 0 && Volatile.Read(ref _overflowed) == 0;
+
+        public void Reserve(int bytes)
+        {
+            Interlocked.Increment(ref _events);
+            Interlocked.Add(ref _bytes, bytes);
         }
 
         public void Release(int bytes)

@@ -1,6 +1,6 @@
 # InertiaStarter
 
-An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.2 with an Inertia.js client (`^3.12.0` in `package.json`).
+An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.3 with an Inertia.js client (`^3.12.0` in `package.json`).
 
 ## Run it
 

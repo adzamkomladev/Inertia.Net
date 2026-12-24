@@ -48,9 +48,9 @@ public enum XsrfCookieRefresh
 
     /// <summary>
     /// Only when the request has no token cookie, or its token no longer validates (for example after sign-in or sign-out, or a new
-    /// antiforgery cookie). Responses that keep the token are left cacheable: antiforgery marks every response it issues a token on with
-    /// <c>Cache-Control: no-cache, no-store</c>, which also keeps such pages out of the browser's back/forward cache. Set your own
-    /// <c>Cache-Control</c> on pages with private data. Each page load validates the token instead of issuing one, which costs about the
+    /// antiforgery cookie). Antiforgery marks every response it issues a token on with <c>Cache-Control: no-cache, no-store</c>, which
+    /// also keeps such pages out of the browser's back/forward cache; responses that keep the token get
+    /// <see cref="InertiaOptions.DefaultCacheControl"/>. Each page load validates the token instead of issuing one, which costs about the
     /// same; the gain is in the response, not in CPU.
     /// </summary>
     Lazy,

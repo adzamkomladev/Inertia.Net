@@ -144,9 +144,14 @@
       "order": 4,
       "headings": [
         {
-          "id": "upgrading-to-1142",
-          "text": "Upgrading to 1.14.2",
+          "id": "upgrading-to-1143",
+          "text": "Upgrading to 1.14.3",
           "depth": 2
+        },
+        {
+          "id": "if-upgrading-from-before-1142",
+          "text": "If upgrading from before 1.14.2",
+          "depth": 3
         },
         {
           "id": "if-upgrading-from-before-1141",
@@ -1134,6 +1139,16 @@
           "depth": 2
         },
         {
+          "id": "publish-from-ef-core-saves",
+          "text": "Publish from EF Core saves",
+          "depth": 3
+        },
+        {
+          "id": "who-is-here",
+          "text": "Who is here",
+          "depth": 2
+        },
+        {
           "id": "reloading-scroll-and-merge-props",
           "text": "Reloading scroll and merge props",
           "depth": 2
@@ -1377,6 +1392,11 @@
           "id": "managed-process",
           "text": "Managed process",
           "depth": 2
+        },
+        {
+          "id": "keep-secrets-out-of-the-renderer",
+          "text": "Keep secrets out of the renderer",
+          "depth": 3
         },
         {
           "id": "startup-and-readiness",
@@ -2111,6 +2131,11 @@
         {
           "id": "how-entries-are-stored",
           "text": "How entries are stored",
+          "depth": 2
+        },
+        {
+          "id": "when-values-are-written",
+          "text": "When values are written",
           "depth": 2
         },
         {

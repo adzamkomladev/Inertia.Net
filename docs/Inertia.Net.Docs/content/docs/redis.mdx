@@ -8,7 +8,7 @@ order: 9
 `Inertia.Net.Redis` keeps [cached props](/docs/props#cached-props) (`.Cache(...)`) and SSR renders in Redis. Every app instance shares them, and a call to `IInertiaCache.RemoveByTagAsync` on one instance clears them for all instances. Inertia.Net reads a page's cached props from Redis together, not one round trip after another. The loaders of those props still run in turn unless you mark them `Parallel()`.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.14.2
+dotnet add package Inertia.Net.Redis --version 1.14.3
 ```
 
 ```csharp
@@ -40,6 +40,10 @@ To share scheduled SSR work as well as cached HTML, register [`AddInertiaDistrib
 <Callout type="warning" title="Redis Cluster">
 Put a hash tag in the prefix (`{myapp}:`), because an entry, its index and its tag sets change together in one script.
 </Callout>
+
+## When values are written
+
+A page is sent without waiting for its cache writes. Up to 16 values per page (256 values or 16 MB per app instance) finish in the background; a page past those limits waits for its own. A request on the same instance that needs a value still being written waits for it, and so does a removal, so it cannot be undone by an older write. Another instance can miss the value for that moment and load it itself. Shutdown waits for writes under way, and a write that takes over 10 seconds is dropped.
 
 ## Failures
 

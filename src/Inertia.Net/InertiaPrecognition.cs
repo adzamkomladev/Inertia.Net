@@ -157,7 +157,7 @@ public static class InertiaPrecognition
             response.ContentType = "application/json";
             await using var writer = new Utf8JsonWriter(response.BodyWriter);
             writer.WriteStartObject();
-            var first = errors.Values.First(v => v.Length > 0)[0];
+            var first = errors.Values.FirstOrDefault(v => v.Length > 0)?[0] ?? "The given data was invalid.";
             writer.WriteString("message", errors.Count == 1 ? first : $"{first} (and {errors.Count - 1} more error{(errors.Count == 2 ? "" : "s")})");
             writer.WriteStartObject("errors");
             foreach (var (field, messages) in errors)

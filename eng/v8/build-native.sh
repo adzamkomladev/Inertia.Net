@@ -19,7 +19,7 @@ mkdir -p "$out" "$cache"
 work=$(mktemp -d "$cache/build.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 export CARGO_HOME="$cache/cargo"
-exports=(iv8_abi_version iv8_console_enable iv8_console_read iv8_create iv8_free iv8_interrupt iv8_load iv8_render iv8_version)
+exports=(iv8_abi_version iv8_code_cache iv8_console_enable iv8_console_read iv8_create iv8_free iv8_interrupt iv8_load iv8_render iv8_version)
 
 fetch() {
   local name=$1 sha=$2 url=$3

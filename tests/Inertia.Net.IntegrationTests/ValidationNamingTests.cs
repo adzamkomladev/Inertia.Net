@@ -87,6 +87,19 @@ public sealed class ValidationNamingTests
         Assert.Equal(["items.0.mail"], errors.Select(entry => entry.Key));
     }
 
+    [Fact]
+    public async Task UseHttp_errors_without_messages_are_a_422_with_a_general_message()
+    {
+        await using var app = await ConformanceApp.StartAsync<Host>(Setup());
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/naming/no-messages");
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.Add("X-Requested-With", "XMLHttpRequest");
+        var response = await app.CreateClient().SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(System.Net.HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var body = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        Assert.Equal("The given data was invalid.", (string?)body["message"]);
+    }
+
     private static ConformanceSetup Setup(bool snakeCase = false) => new()
     {
         Services = services => services.ConfigureHttpJsonOptions(options =>
@@ -104,6 +117,7 @@ public sealed class ValidationNamingTests
             app.MapGet("/page", () => Render("Page"));
             app.MapPost("/naming/minimal", ([FromBody] NamingInput input) => Results.Ok()).WithInertiaValidation();
             app.MapPost("/naming/precognition", ([FromBody] NamingInput input) => Results.Ok()).WithInertiaPrecognition();
+            app.MapPost("/naming/no-messages", () => Results.ValidationProblem(new Dictionary<string, string[]> { ["Email"] = [] })).WithInertiaValidation();
             app.MapPost("/naming/returned", ([FromBody] NamingInput input) => Results.ValidationProblem(new Dictionary<string, string[]>
             {
                 ["Email"] = ["Invalid"], ["Items[0].Email"] = ["Invalid"],

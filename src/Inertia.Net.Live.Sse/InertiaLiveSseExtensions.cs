@@ -49,7 +49,7 @@ public static class InertiaLiveSseExtensions
         // Only an app-registered policy may serve as the shared fallback.
         services.Remove(InertiaLiveSignalRExtensions.DefaultAuthorizer);
         services.TryAddScoped<ILiveChannelAuthorizer>(static _ => DenyingLiveChannelAuthorizer.Instance);
-        services.TryAddSingleton(static sp => new SseLiveConnections(sp.GetRequiredService<IOptions<InertiaLiveSseOptions>>().Value.ReplayBufferBytes, sp.GetService<IMeterFactory>()));
+        services.TryAddSingleton(static sp => new SseLiveConnections(sp.GetRequiredService<IOptions<InertiaLiveSseOptions>>().Value.ReplayBufferBytes, sp.GetService<IMeterFactory>(), sp.GetService<LivePresence>()));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IInertiaLiveLocalTransport, SseLiveConnections>(static sp => sp.GetRequiredService<SseLiveConnections>()));
         services.TryAddSingleton<LiveOrigin>();
         return builder;
@@ -99,6 +99,7 @@ public static class InertiaLiveSseExtensions
             return;
         }
 
+        var disconnects = connections.Disconnects;
         var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         var caller = new SseCallerContext(http, id);
         // SSE's own Authorize(...) first, so a SignalR policy registered alongside never decides for SSE; then an app-registered
@@ -128,7 +129,7 @@ public static class InertiaLiveSseExtensions
             channels.Add(channel.Key);
         }
 
-        var connection = new SseConnection(id, channels, options.MaxQueuedEvents, clock) { Abort = http.Abort, MaxQueuedBytes = options.MaxQueuedBytes };
+        var connection = new SseConnection(id, channels, options.MaxQueuedEvents, clock) { UserId = caller.UserIdentifier, Abort = http.Abort, MaxQueuedBytes = options.MaxQueuedBytes };
         // Set by UseAuthentication(); without it (or without a sign-in) the stream has no expiry.
         var expires = http.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.ExpiresUtc;
         // Not the app's stopping token: a stopping app closes the stream (CloseAll), so it can still send its retry: delay.
@@ -138,7 +139,7 @@ public static class InertiaLiveSseExtensions
         // in the URL.
         var lastEventId = http.Request.Headers["Last-Event-ID"] is { Count: > 0 } header ? header.ToString() : http.Request.Query["lastEventId"].ToString();
         var resumed = connections.Add(connection, lastEventId);
-        if (stopping.IsCancellationRequested) SseLiveConnections.CloseWithRetry(connection); // added after CloseAll ran
+        if (stopping.IsCancellationRequested || (connection.UserId is not null && disconnects != connections.Disconnects)) SseLiveConnections.CloseWithRetry(connection); // added after CloseAll ran
         // Past its lifetime the stream ends as on shutdown, so the reconnect authorizes its channels again.
         using var lifetime = options.MaxStreamLifetime is { } maxLifetime
             ? clock.CreateTimer(static state => SseLiveConnections.CloseWithRetry((SseConnection)state!), connection, maxLifetime, Timeout.InfiniteTimeSpan)

@@ -9,3 +9,5 @@ Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxQueuedBytes.get -> long
 Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxQueuedBytes.set -> void
 Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxQueuedEvents.get -> int
 Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxQueuedEvents.set -> void
+Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.ConfigureConnections.get -> System.Action<Microsoft.AspNetCore.Http.Connections.HttpConnectionDispatcherOptions!>?
+Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.ConfigureConnections.set -> void

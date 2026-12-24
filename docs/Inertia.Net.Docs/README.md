@@ -4,7 +4,7 @@ The documentation site is an Inertia.Net app: an ASP.NET Core Minimal API render
 
 ## Run it
 
-The published site targets Inertia.Net and Inertia.Net.Ssr.QuickJs **1.14.2** with Inertia.js **3.12.0**. Local builds use project references by default. To check the published packages after building the client, run `dotnet run -c Release -p:InertiaDocsPackage=true`.
+The published site targets Inertia.Net and Inertia.Net.Ssr.QuickJs **1.14.3** with Inertia.js **3.12.0**. Local builds use project references by default. To check the published packages after building the client, run `dotnet run -c Release -p:InertiaDocsPackage=true`.
 
 ```sh
 bun install

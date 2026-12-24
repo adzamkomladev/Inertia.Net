@@ -1,10 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>Inertia.Net</RootNamespace>
-    <Description>Entity Framework Core pagination for Inertia.Net (not Native AOT compatible).</Description>
+    <Description>Entity Framework Core pagination and live events for Inertia.Net (not Native AOT compatible).</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Inertia.Net/Inertia.Net.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <!-- IDbTransactionInterceptor: live events are published after the commit. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
   </ItemGroup>
 </Project>

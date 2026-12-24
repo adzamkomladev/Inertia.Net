@@ -536,16 +536,77 @@ public sealed class CachedPropsTests
             return props;
         }
 
-        var page = harness.PageAsync(Page());
-        await store.WaitForWritesAsync(4);
-        Assert.False(page.IsCompleted); // the render ends with its stores
-        store.Release();
-        var rendered = await page.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        // The page does not wait for its stores.
+        var rendered = await harness.PageAsync(Page()).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         for (var i = 0; i < 4; i++) Assert.Equal(i, (int?)rendered["props"]![$"w{i}"]);
+        await store.WaitForWritesAsync(4);
         Assert.Equal(4, store.MaxWritesInFlight);
 
-        await harness.PageAsync(Page());
+        var next = harness.PageAsync(Page()); // reads the values once they are stored
+        Assert.False(next.IsCompleted);
+        store.Release();
+        await next.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.Equal(4, _loads);
+    }
+
+    [Fact]
+    public async Task A_store_that_outlives_its_page_survives_the_request_and_holds_back_removals_and_shutdown()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new GatedStore();
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        using var request = new CancellationTokenSource();
+        InertiaProps Page(string key, string tag) => new() { ["value"] = Prop(() => 1).Cache(key, TimeSpan.FromMinutes(1), tags: [tag]) };
+        await harness.PageAsync(Page("kept", "dash"), c => c.RequestAborted = request.Token).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await store.WaitForWritesAsync(1);
+        await request.CancelAsync(); // the visitor is gone: the value is stored all the same
+
+        var removal = harness.Services.GetRequiredService<IInertiaCache>().RemoveByTagAsync("dash", ct).AsTask();
+        var stopping = harness.Services.GetRequiredService<DeferredStores>().StopAsync(ct);
+        await Task.Delay(50, ct);
+        Assert.False(removal.IsCompleted); // or the write would land after it
+        Assert.False(stopping.IsCompleted);
+
+        // Shutting down: a page waits for its stores again.
+        var late = harness.PageAsync(Page("late", "other"));
+        await store.WaitForWritesAsync(2);
+        Assert.False(late.IsCompleted);
+        store.Release();
+        await Task.WhenAll(removal, stopping, late).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Null(await store.GetAsync(new(InertiaCacheEntryKind.Prop, "kept"), ct));
+    }
+
+    [Fact]
+    public async Task Pages_wait_for_their_stores_when_too_many_are_under_way()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new GatedStore();
+        var harness = new Harness(configureServices: s => s.AddSingleton<IInertiaCacheStore>(store));
+        InertiaProps Page(string name, int count)
+        {
+            var props = new InertiaProps();
+            for (var i = 0; i < count; i++) props[$"w{i}"] = Prop(() => 1).Cache($"{name}-{i}", TimeSpan.FromMinutes(1));
+            return props;
+        }
+
+        var large = harness.PageAsync(Page("large", DeferredStores.MaxPerPage + 1)); // by itself
+        await store.WaitForWritesAsync(DeferredStores.MaxPerPage + 1);
+        Assert.False(large.IsCompleted);
+
+        const int pages = DeferredStores.MaxStores / DeferredStores.MaxPerPage;
+        for (var i = 0; i < pages; i++) await harness.PageAsync(Page($"p{i}", DeferredStores.MaxPerPage)).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        using var request = new CancellationTokenSource();
+        var full = harness.PageAsync(Page("full", 1), c => c.RequestAborted = request.Token);
+        await store.WaitForWritesAsync(DeferredStores.MaxStores + DeferredStores.MaxPerPage + 2);
+        Assert.False(full.IsCompleted);
+        await request.CancelAsync(); // and is cancelled with its request, as before
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => full);
+
+        store.Release();
+        await large.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await harness.Services.GetRequiredService<DeferredStores>().StopAsync(ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.NotNull(await store.GetAsync(new(InertiaCacheEntryKind.Prop, "p0-0"), ct));
+        Assert.Null(await store.GetAsync(new(InertiaCacheEntryKind.Prop, "full-0"), ct));
     }
 
     [Fact]
@@ -683,10 +744,9 @@ public sealed class CachedPropsTests
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (Volatile.Read(ref _loads) < 2 && DateTime.UtcNow < deadline) await Task.Delay(5, TestContext.Current.CancellationToken);
         Assert.Equal(2, _loads); // "b" loaded while the read before "a"'s store was still waiting
-        Assert.False(page.IsCompleted);
-        release.SetResult();
-
         await page.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        release.SetResult();
+        await harness.Services.GetRequiredService<DeferredStores>().WhenIdleAsync();
         Assert.Equal(2, heldReads);
         await harness.PageAsync(new InertiaProps { ["a"] = Value("a"), ["b"] = Value("b") });
         Assert.Equal(2, _loads);
@@ -767,6 +827,7 @@ public sealed class CachedPropsTests
         InertiaProps Page() => new() { ["a"] = Stats("a"), ["b"] = Stats("b") };
         var page = await harness.PageAsync(Page());
         Assert.Equal("load 1", (string?)page["props"]!["a"]!["name"]);
+        await harness.Services.GetRequiredService<DeferredStores>().WhenIdleAsync();
         await harness.PageAsync(Page());
         Assert.Equal(4, _loads);
     }
@@ -1305,6 +1366,8 @@ public sealed class CachedPropsTests
         Assert.Equal("a 1", (string?)first["props"]!["a"]);
         Assert.Equal("b 2", (string?)first["props"]!["b"]);
         Assert.Equal("c 3", (string?)first["props"]!["nested"]!["c"]);
+        var stores = harness.Services.GetRequiredService<DeferredStores>();
+        await stores.WhenIdleAsync(); // a custom store is read once more before each store
 
         store.MaxReadsInFlight = 0;
         var hits = await harness.PageAsync(Page());
@@ -1319,6 +1382,7 @@ public sealed class CachedPropsTests
         Assert.Equal("b 5", (string?)misses["props"]!["b"]);
         Assert.Equal("c 6", (string?)misses["props"]!["nested"]!["c"]);
         Assert.False(overlapped);
+        await stores.WhenIdleAsync();
 
         // A partial reload only reads what it returns.
         store.MaxReadsInFlight = 0;
@@ -1908,7 +1972,7 @@ public sealed class CachedPropsTests
     }
 
     /// <summary>A store whose writes wait for <see cref="Release"/> (or their token), counting how many are under way together.</summary>
-    private sealed class GatedStore : IInertiaCacheStore
+    internal sealed class GatedStore : IInertiaCacheStore
     {
         private readonly System.Collections.Concurrent.ConcurrentDictionary<InertiaCacheKey, byte[]> _values = new();
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);

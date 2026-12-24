@@ -12,3 +12,9 @@ Inertia.Net.InertiaCompiledPager
 static Inertia.Net.InertiaCompiledPager.Create<TContext, T>(System.Linq.Expressions.Expression<System.Func<TContext!, System.Linq.IQueryable<T>!>!>! query) -> Inertia.Net.CompiledPager<TContext!, T>!
 static Inertia.Net.InertiaCompiledPager.Create<TContext, TParam, T>(System.Linq.Expressions.Expression<System.Func<TContext!, TParam, System.Linq.IQueryable<T>!>!>! query) -> Inertia.Net.CompiledPager<TContext!, TParam, T>!
 static Inertia.Net.InertiaQueryableExtensions.ToCursorPageWithComparisonAsync<T, TKey, TTie>(this System.Linq.IQueryable<T>! query, System.Linq.Expressions.Expression<System.Func<T, TKey>!>! key, System.Linq.Expressions.Expression<System.Func<T, TTie>!>! tieBreaker, Inertia.Net.CursorRequest! request, System.Linq.Expressions.Expression<System.Func<TKey, TTie, TKey, TTie, bool>!>! greaterThan, bool descending = false, string? cursorName = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.CursorPage<T>!>!
+Inertia.Net.InertiaLiveEventExtensions
+Inertia.Net.LiveEventMap
+Inertia.Net.LiveEventMap.LiveEventMap() -> void
+Inertia.Net.LiveEventMap.On<TEntity>(System.Func<TEntity!, Inertia.Net.LiveEvent!>! event) -> Inertia.Net.LiveEventMap!
+Inertia.Net.LiveEventMap.On<TEntity>(System.Func<TEntity!, Microsoft.EntityFrameworkCore.EntityState, System.Collections.Generic.IEnumerable<Inertia.Net.LiveEvent!>!>! events) -> Inertia.Net.LiveEventMap!
+static Inertia.Net.InertiaLiveEventExtensions.PublishLiveEvents(this Microsoft.EntityFrameworkCore.DbContextOptionsBuilder! builder, Inertia.Net.IInertiaLive! live, System.Action<Inertia.Net.LiveEventMap!>! configure) -> Microsoft.EntityFrameworkCore.DbContextOptionsBuilder!

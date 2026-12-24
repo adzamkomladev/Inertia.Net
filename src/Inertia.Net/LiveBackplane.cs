@@ -51,6 +51,10 @@ public interface IInertiaLiveLocalTransport
 
     /// <summary>After a backplane gap: makes this instance's clients reconnect, so they reload their live props.</summary>
     ValueTask ResyncAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Ends every connection of a user on this instance (see <see cref="IInertiaLive.DisconnectAsync"/>).</summary>
+    ValueTask DisconnectAsync(string userId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException($"{GetType().Name} does not implement {nameof(DisconnectAsync)}.");
 }
 
 /// <summary>
@@ -294,7 +298,11 @@ internal sealed class LiveBackplaneInbox<T>(int capacity, Func<T, int>? size = n
 internal sealed partial class LiveBackplaneRelay : IInertiaLiveBroadcaster, IAsyncDisposable
 {
     private readonly IInertiaLiveLocalTransport[] _locals;
+    private const string DisconnectEvent = "inertia:disconnect";
+    private static readonly LiveChannel DisconnectChannel = LiveChannel.Private("inertia.disconnect");
+
     private readonly IInertiaLiveBackplane? _backplane;
+    private readonly LivePresence? _presence;
     private readonly InertiaMetrics _metrics;
     private readonly ILogger _logger;
     private readonly string _tag;
@@ -305,6 +313,7 @@ internal sealed partial class LiveBackplaneRelay : IInertiaLiveBroadcaster, IAsy
     {
         _locals = [.. locals];
         _backplane = services.GetService<IInertiaLiveBackplane>();
+        _presence = services.GetService<LivePresence>();
         _metrics = metrics;
         _logger = loggers.CreateLogger("Inertia.Net.Live");
         _tag = _backplane is null ? "" : BackplaneName(_backplane);
@@ -347,6 +356,70 @@ internal sealed partial class LiveBackplaneRelay : IInertiaLiveBroadcaster, IAsy
         _metrics.RecordBackplane(InertiaMetrics.BackplanePublished, _tag);
     }
 
+    public bool HasBackplane => _backplane is not null;
+
+    public async ValueTask DisconnectAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(userId);
+        // Here first, so an unreachable backplane does not keep this instance's connections open. Its own copy is skipped on arrival.
+        var failure = await DisconnectLocallyAsync(userId, cancellationToken);
+        if (_backplane is not null) await PublishDisconnectAsync(userId, cancellationToken);
+        if (failure is not null) throw failure;
+    }
+
+    private async ValueTask PublishDisconnectAsync(string userId, CancellationToken cancellationToken)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>(128);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteStartObject("__inertia");
+            writer.WriteString("event", DisconnectEvent);
+            writer.WriteEndObject();
+            writer.WriteString("user", userId);
+            writer.WriteEndObject();
+        }
+
+        await PublishControlAsync(new LiveMessage(new LiveEvent(DisconnectEvent, DisconnectChannel), JsonElement.Parse(buffer.WrittenSpan)), cancellationToken);
+    }
+
+    // Every transport is tried: one that fails must not leave the user connected to the next.
+    private async ValueTask<Exception?> DisconnectLocallyAsync(string userId, CancellationToken cancellationToken)
+    {
+        List<Exception>? failures = null;
+        foreach (var local in _locals)
+        {
+            try
+            {
+                await local.DisconnectAsync(userId, cancellationToken);
+            }
+            catch (Exception exception)
+            {
+                (failures ??= []).Add(exception);
+            }
+        }
+
+        return failures is null ? null : new AggregateException("Ending a user's live connections failed.", failures);
+    }
+
+    /// <summary>Sends a message for the other instances, not for clients. Never shortened: without its payload it would mean nothing.</summary>
+    internal async ValueTask PublishControlAsync(LiveMessage message, CancellationToken cancellationToken)
+    {
+        if (_backplane is null) return;
+        var data = LiveWire.Write(message, InstanceId);
+        var limit = Math.Min(_backplane.MaxMessageBytes ?? LiveWire.MaxMessageBytes, LiveWire.MaxMessageBytes);
+        if (data.Length > limit) throw new InvalidOperationException($"The '{message.Event}' message is {data.Length} bytes, over the backplane's {limit}-byte limit.");
+        try
+        {
+            await _backplane.PublishAsync(message.Channel, data, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _metrics.RecordBackplane(InertiaMetrics.BackplaneErrors, _tag, "publish");
+            throw;
+        }
+    }
+
     private byte[] Encode(LiveMessage message, int? storeLimit)
     {
         var data = LiveWire.Write(message, InstanceId);
@@ -365,7 +438,7 @@ internal sealed partial class LiveBackplaneRelay : IInertiaLiveBroadcaster, IAsy
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         // A process without a transport (a worker) only publishes.
-        if (_backplane is null || _locals.Length == 0 || _subscription is not null) return;
+        if (_backplane is null || (_locals.Length == 0 && _presence is null) || _subscription is not null) return;
         var stopping = new CancellationTokenSource();
         try
         {
@@ -390,7 +463,7 @@ internal sealed partial class LiveBackplaneRelay : IInertiaLiveBroadcaster, IAsy
 
     private async ValueTask ReceiveAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
     {
-        if (!LiveWire.TryRead(data.Span, out var message, out _, out var reference, out var error))
+        if (!LiveWire.TryRead(data.Span, out var message, out var origin, out var reference, out var error))
         {
             _metrics.RecordBackplane(InertiaMetrics.BackplaneErrors, _tag, "malformed");
             LogMalformed(_logger, _tag, error!);
@@ -398,6 +471,12 @@ internal sealed partial class LiveBackplaneRelay : IInertiaLiveBroadcaster, IAsy
         }
 
         if (message.Event == InertiaLocalCache.Event) return; // a cache invalidation: InertiaLocalCache reads it
+        if (message.Event is DisconnectEvent or LivePresence.Event)
+        {
+            if (origin is not null && origin != InstanceId) await ReceiveControlAsync(message, origin, cancellationToken);
+            return;
+        }
+
         _metrics.RecordBackplane(InertiaMetrics.BackplaneReceived, _tag);
         if (reference is not null)
         {
@@ -405,6 +484,25 @@ internal sealed partial class LiveBackplaneRelay : IInertiaLiveBroadcaster, IAsy
             _metrics.RecordBackplane(InertiaMetrics.BackplaneOversize, _tag, "missing");
         }
 
+        await DeliverLocallyAsync(message, cancellationToken);
+    }
+
+    private async ValueTask ReceiveControlAsync(LiveMessage message, string origin, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (message.Event == LivePresence.Event) _presence?.Receive(origin, message.Payload);
+            else if (await DisconnectLocallyAsync(message.Payload.GetProperty("user").GetString()!, cancellationToken) is { } failure) throw failure;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _metrics.RecordBackplane(InertiaMetrics.BackplaneErrors, _tag, "deliver");
+            LogDeliverFailed(_logger, exception, message.Event, message.Channel.Key);
+        }
+    }
+
+    internal async ValueTask DeliverLocallyAsync(LiveMessage message, CancellationToken cancellationToken)
+    {
         foreach (var local in _locals)
         {
             try
@@ -423,6 +521,7 @@ internal sealed partial class LiveBackplaneRelay : IInertiaLiveBroadcaster, IAsy
     {
         _metrics.RecordBackplane(InertiaMetrics.BackplaneResyncs, _tag);
         LogGap(_logger, _tag);
+        _presence?.Missed();
         _ = ResyncAsync();
     }
 

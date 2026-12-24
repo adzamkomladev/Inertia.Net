@@ -516,6 +516,32 @@ public sealed class SsrNodeProcessTests
     }
 
     [Fact]
+    public void Without_the_inherited_environment_the_process_gets_only_system_variables_and_the_ones_set_for_it()
+    {
+        const string secret = "INERTIA_TEST_CONNECTION_STRING";
+        System.Environment.SetEnvironmentVariable(secret, "hunter2");
+        try
+        {
+            var (_, ssr, _) = Create(writeBundle: false);
+            var node = new SsrNodeProcessOptions();
+            Assert.Equal("hunter2", ssr.CreateStartInfo(node, "ssr.js", 1).Environment[secret]);
+
+            node.InheritEnvironment = false;
+            node.Environment["API_URL"] = "http://localhost";
+            var environment = ssr.CreateStartInfo(node, "ssr.js", 1).Environment;
+            Assert.DoesNotContain(secret, environment.Keys);
+            Assert.Equal(System.Environment.GetEnvironmentVariable("PATH"), environment["PATH"]);
+            Assert.Equal("http://localhost", environment["API_URL"]);
+            Assert.Equal("production", environment["NODE_ENV"]);
+            Assert.Equal("1", environment["INERTIA_SSR_PORT"]);
+        }
+        finally
+        {
+            System.Environment.SetEnvironmentVariable(secret, null);
+        }
+    }
+
+    [Fact]
     public async Task Missing_bundle_throws_when_ssr_is_required()
     {
         var (_, ssr, _) = Create(writeBundle: false, o => o.Ssr.Mode = SsrMode.Required);

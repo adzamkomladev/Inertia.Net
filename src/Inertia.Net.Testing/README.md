@@ -3,7 +3,7 @@
 Test helpers for [Inertia.Net](https://inertia-dotnet.temtem.dev/): Laravel-style fluent assertions over Inertia responses, for any test framework. It parses JSON responses and the first-visit HTML `<script data-page>`, and throws `InertiaAssertionException` when an assertion fails.
 
 ```sh
-dotnet add package Inertia.Net.Testing --version 1.14.2
+dotnet add package Inertia.Net.Testing --version 1.14.3
 ```
 
 ```csharp

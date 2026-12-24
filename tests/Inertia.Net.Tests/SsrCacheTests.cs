@@ -71,6 +71,36 @@ public sealed class SsrCacheTests
         return (harness, handler);
     }
 
+    [Fact]
+    public async Task A_page_does_not_wait_for_its_render_to_be_stored_and_the_next_one_reads_it()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var handler = new CountingHandler();
+        var store = new CachedPropsTests.GatedStore();
+        var harness = new Harness(o =>
+        {
+            o.Ssr.Mode = SsrMode.Preferred;
+            o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1);
+        }, configureServices: s =>
+        {
+            s.AddSingleton<IInertiaCacheStore>(store);
+            s.AddHttpClient(SsrGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+        });
+
+        Assert.Contains("render 1", await RenderAsync(harness).WaitAsync(TimeSpan.FromSeconds(10), ct), StringComparison.Ordinal);
+        await store.WaitForWritesAsync(1);
+        var clearing = harness.Services.GetRequiredService<IInertiaCache>().ClearSsrAsync(ct).AsTask();
+        await Task.Delay(50, ct);
+        Assert.False(clearing.IsCompleted); // or the write would land after it
+        store.Release();
+        await clearing.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Contains("render 2", await RenderAsync(harness).WaitAsync(TimeSpan.FromSeconds(10), ct), StringComparison.Ordinal);
+        await harness.Services.GetRequiredService<DeferredStores>().WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Contains("render 2", await RenderAsync(harness).WaitAsync(TimeSpan.FromSeconds(10), ct), StringComparison.Ordinal);
+        Assert.Equal(2, handler.Calls);
+    }
+
     private static Task<string> RenderAsync(Harness harness, int value = 1, TimeSpan? cache = null) =>
         RenderAsync(harness, out _, value, cache);
 

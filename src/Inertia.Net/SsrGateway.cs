@@ -289,6 +289,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
         deadline.CancelAfter(_ssr.Timeout);
         var retry = false;
+        var handedOff = false;
         try
         {
             if (!BeginRenderFill(key, out var completion))
@@ -324,7 +325,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             }
             finally
             {
-                _caching.EndFill(key, completion);
+                if (!handedOff) _caching.EndFill(key, completion);
             }
         }
         catch (OperationCanceledException) when (!http.RequestAborted.IsCancellationRequested)
@@ -366,7 +367,21 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
                 _metrics.Store(key.Kind, "policy", "rejected", CacheEntry.RenderSize(render.Head.Length, render.Body.Length));
                 return render;
             }
-            return render is null ? null : await StoreAsync(key, duration, staleFor, render, http.RequestAborted, fill, stamp, observed);
+            if (render is null) return null;
+            // A prewarmed page is done only when its render is stored.
+            var deferred = fill is not null && http.Features.Get<InertiaPrewarmFeature>() is null ? _caching.Deferred : null;
+            if (deferred is null) return await StoreAsync(key, duration, staleFor, render, http.RequestAborted, fill, stamp, observed);
+            var (entry, stored, expiration) = CreateEntry(duration, staleFor, render);
+            var cancellation = new CancellationTokenSource();
+            var storing = StoreAndEndFillAsync(key, entry, expiration, fill!, stamp, observed, cancellation.Token);
+            handedOff = true;
+            if (storing.IsCompleted || !deferred.TryAdd([storing], entry.Length, cancellation))
+            {
+                using (cancellation)
+                using (http.RequestAborted.UnsafeRegister(static state => ((CancellationTokenSource)state!).Cancel(), cancellation)) await storing;
+            }
+
+            return stored;
         }
     }
 
@@ -1251,15 +1266,36 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             _metrics.Store(key.Kind, "memory", "rejected", CacheEntry.RenderSize(render.Head.Length, render.Body.Length));
             return render;
         }
-        var expiration = InertiaCaching.Expiration(duration, staleFor);
-        var (freshUntil, expiresAt) = _caching.Times(duration, expiration);
-        var entry = CacheEntry.CreateRender(render.Head.Span, render.Body.Span, freshUntil, expiresAt, out var stored);
-        render.Dispose();
+        var (entry, stored, expiration) = CreateEntry(duration, staleFor, render);
         if (await _caching.SetAsync(key, entry, expiration, InertiaCaching.SsrTags, cancellationToken, stamp, observed: observed))
         {
             fill?.SetResult(entry);
         }
-        return new SsrRender(stored.Head, stored.Body);
+        return stored;
+    }
+
+    // The entry to store, and the render as read back from it, which outlives the rented original.
+    private (byte[] Entry, SsrRender Stored, TimeSpan Expiration) CreateEntry(TimeSpan duration, TimeSpan staleFor, SsrRender render)
+    {
+        var expiration = InertiaCaching.Expiration(duration, staleFor);
+        var (freshUntil, expiresAt) = _caching.Times(duration, expiration);
+        var entry = CacheEntry.CreateRender(render.Head.Span, render.Body.Span, freshUntil, expiresAt, out var stored);
+        render.Dispose();
+        return (entry, new SsrRender(stored.Head, stored.Body), expiration);
+    }
+
+    // The claim lasts through storage, as for props.
+    private async Task StoreAndEndFillAsync(InertiaCacheKey key, byte[] entry, TimeSpan expiration, TaskCompletionSource<byte[]?> fill, long stamp,
+        InertiaCacheObservation? observed, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (await _caching.SetAsync(key, entry, expiration, InertiaCaching.SsrTags, cancellationToken, stamp, observed: observed)) fill.SetResult(entry);
+        }
+        finally
+        {
+            _caching.EndFill(key, fill);
+        }
     }
 
     public void Dispose()

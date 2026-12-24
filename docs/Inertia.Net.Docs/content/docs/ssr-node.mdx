@@ -261,6 +261,18 @@ o.Ssr.UseNodeProcess(n =>
 });
 ```
 
+### Keep secrets out of the renderer
+
+By default the process gets all of the app's environment variables, connection strings included, and every npm package in the SSR bundle can read them. Turn that off and pass only what the bundle needs:
+
+```csharp
+o.Ssr.UseNodeProcess(n =>
+{
+    n.InheritEnvironment = false;                          // keeps PATH, home, temp, locale, time zone and NODE_ENV
+    n.Environment["PUBLIC_API_URL"] = "https://api.example.com";
+});
+```
+
 ### Startup and readiness
 
 1. The hosted service checks that each port is free, then starts one process per instance. The default working directory is the content root. `Ssr.Urls` is ignored.

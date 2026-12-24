@@ -98,6 +98,8 @@ const posts = computed(() => routes.users.show.url(props.user.id, { query: { tab
 - Every HTTP method of an endpoint has a variant (`routes.users.update.put(1)`).
 - `routeConfig.base` prefixes every URL, for an app under a path base.
 - `RouteBodies` holds the `[FromBody]` (or FastEndpoints request) type of each route that has one.
+- `RouteResponses` holds the JSON each route returns with a 2xx status, for `useHttp<RouteBodies['x'], RouteResponses['x']>(...)`. It comes from `TypedResults.Ok(value)`, `.Produces<T>()`, or a controller action's return type or `[ProducesResponseType<T>]`.
+- A parameter value that adds a `.` or `..` path segment throws, because the browser would resolve it to another endpoint.
 - Unnamed endpoints are skipped.
 
 `o.TypeScript.LiveEvents(...)` also exports live event names and channels as `liveEvents`. See [Live props](/docs/live-props#reloading-scroll-and-merge-props).

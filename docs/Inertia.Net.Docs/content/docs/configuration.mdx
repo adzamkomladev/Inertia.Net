@@ -28,6 +28,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `SharePendingCacheReads` | `false` | Share overlapping remote reads of the same immutable entry on this instance. Set on the default mount. |
 | `CspNonce` | `null` | `Func<HttpContext, string?>`: the request's CSP nonce. |
 | `ConvertExternalRedirects` | `true` | Turn an Inertia redirect to another origin into `409` + `X-Inertia-Location`. |
+| `DefaultCacheControl` | `"no-cache, private"` | The `Cache-Control` of page responses that set none, so a proxy or CDN never applies a lifetime of its own to one visitor's page. A header you set wins, and pages the output cache may store are left alone. `null` sends no header. |
 | `UrlResolver` | `null` | `Func<HttpContext, string>`: the page `url`. |
 | `OnVersionChange` | `null` | `Func<HttpContext, Task>` run after a stale version got its `409`, to log, count or change the response. |
 | `OnEmptyResponse` | `null` | `Func<HttpContext, Task>` that replaces the redirect back after an empty 200 to an Inertia request. |
@@ -103,7 +104,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `Cache.PrewarmConcurrency` | `2` | Positive limit on concurrent configured visits across mounts. Set on the default mount. |
 | `WorkerWarmupPath` / `WorkerWarmupTimeout` | `null` / `10 s` | [Warm each new embedded worker or managed instance](/docs/embedded-ssr#worker-warmup) with an anonymous page. No HTML is cached. |
 | `ExperimentalAdaptivePool` | `null` | Fixed workers by default. [Experimental adaptive sizing](/docs/embedded-ssr#experimental-adaptive-pools) is embedded-only. |
-| `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes. Sets `Mode = Preferred` when the mode is `Disabled`. `Executable` defaults to `node` (use an absolute path in production). `ReadyOutput` (default `Inertia SSR server started.`) is the stdout line that marks an instance ready; `null` turns the check off. |
+| `UseNodeProcess(configure?)` | off | Start and supervise Node SSR processes. Sets `Mode = Preferred` when the mode is `Disabled`. `Executable` defaults to `node` (use an absolute path in production). `ReadyOutput` (default `Inertia SSR server started.`) is the stdout line that marks an instance ready; `null` turns the check off. `InheritEnvironment = false` [keeps the app's secrets out of the process](/docs/ssr-node#keep-secrets-out-of-the-renderer). |
 | `UseQuickJs(configure?)` | off | [Embedded SSR](/docs/embedded-ssr): render in the app's process with QuickJS (`Inertia.Net.Ssr.QuickJs`). Sets `Mode = Preferred` when the mode is `Disabled`. |
 | `UseV8(configure?)` | off | Render in the app process with `Inertia.Net.Ssr.V8` on Windows x64 or arm64, or Linux x64 with glibc 2.39 or newer. The default heap budget is 128 MiB per isolate. Sets `Mode = Preferred` when the mode is `Disabled`. |
 

@@ -233,19 +233,23 @@ internal sealed partial class InertiaCaching
     private ConcurrentDictionary<InertiaCacheKey, (TaskCompletionSource<byte[]?> Completion, string[] Tags)> Filling => LazyInitializer.EnsureInitialized(ref _filling, static () => new());
 
     public InertiaCaching(IInertiaCacheStore store, TimeProvider timeProvider, ILogger<InertiaCaching> logger, InertiaLocalCache? local = null,
-        Microsoft.Extensions.Options.IOptions<InertiaOptions>? options = null, InertiaMetrics? metrics = null)
+        Microsoft.Extensions.Options.IOptions<InertiaOptions>? options = null, InertiaMetrics? metrics = null, DeferredStores? deferred = null)
     {
         Store = store;
         Local = local;
         if (local is not null) local.Invalidated += InvalidateClaims;
         if (store is not MemoryInertiaCacheStore && options?.Value.SharePendingCacheReads == true) _reads = new(metrics);
         _storeMetrics = store is MemoryInertiaCacheStore ? null : metrics;
+        Deferred = store is MemoryInertiaCacheStore ? null : deferred;
         _timeProvider = timeProvider;
         _logger = logger;
     }
 
     public IInertiaCacheStore Store { get; }
     private readonly InertiaMetrics? _storeMetrics;
+
+    /// <summary>Takes the writes a page need not wait for; null for the memory store, whose writes end at once.</summary>
+    public DeferredStores? Deferred { get; }
 
     /// <summary>The per-instance copy in front of a shared store, or null.</summary>
     public InertiaLocalCache? Local { get; }
@@ -903,14 +907,18 @@ internal sealed partial class InertiaCaching
 }
 
 /// <summary>
-/// The cache stores a render started without waiting for them, so the stores of a page's cached props run together. The render awaits
-/// them all before it ends. Pooled with its props writer.
+/// The cache stores a render started without waiting for them, so the stores of a page's cached props run together. The render hands
+/// them to <see cref="DeferredStores"/> when it ends, or awaits them all. Pooled with its props writer.
 /// </summary>
+#pragma warning disable CA1001 // DrainAsync disposes or hands over the token source at the end of every render.
 internal sealed class PendingStores
+#pragma warning restore CA1001
 {
-    private readonly List<Task> _tasks = [];
-
-    private bool _cancelled;
+    private readonly List<Task<bool>> _tasks = []; // whether the store was cancelled
+    private long _bytes;
+    private DeferredStores? _deferred;
+    private CancellationTokenSource? _cancellation;
+    private CancellationTokenRegistration _aborted;
 
     /// <summary><see cref="InertiaCaching.WriteSequence"/> when the render began, before any of its lookups.</summary>
     public long WriteSequence { get; private set; }
@@ -938,47 +946,92 @@ internal sealed class PendingStores
         return first;
     }
 
-    /// <summary>Starts a render: its first <see cref="InertiaCaching.WriteSequence"/> and no values written yet.</summary>
-    public void Begin(long writeSequence)
+    /// <summary>
+    /// Starts a render: its first <see cref="InertiaCaching.WriteSequence"/> and no values written yet. Its stores may outlive it when
+    /// <paramref name="deferred"/> is set.
+    /// </summary>
+    public void Begin(long writeSequence, DeferredStores? deferred)
     {
         WriteSequence = writeSequence;
+        _deferred = deferred;
         _written.Clear();
     }
 
     /// <summary>Ends a render: drops the values it wrote, so a pooled writer holds no cached payloads while idle.</summary>
-    public void End() => _written.Clear();
-
-    /// <summary>A store was cancelled (the request is gone): the render that drains it must not end as if it succeeded.</summary>
-    public void MarkCancelled() => Volatile.Write(ref _cancelled, true);
-
-    public void Add(Task store)
+    public void End()
     {
-        lock (_tasks) _tasks.Add(store);
+        _written.Clear();
+        _deferred = null;
+    }
+
+    /// <summary>The token for a store: the render's own, or one that follows it only until the stores are handed over.</summary>
+    public CancellationToken Token(CancellationToken cancellationToken)
+    {
+        if (_deferred is null) return cancellationToken;
+        lock (_tasks)
+        {
+            if (_cancellation is null)
+            {
+                _cancellation = new();
+                _aborted = CancelWith(_cancellation, cancellationToken);
+            }
+
+            return _cancellation.Token;
+        }
+    }
+
+    private static CancellationTokenRegistration CancelWith(CancellationTokenSource cancellation, CancellationToken cancellationToken) =>
+        cancellationToken.UnsafeRegister(static state => ((CancellationTokenSource)state!).Cancel(), cancellation);
+
+    public void Add(Task<bool> store, int bytes)
+    {
+        lock (_tasks)
+        {
+            _tasks.Add(store);
+            _bytes += bytes;
+        }
     }
 
     /// <summary>
-    /// Awaits every store added so far, including those added while waiting, and returns whether one was cancelled. The stores never fail.
+    /// Hands the stores over, or awaits every store added so far, including those added while waiting, and returns whether one was
+    /// cancelled: a render whose request is gone must not end as if it succeeded. The stores never fail.
     /// </summary>
     public async ValueTask<bool> DrainAsync()
     {
+        var cancelled = false;
         while (true)
         {
-            Task[] stores;
+            Task<bool>[] stores;
+            long bytes;
             lock (_tasks)
             {
-                if (_tasks.Count == 0)
-                {
-                    var cancelled = _cancelled;
-                    _cancelled = false;
-                    return cancelled;
-                }
-
+                if (_tasks.Count == 0) break;
                 stores = [.. _tasks];
+                bytes = _bytes;
                 _tasks.Clear();
+                _bytes = 0;
             }
 
-            await Task.WhenAll(stores);
+            if (_deferred is { } deferred && _cancellation is { } cancellation)
+            {
+                var aborted = _aborted.Token;
+                await _aborted.DisposeAsync(); // after this the request can no longer cancel them
+                if (!cancellation.IsCancellationRequested && deferred.TryAdd(stores, bytes, cancellation))
+                {
+                    _cancellation = null;
+                    continue;
+                }
+
+                _aborted = CancelWith(cancellation, aborted);
+            }
+
+            foreach (var store in await Task.WhenAll(stores)) cancelled |= store;
         }
+
+        await _aborted.DisposeAsync();
+        _cancellation?.Dispose();
+        _cancellation = null;
+        return cancelled;
     }
 }
 

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -119,6 +120,16 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
     public ValueTask SaveAsync(HttpContext httpContext, byte[] state)
     {
         var value = WebEncoders.Base64UrlEncode(Protector.Protect(state, Lifetime));
+        // The first errors reach the form; a cookie the browser drops would lose them all, and the flash. Not split over several
+        // cookies: default proxy header buffers (4 KB for a response in nginx) would then fail the request instead.
+        if (value.Length > SizeWarningThreshold
+            && InertiaStateSerializer.KeepFirstErrors(state, state.Length - ((value.Length - SizeWarningThreshold) * 3 / 4) - 32) is { } kept)
+        {
+            LogErrorsDropped(_logger, _cookieName, value.Length);
+            state = kept;
+            value = WebEncoders.Base64UrlEncode(Protector.Protect(state, Lifetime));
+        }
+
         if (value.Length > SizeWarningThreshold)
         {
             LogTooLarge(_logger, _cookieName, value.Length);
@@ -158,6 +169,9 @@ internal sealed partial class CookieInertiaStateStore : IInertiaStateStore
 
     [LoggerMessage(2, LogLevel.Warning, "The Inertia state cookie '{CookieName}' is {Length} bytes; browsers drop cookies over 4096 bytes. Flash less data or use the session store (options.State.UseSession()).")]
     private static partial void LogTooLarge(ILogger logger, string cookieName, int length);
+
+    [LoggerMessage(3, LogLevel.Warning, "The Inertia state cookie '{CookieName}' would be {Length} bytes; browsers drop cookies over 4096 bytes, so only the first validation errors were kept. Use the session store (options.State.UseSession()) to keep them all.")]
+    private static partial void LogErrorsDropped(ILogger logger, string cookieName, int length);
 }
 
 /// <summary>Opt-in store backed by <see cref="ISession"/>. Needs <c>AddSession()</c> and <c>app.UseSession()</c> before <c>app.UseInertia()</c>.</summary>
@@ -298,6 +312,54 @@ internal static class InertiaStateSerializer
 
             writer.WriteEndObject();
         }
+    }
+
+    /// <summary>
+    /// <paramref name="state"/> with only the first error fields, so that it fits <paramref name="maxBytes"/>; null when it has no errors
+    /// to drop or does not fit even with one field.
+    /// </summary>
+    public static byte[]? KeepFirstErrors(byte[] state, int maxBytes)
+    {
+        using var document = JsonDocument.Parse(state);
+        if (!document.RootElement.TryGetProperty("errors"u8, out var bags)) return null;
+        var budget = maxBytes - (state.Length - JsonMarshal.GetRawUtf8Value(bags).Length);
+        var buffer = new ArrayBufferWriter<byte>(state.Length);
+        var kept = false;
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            foreach (var member in document.RootElement.EnumerateObject())
+            {
+                if (!member.NameEquals("errors"u8))
+                {
+                    member.WriteTo(writer);
+                    continue;
+                }
+
+                writer.WriteStartObject("errors"u8);
+                foreach (var bag in member.Value.EnumerateObject())
+                {
+                    budget -= bag.Name.Length + 8;
+                    if (budget < 0) break;
+                    writer.WriteStartObject(bag.Name);
+                    foreach (var field in bag.Value.EnumerateObject())
+                    {
+                        budget -= JsonMarshal.GetRawUtf8PropertyName(field).Length + JsonMarshal.GetRawUtf8Value(field.Value).Length + 4;
+                        if (budget < 0) break;
+                        field.WriteTo(writer);
+                        kept = true;
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return kept ? buffer.WrittenSpan.ToArray() : null;
     }
 
     /// <summary>Restores <paramref name="state"/> into <paramref name="feature"/>; returns false (restoring nothing) when it is malformed.</summary>

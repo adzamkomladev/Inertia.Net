@@ -89,6 +89,8 @@ public static class InertiaServiceCollectionExtensions
         services.TryAddSingleton<IInertiaRootView, RootTemplateView>();
         services.AddMemoryCache(); // the default cache store keeps InertiaProp.Cache() values in it
         services.TryAddSingleton<IInertiaCacheStore, MemoryInertiaCacheStore>();
+        services.TryAddSingleton<DeferredStores>();
+        services.AddHostedService(sp => sp.GetRequiredService<DeferredStores>());
         services.TryAddSingleton<InertiaCaching>();
         services.TryAddSingleton<IInertiaCache, InertiaCache>();
         services.TryAddSingleton<InertiaPageWriter>();

@@ -12,12 +12,20 @@ namespace Inertia.Net.Live.SignalR;
 public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalRExtensions.HubPolicy)] ILiveChannelAuthorizer authorizer, IOptions<InertiaLiveSignalROptions> options, ILogger<InertiaLiveHub> logger) : Hub
 {
     private static readonly object SubscriptionsKey = new(), LifetimeKey = new();
+    internal static readonly object DisconnectsKey = new();
 
     /// <inheritdoc />
     public override Task OnConnectedAsync()
     {
         // Tracked so a backplane gap can abort this instance's connections (the hub's constructor is public API, so not injected there).
-        Connections?.Add(Context);
+        var connections = Connections;
+        connections?.Add(Context);
+        if (Context.UserIdentifier is not null && Context.GetHttpContext()?.Items[DisconnectsKey] is int disconnects && disconnects != connections?.Disconnects)
+        {
+            Context.Abort();
+            return Task.CompletedTask;
+        }
+
         // Past its lifetime the connection is aborted, so the client's reconnect authorizes its channels again.
         if (options.Value.MaxConnectionLifetime is { } lifetime)
         {
@@ -79,22 +87,7 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
             {
                 if (!await authorizer.AuthorizeAsync(Context, channel, Context.ConnectionAborted))
                 {
-                    if (subscribed)
-                    {
-                        try
-                        {
-                            Connections?.Leave(Context, key);
-                            await Groups.RemoveFromGroupAsync(Context.ConnectionId, key, Context.ConnectionAborted);
-                            subscriptions.Channels.Remove(key);
-                        }
-                        catch
-                        {
-                            // A failed removal must not leave the connection receiving private events.
-                            Context.Abort();
-                            throw;
-                        }
-                    }
-
+                    if (subscribed) await RevokeAsync(subscriptions, key);
                     LogRefused(logger, key, Context.ConnectionId);
                     return false;
                 }
@@ -111,6 +104,52 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
             subscriptions.Gate.Release();
         }
     }
+
+    private async Task RevokeAsync(Subscriptions subscriptions, string key)
+    {
+        try
+        {
+            Connections?.Leave(Context, key);
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, key, Context.ConnectionAborted);
+            subscriptions.Channels.Remove(key);
+        }
+        catch
+        {
+            // A failed removal must not leave the connection receiving private events.
+            Context.Abort();
+            throw;
+        }
+    }
+
+#if NET11_0_OR_GREATER
+    /// <summary>Asks again for every channel after the connection's sign-in was refreshed, and leaves the ones now refused.</summary>
+    public override async Task OnAuthenticationRefreshedAsync()
+    {
+        var subscriptions = GetSubscriptions();
+        await subscriptions.Gate.WaitAsync(Context.ConnectionAborted);
+        try
+        {
+            foreach (var key in subscriptions.Channels.ToArray())
+            {
+                var separator = key.IndexOf(':', StringComparison.Ordinal);
+                if (!TryGetChannel(key[..separator], key[(separator + 1)..], out var channel)
+                    || (channel.Type == LiveChannelType.Public && !options.Value.AuthorizePublicChannels)
+                    || await authorizer.AuthorizeAsync(Context, channel, Context.ConnectionAborted)) continue;
+                await RevokeAsync(subscriptions, key);
+                LogRefused(logger, key, Context.ConnectionId);
+            }
+        }
+        catch
+        {
+            Context.Abort(); // not known to be allowed: reconnect and be asked again
+            throw;
+        }
+        finally
+        {
+            subscriptions.Gate.Release();
+        }
+    }
+#endif
 
     /// <summary>Leaves the channel.</summary>
     public async Task Unsubscribe(string type, string name)

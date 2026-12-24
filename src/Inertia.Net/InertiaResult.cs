@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Inertia.Net;
@@ -217,6 +218,7 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
             response.Headers[InertiaHeaders.Inertia] = "true";
             response.ContentType = "application/json; charset=utf-8";
             response.ContentLength = page.WrittenMemory.Length;
+            SetCacheControl(httpContext, pageWriter.Options);
             // In slices, so a large page waits for the client instead of Kestrel copying all of it while this buffer is still held.
             var body = page.WrittenMemory;
             // Only when the tracker is the current body feature: a wrapper added after it (compression) must still see the page.
@@ -231,6 +233,8 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
         }
 
         response.ContentType = "text/html; charset=utf-8";
+        // Once the view has run: antiforgery warns when it has to replace a Cache-Control that is already set.
+        response.OnStarting(static state => SetCacheControl(((HttpContext, InertiaOptions))state), (httpContext, pageWriter.Options));
         var rootView = InertiaMountServices.RootView(httpContext);
         await rootView.RenderAsync(new InertiaRootViewContext(
             httpContext,
@@ -249,6 +253,22 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
         }
 
         metrics?.RecordPage(started == 0 ? 0 : Stopwatch.GetElapsedTime(started).TotalSeconds, page.WrittenMemory.Length, json: false, partial, pageWriter.Options.Mount);
+    }
+
+    private static Task SetCacheControl((HttpContext Http, InertiaOptions Options) state)
+    {
+        SetCacheControl(state.Http, state.Options);
+        return Task.CompletedTask;
+    }
+
+    private static void SetCacheControl(HttpContext httpContext, InertiaOptions options)
+    {
+        var headers = httpContext.Response.Headers;
+        if (options.DefaultCacheControl is not { } value || headers.CacheControl.Count > 0) return;
+        // A storable page is public by the app's own choice; the policy never stores one for a signed-in user.
+        if (httpContext.Features.Get<IOutputCacheFeature>()?.Context.AllowCacheStorage == true
+            && !CompressedInertiaOutputPolicy.IsAuthenticated(httpContext)) return;
+        headers.CacheControl = value;
     }
 
     /// <inheritdoc />

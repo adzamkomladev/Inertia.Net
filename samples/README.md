@@ -1,6 +1,6 @@
 # Samples and the shared sample contract
 
-The samples reference the adapter projects in this checkout. The latest published adapter is **Inertia.Net 1.14.2**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
+The samples reference the adapter projects in this checkout. The latest published adapter is **Inertia.Net 1.14.3**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
 
 | Sample | Backend | Client | Backend port | Vite dev port |
 |---|---|---|---|---|
@@ -19,7 +19,7 @@ The QuickJS sample builds its browser assets and `ssr/embedded.js` with one Vite
 To generate a separate V8 app on Linux x64 (glibc 2.39+) or Windows x64 or arm64, run these commands in an empty directory:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.2
+dotnet new install Inertia.Net.Templates@1.14.3
 dotnet new inertia --ssr-engine v8 --framework react
 ```
 

@@ -122,6 +122,12 @@ public sealed record LiveEvent
         Channel = channel;
     }
 
+    /// <summary>
+    /// Published to the presence channel <paramref name="channelName"/> when its members change, once
+    /// <see cref="InertiaLivePresenceExtensions.AddPresence"/> is called: a live prop listening to it reloads the member list.
+    /// </summary>
+    public static LiveEvent PresenceChanged(string channelName) => new("PresenceChanged", LiveChannel.Presence(channelName));
+
     /// <summary>The event name.</summary>
     public string Name { get; }
 

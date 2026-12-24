@@ -248,3 +248,15 @@ Inertia.Net.InertiaLocalCacheOptions.MaxBytes.set -> void
 Inertia.Net.InertiaLocalCacheServiceCollectionExtensions
 static Inertia.Net.InertiaLocalCacheServiceCollectionExtensions.AddInertiaLocalCache(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Inertia.Net.InertiaLocalCacheOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Inertia.Net.InertiaOutputCacheExtensions.CacheInertiaOutputPerPurpose<TBuilder>(this TBuilder builder, System.TimeSpan? duration = null, params string![]! tags) -> TBuilder
+Inertia.Net.InertiaOptions.DefaultCacheControl.get -> string?
+Inertia.Net.InertiaOptions.DefaultCacheControl.set -> void
+Inertia.Net.IInertiaLive.DisconnectAsync(string! userId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Inertia.Net.IInertiaLiveBroadcaster.DisconnectAsync(string! userId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Inertia.Net.IInertiaLiveLocalTransport.DisconnectAsync(string! userId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Inertia.Net.IInertiaLivePresence
+Inertia.Net.IInertiaLivePresence.Members(string! channelName) -> System.Collections.Generic.IReadOnlyList<string!>!
+Inertia.Net.InertiaLivePresenceExtensions
+Inertia.Net.SsrNodeProcessOptions.InheritEnvironment.get -> bool
+Inertia.Net.SsrNodeProcessOptions.InheritEnvironment.set -> void
+static Inertia.Net.InertiaLivePresenceExtensions.AddPresence(this Inertia.Net.IInertiaLiveBuilder! builder) -> Inertia.Net.IInertiaLiveBuilder!
+static Inertia.Net.LiveEvent.PresenceChanged(string! channelName) -> Inertia.Net.LiveEvent!

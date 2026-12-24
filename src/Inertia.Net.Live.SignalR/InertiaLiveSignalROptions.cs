@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -49,6 +50,13 @@ public sealed class InertiaLiveSignalROptions
     /// Defaults to 4 MiB; must be positive. One event larger than this aborts every connection that receives it.
     /// </summary>
     public long MaxQueuedBytes { get; set; } = 4 * 1024 * 1024;
+
+    /// <summary>
+    /// Configures the hub's HTTP connections, for example the transports. On .NET 11, <c>EnableAuthenticationRefresh = true</c> lets a
+    /// client renew its sign-in without reconnecting: its channels are then authorized again, and it leaves the ones now refused. Read
+    /// when the hub is mapped.
+    /// </summary>
+    public Action<HttpConnectionDispatcherOptions>? ConfigureConnections { get; set; }
 
     internal Func<IServiceProvider, ILiveChannelAuthorizer>? AuthorizerFactory { get; private set; }
 

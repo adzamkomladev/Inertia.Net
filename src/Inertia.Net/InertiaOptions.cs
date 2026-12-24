@@ -80,6 +80,12 @@ public sealed class InertiaOptions
     public bool ConvertExternalRedirects { get; set; } = true;
 
     /// <summary>
+    /// The <c>Cache-Control</c> of page responses that set none, so a proxy or CDN never applies a lifetime of its own to one visitor's
+    /// page. Pages the output cache may store are left alone. Null sends no header. Default <c>no-cache, private</c>.
+    /// </summary>
+    public string? DefaultCacheControl { get; set; } = "no-cache, private";
+
+    /// <summary>
     /// Runs after a stale <c>X-Inertia-Version</c> has been answered with the 409 (status, <c>X-Inertia-Location</c> and version
     /// headers already set), before the response starts. Use it to log, count or change the response. Null (the default) does nothing.
     /// </summary>
@@ -566,7 +572,14 @@ public sealed class SsrNodeProcessOptions
     /// <summary>Arguments passed before the bundle path, e.g. <c>--enable-source-maps</c>.</summary>
     public IList<string> Arguments { get; } = [];
 
-    /// <summary>Extra environment variables for the processes (they inherit the app's environment).</summary>
+    /// <summary>
+    /// Whether the processes get all of the app's environment variables. Set it to false to keep secrets in them, such as connection
+    /// strings, away from the packages in the SSR bundle: the processes then get only <see cref="Environment"/> and what Node needs from
+    /// the system (<c>PATH</c>, the home and temp folders, locale, time zone, <c>NODE_ENV</c>). Default true.
+    /// </summary>
+    public bool InheritEnvironment { get; set; } = true;
+
+    /// <summary>Extra environment variables for the processes, on top of what <see cref="InheritEnvironment"/> gives them.</summary>
     public IDictionary<string, string?> Environment { get; } = new Dictionary<string, string?>();
 
     /// <summary>The working directory. Default: the content root.</summary>

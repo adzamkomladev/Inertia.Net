@@ -1,0 +1,2 @@
+#nullable enable
+override Inertia.Net.Live.SignalR.InertiaLiveHub.OnAuthenticationRefreshedAsync() -> System.Threading.Tasks.Task!
