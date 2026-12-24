@@ -5,7 +5,7 @@ namespace Inertia.Net;
 internal static partial class V8Native
 {
     private const string Library = "inertia_v8";
-    internal const int Abi = 2;
+    internal const int Abi = 3;
 
     internal enum Status
     {
@@ -30,7 +30,10 @@ internal static partial class V8Native
     internal static unsafe partial byte* ReadConsole(nint worker, out int length);
 
     [LibraryImport(Library, EntryPoint = "iv8_load")]
-    internal static unsafe partial Status Load(nint worker, byte* script, int length);
+    internal static unsafe partial Status Load(nint worker, byte* script, int length, byte* cache, int cacheLength);
+
+    [LibraryImport(Library, EntryPoint = "iv8_code_cache")]
+    internal static unsafe partial byte* CodeCache(nint worker, out int length);
 
     [LibraryImport(Library, EntryPoint = "iv8_render")]
     internal static unsafe partial byte* Render(nint worker, byte* page, int length, int maxResponseBytes,

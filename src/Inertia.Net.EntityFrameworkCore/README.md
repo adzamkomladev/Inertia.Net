@@ -3,7 +3,7 @@
 Page EF Core queries with [Inertia.Net](https://inertia-dotnet.temtem.dev/docs/pagination). Install this package alongside an EF Core provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.2
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.3
 ```
 
 The following uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token.
@@ -48,6 +48,18 @@ return Render("Feed", new InertiaProps
 ```
 
 The pager compiles separate first, next and previous queries. Leave the input unordered; each key defaults independently to ascending. The `Scroll` loader skips the query when a partial reload excludes `posts`.
+
+## Publish live events when saving
+
+With [live props](https://inertia-dotnet.temtem.dev/docs/live-props), map entities to events once and let `SaveChanges` publish them after the commit:
+
+```csharp
+builder.Services.AddDbContext<AppDb>((sp, options) => options
+    .UseNpgsql(connectionString)
+    .PublishLiveEvents(sp.GetRequiredService<IInertiaLive>(), map => map.On<Order>(o => OrderEvents.Updated(o.Id))));
+```
+
+Each event is sent without values, once per save or transaction; a rollback sends nothing. `ExecuteUpdate`, `ExecuteDelete`, raw SQL and a transaction committed outside EF Core publish nothing. A failed publish is logged and does not fail the save.
 
 ## Count limits and PostgreSQL cursors
 

@@ -91,6 +91,17 @@ public static class FastEndpointsRoutes
         public override Task HandleAsync(TypedStoreInput req, CancellationToken ct) => Send.RedirectAsync($"/typed/{req.Id}");
     }
 
+    public sealed class TypedDataEndpoint : EndpointWithoutRequest<TypedData[]>
+    {
+        public override void Configure()
+        {
+            Get("/typed/data");
+            Description(b => b.WithName("typed.data"));
+        }
+
+        public override Task HandleAsync(CancellationToken ct) => Send.OkAsync([new TypedData(1)], ct);
+    }
+
     public sealed class SecretEndpoint : EndpointWithoutRequest
     {
         public override void Configure() => Get("/secret");

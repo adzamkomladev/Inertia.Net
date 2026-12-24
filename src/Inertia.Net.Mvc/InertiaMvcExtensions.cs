@@ -115,6 +115,21 @@ internal sealed class MvcRouteBodySource : IRouteBodySource
     public Type? BodyType(Microsoft.AspNetCore.Http.Endpoint endpoint) =>
         endpoint.Metadata.GetMetadata<Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor>()?.Parameters
             .FirstOrDefault(p => p.BindingInfo?.BindingSource == Microsoft.AspNetCore.Mvc.ModelBinding.BindingSource.Body)?.ParameterType;
+
+    public IEnumerable<Type> ResponseTypes(Microsoft.AspNetCore.Http.Endpoint endpoint)
+    {
+        Type[] declared = [.. endpoint.Metadata.GetOrderedMetadata<Microsoft.AspNetCore.Mvc.ApiExplorer.IApiResponseMetadataProvider>()
+            .Where(static r => r.StatusCode is >= 200 and < 300 && r.Type is { } type && type != typeof(void)).Select(static r => r.Type!)];
+        if (declared.Length > 0) return declared;
+        var returned = endpoint.Metadata.GetMetadata<Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor>()?.MethodInfo.ReturnType;
+        if (returned is { IsGenericType: true } && (returned.GetGenericTypeDefinition() == typeof(Task<>) || returned.GetGenericTypeDefinition() == typeof(ValueTask<>)))
+            returned = returned.GetGenericArguments()[0];
+        if (returned is { IsGenericType: true } && returned.GetGenericTypeDefinition() == typeof(ActionResult<>)) returned = returned.GetGenericArguments()[0];
+        // IActionResult and IResult say nothing about the body, and MVC writes a string or a stream as it is, not as JSON.
+        return returned is null || returned == typeof(void) || returned == typeof(Task) || returned == typeof(ValueTask) || returned == typeof(string)
+            || typeof(IActionResult).IsAssignableFrom(returned) || typeof(Microsoft.AspNetCore.Http.IResult).IsAssignableFrom(returned)
+            || typeof(Stream).IsAssignableFrom(returned) ? [] : [returned];
+    }
 }
 
 /// <summary>Inertia helpers for Razor Pages.</summary>

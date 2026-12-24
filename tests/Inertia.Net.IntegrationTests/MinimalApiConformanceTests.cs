@@ -51,6 +51,63 @@ public sealed class MinimalApiConformanceTests : ProtocolConformanceTests<Minima
     }
 }
 
+/// <summary>The generated <c>routes.ts</c>, run in Node as the client runs it.</summary>
+public sealed class GeneratedRouteUrlTests
+{
+    [Fact]
+    public async Task Values_cannot_leave_the_route_they_are_built_for()
+    {
+        var directory = Directory.CreateTempSubdirectory("inertia-route-urls-");
+        try
+        {
+            await using var app = await ConformanceApp.StartAsync<Host>(new ConformanceSetup
+            {
+                EnvironmentName = "Development",
+                Inertia = o => o.TypeScript.RoutesOutputPath = Path.Join(directory.FullName, "routes.ts"),
+            });
+            await File.WriteAllTextAsync(Path.Join(directory.FullName, "run.mts"), """
+                import { routes } from './routes.ts'
+                const url = (build: () => { url: string }) => { try { return build().url } catch { return 'refused' } }
+                console.log(JSON.stringify([
+                  url(() => routes.docs('../admin/delete')), url(() => routes.docs('a/./b')), url(() => routes.docs('a/..b/c.d')),
+                  url(() => routes.posts('..')), url(() => routes.posts('../x')), url(() => routes.files('..')), url(() => routes.files('.')),
+                  url(() => routes.files('a.txt')), url(() => routes.any('/evil.example/x')),
+                ]))
+                """, TestContext.Current.CancellationToken);
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("node")
+            {
+                ArgumentList = { "--experimental-strip-types", "--no-warnings", Path.Join(directory.FullName, "run.mts") },
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            })!;
+            var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            var output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.True(process.ExitCode == 0, await error);
+            Assert.Equal(
+                ["refused", "refused", "/docs/a/..b/c.d", "refused", "/users/..%2Fx/posts", "refused", "refused", "/files/a.txt", "/evil.example/x"],
+                System.Text.Json.JsonSerializer.Deserialize<string[]>(output)!);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    public sealed class Host : IConformanceHost
+    {
+        public static void ConfigureServices(IServiceCollection services) { }
+
+        public static void MapRoutes(WebApplication app)
+        {
+            app.MapGet("/docs/{**path}", (string path) => path).WithName("docs");
+            app.MapGet("/users/{id}/posts", (string id) => id).WithName("posts");
+            app.MapGet("/files/{name}", (string name) => name).WithName("files");
+            app.MapGet("/{**path}", (string path) => path).WithName("any");
+        }
+    }
+}
+
 /// <summary>Minimal API validation glue: .NET 10 <c>AddValidation()</c>, returned validation problems, filter ordering.</summary>
 public sealed class MinimalApiValidationTests
 {

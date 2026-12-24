@@ -79,6 +79,20 @@ public interface IInertiaLive
     LiveMessage CreateMessage<TProps>(LiveEvent @event, TProps props, string? exceptSocketId = null) =>
         throw new NotSupportedException($"{GetType().Name} does not implement CreateMessage with the page serializer options; pass a JsonTypeInfo<TProps>.");
 #pragma warning restore RS0026
+
+    /// <summary>
+    /// Ends every live connection of a user, on every app instance (through the backplane when there is one): call it on sign-out or
+    /// when a user loses access, since channels are only authorized when a client subscribes. The client reconnects and its channels are
+    /// authorized again, so revoke the access first. Set <c>MaxStreamLifetime</c> / <c>MaxConnectionLifetime</c> as well: they bound how
+    /// long a connection stays open if a message is lost.
+    /// </summary>
+    /// <param name="userId">
+    /// For SignalR, <c>HubCallerContext.UserIdentifier</c> (by default the <c>ClaimTypes.NameIdentifier</c> claim); for SSE, that claim.
+    /// </param>
+    /// <param name="cancellationToken">Cancels telling the other instances.</param>
+    /// <exception cref="Exception">The backplane is unreachable: only this instance's connections were ended.</exception>
+    ValueTask DisconnectAsync(string userId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException($"{GetType().Name} does not implement {nameof(DisconnectAsync)}.");
 }
 
 #pragma warning restore CA1716
@@ -88,6 +102,10 @@ public interface IInertiaLiveBroadcaster
 {
     /// <summary>Sends <paramref name="message"/> to every subscriber of its channel except <see cref="LiveMessage.ExceptSocketId"/>.</summary>
     ValueTask PublishAsync(LiveMessage message, CancellationToken cancellationToken = default);
+
+    /// <summary>Ends every connection of a user (see <see cref="IInertiaLive.DisconnectAsync"/>). A custom broadcaster must implement it to support that.</summary>
+    ValueTask DisconnectAsync(string userId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException($"{GetType().Name} does not implement {nameof(DisconnectAsync)}.");
 }
 
 /// <summary>What a broadcaster delivers to every subscriber of a channel.</summary>
@@ -145,6 +163,12 @@ internal sealed class InertiaLive(IServiceProvider services) : IInertiaLive
 
     public ValueTask PublishAsync<TProps>(LiveEvent @event, TProps props, string? exceptSocketId = null, CancellationToken cancellationToken = default) =>
         Broadcaster.PublishAsync(CreateMessage(@event, props, exceptSocketId), cancellationToken);
+
+    public ValueTask DisconnectAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(userId);
+        return Broadcaster.DisconnectAsync(userId, cancellationToken);
+    }
 
     public LiveMessage CreateMessage<TProps>(LiveEvent @event, TProps props, string? exceptSocketId = null)
     {

@@ -18,6 +18,10 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
     private readonly Lock _lifecycle = new();
     private Worker[] _workers = [];
     private byte[] _source = [];
+    // The bundle's compiled code, from the first isolate that rendered: later isolates (replacements, a growing pool) load it instead of
+    // compiling the source again. In memory only, so there is no file to trust or to match to the V8 version.
+    private byte[]? _code;
+    private int _codeTaken;
     private volatile bool _ready;
     private bool _stopping;
     private int _disposed;
@@ -319,6 +323,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
             try
             {
                 if (replace && !_stopping) Replace(warm: true);
+                else if (result.Render is not null) KeepCode();
             }
             finally { recovering?.Recovering(-1); }
         }
@@ -408,6 +413,7 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
                 Release();
                 Create(token);
             }
+            else if (Warm) KeepCode();
         }
 
         private unsafe void Create(CancellationToken cancellationToken)
@@ -424,12 +430,21 @@ internal sealed partial class V8SsrEngine(V8SsrOptions options, SsrOptions ssr, 
 
             using var cancellation = cancellationToken.UnsafeRegister(static state => ((Worker)state!).Interrupt(), this);
             if (_engine.LogJavaScriptConsole) V8Native.EnableConsole(worker);
-            fixed (byte* source = _engine._source)
+            var code = Volatile.Read(ref _engine._code);
+            fixed (byte* source = _engine._source, cache = code)
             {
-                var status = V8Native.Load(worker, source, _engine._source.Length);
+                var status = V8Native.Load(worker, source, _engine._source.Length, cache, code?.Length ?? 0);
                 if (status != Status.Ok) throw new InvalidOperationException($"The V8 bundle load failed ({status}).");
             }
             cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        // After a render, so the functions it ran are included. Taken once.
+        private unsafe void KeepCode()
+        {
+            if (Volatile.Read(ref _engine._codeTaken) != 0 || _stopping || Interlocked.Exchange(ref _engine._codeTaken, 1) != 0) return;
+            var code = V8Native.CodeCache(_native, out var length);
+            if (code is not null) Volatile.Write(ref _engine._code, new ReadOnlySpan<byte>(code, length).ToArray());
         }
 
         private void Release()

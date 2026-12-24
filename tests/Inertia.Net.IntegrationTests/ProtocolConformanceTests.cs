@@ -86,11 +86,11 @@ public abstract class ProtocolConformanceTests<THost>
             var routes = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
             Assert.Contains("definition: { methods: ['get'] as const, url: '/typed/{id}' }", routes, StringComparison.Ordinal);
             Assert.Contains("args: { id: number } | [id: number] | number", routes, StringComparison.Ordinal);
-            Assert.Contains("typed: {\n    show: r", routes.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+            Assert.Contains("typed: {\n    data: r", routes.ReplaceLineEndings("\n"), StringComparison.Ordinal);
             Assert.Contains("definition: { methods: ['post'] as const, url: '/typed' }", routes, StringComparison.Ordinal);
-            // Only the two named endpoints: FastEndpoints' class-derived names and unnamed endpoints are skipped.
-            Assert.Equal(2, Regex.Count(routes, @"^const r\d+ = ", RegexOptions.Multiline));
-            Assert.Contains("export interface RouteBodies {\n  'typed.store': TypedStoreInput\n}\n\nexport interface TypedStoreInput {\n  id: number\n  title: string | null\n}", routes.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+            // Only the three named endpoints: FastEndpoints' class-derived names and unnamed endpoints are skipped.
+            Assert.Equal(3, Regex.Count(routes, @"^const r\d+ = ", RegexOptions.Multiline));
+            Assert.Contains("export interface RouteBodies {\n  'typed.store': TypedStoreInput\n}\n\nexport interface RouteResponses {\n  'typed.data': TypedData[]\n}\n\nexport interface TypedStoreInput {\n  id: number\n  title: string | null\n}\n\nexport interface TypedData {\n  total: number\n}", routes.ReplaceLineEndings("\n"), StringComparison.Ordinal);
         }
         finally
         {

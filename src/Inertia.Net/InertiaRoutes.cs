@@ -13,6 +13,9 @@ internal interface IRouteBodySource
     /// <summary>The request-body type (MVC: the <c>[FromBody]</c> parameter), or null.</summary>
     Type? BodyType(Endpoint endpoint);
 
+    /// <summary>The types of the endpoint's successful JSON responses (MVC: the action's return type), when its metadata has none.</summary>
+    IEnumerable<Type> ResponseTypes(Endpoint endpoint) => [];
+
     /// <summary>True when the host named the endpoint itself (FastEndpoints names every endpoint after its class).</summary>
     bool IsGeneratedName(Endpoint endpoint, string name) => false;
 }
@@ -29,7 +32,7 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
     private readonly IRouteBodySource[] _sources = [.. bodySources ?? [], .. Registered.Values];
 
     /// <summary>Top-level names the file declares, kept free for the request-body types.</summary>
-    internal static readonly string[] ReservedNames = ["routeConfig", "Method", "RouteDefinition", "QueryScalar", "RouteOptions", "Part", "build", "routes", "RouteBodies", "RouteQueries", "liveEvents"];
+    internal static readonly string[] ReservedNames = ["routeConfig", "Method", "RouteDefinition", "QueryScalar", "RouteOptions", "Part", "build", "routes", "RouteBodies", "RouteResponses", "RouteQueries", "liveEvents"];
 
     private static readonly string[] ClientMethods = ["get", "post", "put", "patch", "delete", "query"];
 
@@ -105,6 +108,7 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
             {
                 Component = component,
                 Body = methods.Any(m => m is "post" or "put" or "patch") ? BodyType(endpoint) : null,
+                Responses = types is null ? [] : ResponseTypes(endpoint),
             };
             routes[name].AddQueries(methods, queries);
         }
@@ -183,9 +187,28 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
                 text.Append("  ").Append(Quote(route.Name)).Append(": ").Append(types.Reference(route.Body!)).Append('\n');
             }
 
-            text.Append("}\n\n").Append(types.Declarations());
-            Warnings.AddRange(types.Warnings);
+            text.Append("}\n");
         }
+
+        // Response types, for useHttp<RouteBodies['todos.store'], RouteResponses['todos.store']>(...).
+        if (types is not null && routes.Values.Any(r => r.Responses.Length > 0))
+        {
+            text.Append("\nexport interface RouteResponses {\n");
+            foreach (var route in routes.Values.Where(r => r.Responses.Length > 0))
+            {
+                text.Append("  ").Append(Quote(route.Name)).Append(": ")
+                    .Append(string.Join(" | ", route.Responses.Select(type => types.Reference(type)).Distinct(StringComparer.Ordinal))).Append('\n');
+            }
+
+            text.Append("}\n");
+        }
+
+        if (types?.Declarations() is { Length: > 0 } declarations)
+        {
+            text.Append('\n').Append(declarations);
+        }
+
+        Warnings.AddRange(types?.Warnings ?? []);
 
         return text.ToString();
     }
@@ -314,6 +337,16 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
         return endpoint.Metadata.GetMetadata<IAcceptsMetadata>()?.RequestType is { } body && body != typeof(object) ? body : null;
     }
 
+    // 2xx JSON bodies only: a page, a redirect or a file is not something useHttp returns as data.
+    private Type[] ResponseTypes(Endpoint endpoint)
+    {
+        Type[] declared = [.. endpoint.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>()
+            .Where(static r => r.StatusCode is >= 200 and < 300 && r.Type is { } type && type != typeof(void)
+                && !typeof(IResult).IsAssignableFrom(type) && r.ContentTypes.Any(static c => c.Contains("json", StringComparison.OrdinalIgnoreCase)))
+            .Select(static r => r.Type!).Distinct()];
+        return declared.Length > 0 ? declared : [.. _sources.SelectMany(source => source.ResponseTypes(endpoint)).Distinct()];
+    }
+
     // The pattern as the client builds it: segments of literal and parameter parts, the display template, and the typed parameters.
     private static Pattern Template(RoutePattern pattern)
     {
@@ -396,6 +429,8 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
 
         public Type? Body { get; init; }
 
+        public Type[] Responses { get; init; } = [];
+
         public string? Component { get; set; }
 
         public InertiaRouteQuery[]? QueryFields(string method) =>
@@ -467,7 +502,11 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
               omitted = []
             }
           }
-          let url = routeConfig.base + '/' + path.filter((s) => s !== '').join('/')
+          const joined = path.filter((s) => s !== '').join('/')
+          // Browsers resolve dot segments, encoded ones too, so such a value would call another endpoint.
+          if (joined.split('/').some((s) => s === '.' || s === '..')) throw new Error("A route path cannot contain a '.' or '..' segment.")
+          // A leading slash in a catch-all would make '//host', which is another origin.
+          let url = routeConfig.base + '/' + joined.replace(/^\/+/, '')
           const search = new URLSearchParams()
           for (const [key, value] of Object.entries(options?.query ?? {})) {
             for (const item of Array.isArray(value) ? value : [value]) {

@@ -386,7 +386,14 @@ internal sealed partial class SsrNodeProcess(
         }
     }
 
-    private ProcessStartInfo CreateStartInfo(SsrNodeProcessOptions node, string bundle, int port)
+    // What Node and the system libraries read. Windows needs SystemRoot to open a socket.
+    private static readonly HashSet<string> SystemVariables = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "PATH", "PATHEXT", "SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE",
+        "LANG", "LC_ALL", "LC_CTYPE", "TZ", "LD_LIBRARY_PATH", "NODE_ENV",
+    };
+
+    internal ProcessStartInfo CreateStartInfo(SsrNodeProcessOptions node, string bundle, int port)
     {
         var startInfo = new ProcessStartInfo(node.Executable)
         {
@@ -403,6 +410,14 @@ internal sealed partial class SsrNodeProcess(
         }
 
         startInfo.ArgumentList.Add(bundle);
+        if (!node.InheritEnvironment)
+        {
+            foreach (var name in startInfo.Environment.Keys.ToArray())
+            {
+                if (!SystemVariables.Contains(name)) startInfo.Environment.Remove(name);
+            }
+        }
+
         startInfo.Environment.TryAdd("NODE_ENV", "production");
         foreach (var (name, value) in node.Environment)
         {

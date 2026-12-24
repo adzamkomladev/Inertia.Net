@@ -70,6 +70,7 @@ struct Worker {
     v8::Isolate* isolate = nullptr;
     v8::Global<v8::Context> context;
     v8::Global<v8::Function> function;
+    v8::Global<v8::UnboundScript> script;
     std::atomic<bool> interrupted{false};
     bool heap_limited = false;
     std::string output;
@@ -83,6 +84,7 @@ struct Worker {
     ~Worker() {
         if (!isolate) return;
         function.Reset();
+        script.Reset();
         context.Reset();
         isolate->Dispose();
     }
@@ -141,7 +143,7 @@ size_t near_heap_limit(void* data, size_t current, size_t) {
 }
 }  // namespace
 
-extern "C" int iv8_abi_version(void) { return 2; }
+extern "C" int iv8_abi_version(void) { return 3; }
 extern "C" const char* iv8_version(void) { return v8::V8::GetVersion(); }
 
 extern "C" void* iv8_create(uint64_t heap_limit) {
@@ -165,7 +167,7 @@ extern "C" void* iv8_create(uint64_t heap_limit) {
     }
 }
 
-extern "C" int iv8_load(void* handle, const uint8_t* bundle, int length) {
+extern "C" int iv8_load(void* handle, const uint8_t* bundle, int length, const uint8_t* cache, int cache_length) {
     auto* worker = static_cast<Worker*>(handle);
     if (!worker || !bundle || length <= 0) return IV8_EXECUTION_ERROR;
     if (auto stopped = worker->failure(IV8_OK); stopped != IV8_OK) return stopped;
@@ -180,8 +182,15 @@ extern "C" int iv8_load(void* handle, const uint8_t* bundle, int length) {
     v8::Local<v8::Script> script;
     v8::Local<v8::Value> function;
     if (!v8::String::NewFromUtf8(isolate, reinterpret_cast<const char*>(bundle),
-                                 v8::NewStringType::kNormal, length).ToLocal(&text) ||
-        !v8::Script::Compile(context, text).ToLocal(&script) || script->Run(context).IsEmpty() ||
+                                 v8::NewStringType::kNormal, length).ToLocal(&text)) {
+        return worker->failure(IV8_EXECUTION_ERROR);
+    }
+    // V8 checks the cache against its version, its flags and the source, and compiles the source when they do not match.
+    const bool cached = cache && cache_length > 0;
+    v8::ScriptCompiler::Source source(text, cached ? new v8::ScriptCompiler::CachedData(cache, cache_length) : nullptr);
+    if (!v8::ScriptCompiler::Compile(context, &source, cached ? v8::ScriptCompiler::kConsumeCodeCache
+                                                            : v8::ScriptCompiler::kNoCompileOptions).ToLocal(&script) ||
+        script->Run(context).IsEmpty() ||
         !context->Global()->Get(context, v8::String::NewFromUtf8Literal(isolate, "renderInertiaPage"))
              .ToLocal(&function) || !function->IsFunction()) {
         return worker->failure(IV8_EXECUTION_ERROR);
@@ -190,7 +199,26 @@ extern "C" int iv8_load(void* handle, const uint8_t* bundle, int length) {
     if (auto stopped = worker->failure(IV8_OK); stopped != IV8_OK) return stopped;
     worker->context.Reset(isolate, context);
     worker->function.Reset(isolate, function.As<v8::Function>());
+    worker->script.Reset(isolate, script->GetUnboundScript());
     return IV8_OK;
+}
+
+extern "C" const uint8_t* iv8_code_cache(void* handle, int* length) {
+    *length = 0;
+    auto* worker = static_cast<Worker*>(handle);
+    if (!worker || worker->script.IsEmpty() || worker->failure(IV8_OK) != IV8_OK) return nullptr;
+    auto* isolate = worker->isolate;
+    v8::Isolate::Scope entered(isolate);
+    v8::HandleScope handles(isolate);
+    std::unique_ptr<v8::ScriptCompiler::CachedData> data(v8::ScriptCompiler::CreateCodeCache(worker->script.Get(isolate)));
+    if (!data || data->length <= 0) return nullptr;
+    try {
+        worker->output.assign(reinterpret_cast<const char*>(data->data), static_cast<size_t>(data->length));
+    } catch (...) {
+        return nullptr;
+    }
+    *length = data->length;
+    return reinterpret_cast<const uint8_t*>(worker->output.data());
 }
 
 // Writes a {head: string[], body: string} result as 0x00, the head's UTF-8 length (u32, little endian), the head entries joined

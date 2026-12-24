@@ -76,7 +76,7 @@ Inertia.Net reads the hot file only when `ASPNETCORE_ENVIRONMENT=Development`. C
 
 ## Flash data or errors disappear
 
-Browsers limit the state cookie to about 4 KB. Flash less data, or use `o.State.UseSession()`. If the app runs on several instances, share Data Protection keys.
+Browsers limit the state cookie to about 4 KB. Past it only the first validation errors are kept. Flash less data, or use `o.State.UseSession()`. If the app runs on several instances, share Data Protection keys.
 
 If the browser never sends the cookie back, check the cookie's `Secure` flag when the app runs on HTTP behind a proxy that does not forward `X-Forwarded-Proto`.
 

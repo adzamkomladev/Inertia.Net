@@ -2,6 +2,7 @@
   global:
     iv8_abi_version;
     iv8_version;
+    iv8_code_cache;
     iv8_create;
     iv8_console_enable;
     iv8_console_read;

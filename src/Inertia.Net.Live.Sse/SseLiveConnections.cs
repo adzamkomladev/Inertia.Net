@@ -22,13 +22,16 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     private readonly Counter<long>? _closed;
     private readonly Counter<long>? _reconnects;
 
-    public SseLiveConnections(long replayBytes = DefaultReplayBytes, IMeterFactory? meters = null)
+    private readonly LivePresence? _presence;
+
+    public SseLiveConnections(long replayBytes = DefaultReplayBytes, IMeterFactory? meters = null, LivePresence? presence = null)
     {
         this.replayBytes = replayBytes;
+        _presence = presence;
         if (meters?.Create(InertiaDiagnostics.MeterName) is not { } meter) return;
         meter.CreateObservableUpDownCounter("inertia.live.sse.streams", () => _connections.Count, "{stream}", "Open SSE live streams on this instance.");
         _closed = meter.CreateCounter<long>("inertia.live.sse.closed", "{stream}",
-            "SSE streams the server ended: reason = overflow (the client fell behind), resync (a backplane gap) or shutdown.");
+            "SSE streams the server ended: reason = overflow (the client fell behind), resync (a backplane gap), disconnect (DisconnectAsync) or shutdown.");
         _reconnects = meter.CreateCounter<long>("inertia.live.sse.reconnects", "{stream}",
             "SSE streams that reconnected with Last-Event-ID: outcome = resumed (replayed) or reload (the client reloads its live props).");
     }
@@ -68,6 +71,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
                     _channels.Add(key, members);
                 }
                 members[connection.Id] = connection;
+                _presence?.Join(key, connection.UserId);
             }
 
             long last = 0, start = 0;
@@ -219,6 +223,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
             if (!_connections.TryRemove(new(connection.Id, connection))) return;
             foreach (var key in connection.Channels)
             {
+                _presence?.Leave(key, connection.UserId);
                 if (!_channels.TryGetValue(key, out var members)) continue;
                 members.Remove(connection.Id);
                 if (members.Count == 0) _channels.Remove(key);
@@ -286,6 +291,27 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
         }
 
         CloseAll("resync");
+        return default;
+    }
+
+    private int _disconnects;
+
+    /// <summary>
+    /// How many times <see cref="DisconnectAsync"/> ran: a request reads it before it authorizes its channels, and closes its stream if it
+    /// changed by the time the stream is registered, since that call could not see it.
+    /// </summary>
+    public int Disconnects => Volatile.Read(ref _disconnects);
+
+    public ValueTask DisconnectAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref _disconnects);
+        foreach (var connection in _connections.Values)
+        {
+            if (connection.UserId != userId) continue;
+            if (connection.Close()) Closed("disconnect");
+            connection.AbortUnlessEnded(); // at once: the events still queued are not for this user any more
+        }
+
         return default;
     }
 
@@ -361,6 +387,9 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
 
     public HashSet<string> Channels { get; } = channels;
 
+    /// <summary>The signed-in user, or null.</summary>
+    public string? UserId { get; init; }
+
     public int Capacity { get; } = capacity;
     public long MaxQueuedBytes { get; init; } = long.MaxValue;
 
@@ -419,6 +448,17 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
     /// <summary>Aborts the HTTP connection (set by the endpoint).</summary>
     public Action? Abort { get; set; }
 
+    private readonly Lock _abortGate = new();
+
+    /// <summary>Aborts the connection while its request runs: afterwards the server may be using it for another request.</summary>
+    public void AbortUnlessEnded()
+    {
+        lock (_abortGate)
+        {
+            if (!_ended.Task.IsCompleted) Abort?.Invoke();
+        }
+    }
+
     /// <summary>
     /// Ends the stream, so its client reconnects and reloads. A write blocked on a stalled client never sees the end of the queue, so
     /// the connection is aborted if the stream has not ended after <see cref="AbortAfter"/>.
@@ -427,15 +467,15 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
     public bool Close()
     {
         var ended = Queue.Writer.TryComplete();
-        if (Interlocked.Exchange(ref _closed, 1) == 0 && Abort is { } abort)
+        if (Interlocked.Exchange(ref _closed, 1) == 0 && Abort is not null)
         {
-            _ = AbortUnlessEndedAsync(_ended.Task, AbortAfter, clock ?? TimeProvider.System, abort);
+            _ = AbortUnlessEndedAsync(_ended.Task, AbortAfter, clock ?? TimeProvider.System);
         }
 
         return ended;
     }
 
-    private static async Task AbortUnlessEndedAsync(Task ended, TimeSpan after, TimeProvider clock, Action abort)
+    private async Task AbortUnlessEndedAsync(Task ended, TimeSpan after, TimeProvider clock)
     {
         try
         {
@@ -443,15 +483,14 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
         }
         catch (TimeoutException)
         {
-            // WaitAsync's continuation can lose to the timer even though Ended has already completed.
-            if (!ended.IsCompleted) abort();
+            AbortUnlessEnded();
         }
     }
 
     /// <summary>Called when the stream has ended: no abort is needed any more.</summary>
     public void Ended()
     {
-        _ended.TrySetResult();
+        lock (_abortGate) _ended.TrySetResult();
     }
 }
 

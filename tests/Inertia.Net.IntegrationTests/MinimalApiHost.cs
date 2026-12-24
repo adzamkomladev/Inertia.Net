@@ -36,6 +36,7 @@ public sealed class MinimalApiHost : IConformanceHost
         });
         app.MapGet("/typed/{id:int}", (int id) => Render(new TypedHostPage(id))).WithName("typed.show");
         app.MapPost("/typed", ([FromBody] TypedStoreInput input) => Results.Redirect($"/typed/{input.Id}")).WithName("typed.store");
+        app.MapGet("/typed/data", () => TypedResults.Ok(new[] { new TypedData(1) })).WithName("typed.data");
         app.MapMethods("/back-test", [HttpMethods.Post, HttpMethods.Put], () => Back());
 
         app.MapGet("/café", () => Render("Page"));

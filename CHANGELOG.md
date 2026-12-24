@@ -7,6 +7,37 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.14.3] - 2026-12-24
+
+### Security
+
+- Page responses that set no `Cache-Control` send `no-cache, private`, so a proxy or CDN never stores one visitor's page under a lifetime of its own. Pages the output cache may store are left alone. Set `DefaultCacheControl` to change it or `null` to turn it off.
+- `IInertiaLive.DisconnectAsync(userId)` ends a user's SignalR and SSE connections on every instance, for sign-out and removed access. Until now they stayed open until the connection's lifetime or sign-in ended.
+- `SsrNodeProcessOptions.InheritEnvironment = false` keeps the app's environment variables, such as connection strings, out of the Node SSR process.
+- Generated route functions refuse values that add a `.` or `..` path segment and drop leading slashes in catch-alls, which could send a request to another endpoint or origin.
+
+### Added
+
+- `AddInertiaLive().AddPresence()` and `IInertiaLivePresence.Members(channel)` list who is on a presence channel across instances. Props reload with `LiveEvent.PresenceChanged(channel)`.
+- `PublishLiveEvents(...)` in Inertia.Net.EntityFrameworkCore publishes live events after `SaveChanges` or the transaction commits.
+- `routes.ts` exports `RouteResponses`, the JSON type each route returns, next to `RouteBodies`.
+- `InertiaLiveSignalROptions.ConfigureConnections` sets the hub's HTTP connection options. On .NET 11, channels are authorized again when a connection renews its sign-in.
+
+### Fixed
+
+- Validation errors too large for the state cookie no longer lose every error and the flash data: the first errors are kept, with a warning.
+- Precognition answers 422 instead of failing when a field has errors without a message.
+
+### Performance
+
+- A page is sent without waiting for its cache writes to Redis, PostgreSQL or another remote store. Removals and requests on the same instance still wait for a write under way, and shutdown finishes them.
+- SignalR serializes an event once for all subscribers of a channel when none of them is behind.
+- V8 workers after the first load the SSR bundle from code compiled in memory: about 2 to 5 times faster for the React, Vue and Svelte test bundles.
+
+### Upgrading
+
+Update all Inertia.Net packages together. If a CDN caches some of your pages, set `Cache-Control` on those endpoints. Another instance can miss a cached value for the moment between the response and the end of its write. A custom `IInertiaLiveBroadcaster` or `IInertiaLiveLocalTransport` must implement `DisconnectAsync` to support it; until then the call throws `NotSupportedException`. Run every instance on 1.14.3 before relying on `DisconnectAsync` or presence.
+
 ## [1.14.2] - 2026-12-22
 
 ### Security

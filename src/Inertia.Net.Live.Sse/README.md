@@ -13,7 +13,7 @@ every instance delivers every event, including events published by a worker, wit
 backplane loses messages, every stream closes and the clients reconnect and reload. See [Live props at scale](https://inertia-dotnet.temtem.dev/docs/live-props-at-scale).
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.14.2
+dotnet add package Inertia.Net.Live.Sse --version 1.14.3
 ```
 
 ## Server
@@ -115,8 +115,9 @@ treat the id as opaque and only send it back.
 - **Authentication expiry.** A stream ends when its authentication ticket expires. The client reconnects, and each channel is
   authorized again. Authorization runs when the stream opens, so a change in permissions takes effect on the next stream.
 - **Revoking access.** A user who signs out or loses access keeps an open stream, and its private events, until the stream ends:
-  with the cookie defaults that can be 14 days. Set `o.MaxStreamLifetime` (one hour is a reasonable bound), or close the user's
-  streams when they sign out.
+  with the cookie defaults that can be 14 days. Call `await live.DisconnectAsync(userId)` (`IInertiaLive`) after the sign-out or the
+  change: it ends the user's streams on every instance, and a client that reconnects is authorized again. The user id is the
+  `ClaimTypes.NameIdentifier` claim. Set `o.MaxStreamLifetime` too (one hour is a reasonable bound), in case a message is lost.
 - **Same values for everyone.** Every subscriber of a channel receives the same published values. When a value depends on the user,
   publish without values and let each client reload its own.
 - **Rate limiting.** For anonymous access, bound open streams per client with a partitioned concurrency limiter

@@ -12,6 +12,56 @@ namespace Inertia.Net.IntegrationTests;
 /// <summary><c>CacheInertiaOutput()</c>: whole-response caching keyed on the Inertia headers, never for per-visitor state.</summary>
 public sealed class OutputCacheTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pages_without_a_cache_control_are_private_unless_the_output_cache_may_store_them(bool inertia)
+    {
+        var root = Directory.CreateTempSubdirectory("inertia-cache-control-");
+        await File.WriteAllTextAsync(Path.Join(root.FullName, "app.html"), "<body>@inertia</body>", TestContext.Current.CancellationToken);
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = root.FullName });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddInertia(o => o.Version = "1");
+        builder.Services.AddOutputCache();
+        await using var app = builder.Build();
+        app.Use((c, next) =>
+        {
+            if (c.Request.Query.ContainsKey("user")) c.User = new ClaimsPrincipal(new ClaimsIdentity([new(ClaimTypes.Name, "a")], "test"));
+            return next(c);
+        });
+        app.UseInertia();
+        app.UseOutputCache();
+        app.MapGet("/plain", () => Inertia.Render("About"));
+        app.MapGet("/own", (HttpContext c) => { c.Response.Headers.CacheControl = "public, max-age=60"; return Inertia.Render("About"); });
+        app.MapGet("/cached", () => Inertia.Render("About")).CacheInertiaOutput(TimeSpan.FromMinutes(1));
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        var client = app.GetTestClient();
+
+        async Task<(string? CacheControl, bool Hit)> Visit(string url)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (inertia)
+            {
+                request.Headers.Add(InertiaHeaders.Inertia, "true");
+                request.Headers.Add(InertiaHeaders.Version, "1");
+            }
+
+            var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+            Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+            return (response.Headers.CacheControl?.ToString(), response.Headers.Age is not null);
+        }
+
+        Assert.Equal("no-cache, private", (await Visit("/plain")).CacheControl);
+        Assert.Equal("public, max-age=60", (await Visit("/own")).CacheControl);
+        Assert.Equal((null, false), await Visit("/cached"));
+        Assert.Equal((null, true), await Visit("/cached"));
+        Assert.Equal(("no-cache, private", false), await Visit("/cached?user=1"));
+        app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<InertiaOptions>>().Value.DefaultCacheControl = null;
+        Assert.Null((await Visit("/plain")).CacheControl);
+        await app.StopAsync(TestContext.Current.CancellationToken);
+        root.Delete(recursive: true);
+    }
+
     [Fact]
     public async Task Pages_are_cached_per_visit_kind_and_never_with_flash()
     {

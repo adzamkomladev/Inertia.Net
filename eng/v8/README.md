@@ -35,7 +35,7 @@ The packaged ELF requires **glibc 2.39 or later**. Its highest libc symbol versi
 
 ## Native worker contract
 
-See [bridge.h](bridge.h) for ABI version 1. The managed worker creates, loads, renders and frees its isolate on the same dedicated thread. Cancellation requests an interrupt from another thread. A failed isolate can be discarded and recreated once all interrupt callbacks have finished. The output pointer belongs to the native worker and the managed caller copies or parses it before the worker can render again.
+See [bridge.h](bridge.h) for the ABI. The managed worker creates, loads, renders and frees its isolate on the same dedicated thread. Cancellation requests an interrupt from another thread. A failed isolate can be discarded and recreated once all interrupt callbacks have finished. The output pointer belongs to the native worker and the managed caller copies or parses it before the worker can render again.
 
 The configurable heap budget applies to V8's JavaScript heap. The near-limit callback requests termination and raises the limit to give the current allocation and stack room to unwind. The worker must be discarded after this signal. The same byte budget also limits ArrayBuffer stores routed through the isolate allocator. Code, other V8 allocations, worker stacks and the .NET host add to process RSS. These controls cannot protect the process from every operating system or native allocation failure. Use trusted bundles.
 

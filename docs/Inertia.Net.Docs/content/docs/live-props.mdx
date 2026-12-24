@@ -353,7 +353,7 @@ createInertiaApp({ live: signalr() })
 | `Public` | Anyone who reaches the hub. Set `o.AuthorizePublicChannels = true` to ask the authorizer too. |
 | `Private`, `Presence`, `EncryptedPrivate` | Only connections the authorizer allows. With no authorizer, nobody joins. |
 
-For rules that need services, implement `ILiveChannelAuthorizer` and register it with `o.Authorize<OrderChannelAuthorizer>()`. The authorizer is created for each subscription, with constructor injection. A transport's own `o.Authorize(...)` rule decides first. An `ILiveChannelAuthorizer` you register yourself is the shared fallback for a transport without its own rule. With neither, only public channels are allowed. SignalR has no presence member lists or end-to-end encryption, so presence and encrypted-private channels are authorized like private ones.
+For rules that need services, implement `ILiveChannelAuthorizer` and register it with `o.Authorize<OrderChannelAuthorizer>()`. The authorizer is created for each subscription, with constructor injection. A transport's own `o.Authorize(...)` rule decides first. An `ILiveChannelAuthorizer` you register yourself is the shared fallback for a transport without its own rule. With neither, only public channels are allowed. Presence and encrypted-private channels are authorized like private ones, and there is no end-to-end encryption. For member lists, see [Who is here](#who-is-here).
 
 The hub answers requests from other origins with 403. Add trusted origins to `o.AllowedOrigins`. The origin check takes the place of antiforgery tokens on the hub. Connections close when their authentication expires.
 
@@ -370,7 +370,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.14.2
+dotnet add package Inertia.Net.Live.Sse --version 1.14.3
 ```
 
 ```csharp
@@ -458,6 +458,41 @@ await tx.RollbackAsync(ct); // nothing is delivered, to any instance
 ```
 
 `postgres` is the `PostgresLiveBackplane` that `AddPostgresBackplane()` registers; inject it like any service. See [Publish on commit](/docs/live-props-at-scale#publish-on-commit) for the details.
+
+### Publish from EF Core saves
+
+`Inertia.Net.EntityFrameworkCore` can publish for you. Map each entity to its event once, and every `SaveChanges` that adds, changes or deletes one publishes it:
+
+```csharp
+builder.Services.AddDbContext<AppDb>((sp, options) => options
+    .UseNpgsql(connectionString)
+    .PublishLiveEvents(sp.GetRequiredService<IInertiaLive>(), map => map
+        .On<Order>(order => OrderEvents.Updated(order.Id))
+        .On<Comment>((comment, state) => state == EntityState.Added ? [OrderEvents.Updated(comment.OrderId)] : [])));
+```
+
+Each event goes out without values, once per save or transaction, and only after the commit. A rollback publishes nothing. `ExecuteUpdate`, `ExecuteDelete` and raw SQL don't go through `SaveChanges`, so publish for those yourself. The event is sent just after the commit, so a crash in between loses it. Use the PostgreSQL transaction above when that matters.
+
+## Who is here
+
+`AddPresence()` tracks which signed-in users are subscribed to each presence channel, over SignalR or SSE and on every instance that shares the [backplane](/docs/live-props-at-scale):
+
+```csharp
+builder.Services.AddInertiaLive()
+    .AddSignalR(o => o.Authorize((context, channel, ct) => ValueTask.FromResult(channel.Name == "room.1")))
+    .AddPresence();
+
+app.MapGet("/rooms/1", (IInertiaLivePresence presence) => Render("Rooms/Show", new InertiaProps
+{
+    ["here"] = Prop(() => presence.Members("room.1")).Live(LiveEvent.PresenceChanged("room.1")),
+}));
+```
+
+`Members` returns user ids (the `NameIdentifier` claim), each once. Load names and avatars from your own data. When someone joins or leaves, the prop reloads.
+
+- A user who reconnects within five seconds, as on a page change, does not leave.
+- Joins and leaves reach the other instances within about a second. Members of an instance that crashes are dropped after 45 seconds.
+- Check in the endpoint that the visitor may see the list. The channel's authorizer only decides who can join.
 
 ## Reloading scroll and merge props
 
@@ -561,7 +596,21 @@ For public SSE endpoints, limit concurrent open streams as well as connection at
 
 SignalR defaults to 64 subscriptions per connection and a 200-character channel name. Configure `MaxSubscriptionsPerConnection` and `MaxChannelNameLength` through the SignalR options. Both must be positive. Behind a TLS-terminating proxy, configure trusted forwarded headers once and run `UseForwardedHeaders()` before the hub. The origin and scheme checks then see the external address.
 
-Authorization is checked when a client subscribes, not continuously. If access changes, disconnect the client, or use a transport or application strategy that enforces revocation. A user who signs out or loses access keeps receiving private events until the connection or stream ends, which with the cookie defaults can be 14 days. To bound that, set a lifetime (one hour is a reasonable bound). Both default to `null`, no limit.
+Authorization is checked when a client subscribes, not continuously. A user who signs out or loses access keeps receiving private events until the connection or stream ends, which with the cookie defaults can be 14 days. End the user's connections when that happens:
+
+```csharp
+app.MapPost("/logout", async (HttpContext http, IInertiaLive live) =>
+{
+    var userId = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
+    await http.SignOutAsync();
+    if (userId is not null) await live.DisconnectAsync(userId);   // every tab and device of this user, on every instance
+    return Results.Redirect("/");
+});
+```
+
+Clients reconnect, and each channel is authorized again. Remove the access first. A device that still has a valid cookie passes the authorizer unless your rule refuses it.
+
+Set a lifetime as well, in case a message between instances is lost (one hour is a reasonable bound). Both default to `null`, no limit.
 
 ```csharp
 builder.Services.AddInertiaLive().AddSignalR(o => o.MaxConnectionLifetime = TimeSpan.FromHours(1));

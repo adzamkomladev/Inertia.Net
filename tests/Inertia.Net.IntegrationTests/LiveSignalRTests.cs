@@ -576,11 +576,13 @@ public sealed class LiveSignalRResyncTests
         Assert.True(slow.Aborted);
         Assert.True(other.Aborted);
         Assert.False(fast.Aborted);
-        Assert.Equal(5, hub.SendsTo("fast"));
-        Assert.Equal(4, hub.SendsTo("slow"));
+        // The first event found every connection idle and went to the group; the stalled ones then put the channel on separate sends.
+        Assert.Equal(1, hub.GroupSends);
+        Assert.Equal(4, hub.SendsTo("fast"));
+        Assert.Equal(3, hub.SendsTo("slow"));
         await transport.DeliverAsync(message, TestContext.Current.CancellationToken);
-        Assert.Equal(4, hub.SendsTo("slow")); // nothing more is queued for it while it closes
-        Assert.Equal(6, hub.SendsTo("fast"));
+        Assert.Equal(3, hub.SendsTo("slow")); // nothing more is queued for it while it closes
+        Assert.Equal(5, hub.SendsTo("fast"));
 
         // Completed sends free the budget, so a client that catches up is not aborted.
         var catching = new FakeCaller("catching");
@@ -598,10 +600,42 @@ public sealed class LiveSignalRResyncTests
         Assert.True(catching.Aborted);
     }
 
+    [Fact]
+    public async Task Idle_subscribers_share_one_send_and_get_their_budget_back()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var hub = new StalledHub(Task.CompletedTask);
+        var connections = new SignalRLiveConnections();
+        FakeCaller[] callers = [new("a"), new("b"), new("c")];
+        foreach (var caller in callers)
+        {
+            connections.Add(caller);
+            connections.Join(caller, "public:shared");
+        }
+
+        var payload = JsonDocument.Parse("""{"v":"0123456789"}""").RootElement;
+        var message = new LiveMessage(new LiveEvent("Changed", LiveChannel.Public("shared")), payload);
+        SignalRLiveTransport Transport(int events, long bytes) => new(hub, connections, services,
+            Microsoft.Extensions.Options.Options.Create(new InertiaLiveSignalROptions { MaxQueuedEvents = events, MaxQueuedBytes = bytes }),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SignalRLiveTransport>.Instance);
+
+        var transport = Transport(2, 1024);
+        for (var i = 0; i < 10; i++) await transport.DeliverAsync(message, TestContext.Current.CancellationToken);
+        Assert.Equal(10, hub.GroupSends);
+        Assert.Equal(10, hub.Sends);
+        // A held shared reservation must leave room for the next event, so tight limits keep separate sends.
+        await Transport(1, 1024).DeliverAsync(message, TestContext.Current.CancellationToken);
+        await Transport(4, 20).DeliverAsync(message, TestContext.Current.CancellationToken);
+        Assert.Equal(10, hub.GroupSends);
+        Assert.Equal(16, hub.Sends);
+        Assert.DoesNotContain(callers, c => c.Aborted);
+    }
+
     private sealed class StalledHub(Task send, string? healthy = null) : IHubContext<InertiaLiveHub>
     {
         private readonly StalledClients _clients = new(send, healthy);
         public int Sends => _clients.Sends;
+        public int GroupSends => _clients.GroupSends;
         public int SendsTo(string id) => _clients.PerConnection.GetValueOrDefault(id);
         public IHubClients Clients => _clients;
         public IGroupManager Groups => throw new NotSupportedException();
@@ -610,12 +644,14 @@ public sealed class LiveSignalRResyncTests
     private sealed class StalledClients(Task send, string? healthy) : IHubClients, IClientProxy
     {
         public int Sends;
+        public int GroupSends;
         public Dictionary<string, int> PerConnection { get; } = [];
         private string? _target;
         public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
         {
             Sends++;
             if (_target is not null) PerConnection[_target] = PerConnection.GetValueOrDefault(_target) + 1;
+            else GroupSends++;
             return _target is not null && _target == healthy ? Task.CompletedTask : send;
         }
 
@@ -628,8 +664,13 @@ public sealed class LiveSignalRResyncTests
         }
 
         public IClientProxy Clients(IReadOnlyList<string> connectionIds) => this;
-        public IClientProxy Group(string groupName) => this;
-        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => this;
+        public IClientProxy Group(string groupName)
+        {
+            _target = null;
+            return this;
+        }
+
+        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => Group(groupName);
         public IClientProxy Groups(IReadOnlyList<string> groupNames) => this;
         public IClientProxy User(string userId) => this;
         public IClientProxy Users(IReadOnlyList<string> userIds) => this;

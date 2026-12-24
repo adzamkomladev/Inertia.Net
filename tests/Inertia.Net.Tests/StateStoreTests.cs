@@ -346,6 +346,27 @@ public class StateStoreTests
     }
 
     [Fact]
+    public async Task Too_many_errors_keep_the_first_ones_and_the_flash_in_a_cookie_the_browser_accepts()
+    {
+        var context = _harness.Context();
+        context.Inertia().Flash("saved", "no");
+        var errors = Enumerable.Range(0, 200).ToDictionary(i => $"items.{i}.name", _ => new[] { "The é name is required." });
+        context.Inertia().WithErrors(errors);
+        await SaveAsync(context);
+
+        var cookie = context.Response.Headers.SetCookie.ToString();
+        Assert.InRange(cookie.Split(';')[0].Length, 1, 4096);
+        var next = _harness.Context();
+        next.Request.Headers.Cookie = cookie.Split(';')[0];
+        var feature = new InertiaFeature();
+        Assert.True(InertiaStateSerializer.TryRestore(feature, (await Store.LoadAsync(next))!));
+        Assert.Equal(["The é name is required."], feature.Errors!.Single().Value["items.0.name"]);
+        Assert.InRange(feature.Errors!.Single().Value.Count, 10, 199);
+        Assert.Single(feature.FlashData!);
+        Assert.Contains(_harness.Logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("only the first validation errors", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Restoring_error_arrays_preserves_order_nulls_first_field_and_empty_arrays()
     {
         var feature = new InertiaFeature();

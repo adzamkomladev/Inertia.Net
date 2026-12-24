@@ -41,6 +41,8 @@ public sealed record TypedHostPage(int Id) : IInertiaPage
 }
 
 /// <summary>The body of <c>POST /typed</c> (named <c>typed.store</c>) on every host.</summary>
+public sealed record TypedData(int Total);
+
 public sealed class TypedStoreInput
 {
     public int Id { get; set; }

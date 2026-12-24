@@ -7,7 +7,7 @@ your app. Native AOT compatible.
 [Live props](https://inertia-dotnet.temtem.dev/docs/live-props) need the Inertia client 3.11.0 or later.
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.2
+dotnet add package Inertia.Net.Live.SignalR --version 1.14.3
 ```
 
 ## Server
@@ -97,8 +97,9 @@ public sealed class OrderChannelAuthorizer(AppDb db) : ILiveChannelAuthorizer
 `HubCallerContext` carries `User`, `UserIdentifier` and `GetHttpContext()`. A refused or unknown channel returns `false` to the client,
 which logs a warning; the server logs it at Debug level.
 
-SignalR has no Pusher-style presence member lists or end-to-end encryption: `Presence` and `EncryptedPrivate` channels are authorized
-like private ones and carry the same payloads.
+`Presence` and `EncryptedPrivate` channels are authorized like private ones and carry the same payloads; there is no end-to-end
+encryption. `AddInertiaLive().AddSignalR().AddPresence()` adds member lists: see
+[Who is here](https://inertia-dotnet.temtem.dev/docs/live-props#who-is-here).
 
 ## How it maps
 
@@ -129,7 +130,11 @@ See [Live props at scale](https://inertia-dotnet.temtem.dev/docs/live-props-at-s
 
 ## Security
 
-By default a connection may subscribe to 64 channels (`MaxSubscriptionsPerConnection`), and channel names may be 200 characters (`MaxChannelNameLength`). Configure trusted forwarded headers behind a proxy so origin checks see the external scheme and host. The hub checks access on each subscription and on reconnect. If a repeat subscription is denied, the hub removes the connection from that channel. Permission changes alone do not trigger a check, so disconnect affected clients when revocation must take effect immediately. To bound how long a signed-out user or one who lost access keeps receiving private events, set `o.MaxConnectionLifetime` (for example one hour): a connection past it is aborted, and the client reconnects and subscribes again, which authorizes each channel again.
+By default a connection may subscribe to 64 channels (`MaxSubscriptionsPerConnection`), and channel names may be 200 characters (`MaxChannelNameLength`). Configure trusted forwarded headers behind a proxy so origin checks see the external scheme and host. The hub checks access on each subscription and on reconnect. If a repeat subscription is denied, the hub removes the connection from that channel. Permission changes alone do not trigger a check: call `await live.DisconnectAsync(userId)` (`IInertiaLive`) after a sign-out or a change of access. It ends the user's connections on every instance that shares the backplane, and a client that reconnects is authorized again. The user id is `HubCallerContext.UserIdentifier`. Set `o.MaxConnectionLifetime` too (for example one hour), in case a message is lost: a connection past it is aborted, and the client reconnects and subscribes again.
+
+On .NET 11 a client can renew its sign-in without reconnecting. Turn it on with
+`o.ConfigureConnections = c => c.EnableAuthenticationRefresh = true`: after each renewal the hub authorizes the connection's channels
+again and leaves the ones now refused. `ConfigureConnections` also sets the hub's transports.
 
 - **Origin check.** Browsers do not apply CORS to WebSockets, and the hub authenticates with the app's cookie. A request whose `Origin`
   is neither the app's own nor in `o.AllowedOrigins` gets 403. That check stands in for CSRF protection, so `UseInertiaAntiforgery()`

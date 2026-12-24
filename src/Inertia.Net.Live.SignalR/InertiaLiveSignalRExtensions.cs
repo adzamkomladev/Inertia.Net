@@ -106,7 +106,12 @@ public static class InertiaLiveSignalRExtensions
         ArgumentException.ThrowIfNullOrEmpty(pattern);
         var options = endpoints.ServiceProvider.GetRequiredService<IOptions<InertiaLiveSignalROptions>>();
         var origin = endpoints.ServiceProvider.GetRequiredService<LiveOrigin>();
-        var builder = endpoints.MapHub<InertiaLiveHub>(pattern, o => o.CloseOnAuthenticationExpiration = true);
+        var connections = endpoints.ServiceProvider.GetRequiredService<SignalRLiveConnections>();
+        var builder = endpoints.MapHub<InertiaLiveHub>(pattern, o =>
+        {
+            o.CloseOnAuthenticationExpiration = true;
+            options.Value.ConfigureConnections?.Invoke(o);
+        });
         builder.WithMetadata(new InertiaLiveEndpointMetadata());
         builder.DisableAntiforgery();
         builder.Add(endpoint =>
@@ -116,6 +121,7 @@ public static class InertiaLiveSignalRExtensions
             {
                 if (origin.IsAllowed(context.Request, options.Value.AllowedOrigins))
                 {
+                    context.Items[InertiaLiveHub.DisconnectsKey] = connections.Disconnects;
                     return next(context);
                 }
 

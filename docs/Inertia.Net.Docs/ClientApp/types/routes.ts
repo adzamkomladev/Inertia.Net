@@ -43,7 +43,11 @@ function build(segments: Part[][], names: string[], args: unknown, options?: Rou
       omitted = []
     }
   }
-  let url = routeConfig.base + '/' + path.filter((s) => s !== '').join('/')
+  const joined = path.filter((s) => s !== '').join('/')
+  // Browsers resolve dot segments, encoded ones too, so such a value would call another endpoint.
+  if (joined.split('/').some((s) => s === '.' || s === '..')) throw new Error("A route path cannot contain a '.' or '..' segment.")
+  // A leading slash in a catch-all would make '//host', which is another origin.
+  let url = routeConfig.base + '/' + joined.replace(/^\/+/, '')
   const search = new URLSearchParams()
   for (const [key, value] of Object.entries(options?.query ?? {})) {
     for (const item of Array.isArray(value) ? value : [value]) {

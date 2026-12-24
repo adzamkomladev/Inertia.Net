@@ -519,11 +519,9 @@ public sealed class RedisCacheStoreTests
         }
 
         var first = await RenderAsync(app, Props());
-        for (var i = 0; i < 16; i++)
-        {
-            Assert.Equal(i, (int?)first["props"]![$"w{i}"]);
-            Assert.NotNull(await Store(app).GetAsync(Key($"w{i}"), Ct)); // stored before the render ended
-        }
+        for (var i = 0; i < 16; i++) Assert.Equal(i, (int?)first["props"]![$"w{i}"]);
+        foreach (var hosted in app.GetServices<Microsoft.Extensions.Hosting.IHostedService>()) await hosted.StopAsync(Ct); // the page does not wait for its stores; shutdown does
+        for (var i = 0; i < 16; i++) Assert.NotNull(await Store(app).GetAsync(Key($"w{i}"), Ct));
 
         var second = await RenderAsync(app, Props());
         Assert.Equal(15, (int?)second["props"]!["w15"]);

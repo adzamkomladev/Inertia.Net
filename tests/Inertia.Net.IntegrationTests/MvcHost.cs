@@ -33,6 +33,13 @@ public sealed class ConformanceController(ConformanceCounters counters) : Contro
     [HttpPost("/typed", Name = "typed.store")]
     public IActionResult TypedStore([FromBody] TypedStoreInput input) => Redirect($"/typed/{input.Id}");
 
+    [HttpGet("/typed/data", Name = "typed.data")]
+    public async Task<ActionResult<TypedData[]>> TypedDataAction()
+    {
+        await Task.Yield();
+        return new[] { new TypedData(1) };
+    }
+
     [HttpGet("/secret")]
     [Microsoft.AspNetCore.Authorization.Authorize]
     public IResult Secret() => Render("Secret");

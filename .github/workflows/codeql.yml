@@ -57,5 +57,20 @@ jobs:
       - if: matrix.language == 'csharp'
         run: dotnet build Inertia.Net.slnx -c Release
       - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        id: analyze
         with:
+          category: /language:${{ matrix.language }}
+          upload: never
+      # Source generators' output is not code to fix, and paths-ignore does not apply to a language that is scanned through its build.
+      - name: Leave out generated files
+        env:
+          RESULTS: ${{ steps.analyze.outputs.sarif-output }}
+        run: |
+          for file in "$RESULTS"/*.sarif; do
+            jq '.runs[].results |= map(select((.locations[0].physicalLocation.artifactLocation.uri // "") | test("(^|/)obj/") | not))' "$file" > filtered.tmp
+            mv filtered.tmp "$file"
+          done
+      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: ${{ steps.analyze.outputs.sarif-output }}
           category: /language:${{ matrix.language }}

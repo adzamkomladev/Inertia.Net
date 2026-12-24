@@ -242,7 +242,9 @@ internal sealed partial class InertiaPageWriter
             // answers later, and again once a render meets one.
             var plan = (InertiaProp.ParallelUsed || Caching.SawPendingRead || Caching.Store is IInertiaBulkPropStore) && hints?.UsesParallel != false;
             var writer = propsWriter.Begin(buffer, htmlSafe, request, component, plan, httpContext.RequestServices, httpContext.RequestAborted,
-                capture: capture);
+                capture: capture,
+                // A prewarmed page is done only when its values are stored.
+                deferred: Caching.Deferred is { } deferred && httpContext.Features.Get<InertiaPrewarmFeature>() is null ? deferred : null);
 
             writer.WriteStartObject();
             writer.WriteString(ComponentName, component);
@@ -1199,13 +1201,14 @@ internal sealed partial class InertiaPageWriter
             return (stored, false);
         }
 
+        var storeToken = stores.Token(cancellationToken);
         var storing = observed is null && checkStore
-            ? StoreIfAbsentAsync(caching, entry, stamp, cancellationToken)
-            : Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp,
+            ? StoreIfAbsentAsync(caching, entry, stamp, storeToken)
+            : Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, storeToken, stamp,
                 ifAbsent: observed is not null, observed: observed);
         if (!storing.IsCompleted)
         {
-            stores.Add(PublishAsync(storing, stores, completion, entry, caching.StoreKey));
+            stores.Add(PublishAsync(storing, completion, entry, caching.StoreKey), entry.Length);
             return (stored, true);
         }
 
@@ -1228,16 +1231,17 @@ internal sealed partial class InertiaPageWriter
         return await Caching.SetAsync(caching.StoreKey, entry, caching.Expiration, caching.Tags, cancellationToken, stamp);
     }
 
-    // Never throws: a store failure is logged by SetAsync, and a cancelled store (the request is gone) is recorded for the drain.
-    private async Task PublishAsync(ValueTask<bool> storing, PendingStores stores, TaskCompletionSource<byte[]?>? completion, byte[] entry, InertiaCacheKey key)
+    // Never throws: a store failure is logged by SetAsync, and a cancelled store (the request is gone) is the result.
+    private async Task<bool> PublishAsync(ValueTask<bool> storing, TaskCompletionSource<byte[]?>? completion, byte[] entry, InertiaCacheKey key)
     {
         try
         {
             if (await storing) completion?.SetResult(entry);
+            return false;
         }
         catch (OperationCanceledException)
         {
-            stores.MarkCancelled();
+            return true;
         }
         finally
         {
