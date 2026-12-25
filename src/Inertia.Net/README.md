@@ -4,7 +4,7 @@ Build React, Vue or Svelte pages with ASP.NET Core and [Inertia.js v3](https://i
 
 [Documentation](https://inertia-dotnet.temtem.dev/) · [First 10 minutes](https://inertia-dotnet.temtem.dev/docs/first-10-minutes) · [Samples](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples) · [Changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANGELOG.md)
 
-Current release: **Inertia.Net 1.14.4** for **Inertia.js 3.12.0**. Keep the adapter packages at the same version.
+Current release: **Inertia.Net 1.14.5** for **Inertia.js 3.12.0**. Keep the adapter packages at the same version.
 
 Before enabling optional cache policies, compare the [measured tradeoffs](https://inertia-dotnet.temtem.dev/docs/performance#measured-tradeoffs) for repeated reads, failed loads and one-off URLs.
 
@@ -13,7 +13,7 @@ Before enabling optional cache policies, compare the [measured tradeoffs](https:
 With the .NET 10 SDK and Node.js 22.12 or later, run the following commands to create a working React app.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.4
+dotnet new install Inertia.Net.Templates@1.14.5
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -27,7 +27,7 @@ Open [the Todos page](http://localhost:5180/todos). The app starts Vite for you.
 Install the core package in your .NET 10 or .NET 11 ASP.NET Core project. Minimal APIs are included. For controllers, add [Inertia.Net.Mvc](https://www.nuget.org/packages/Inertia.Net.Mvc). For FastEndpoints, add [Inertia.Net.FastEndpoints](https://www.nuget.org/packages/Inertia.Net.FastEndpoints).
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.4
+dotnet add package Inertia.Net --version 1.14.5
 ```
 
 In a Minimal API project, register the middleware and return a page from an endpoint in `Program.cs`.
@@ -72,6 +72,10 @@ See the [package guide](https://inertia-dotnet.temtem.dev/docs/installation) for
 - Put queries inside `Prop(...)` or `Scroll(...)` loaders so a partial reload skips unrequested data. The `INERTIA008` diagnostic flags eager EF reads alongside reloadable props. Set `o.TypeScript.ReloadPaths = true` to generate `ReloadPath<'Users/Index'>` for `only`, `except` and `reset` on a registered page.
 - In Development, set `FullPageBudgetBytes` and `PartialPageBudgetBytes` in the DevTools options. In tests, `Inertia.Net.Testing` can measure the initial response and all deferred groups together with `page.MeasureVisitAsync(client)`.
 - For built Vite assets, use `o.Vite.PrefetchEntriesForPage` to choose likely next pages and `o.Vite.PrefetchMaxFiles` to cap the number of files. `o.Vite.PreloadPageImports` preloads static JavaScript imports of the current `PageModule`.
+
+- On pages that poll or use live props, `.SkipUnchanged()` leaves out a prop the browser already has, and `.SendChangedRows()` sends only the changed rows of a list. `o.FetchDeferredPropsEarly` requests deferred props before the JavaScript has loaded. All three need the [`inertia-props.ts` client file](https://inertia-dotnet.temtem.dev/docs/smaller-reloads).
+- `Defer(...).Cache(...).SendWhenCached()` sends a deferred prop with the page when its value is cached.
+- `o.AnswerReloadsFromOldVersions = true` keeps polls and live props working in [tabs opened before a deploy](https://inertia-dotnet.temtem.dev/docs/asset-versioning#keep-old-tabs-updating).
 
 ### Cache data or a whole public response
 

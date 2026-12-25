@@ -7,6 +7,20 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.14.5] - 2026-12-26
+
+### Added
+
+- `o.AnswerReloadsFromOldVersions` answers polls, live props and deferred props from pages opened before a deploy. The client ignores the version `409` for these requests, so such pages stopped updating. Link visits still load the new assets. New starters turn it on.
+- `.SkipUnchanged()` leaves a prop out of a partial reload when the browser holds the same value. `.SendChangedRows()` also sends only the new and changed rows of a list. Both need the `inertia-props.ts` client file, included in the starters and samples.
+- `o.FetchDeferredPropsEarly` requests deferred props from a small inline script while the app's JavaScript is still loading. It needs the same client file.
+- `Defer(...).Cache(...).SendWhenCached()` sends a deferred prop with the page when its value is cached, instead of leaving it for a second request.
+- `.TrackTables()` and `TrackCachedTables(...)` in Inertia.Net.EntityFrameworkCore remove a cached prop when EF Core writes to a table its loader reads. `InertiaCacheTags.Table(name)` is the tag to remove after other changes.
+
+### Upgrading
+
+Update all Inertia.Net packages together. Existing apps behave as before until they turn these on. To use the client file in an existing app, copy `inertia-props.ts` and call `setupInertiaProps()` before `createInertiaApp`; see [Smaller, earlier reloads](https://inertia-dotnet.temtem.dev/docs/smaller-reloads).
+
 ## [1.14.4] - 2026-12-25
 
 ### Security

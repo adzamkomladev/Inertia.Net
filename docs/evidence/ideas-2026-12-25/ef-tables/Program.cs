@@ -1,0 +1,24 @@
+using System.Collections.Concurrent; using System.Data.Common; using System.Diagnostics; using Microsoft.EntityFrameworkCore; using Microsoft.EntityFrameworkCore.Diagnostics; using Microsoft.EntityFrameworkCore.Infrastructure; using Microsoft.EntityFrameworkCore.Storage; using Microsoft.Data.Sqlite;
+var con=new SqliteConnection("Data Source=:memory:"); con.Open(); var t=new Tracker(); Db New(bool track=true){ var o=new DbContextOptionsBuilder<Db>().UseSqlite(con); if(track)o.AddInterceptors(t); return new Db(o.Options);} 
+using(var d=New()){ d.Database.EnsureCreated(); d.Add(new Customer{Name="Ada",Orders=[new Order{Total=5,Tags=[new Tag{Name="new"}]}]}); await d.SaveChangesAsync(); }
+async Task Read(string n, Func<Db,Task> q){ using var d=New(); var set=Tracker.Begin(); await q(d); Console.WriteLine($"{n,-34} reads  {string.Join(", ",set.Reads.Order())}"); Tracker.End(); }
+await Read("list", d=>d.Orders.ToListAsync());
+await Read("join through navigation", d=>d.Orders.Where(o=>o.Customer!.Name=="Ada").Select(o=>o.Total).ToListAsync());
+await Read("many-to-many + split include", d=>d.Orders.Include(o=>o.Tags).AsSplitQuery().ToListAsync());
+await Read("subquery count", d=>d.Customers.Select(c=>new{c.Name,n=c.Orders.Count}).ToListAsync());
+await Read("raw SQL, unquoted", d=>d.Database.SqlQueryRaw<int>("select count(*) as Value from orders").ToListAsync());
+await Read("second DbContext, parallel", async d=>{ using var e=New(); await Task.WhenAll(Task.Run(()=>e.Tags.CountAsync())); await d.Customers.CountAsync(); });
+async Task Write(string n, Func<Db,Task> q){ using var d=New(); var set=Tracker.Begin(); await q(d); Console.WriteLine($"{n,-34} writes {string.Join(", ",set.Writes.Order())}"); Tracker.End(); }
+await Write("SaveChanges", async d=>{ (await d.Orders.FirstAsync()).Total=9; await d.SaveChangesAsync(); });
+await Write("ExecuteUpdate", d=>d.Orders.ExecuteUpdateAsync(s=>s.SetProperty(o=>o.Total,3)));
+await Write("ExecuteDelete", d=>d.Tags.Where(x=>x.Name=="zz").ExecuteDeleteAsync());
+await Write("ExecuteSqlRaw", d=>d.Database.ExecuteSqlRawAsync("UPDATE Customers SET Name='Grace'"));
+foreach (var round in Enumerable.Range(0,3)) foreach (var track in new[]{false,true}) { long a=0; double us=0; for(int p=0;p<2;p++){ const int N=6000; var a0=GC.GetAllocatedBytesForCurrentThread(); var s=Stopwatch.GetTimestamp(); for(int i=0;i<N;i++){ using var d=New(track); if(track)Tracker.Begin(); d.Orders.Count(); if(track)Tracker.End(); } us=Stopwatch.GetElapsedTime(s).TotalMicroseconds/N; a=(GC.GetAllocatedBytesForCurrentThread()-a0)/N; } Console.WriteLine($"one query, tracking={track}: {us:F1} us, {a} B"); }
+class Tracker : DbCommandInterceptor { public class Set{ public ConcurrentDictionary<string,byte> R=new(),W=new(); public IEnumerable<string> Reads=>R.Keys; public IEnumerable<string> Writes=>W.Keys; }
+ static readonly AsyncLocal<Set?> Cur=new(); public static Set Begin()=>Cur.Value=new(); public static void End()=>Cur.Value=null;
+ readonly ConcurrentDictionary<string,(string[] T,bool W)> _seen=new();
+ void See(DbCommand c, CommandEventData e){ if(Cur.Value is not {} s||e.Context is not {} x) return; if(!_seen.TryGetValue(c.CommandText,out var v)) { var h=x.GetService<ISqlGenerationHelper>(); var sql=c.CommandText; var names=x.Model.GetEntityTypes().Select(t=>t.GetTableName()).Where(n=>n is not null).Distinct().Where(n=>Has(sql,n!)).ToArray(); v=_seen[sql]=(names!, !sql.TrimStart().StartsWith("SELECT",StringComparison.OrdinalIgnoreCase)); } foreach(var n in v.T) (v.W?s.W:s.R).TryAdd(n,0); }
+ static bool Has(string sql,string n){ for(int i=0;(i=sql.IndexOf(n,i,StringComparison.OrdinalIgnoreCase))>=0;i+=n.Length){ bool l=i==0||!(char.IsLetterOrDigit(sql[i-1])||sql[i-1]=='_'), r=i+n.Length==sql.Length||!(char.IsLetterOrDigit(sql[i+n.Length])||sql[i+n.Length]=='_'); if(l&&r) return true; } return false; }
+ public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand c,CommandEventData e,InterceptionResult<DbDataReader> r){See(c,e);return r;} public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c,CommandEventData e,InterceptionResult<DbDataReader> r,CancellationToken k=default){See(c,e);return new(r);} public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c,CommandEventData e,InterceptionResult<int> r,CancellationToken k=default){See(c,e);return new(r);} }
+class Db(DbContextOptions<Db> o):DbContext(o){ public DbSet<Customer> Customers=>Set<Customer>(); public DbSet<Order> Orders=>Set<Order>(); public DbSet<Tag> Tags=>Set<Tag>(); }
+class Customer{public int Id{get;set;} public string Name{get;set;}=""; public List<Order> Orders{get;set;}=[];} class Order{public int Id{get;set;} public int Total{get;set;} public Customer? Customer{get;set;} public List<Tag> Tags{get;set;}=[];} class Tag{public int Id{get;set;} public string Name{get;set;}=""; public List<Order> Orders{get;set;}=[];}

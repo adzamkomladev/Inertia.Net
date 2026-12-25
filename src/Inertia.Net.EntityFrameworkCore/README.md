@@ -3,7 +3,7 @@
 Page EF Core queries with [Inertia.Net](https://inertia-dotnet.temtem.dev/docs/pagination). Install this package alongside an EF Core provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.4
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.5
 ```
 
 The following uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token.
@@ -60,6 +60,22 @@ builder.Services.AddDbContext<AppDb>((sp, options) => options
 ```
 
 Each event is sent without values, once per save or transaction; a rollback sends nothing. `ExecuteUpdate`, `ExecuteDelete`, raw SQL and a transaction committed outside EF Core publish nothing. A failed publish is logged and does not fail the save.
+
+## Clear cached props when a table changes
+
+Let the context report its reads and writes to the cache, then mark [cached props](https://inertia-dotnet.temtem.dev/docs/props#cached-props) with `TrackTables()`:
+
+```csharp
+builder.Services.AddDbContext<AppDb>((sp, options) => options
+    .UseNpgsql(connectionString)
+    .TrackCachedTables(sp.GetRequiredService<IInertiaCache>()));
+
+["orders"] = Prop<AppDb, int>((db, ct) => db.Orders.CountAsync(ct))
+    .Cache("order-count", TimeSpan.FromMinutes(5))
+    .TrackTables(),
+```
+
+`SaveChanges`, `ExecuteUpdate`, `ExecuteDelete` and raw SQL that names a table of the model remove every tracked prop that reads the table, after the commit. The first load in each app instance only learns the tables and is not stored. Changes EF Core does not see (other applications, triggers, stored procedures, tables behind a view, a transaction committed outside EF Core) remove nothing: the cache duration is the limit, or remove `InertiaCacheTags.Table("orders")` yourself. See [Follow EF Core tables](https://inertia-dotnet.temtem.dev/docs/props#follow-ef-core-tables).
 
 ## Count limits and PostgreSQL cursors
 

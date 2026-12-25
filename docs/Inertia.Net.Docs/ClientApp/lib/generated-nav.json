@@ -144,9 +144,14 @@
       "order": 4,
       "headings": [
         {
-          "id": "upgrading-to-1144",
-          "text": "Upgrading to 1.14.4",
+          "id": "upgrading-to-1145",
+          "text": "Upgrading to 1.14.5",
           "depth": 2
+        },
+        {
+          "id": "if-upgrading-from-before-1144",
+          "text": "If upgrading from before 1.14.4",
+          "depth": 3
         },
         {
           "id": "if-upgrading-from-before-1142",
@@ -359,6 +364,11 @@
       "order": 8,
       "headings": [
         {
+          "id": "whats-new-in-inertianet-1145",
+          "text": "What's new in Inertia.Net 1.14.5",
+          "depth": 2
+        },
+        {
           "id": "whats-new-in-inertianet-1140",
           "text": "What's new in Inertia.Net 1.14.0",
           "depth": 2
@@ -501,6 +511,11 @@
         {
           "id": "remove-or-replace-values",
           "text": "Remove or replace values",
+          "depth": 3
+        },
+        {
+          "id": "follow-ef-core-tables",
+          "text": "Follow EF Core tables",
           "depth": 3
         },
         {
@@ -889,6 +904,11 @@
           "depth": 2
         },
         {
+          "id": "send-a-cached-value-with-the-page",
+          "text": "Send a cached value with the page",
+          "depth": 2
+        },
+        {
           "id": "deferred-scroll-props",
           "text": "Deferred scroll props",
           "depth": 2
@@ -1144,6 +1164,11 @@
           "depth": 3
         },
         {
+          "id": "keep-reloads-small",
+          "text": "Keep reloads small",
+          "depth": 2
+        },
+        {
           "id": "who-is-here",
           "text": "Who is here",
           "depth": 2
@@ -1206,6 +1231,41 @@
         {
           "id": "protocol-reference",
           "text": "Protocol reference",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "smaller-reloads",
+      "url": "/docs/smaller-reloads",
+      "title": "Smaller, earlier reloads",
+      "description": "Skip unchanged props, send only the changed rows of a list, and request deferred props before the app's JavaScript has loaded.",
+      "section": "Loading data",
+      "order": 9,
+      "headings": [
+        {
+          "id": "add-the-client-helper",
+          "text": "Add the client helper",
+          "depth": 2
+        },
+        {
+          "id": "skip-unchanged-props",
+          "text": "Skip unchanged props",
+          "depth": 2
+        },
+        {
+          "id": "send-changed-rows",
+          "text": "Send changed rows",
+          "depth": 2
+        },
+        {
+          "id": "when-a-prop-is-sent-whole",
+          "text": "When a prop is sent whole",
+          "depth": 2
+        },
+        {
+          "id": "request-deferred-props-early",
+          "text": "Request deferred props early",
           "depth": 2
         }
       ]
@@ -1821,6 +1881,11 @@
         {
           "id": "how-the-client-checks-it",
           "text": "How the client checks it",
+          "depth": 2
+        },
+        {
+          "id": "keep-old-tabs-updating",
+          "text": "Keep old tabs updating",
           "depth": 2
         },
         {
@@ -2681,6 +2746,11 @@
         {
           "id": "the-root-view-resolves-outside-the-content-root",
           "text": "The root view resolves outside the content root",
+          "depth": 2
+        },
+        {
+          "id": "open-tabs-stop-updating-after-a-deploy",
+          "text": "Open tabs stop updating after a deploy",
           "depth": 2
         },
         {

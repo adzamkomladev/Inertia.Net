@@ -33,6 +33,22 @@ X-Inertia-Location: /users
 X-Inertia-Version: new
 ```
 
+## Keep old tabs updating
+
+The Inertia client reloads the page when a link visit gets the `409`. It ignores the `409` for background requests, so a dashboard that was open during a deploy stops receiving polls, live props and deferred props until someone navigates or reloads. Answer those requests instead:
+
+```csharp
+builder.Services.AddInertia(o => o.AnswerReloadsFromOldVersions = true);
+```
+
+- Partial reloads from an old version run as usual. The response repeats the tab's old version, so its next link visit still gets the `409` and loads the new assets.
+- Full visits and prefetches still get the `409`.
+- If the endpoint now renders another component, the reload gets the `409` too, before any prop loads.
+
+The old JavaScript then receives props from the new server code. Leave the option off, or keep props compatible for one deploy, if a change to a prop's shape could break an open page. `OnVersionChange` runs only when a `409` is sent.
+
+New [starter apps](/docs/first-10-minutes) turn this on.
+
 ## Choosing a version
 
 - **Vite manifest hash (default).** Nothing to configure. A new build changes the manifest and the version.
