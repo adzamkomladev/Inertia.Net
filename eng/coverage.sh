@@ -14,7 +14,7 @@ for project in "$ROOT"/tests/*Tests; do
   dotnet test --project "$project" -c Release --no-build -f net10.0 -- \
     --coverage --coverage-output-format cobertura --coverage-settings "$ROOT/eng/coverage.xml" \
     --coverage-output "$OUT/$name.cobertura.xml" --results-directory "$OUT/$name" >"$OUT/$name.log" 2>&1 \
-    || { echo "$name failed:"; tail -30 "$OUT/$name.log"; exit 1; }
+    || { echo "$name failed:"; grep -aE -A15 'failed\S* Inertia\.' "$OUT/$name.log" || true; tail -30 "$OUT/$name.log"; exit 1; }
 done
 
 python3 - "$OUT" "${MIN:-0}" "${TOP:-20}" <<'PY'
