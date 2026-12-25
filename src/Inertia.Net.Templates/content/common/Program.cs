@@ -70,6 +70,7 @@ builder.Services.AddInertia(o =>
 #else
     o.Vite.PageModule = component => $"ClientApp/pages/{component}.svelte";
 #endif
+    o.AnswerReloadsFromOldVersions = true; // tabs opened before a deploy keep receiving live, polled and deferred props
     o.Vite.PreloadPageImports = true;
     o.Vite.Prefetch = VitePrefetch.Waterfall; // fetch the other pages' chunks once a page has loaded
     o.Vite.StartDevServer = true; // Development only: dotnet watch also runs the package's dev script (Vite) and stops it with the app

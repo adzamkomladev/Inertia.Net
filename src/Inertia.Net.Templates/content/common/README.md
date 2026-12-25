@@ -1,6 +1,6 @@
 # InertiaStarter
 
-An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.4 with an Inertia.js client (`^3.12.0` in `package.json`).
+An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.5 with an Inertia.js client (`^3.12.0` in `package.json`).
 
 ## Run it
 
@@ -109,6 +109,7 @@ MSVC C++ tools on Windows. Every type the app serializes needs source-generated 
 | `ClientApp/pages` | One component per page: `Render("Todos/Index")` renders `ClientApp/pages/Todos/Index` |
 | `ClientApp/lib/inertia-signalr.ts` | The client transport for live props over SignalR (off until you enable it) |
 | `ClientApp/lib/inertia-live-reload.ts` | `liveReload(live, event, { only, reset })`: reloads `Scroll`/`Merge` props, which cannot be live, when an event arrives |
+| `ClientApp/lib/inertia-props.ts` | The client side of `SkipUnchanged()`, `SendChangedRows()` and `o.FetchDeferredPropsEarly`: smaller reloads and earlier deferred props |
 | `ClientApp/types/inertia.d.ts` | Types for the pages, shared props and flash data, rewritten from the C# types when the app starts in Development |
 
 The template disables reflection-based JSON serialization. Use named DTOs and register their source-generated JSON metadata; anonymous values require reflection-enabled serialization.

@@ -231,6 +231,29 @@ app.MapPost("/orders", async (OrderInput input, IInertiaCache cache, Cancellatio
 
 `ClearPropsAsync()` removes every cached prop. `ClearSsrAsync()` removes every cached render. `SetPropAsync` serializes the value the way a prop of that type is serialized, and takes the same `staleFor` and `tags`.
 
+### Follow EF Core tables
+
+With `Inertia.Net.EntityFrameworkCore`, a cached prop can follow the tables its loader reads, so you don't have to remove keys by hand after a write. Turn on tracking for the context, then mark the prop:
+
+```csharp
+builder.Services.AddDbContext<AppDbContext>((sp, options) => options
+    .UseNpgsql(connectionString)
+    .TrackCachedTables(sp.GetRequiredService<IInertiaCache>()));
+
+["orders"] = Prop<AppDbContext, int>((db, ct) => db.Orders.CountAsync(ct))
+    .Cache("order-count", TimeSpan.FromMinutes(5))
+    .TrackTables(),
+```
+
+When EF Core writes to `Orders` with `SaveChanges`, `ExecuteUpdate`, `ExecuteDelete` or raw SQL, every tracked prop that reads `Orders` is removed. Inside a transaction this happens after the commit, and a rollback removes nothing.
+
+- **The tables are learned while the loader runs.** The first load of each `TrackTables()` call in an app instance isn't stored, and neither is a load that reads a table for the first time. A loader that reads no tracked table is never cached, and logs a warning.
+- **Clearing is per table, not per row.** One new order removes every value that reads `Orders`. For a busy table, a [tag](#remove-or-replace-values) such as `user:42` keeps more of the cache.
+- **Each written table costs one tag removal.** With Redis or PostgreSQL that is a round trip per table and save.
+- **Some writes are invisible to EF Core:** other applications, triggers, stored procedures, tables behind a view, tables outside the model, and a transaction committed on the connection itself (`UseTransaction`). The cache duration is the limit for those. You can also remove the table's tag yourself: `await cache.RemoveByTagAsync(InertiaCacheTags.Table("orders"), ct)`.
+
+Add `TrackCachedTables(...)` to every context and process that writes to these tables, including background workers, and share the cache store between them.
+
 ### Refresh cached props
 
 **Stale-while-revalidate.** `staleFor` lets readers use an older value after its fresh duration. A stale hit returns immediately and requests a background refresh. After `duration + staleFor`, a miss waits for the loader again.

@@ -1,0 +1,6 @@
+(async()=>{ const U=process.argv[2]; const b=await (await 0,require('./pw.cjs'))(); 
+for (const keep of [false,true]) { await fetch(`${U}/ctl?v=v1&k=${keep}`); const p=await b.newPage(); const st=[]; let navs=0; p.on('response',r=>{ if(r.url().includes('/list')) st.push(r.status()) }); p.on('framenavigated',()=>navs++)
+ await p.goto(`${U}/list?n=5&change=1`); await p.waitForSelector('#tick'); await p.evaluate(()=>{ window.__router.poll(150,{only:['tick','todos']}) }); await p.waitForTimeout(700); const before=await p.textContent('#tick'); await fetch(`${U}/ctl?v=v2`); await p.waitForTimeout(300); const a=await p.textContent('#tick'); st.length=0; await p.waitForTimeout(1200); const z=await p.textContent('#tick');
+ console.log(`answer-old-version=${keep}: tick before deploy ${before}; after deploy ${a} -> 1.2 s later ${z}; poll statuses after deploy: ${[...new Set(st)].join(',')} x${st.length}; page loads ${navs}`)
+ if (keep) { st.length=0; navs=0; await p.evaluate(()=>window.__router.visit('/list?n=6&change=1')); await p.waitForTimeout(800); console.log(`  then a user visit: statuses ${st.join(',')}, page loads ${navs} (a full load picks up the new assets)`) } await p.close() }
+await b.close() })()

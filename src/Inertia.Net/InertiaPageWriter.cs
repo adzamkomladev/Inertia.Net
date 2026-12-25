@@ -11,6 +11,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.Unicode;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.ObjectPool;
@@ -19,7 +20,7 @@ using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 namespace Inertia.Net;
 
 /// <summary>Writes the page object (protocol §1) into a pooled buffer. Singleton; holds no per-request state.</summary>
-internal sealed partial class InertiaPageWriter
+internal sealed partial class InertiaPageWriter : IDisposable
 {
     private static readonly JavaScriptEncoder HtmlSafeEncoder = CreateHtmlSafeEncoder();
 
@@ -246,6 +247,7 @@ internal sealed partial class InertiaPageWriter
                 // A prewarmed page is done only when its values are stored.
                 deferred: Caching.Deferred is { } deferred && httpContext.Features.Get<InertiaPrewarmFeature>() is null ? deferred : null);
 
+            propsWriter.Held = HeldPropsOf(httpContext, request);
             writer.WriteStartObject();
             writer.WriteString(ComponentName, component);
             writer.WritePropertyName(PropsName);
@@ -263,8 +265,16 @@ internal sealed partial class InertiaPageWriter
                 WriteUrl(writer, httpContext.Request);
             }
 
-            writer.WriteString(VersionName, _versionProvider.GetVersion(httpContext));
+            var version = feature?.OldVersion ?? _versionProvider.GetVersion(httpContext);
+            writer.WriteString(VersionName, version);
             propsWriter.WriteMetadata(pooledEntries, Options.ExposeSharedPropKeys ? sharedCount : 0, defaultShares);
+
+            if (propsWriter.Held?.ResponseTags is { } tags) httpContext.Inertia().PropTags = tags;
+            if (Options.FetchDeferredPropsEarly && !request.IsInertia && HttpMethods.IsGet(httpContext.Request.Method)
+                && propsWriter.DeferredGroups() is { } groups)
+            {
+                httpContext.Inertia().EarlyFetch = new EarlyFetch(component, version, groups);
+            }
 
             if (PreserveBigIntegers)
             {
@@ -322,6 +332,21 @@ internal sealed partial class InertiaPageWriter
             EntryLists.Return(pooledEntries);
         }
     }
+
+    // Null when the client helper did not ask, and where one stored response answers many clients (output caching) or the helper cannot
+    // read the values (big integers).
+    private HeldProps? HeldPropsOf(HttpContext httpContext, InertiaRequest request) =>
+        request.IsInertia && httpContext.Request.Headers[InertiaHeaders.HeldProps] is [{ Length: > 0 } held]
+        && !PreserveBigIntegers && !Options.PreserveBigIntegers
+        && httpContext.Features.Get<IOutputCacheFeature>()?.Context is not ({ AllowCacheStorage: true } or { AllowCacheLookup: true })
+            ? new HeldProps(held, this) : null;
+
+    private SentLists? _sentLists;
+
+    /// <summary>The lists sent lately, for <see cref="InertiaProp.SendChangedRows"/>; made by the first prop that uses it.</summary>
+    internal SentLists SentLists => _sentLists ?? Interlocked.CompareExchange(ref _sentLists, new SentLists(Options.Props.ChangedRowsMaxBytes, TimeProvider), null) ?? _sentLists;
+
+    public void Dispose() => _sentLists?.Dispose();
 
     /// <summary>The current asset version for <paramref name="httpContext"/>.</summary>
     internal string Version(HttpContext httpContext) => _versionProvider.GetVersion(httpContext);
@@ -1139,6 +1164,9 @@ internal sealed partial class InertiaPageWriter
     {
         var caching = prop.Caching!;
         var retry = false;
+        // The first load shows which tables the value depends on. It is not stored, so there is nothing for others to wait for.
+        if (prop.Tables is { } tables && !tables.Covers(caching))
+            return (await LoadAndStoreAsync(prop, services, null, stores, checkStore: false, cancellationToken)).Value;
         if (!Caching.TryBeginFill(caching.StoreKey, caching.Tags, out var completion))
         {
             var shared = await Metrics.WaitAsync(completion.Task, "prop", cancellationToken);
@@ -1156,6 +1184,8 @@ internal sealed partial class InertiaPageWriter
                 cancellationToken.ThrowIfCancellationRequested();
                 if (shared is not null && caching.Accepts(shared.Length) && CacheEntry.TryReadProp(shared, TimeProvider.GetUtcNow().ToUnixTimeMilliseconds(), out var recovered)) return recovered with { Source = PropSource.Joined };
                 if (await Caching.GetPropAsync(caching, cancellationToken, Metrics, Options.Mount) is { } stored) return stored;
+                if (prop.Tables is not null) // the shared loads read a new table, so neither was stored
+                    return (await LoadAndStoreAsync(prop, services, null, stores, checkStore: false, cancellationToken)).Value;
                 var failure = new InvalidOperationException("The shared prop fill and its replacement produced no value.");
                 return prop.ShouldRescue ? new RescuedCachedProp(failure) : throw failure;
             }
@@ -1181,6 +1211,9 @@ internal sealed partial class InertiaPageWriter
         }
     }
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The prop cached under '{Key}' tracks tables, but its loader read none that is tracked, so it is not cached. Call TrackCachedTables() on the DbContext options, or drop TrackTables().")]
+    private static partial void LogNoTables(ILogger logger, string key);
+
     // Only a claimed fill hands its store off: a retry without a claim stores before it returns, so a later prop of the same page with
     // the same key reads its value.
     private async ValueTask<(object? Value, bool HandedOff)> LoadAndStoreAsync(InertiaProp prop, IServiceProvider? services,
@@ -1202,6 +1235,12 @@ internal sealed partial class InertiaPageWriter
         }
 
         var entry = CreateCacheEntry(prop.ValueType, value, PropsWriter.ScrollOf(prop, value), caching, caching.Key, out var stored);
+        if (prop.Tables is { } tables && !tables.Covers(caching))
+        {
+            if (!tables.Any && Interlocked.Exchange(ref tables.Warned, 1) == 0) LogNoTables(Logger, caching.Key);
+            return (stored, false);
+        }
+
         if (!caching.Accepts(entry.Length))
         {
             Metrics.Store(InertiaCacheEntryKind.Prop, "policy", "attempt");

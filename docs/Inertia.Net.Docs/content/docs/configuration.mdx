@@ -30,6 +30,8 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `ConvertExternalRedirects` | `true` | Turn an Inertia redirect to another origin into `409` + `X-Inertia-Location`. |
 | `DefaultCacheControl` | `"no-cache, private"` | The `Cache-Control` of page responses that set none, so a proxy or CDN never applies a lifetime of its own to one visitor's page. A header you set wins, and pages the output cache may store are left alone. `null` sends no header. |
 | `UrlResolver` | `null` | `Func<HttpContext, string>`: the page `url`. |
+| `AnswerReloadsFromOldVersions` | `false` | Answer partial reloads from pages opened before a deploy instead of sending a `409` that the client ignores. See [Asset versioning](/docs/asset-versioning#keep-old-tabs-updating). |
+| `FetchDeferredPropsEarly` | `false` | Request deferred props from an inline script on the first visit. Needs the `inertia-props.ts` client file. See [Smaller, earlier reloads](/docs/smaller-reloads#request-deferred-props-early). |
 | `OnVersionChange` | `null` | `Func<HttpContext, Task>` run after a stale version got its `409`, to log, count or change the response. |
 | `OnEmptyResponse` | `null` | `Func<HttpContext, Task>` that replaces the redirect back after an empty 200 to an Inertia request. |
 | `RequestTooLargeErrorKey` / `RequestTooLargeMessage` | `"upload"` / `"The upload is too large."` | A `413` becomes a redirect back with this error (a `422` for `useHttp` and Precognition). `null` keeps the 413. |
@@ -119,6 +121,7 @@ To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr(
 | `CacheMaxEntries` / `CacheAccountForOverhead` | `null` / `false` | Cap private entries and optionally charge estimated key, entry and tag costs. Both require `CacheMaxBytes`. |
 | `ShareCacheRecovery` | `false` | Share one retry after a failed prop fill. Waiters can fail or use rescue values together. |
 | `ReuseCachedIntegerJson` | `false` | Reuse matching integer conversions for privately owned memory or local cache entries. |
+| `ChangedRowsMaxBytes` | `16777216` | Memory per app instance for the lists that `.SendChangedRows()` compares with. Must be positive. |
 | `SkipUnrequestedSharedFactories` | `false` | On a partial reload, skip the shared factories whose key is not requested. |
 
 ## `o.State`: `InertiaStateOptions`

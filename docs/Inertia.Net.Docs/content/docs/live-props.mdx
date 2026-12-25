@@ -370,7 +370,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.14.4
+dotnet add package Inertia.Net.Live.Sse --version 1.14.5
 ```
 
 ```csharp
@@ -472,6 +472,10 @@ builder.Services.AddDbContext<AppDb>((sp, options) => options
 ```
 
 Each event goes out without values, once per save or transaction, and only after the commit. A rollback publishes nothing. `ExecuteUpdate`, `ExecuteDelete` and raw SQL don't go through `SaveChanges`, so publish for those yourself. The event is sent just after the commit, so a crash in between loses it. Use the PostgreSQL transaction above when that matters.
+
+## Keep reloads small
+
+An event without values makes every open page reload the prop. Add [`.SkipUnchanged()` or `.SendChangedRows()`](/docs/smaller-reloads) to send only what differs from the value the browser holds.
 
 ## Who is here
 

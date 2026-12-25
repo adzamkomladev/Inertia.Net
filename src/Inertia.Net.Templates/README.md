@@ -1,9 +1,9 @@
 # Inertia.Net.Templates
 
-`dotnet new` templates for ASP.NET Core apps with [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.4 and [Inertia.js](https://inertiajs.com) 3.12.0. The starter references NuGet packages at `1.14.4` and requests `^3.12.0` for the chosen client adapter.
+`dotnet new` templates for ASP.NET Core apps with [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.5 and [Inertia.js](https://inertiajs.com) 3.12.0. The starter references NuGet packages at `1.14.5` and requests `^3.12.0` for the chosen client adapter.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.4
+dotnet new install Inertia.Net.Templates@1.14.5
 dotnet new inertia -n MyApp                       # React (default)
 cd MyApp
 npm install
@@ -46,6 +46,10 @@ For [live props](https://inertia-dotnet.temtem.dev/docs/live-props) the app ship
 and uncomment `live: signalr()` in `ClientApp/app`. For Server-Sent Events from one app instance (`ClientApp/lib/inertia-sse.ts`),
 add `Inertia.Net.Live.Sse`, call `AddInertiaLive().AddSse()` and `MapInertiaLiveSse()`, and use `live: sse()` instead. `ClientApp/lib/inertia-live-reload.ts` reloads `Scroll` and `Merge` props, which cannot be live,
 when an event arrives.
+
+`ClientApp/lib/inertia-props.ts` is set up in `ClientApp/app`, so `.SkipUnchanged()`, `.SendChangedRows()` and `o.FetchDeferredPropsEarly`
+([smaller, earlier reloads](https://inertia-dotnet.temtem.dev/docs/smaller-reloads)) work without more client code. The app also sets
+`o.AnswerReloadsFromOldVersions`, so tabs opened before a deploy keep updating.
 
 With `--auth` the app also has cookie sign-in: a `/login` page (demo@example.com / password, in Development only) whose form checks fields with
 Precognition, a protected `/dashboard`, logout, the signed-in user shared as `auth.user`, and a sign-in rate limit that sends the

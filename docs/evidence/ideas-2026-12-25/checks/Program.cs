@@ -1,0 +1,13 @@
+using System.Diagnostics; using System.IO.Compression; using System.Security.Cryptography; using System.Text.Json; using Inertia.Net; using static Inertia.Net.Inertia;
+var b=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Production"}); b.Logging.ClearProviders(); b.WebHost.UseUrls("http://127.0.0.1:5641"); b.Services.AddInertia(o=>o.Version="v1"); var app=b.Build(); app.UseInertia(); int loads=0;
+app.MapGet("/d",()=>Render("D",new InertiaProps{["stats"]=Defer(async ct=>{Interlocked.Increment(ref loads);await Task.Yield();return new{total=1};}).Cache("stats",TimeSpan.FromMinutes(5))}));
+app.MapGet("/skew",()=>Render("D",new InertiaProps{["n"]=Prop(()=>1)}));
+await app.StartAsync(); using var h=new HttpClient();
+async Task<string> G(string u,params string[] hd){var m=new HttpRequestMessage(HttpMethod.Get,"http://127.0.0.1:5641"+u);m.Headers.Add("X-Inertia","true");for(int i=0;i<hd.Length;i+=2)m.Headers.TryAddWithoutValidation(hd[i],hd[i+1]);using var r=await h.SendAsync(m);return (int)r.StatusCode+" "+await r.Content.ReadAsStringAsync();}
+string[] v=["X-Inertia-Version","v1"],p=[..v,"X-Inertia-Partial-Component","D","X-Inertia-Partial-Data","stats"];
+Console.WriteLine("cold visit   "+await G("/d",v)); Console.WriteLine("deferred req "+await G("/d",p)); Console.WriteLine("warm visit   "+await G("/d",v)); Console.WriteLine("loads "+loads);
+Console.WriteLine("old version, partial: "+await G("/skew","X-Inertia-Version","v0","X-Inertia-Partial-Component","D","X-Inertia-Partial-Data","n"));
+var W="ship review invoice budget draft renew call plan audit migrate".Split(' '); var R=new Random(1); var rows=Enumerable.Range(0,1000).Select(i=>new{id=i,title=W[R.Next(10)]+" "+R.Next(9999),assignee=W[R.Next(10)],status=R.Next(2)==0?"open":"done",due=DateTime.UnixEpoch.AddMinutes(R.Next()),notes=string.Join(' ',Enumerable.Range(0,8).Select(_=>W[R.Next(10)]))}).ToArray(); var parts=rows.Select(r=>JsonSerializer.SerializeToUtf8Bytes(r)).ToArray(); var all=JsonSerializer.SerializeToUtf8Bytes(rows);
+var hash=new byte[32]; var outb=new byte[all.Length*2]; double Best(Action a){for(int i=0;i<600;i++)a(); var t=new double[9]; for(int k=0;k<9;k++){var s=Stopwatch.GetTimestamp();for(int i=0;i<60;i++)a();t[k]=Stopwatch.GetElapsedTime(s).TotalMicroseconds/60;} Array.Sort(t); return t[4];}
+Console.WriteLine($"1000 rows, {all.Length} B: serialize {Best(()=>JsonSerializer.SerializeToUtf8Bytes(rows)):F0} us; SHA-256 whole value {Best(()=>SHA256.HashData(all,hash)):F0} us; SHA-256 per row {Best(()=>{foreach(var x in parts)SHA256.HashData(x,hash);}):F0} us; Brotli fastest {Best(()=>BrotliEncoder.TryCompress(all,outb,out _,1,22)):F0} us");
+await app.StopAsync();

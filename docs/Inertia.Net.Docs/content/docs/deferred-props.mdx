@@ -111,6 +111,20 @@ A deferred prop can also be merged, once or rescued:
 
 The metadata combines: `deferredProps` lists the group, `mergeProps` lists the path, and `onceProps` records the key.
 
+## Send a cached value with the page
+
+A deferred prop with [`.Cache(...)`](/docs/props#cached-props) still takes a second request, even when its value is ready. Add `.SendWhenCached()` to skip that request:
+
+```csharp
+["stats"] = Defer(ct => reports.StatsAsync(ct))
+    .Cache("stats", TimeSpan.FromMinutes(5), staleFor: TimeSpan.FromHours(1))
+    .SendWhenCached(),
+```
+
+With a cached value, `stats` arrives with the page and the fallback never shows. A stale value counts, and is refreshed after the response. Without one, the prop is deferred and the page doesn't wait for the loader. The lookup runs before the page is sent, so with Redis or PostgreSQL it adds a store read. Call it after `Defer()` and `Cache()`.
+
+To shorten the wait when nothing is cached, [request deferred props early](/docs/smaller-reloads#request-deferred-props-early).
+
 ## Deferred scroll props
 
 A deferred `Scroll(...)` prop reports `"posts.data"`, the same as a resolved one. This deliberately fixes a quirk in inertia-laravel:

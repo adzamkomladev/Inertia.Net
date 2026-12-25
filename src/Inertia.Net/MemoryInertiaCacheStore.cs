@@ -294,7 +294,7 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
     private readonly record struct PropKey(string Key);
 
     // MemoryCacheOptions.Clock takes the older ISystemClock; this lets tests move the cache's time with a FakeTimeProvider.
-    private sealed class CacheClock(TimeProvider time) : Microsoft.Extensions.Internal.ISystemClock
+    internal sealed class CacheClock(TimeProvider time) : Microsoft.Extensions.Internal.ISystemClock
     {
         public DateTimeOffset UtcNow => time.GetUtcNow();
     }

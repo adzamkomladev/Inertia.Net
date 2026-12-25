@@ -199,6 +199,7 @@ Keep pages well under a megabyte:
 - defer slow data with [`Defer`](/docs/deferred-props)
 - load on demand with [`Optional`](/docs/props#the-prop-factories)
 - use a [partial reload](/docs/partial-reloads) for refresh buttons and filters
+- [skip unchanged props and rows](/docs/smaller-reloads) on pages that poll or use live props
 
 On the first visit the page JSON sits in a `<script>` element, and by default `<`, `>`, `&`, quotes, `+` and `/` are written as six-byte `\uXXXX` escapes. `o.CompactHtmlPageJson = true` escapes only `<`, which is enough to keep the script element closed; a page with many URLs or quotes gets up to a third smaller and cheaper to write. Leave it off if a custom root view puts the page JSON in an HTML attribute.
 

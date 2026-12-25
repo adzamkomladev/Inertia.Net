@@ -80,6 +80,15 @@ public abstract partial class InertiaProp
         return this;
     }
 
+    // The same prop, cached under the tags of the tables its loader is known to read.
+    internal InertiaProp WithTableTags()
+    {
+        if (Tables is not { } tables) return this;
+        var copy = (InertiaProp)MemberwiseClone();
+        copy.Caching = tables.Tag(Caching!);
+        return copy;
+    }
+
     internal InertiaProp WithResolvedCache(PropCaching.Factory factory)
     {
         var copy = (InertiaProp)MemberwiseClone();
@@ -110,9 +119,14 @@ internal sealed partial class PropsWriter
 
     private InertiaProp ResolveKey(InertiaProp prop)
     {
-        if (prop.Caching is not PropCaching.Factory factory) return prop;
+        if (prop.Caching is not PropCaching.Factory && prop.Tables is null) return prop;
         _resolvedKeys ??= new(ReferenceEqualityComparer.Instance);
-        if (!_resolvedKeys.TryGetValue(prop, out var copy)) _resolvedKeys.Add(prop, copy = prop.WithResolvedCache(factory));
+        if (!_resolvedKeys.TryGetValue(prop, out var copy))
+        {
+            copy = prop.Caching is PropCaching.Factory factory ? prop.WithResolvedCache(factory) : prop;
+            _resolvedKeys.Add(prop, copy = copy.WithTableTags());
+        }
+
         return copy;
     }
 }

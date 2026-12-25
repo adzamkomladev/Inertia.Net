@@ -6,7 +6,7 @@ the database you already have. It can publish inside your transaction, so client
 Native AOT compatible.
 
 ```sh
-dotnet add package Inertia.Net.Postgres --version 1.14.4
+dotnet add package Inertia.Net.Postgres --version 1.14.5
 ```
 
 ## Cache store

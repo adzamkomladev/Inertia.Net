@@ -5,9 +5,16 @@ section: Get started
 order: 8
 ---
 
-**Inertia.Net 1.14.4** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
+**Inertia.Net 1.14.5** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
 
 Starting a new app? Follow the [first 10 minutes](/docs/first-10-minutes). Adding Inertia to an existing app? Choose the [server packages](/docs/installation), follow the [quick start](/docs/quick-start) and connect [your client](/docs/client-setup).
+
+## What's new in Inertia.Net 1.14.5
+
+- **After a deploy:** [keep open tabs updating](/docs/asset-versioning#keep-old-tabs-updating) instead of freezing their polls and live props.
+- **Reloads:** [skip unchanged props and send only changed rows](/docs/smaller-reloads).
+- **Deferred props:** [send a cached value with the page](/docs/deferred-props#send-a-cached-value-with-the-page) or [request the data before the JavaScript has loaded](/docs/smaller-reloads#request-deferred-props-early).
+- **EF Core:** [clear cached props when a table they read changes](/docs/props#follow-ef-core-tables).
 
 ## What's new in Inertia.Net 1.14.0
 
@@ -36,6 +43,7 @@ Starting a new app? Follow the [first 10 minutes](/docs/first-10-minutes). Addin
 | Run independent queries together, limit a slow call or tolerate a missing widget | [Parallel loaders, timeouts and rescue](/docs/props#resolution-order) | During prop resolution. Give concurrent EF queries separate contexts. |
 | Send account details and permissions across pages | [Shared data, lazy shares and abilities](/docs/shared-data) | Globally, for one request or for a route group. Enforce permissions on the server too. |
 | Reuse data that the browser already has | [Once props](/docs/once-props) | Until the key expires or a reload explicitly asks for it. |
+| Poll or push a value that rarely changes, or a long list | [Smaller reloads](/docs/smaller-reloads) | The loader runs on every reload. Unchanged values and rows are not sent. |
 | Reuse expensive data on the server | [Cached props](/docs/props#cached-props) | On a miss. Scope the key to everyone allowed to see the same value. |
 | Update part of an object or append, prepend, match or reset items | [Merge props](/docs/merging-props) | The client combines new values with existing ones. |
 | Load a feed in both directions | [Infinite scroll](/docs/infinite-scroll) and [pagination](/docs/pagination) | Fetch numbered or cursor pages with EF Core, MongoDB or your own query. |

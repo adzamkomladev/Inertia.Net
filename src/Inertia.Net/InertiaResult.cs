@@ -187,6 +187,12 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
         var started = metrics?.PageDurationEnabled == true ? Stopwatch.GetTimestamp() : 0;
         var request = new InertiaRequest(httpContext.Request.Headers);
         var response = httpContext.Response;
+        if (httpContext.Features.Get<InertiaFeature>()?.OldVersion is not null && !string.Equals(request.PartialComponent, component, StringComparison.Ordinal))
+        {
+            await InertiaMiddleware.RejectVersionAsync(httpContext, pageWriter); // the old JavaScript may not have this page
+            return;
+        }
+
         pageWriter.Pages?.EnsureExists(component);
         using var activity = InertiaDiagnostics.ActivitySource.StartActivity("inertia.render");
         activity?.SetTag("inertia.component", component);
@@ -217,6 +223,12 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
         if (request.IsInertia)
         {
             response.Headers[InertiaHeaders.Inertia] = "true";
+            if (httpContext.Features.Get<InertiaFeature>()?.PropTags is { } tags)
+            {
+                response.Headers[InertiaHeaders.PropTags] = tags;
+                InertiaHeaders.AppendVary(response.Headers, InertiaHeaders.HeldProps);
+            }
+
             response.ContentType = "application/json; charset=utf-8";
             response.ContentLength = page.WrittenMemory.Length;
             SetCacheControl(httpContext, pageWriter.Options);

@@ -11,7 +11,8 @@ namespace Inertia.Net;
 /// <summary>
 /// The Inertia protocol middleware (protocol §3):
 /// <list type="number">
-/// <item>An Inertia GET with a stale <c>X-Inertia-Version</c> gets a 409 with <c>X-Inertia-Location</c> (the request's path and query) before the handler runs; the stored state is kept.</item>
+/// <item>An Inertia GET with a stale <c>X-Inertia-Version</c> gets a 409 with <c>X-Inertia-Location</c> (the request's path and query) before the handler runs; the stored state is kept.
+/// With <see cref="InertiaOptions.AnswerReloadsFromOldVersions"/>, a partial reload runs instead.</item>
 /// <item>The stored flash/errors/history flags are loaded into <see cref="InertiaFeature"/> (and consumed), except for live transport requests and prefetches,
 /// which render without them and leave them stored for the visit.</item>
 /// <item>After the handler, an Inertia request answered with an empty 200 is redirected back (or handed to <see cref="InertiaOptions.OnEmptyResponse"/>).</item>
@@ -65,15 +66,13 @@ internal sealed class InertiaMiddleware
 
         if (isInertia && HttpMethods.IsGet(request.Method) && !_versionProvider.Matches(httpContext))
         {
-            // The page's variation: a shared cache must not answer a current client with this 409, or a stale one with a cached page.
-            InertiaHeaders.AppendPageVary(response.Headers);
-            response.StatusCode = StatusCodes.Status409Conflict;
-            // Relative, so a wrong Host or an unforwarded scheme never reaches the client. "//host" would be read as another origin.
-            var location = request.GetEncodedPathAndQuery();
-            response.Headers[InertiaHeaders.Location] = location.StartsWith("//", StringComparison.Ordinal) ? request.GetEncodedUrl() : location;
-            response.Headers[InertiaHeaders.Version] = _versionProvider.GetVersion(httpContext);
-            if (_pageWriter.Options.OnVersionChange is { } onVersionChange) await onVersionChange(httpContext);
-            return;
+            if (!_pageWriter.Options.AnswerReloadsFromOldVersions || OldVersionOfReload(request) is not { } oldVersion)
+            {
+                await RejectVersionAsync(httpContext, _pageWriter);
+                return;
+            }
+
+            httpContext.Inertia().OldVersion = oldVersion; // the result still rejects a component the client did not name
         }
 
         // A prefetch is not the visit: it must leave pending flash and errors for the visit that follows (inertia-laravel #933).
@@ -189,6 +188,26 @@ internal sealed class InertiaMiddleware
         {
             await _devTools.CompleteAsync(httpContext, capture, failed);
         }
+    }
+
+    // The version of a partial reload that is not a prefetch; null for any other request, or without a version to give back.
+    private static string? OldVersionOfReload(HttpRequest request) =>
+        !IsPrefetch(request) && !string.IsNullOrEmpty(request.Headers[InertiaHeaders.PartialComponent])
+        && request.Headers[InertiaHeaders.Version] is [{ Length: > 0 } version] ? version : null;
+
+    /// <summary>The 409 for a client whose assets are out of date.</summary>
+    internal static async Task RejectVersionAsync(HttpContext httpContext, InertiaPageWriter pageWriter)
+    {
+        var request = httpContext.Request;
+        var response = httpContext.Response;
+        // The page's variation: a shared cache must not answer a current client with this 409, or a stale one with a cached page.
+        InertiaHeaders.AppendPageVary(response.Headers);
+        response.StatusCode = StatusCodes.Status409Conflict;
+        // Relative, so a wrong Host or an unforwarded scheme never reaches the client. "//host" would be read as another origin.
+        var location = request.GetEncodedPathAndQuery();
+        response.Headers[InertiaHeaders.Location] = location.StartsWith("//", StringComparison.Ordinal) ? request.GetEncodedUrl() : location;
+        response.Headers[InertiaHeaders.Version] = pageWriter.Version(httpContext);
+        if (pageWriter.Options.OnVersionChange is { } onVersionChange) await onVersionChange(httpContext);
     }
 
     private bool CanReportTooLarge(HttpContext httpContext) =>

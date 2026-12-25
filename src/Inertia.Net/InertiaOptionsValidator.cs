@@ -12,6 +12,7 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
         Check(options.Pagination.MaxPerPage < int.MaxValue, "Pagination.MaxPerPage must be less than Int32.MaxValue to allow over-fetching.");
         Check(options.Pagination.MaxPage is null or > 0, "Pagination.MaxPage must be positive.");
         Check(options.Props.MaxConcurrency > 0, "Props.MaxConcurrency must be positive.");
+        Check(options.Props.ChangedRowsMaxBytes > 0, "Props.ChangedRowsMaxBytes must be positive.");
         Check(options.Props.CacheMaxBytes is null or > 0, "Props.CacheMaxBytes must be positive.");
         Check(options.Props.CacheMaxEntries is null or > 0, "Props.CacheMaxEntries must be positive.");
         Check(options.Props.CacheMaxBytes.HasValue || (options.Props.CacheMaxEntries is null && !options.Props.CacheAccountForOverhead),

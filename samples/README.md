@@ -1,6 +1,6 @@
 # Samples and the shared sample contract
 
-The samples reference the adapter projects in this checkout. The latest published adapter is **Inertia.Net 1.14.4**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
+The samples reference the adapter projects in this checkout. The latest published adapter is **Inertia.Net 1.14.5**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
 
 | Sample | Backend | Client | Backend port | Vite dev port |
 |---|---|---|---|---|
@@ -19,7 +19,7 @@ The QuickJS sample builds its browser assets and `ssr/embedded.js` with one Vite
 To generate a separate V8 app on Linux x64 (glibc 2.39+) or Windows x64 or arm64, run these commands in an empty directory:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.4
+dotnet new install Inertia.Net.Templates@1.14.5
 dotnet new inertia --ssr-engine v8 --framework react
 ```
 
@@ -54,6 +54,10 @@ The layout (used by every page) shows:
 | `GET /feed` | `Feed/Index` | `posts`: a `Scroll` prop (wrapper key `data`), 10 items per page, 5 pages, page number in query `page`. Rendered with `<InfiniteScroll data="posts">`; every item `data-testid="post"`. Items must be tall enough (about 160 px) that 10 of them overflow a normal viewport. |
 
 All samples enable `o.State.RememberPreviousUrl = true`. The shared `specs/back.spec.ts` test applies a `no-referrer` policy and verifies that invalid contact submissions return to the form with its input and errors intact.
+
+All samples call `setupInertiaProps()` (`ClientApp/lib/inertia-props.ts`, the same file as in the templates) and set `o.FetchDeferredPropsEarly` and
+`o.AnswerReloadsFromOldVersions`. `specs/props.spec.ts` checks them on `GET /__e2e/props` (`PropsRegression`): the live posts as a
+`SendChangedRows()` prop in `data-testid="held-row"` rows, a `data-testid="reload-rows"` button and a deferred `data-testid="early-stats"`.
 
 ## Pagination
 

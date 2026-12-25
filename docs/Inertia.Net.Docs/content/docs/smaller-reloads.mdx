@@ -1,0 +1,88 @@
+---
+title: Smaller, earlier reloads
+description: Skip unchanged props, send only the changed rows of a list, and request deferred props before the app's JavaScript has loaded.
+section: Loading data
+order: 9
+---
+
+A poll or a [live prop](/docs/live-props) often reloads a value that hasn't changed, or a list where one row did. The features on this page keep that data off the wire. Each one is opt-in, and pages receive complete props as before.
+
+| I want to… | Use |
+|---|---|
+| Send nothing when a reloaded value is the same | [`.SkipUnchanged()`](#skip-unchanged-props) |
+| Send only the rows that changed | [`.SendChangedRows()`](#send-changed-rows) |
+| Request deferred props while the JavaScript is still loading | [`o.FetchDeferredPropsEarly`](#request-deferred-props-early) |
+| Send a deferred prop with the page when it is cached | [`.SendWhenCached()`](/docs/deferred-props#send-a-cached-value-with-the-page) |
+
+## Add the client helper
+
+The first three need a small client file. New starters include it. In an existing app, copy [`inertia-props.ts`](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/Inertia.Net.Templates/content/common/ClientApp/lib/inertia-props.ts) to `ClientApp/lib` and call it once, before `createInertiaApp`:
+
+```ts
+import { createInertiaApp } from '@inertiajs/react' // or vue3, svelte
+import { setupInertiaProps } from './lib/inertia-props'
+
+setupInertiaProps()
+
+createInertiaApp({ /* ... */ })
+```
+
+The file is the same for React, Vue and Svelte. It wraps Inertia's HTTP client, so if you set your own client with `http.setClient(...)`, do that first. Don't also pass `http` to `createInertiaApp`, because that replaces the wrapped client.
+
+Without the helper, `.SkipUnchanged()` and `.SendChangedRows()` send the whole value, so older tabs and other clients keep working.
+
+## Skip unchanged props
+
+```csharp
+["stats"] = Live(ct => reports.StatsAsync(ct), ReportEvents.Updated).SkipUnchanged(),
+["user"] = Prop(ct => users.FindAsync(id, ct)).Cache($"user:{id}", TimeSpan.FromMinutes(1)).SkipUnchanged(),
+```
+
+The browser tells the server which values it holds by sending a short fingerprint of each one. If a reload produces the same value, the server leaves it out and the helper puts back the one it has. The loader still runs, so combine it with [`.Cache(...)`](/docs/props#cached-props) when the query is the expensive part.
+
+The helper starts remembering values with the first Inertia response that contains them. After a first visit in HTML, the first reload sends the value and later ones can skip it.
+
+## Send changed rows
+
+```csharp
+["orders"] = Live(ct => orders.OpenAsync(ct), OrderEvents.Changed).SendChangedRows(),
+```
+
+This does everything `.SkipUnchanged()` does. When part of a list changed, the server also compares it with the list the browser holds and sends the new and changed rows, plus where every row goes. Added, edited, removed and moved rows all work, and rows need no ID.
+
+To compare, each app instance keeps the lists it sent lately in memory, for up to five minutes since they were last used and within `o.Props.ChangedRowsMaxBytes` (16 MiB by default). The list is sent whole when:
+
+- this instance no longer has the old list, or another instance sent it;
+- more than about half of it changed;
+- it is larger than a quarter of the budget.
+
+Several instances work without sticky sessions, but save the most when a browser keeps reaching the same one.
+
+## When a prop is sent whole
+
+Both features apply to reloads of a complete top-level prop. They never apply to:
+
+- full visits, a `reset`, or a reload of part of the value such as `only: ['user.name']`;
+- nested props, or values that contain other props;
+- [merge](/docs/merging-props) and [scroll](/docs/infinite-scroll) props, where adding them throws;
+- [output-cached](/docs/deploying#output-caching) endpoints, where one stored response answers every browser;
+- pages that [preserve big integers](/docs/props#large-integer-ids).
+
+<Callout type="warning" title="Don't change props in place">
+The helper hands back the object it holds. Code that edits a prop directly, such as `props.orders.push(...)`, would also edit that copy. Copy the value first.
+</Callout>
+
+## Request deferred props early
+
+[Deferred props](/docs/deferred-props) are normally requested once the app has downloaded, started and mounted. This option requests them as soon as the browser reads the first lines of the HTML:
+
+```csharp
+builder.Services.AddInertia(o => o.FetchDeferredPropsEarly = true);
+```
+
+The page gets a small inline script, with your [CSP nonce](/docs/vite-integration), before the first head or Vite tag. The helper hands its responses to Inertia when the app asks for the same groups. A request that failed, or an answer that isn't a normal page, is requested again as usual.
+
+- **Set up the helper first.** Without it, nothing picks up the early responses and every group is requested twice.
+- **It helps most with a slow connection or a large bundle.** The server gets the same requests, only sooner. If the deferred query is slower than loading the JavaScript, the page still waits for the query.
+- **It only affects first visits in HTML.** Link visits already have the JavaScript running.
+- **Custom root views:** the script is written by `@inertiaHead`, `@vite` or `@viteReactRefresh`, or the matching Razor tag helpers. A root view that uses none of them doesn't get it.

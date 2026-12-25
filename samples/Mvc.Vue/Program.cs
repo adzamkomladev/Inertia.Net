@@ -27,6 +27,8 @@ builder.Services.AddInertia(o =>
     o.State.RememberPreviousUrl = true;
     o.Share("appName", "Inertia.Net Sample");
     o.Head.TitleTemplate = "{0} - Inertia.Net Sample"; // Render(...).WithHead(h => h.Title("Users"))
+    o.AnswerReloadsFromOldVersions = true; // tabs opened before a deploy keep receiving live, polled and deferred props
+    o.FetchDeferredPropsEarly = true; // needs setupInertiaProps() in ClientApp/app
     o.VersionResolver = _ => AppState.Version; // null: fall back to the hash of the Vite manifest
     o.Vite.PageModule = component => $"ClientApp/pages/{component}.vue";
     o.Vite.PreloadPageImports = true;
@@ -171,6 +173,11 @@ if (e2e)
         AppState.IncrementUnread();
         await live.PublishAsync(SampleEvents.InboxChanged);
     }).DisableAntiforgery();
+    app.MapGet("/__e2e/props", () => Render("PropsRegression", new InertiaProps
+    {
+        ["rows"] = Prop(AppState.LivePosts).SendChangedRows(),
+        ["stats"] = Defer(() => new Stats(AppState.Users.Count)),
+    }));
     app.MapGet("/__e2e/array", () => Render("ArrayRegression", new InertiaProps
     {
         ["rows"] = new List<DeferredRow>

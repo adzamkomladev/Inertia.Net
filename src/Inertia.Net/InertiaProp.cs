@@ -41,6 +41,10 @@ public abstract partial class InertiaProp
     internal List<string>? MatchOnKeys { get => _extras?.MatchOnKeys; set => More.MatchOnKeys = value; }
     internal string? ScrollWrapper { get => _extras?.ScrollWrapper; set => More.ScrollWrapper = value; }
     internal ScrollMetadata? ScrollMetadata { get => _extras?.ScrollMetadata; set => More.ScrollMetadata = value; }
+    internal bool IsSentWhenCached => _extras?.SentWhenCached ?? false;
+    internal bool SkipsUnchanged => _extras?.SkipsUnchanged ?? false;
+    internal bool SendsChangedRows => _extras?.SendsChangedRows ?? false;
+    internal TableReads? Tables { get => _extras?.Tables; set => More.Tables = value; }
     internal long TimeoutTicks { get => _extras?.TimeoutTicks ?? 0; set => More.TimeoutTicks = value; } // 0 for none
 
     private sealed class Extras
@@ -58,6 +62,10 @@ public abstract partial class InertiaProp
         public string? ScrollWrapper;
         public ScrollMetadata? ScrollMetadata;
         public long TimeoutTicks;
+        public bool SentWhenCached;
+        public bool SkipsUnchanged;
+        public bool SendsChangedRows;
+        public TableReads? Tables;
     }
 
     // Set once any prop is marked Parallel(): until then no render pays for the planning walk.
@@ -82,7 +90,16 @@ public abstract partial class InertiaProp
 
     /// <summary>Returns the constant value or runs the loader; <paramref name="services"/> is the scope a scoped loader resolves from.</summary>
     internal ValueTask<object?> ResolveAsync(IServiceProvider? services, CancellationToken cancellationToken) =>
+        Tables is { } tables ? ResolveTrackedAsync(tables, services, cancellationToken) : ResolveTimedAsync(services, cancellationToken);
+
+    private ValueTask<object?> ResolveTimedAsync(IServiceProvider? services, CancellationToken cancellationToken) =>
         TimeoutTicks == 0 ? ResolveCoreAsync(services, cancellationToken) : ResolveWithTimeoutAsync(services, cancellationToken);
+
+    private async ValueTask<object?> ResolveTrackedAsync(TableReads tables, IServiceProvider? services, CancellationToken cancellationToken)
+    {
+        TableReads.Current.Value = tables; // for this loader only: an async method restores the caller's value when it returns
+        return await ResolveTimedAsync(services, cancellationToken);
+    }
 
     private protected abstract ValueTask<object?> ResolveCoreAsync(IServiceProvider? services, CancellationToken cancellationToken);
 
@@ -170,7 +187,7 @@ public abstract partial class InertiaProp
     /// <summary>Deep merges the value into the client's existing value.</summary>
     public InertiaProp DeepMerge()
     {
-        ThrowIfLive();
+        ThrowIfNotMergeable();
         IsMerge = true;
         IsDeepMerge = true;
         return this;
@@ -180,7 +197,7 @@ public abstract partial class InertiaProp
     public InertiaProp MatchOn(params string[] keys)
     {
         ArgumentNullException.ThrowIfNull(keys);
-        ThrowIfLive();
+        ThrowIfNotMergeable();
         IsMerge = true;
         (MatchOnKeys ??= []).AddRange(keys);
         return this;
@@ -296,6 +313,52 @@ public abstract partial class InertiaProp
         return More.Refresh ??= new();
     }
 
+    /// <summary>
+    /// Sends a deferred prop with the page when its value is already cached, instead of leaving it for a second request; a stale value counts and
+    /// is refreshed as usual. Without a cached value the prop is deferred. Call after <see cref="Defer"/> and <c>Cache()</c>:
+    /// <c>Defer(LoadStats).Cache("stats", TimeSpan.FromMinutes(5)).SendWhenCached()</c>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The prop is not deferred, or not cached.</exception>
+    public InertiaProp SendWhenCached()
+    {
+        if (Load != PropLoad.Deferred || Caching is null)
+        {
+            throw new InvalidOperationException("SendWhenCached() applies to cached deferred props: call Defer() and Cache() first.");
+        }
+
+        More.SentWhenCached = true;
+        return this;
+    }
+
+    /// <summary>
+    /// Leaves the prop out of a partial reload when the browser already holds the same value, so a poll or live reload that finds nothing new
+    /// sends almost nothing. The loader still runs. Needs the <c>inertia-props.ts</c> client helper, which tells the server what it holds and
+    /// puts the value back; without it the prop is sent as usual. Applies to top-level props with plain data, not to nested props, values that hold
+    /// other props, output-cached pages or pages with <see cref="InertiaOptions.PreserveBigIntegers"/>: those are sent whole.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The prop is a merge, deep-merge or scroll prop.</exception>
+    public InertiaProp SkipUnchanged()
+    {
+        if (IsMerge) throw new InvalidOperationException(HeldMergeMessage);
+        More.SkipsUnchanged = true;
+        return this;
+    }
+
+    /// <summary>
+    /// Like <see cref="SkipUnchanged"/>, and when part of a list changed, sends only the rows the browser does not have together with where each row
+    /// goes: added, changed, removed and moved rows all work. The rows sent lately are kept in memory
+    /// (<see cref="InertiaPropsOptions.ChangedRowsMaxBytes"/>); without them, or when most of the list changed, the list is sent whole.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The prop is a merge, deep-merge or scroll prop.</exception>
+    public InertiaProp SendChangedRows()
+    {
+        SkipUnchanged();
+        More.SendsChangedRows = true;
+        return this;
+    }
+
+    private const string HeldMergeMessage = "SkipUnchanged() and SendChangedRows() are not supported on merge props (including deep-merge and scroll props): the client merges those into what it has.";
+
     /// <summary>Excludes the prop from the initial load; the client fetches it afterwards with its group.</summary>
     public InertiaProp Defer(string group = "default")
     {
@@ -386,17 +449,19 @@ public abstract partial class InertiaProp
 
     private const string LiveMergeMessage = "Live updates are not supported on merge props (including deep-merge and scroll props): a live prop is reloaded whole.";
 
-    private void ThrowIfLive()
+    private void ThrowIfNotMergeable()
     {
         if (LiveSpec is not null)
         {
             throw new InvalidOperationException(LiveMergeMessage);
         }
+
+        if (SkipsUnchanged) throw new InvalidOperationException(HeldMergeMessage);
     }
 
     private InertiaProp AddMergePath(bool append, string? path, string? matchOn)
     {
-        ThrowIfLive();
+        ThrowIfNotMergeable();
         if (path is null && _explicitRootMerge && AppendAtRoot != append)
         {
             throw new InvalidOperationException("Append() and Prepend() cannot both be used at the root of a prop.");

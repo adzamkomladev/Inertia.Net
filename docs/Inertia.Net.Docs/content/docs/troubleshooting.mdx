@@ -56,6 +56,10 @@ If this happens for your own host, the app is behind a proxy that does not forwa
 
 `RootView` and `WithRootView(...)` take a path relative to the content root. Absolute paths and `..` are refused. Never derive these paths from request data.
 
+## Open tabs stop updating after a deploy
+
+The client ignores the version `409` for background requests, so polls, live props and deferred props stop until the next link visit. Set [`o.AnswerReloadsFromOldVersions = true`](/docs/asset-versioning#keep-old-tabs-updating).
+
 ## The page keeps reloading, or a request loops with 409
 
 A `409` means the asset version differs between the client and the server. A loop means the two versions never match. Usually the version changes on every request: a `VersionResolver` returns a new value each time, or a file watcher regenerates the manifest. Another usual cause is that different instances behind a load balancer serve different builds. Use a stable version string.

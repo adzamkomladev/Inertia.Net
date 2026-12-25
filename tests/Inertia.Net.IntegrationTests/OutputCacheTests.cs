@@ -514,4 +514,51 @@ public sealed class OutputCacheTests
             return next(http);
         });
     }
+
+    // One stored response answers every client: it is whole whatever the first client held, and an old version never makes an entry.
+    [Fact]
+    public async Task Cached_pages_ignore_held_props_and_old_versions_bypass_the_cache()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddInertia(o => { o.Version = "2"; o.AnswerReloadsFromOldVersions = true; });
+        builder.Services.AddOutputCache();
+        await using var app = builder.Build();
+        app.UseInertia();
+        app.UseOutputCache();
+        var calls = 0;
+        InertiaResult Page() { calls++; return Render("Prices", new InertiaProps { ["price"] = Prop(() => 5).SkipUnchanged() }); }
+        app.MapGet("/cached", Page).CacheInertiaOutput();
+        app.MapGet("/plain", Page);
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        async Task<(string Body, string? Tags)> Reload(string path, string held, string version = "2")
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Add(InertiaHeaders.Inertia, "true");
+            request.Headers.Add(InertiaHeaders.Version, version);
+            request.Headers.Add(InertiaHeaders.PartialComponent, "Prices");
+            request.Headers.Add(InertiaHeaders.PartialData, "price");
+            request.Headers.Add(InertiaHeaders.HeldProps, held);
+            using var response = await client.SendAsync(request, ct);
+            Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadAsStringAsync(ct), response.Headers.TryGetValues(InertiaHeaders.PropTags, out var tags) ? tags.Single() : null);
+        }
+
+        var tags = (await Reload("/plain", "none")).Tags!;
+        Assert.DoesNotContain("price", (await Reload("/plain", tags)).Body, StringComparison.Ordinal);
+        calls = 0;
+        for (var i = 0; i < 2; i++)
+        {
+            var (body, cachedTags) = await Reload("/cached", tags);
+            Assert.Contains("\"price\":5", body, StringComparison.Ordinal);
+            Assert.Null(cachedTags);
+        }
+
+        Assert.Equal(1, calls);
+        for (var i = 0; i < 2; i++) Assert.Contains("\"version\":\"1\"", (await Reload("/cached", "none", version: "1")).Body, StringComparison.Ordinal);
+        Assert.Equal(3, calls);
+    }
 }

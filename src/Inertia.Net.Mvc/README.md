@@ -1,10 +1,10 @@
 # Inertia.Net.Mvc
 
-MVC integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.4 on .NET 10 and .NET 11 with Inertia.js 3.12.0. Install it next to `Inertia.Net`:
+MVC integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.5 on .NET 10 and .NET 11 with Inertia.js 3.12.0. Install it next to `Inertia.Net`:
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.4
-dotnet add package Inertia.Net.Mvc --version 1.14.4
+dotnet add package Inertia.Net --version 1.14.5
+dotnet add package Inertia.Net.Mvc --version 1.14.5
 ```
 
 ```csharp
@@ -32,6 +32,7 @@ public sealed class UsersController : Controller
 
 - **Validation:** a global filter redirects an Inertia non-GET request with an invalid `ModelState` back with the errors, in the bag named by `X-Inertia-Error-Bag` (default `default`). Keys go through the JSON naming policy per segment (`Address.Street` becomes `address.street`). `[ApiController]` controllers are covered too. A `useHttp` request (`X-Requested-With: XMLHttpRequest` without `X-Inertia`) gets a `422` `{ message, errors }` with the same keys instead.
 - **Razor root view (optional):** `UseRazorRootView("App")` renders `Views/Shared/App.cshtml` with an `InertiaRootViewContext` model. After `@addTagHelper *, Inertia.Net.Mvc` the view can use `<inertia />`, `<inertia-head />`, `<vite entry="resources/js/app.tsx" />` and `<vite-react-refresh />`.
+- **Early deferred props:** with `o.FetchDeferredPropsEarly`, the first `<inertia-head />`, `<vite />` or `<vite-react-refresh />` in the view also writes the [inline script that requests deferred props](https://inertia-dotnet.temtem.dev/docs/smaller-reloads#request-deferred-props-early).
 - **TempData state store (optional):** `AddInertiaMvc(o => o.UseTempDataStateStore())` keeps flash data, errors and history flags in TempData (cookie provider by default, or `AddSessionStateTempDataProvider()` plus `AddSession()`/`app.UseSession()` before `app.UseInertia()`). It also serves Minimal API endpoints.
 - **Razor Pages:** with `AddRazorPages().AddInertiaMvc()` the validation filter also runs before page handlers; `return this.InertiaView(props);` renders the page's own component (`Pages/Users/Index.cshtml` renders `Users/Index`), and `this.Inertia(component, props)` renders any component.
 - **Action components:** `return this.InertiaView(props);` renders `{Controller}/{Action}` (`{Area}/...` in an area); change the rule with `AddInertiaMvc(o => o.ComponentResolver = ctx => ...)`.

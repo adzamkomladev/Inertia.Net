@@ -1,0 +1,4 @@
+const http=require('http');const [,,port,label]=process.argv;const ag=new http.Agent({keepAlive:true,maxSockets:32});
+const get=(p,h={})=>new Promise((ok,no)=>http.get({port,path:p,agent:ag,headers:h},r=>{let d=[];r.on('data',x=>d.push(x));r.on('end',()=>ok(Buffer.concat(d).toString()))}).on('error',no));
+const mem=async()=>+(await get('/cpu')).split(' ')[2]/1048576|0;
+(async()=>{const H={'X-Inertia':'true','X-Inertia-Version':'v1','Accept-Encoding':'br'};await get('/rows/25',H);const idle=await mem();const end=Date.now()+9000;let n=0;await Promise.all([...Array(32)].map(async()=>{while(Date.now()<end){await get('/rows/'+(n%4?25:1000),H);n++}}));const peak=await mem();await new Promise(r=>setTimeout(r,12000));console.log(`${label.padEnd(26)} start ${idle} MB, after load ${peak} MB, after 12 s idle ${await mem()} MB, ${(n/9)|0} req/s`);process.exit()})()
