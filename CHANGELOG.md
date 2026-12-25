@@ -7,6 +7,11 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+### Changed
+
+- `Inertia.Net.Redis` depends on StackExchange.Redis 3.5.15 (was 2.13.23). Connections use RESP3 by default; add `protocol=resp2` to the configuration string to keep the old protocol. If your app shares the connection, `Execute` now refuses admin commands unless `allowAdmin=true` is set.
+- `Inertia.Net.MongoDB` depends on MongoDB.Driver 3.14.2, `Inertia.Net.Postgres` on Npgsql 10.0.4 and `Inertia.Net.Aspire.Hosting` on Aspire 17.0.2.
+
 ## [1.14.3] - 2026-12-24
 
 ### Security

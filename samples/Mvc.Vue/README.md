@@ -16,7 +16,7 @@ Inertia.Net with MVC controllers, a Razor root view and a Vue 3 client (`@inerti
 - Frontend: `ClientApp/` (`app.ts`, `ssr.ts`, `Layout.vue`, `pages/**`). `@inertiajs/vite` resolves pages from `ClientApp/pages` and wires up SSR.
 - `ClientApp/types/inertia.d.ts` and `routes.ts` are written by the app in Development (or `dotnet run -- --inertia-types`) and committed.
 - `vite.config.ts` also writes `wwwroot/hot` while the dev server runs, which is how Inertia.Net finds it (`@inertiajs/vite` does not write one).
-- TypeScript is pinned to 5.9 because `vue-tsc` does not support TypeScript 7 yet.
+- TypeScript stays on 6 because `vue-tsc` does not support TypeScript 7 yet.
 
 ## Run (development, hot reload)
 

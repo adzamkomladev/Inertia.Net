@@ -14,12 +14,12 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.3.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.2.1",
-    "core-js": "^3.51.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.3.6"
+    "core-js": "^3.52.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   }
 }

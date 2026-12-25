@@ -8,7 +8,8 @@ WORKDIR /src
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 COPY . .
-RUN bun run build
+# No type check here: `bun run build` does it locally and in CI.
+RUN bun run bundle
 
 # 2. Backend: restore Inertia.Net from NuGet so this context stays inside docs/. Native AOT for the target platform
 # (linux-x64 or linux-arm64): one native binary with QuickJS beside it, no .NET runtime in the final image.

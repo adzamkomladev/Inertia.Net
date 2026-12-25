@@ -96,7 +96,7 @@ public sealed class RedisBackplaneTests
 
     [Theory]
     [InlineData("resp2")]
-    [InlineData("resp3")] // pub/sub then rides on the interactive connection, so its restore must count as a gap too
+    [InlineData("resp3")]
     public async Task Killing_the_pub_sub_connection_fires_a_gap_and_the_next_event_arrives(string protocol)
     {
         var transport = new RecordingTransport();
@@ -105,12 +105,13 @@ public sealed class RedisBackplaneTests
         var host = await HostAsync(transport, o => o.Configuration = Url + ",name=" + name + ",protocol=" + protocol);
         try
         {
-            await using var admin = await ConnectionMultiplexer.ConnectAsync(Url! + ",allowAdmin=true");
+            // RESP2: a RESP3 reply to CLIENT LIST starts with a "txt:" format marker.
+            await using var admin = await ConnectionMultiplexer.ConnectAsync(Url! + ",allowAdmin=true,protocol=resp2");
             var server = admin.GetServer(admin.GetEndPoints()[0]);
             var clients = (string)(await server.ExecuteAsync("CLIENT", "LIST"))!;
             var mine = clients.Split('\n').Where(line => line.Contains(" name=" + name + " ", StringComparison.Ordinal)).ToList();
-            // Under RESP3 the subscription is on the interactive connection: kill that one; under RESP2, the pub/sub one.
-            var targets = mine.Where(line => protocol == "resp3" ? line.Contains(" resp=3", StringComparison.Ordinal) : line.Contains(" sub=", StringComparison.Ordinal) && !line.Contains(" sub=0 ", StringComparison.Ordinal))
+            // Only the connection that holds the subscription.
+            var targets = mine.Where(line => line.Contains(" sub=", StringComparison.Ordinal) && !line.Contains(" sub=0 ", StringComparison.Ordinal))
                 .Select(line => line.Split(' ')[0]["id=".Length..]).ToList();
             Assert.NotEmpty(targets);
             foreach (var id in targets) await server.ExecuteAsync("CLIENT", "KILL", "ID", id);

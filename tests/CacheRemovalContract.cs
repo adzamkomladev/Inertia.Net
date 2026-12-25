@@ -46,6 +46,7 @@ internal static class CacheRemovalContract
         await cache.RemovePropAsync("removal-another", token);
         release.SetResult();
         Assert.Equal(1, (int?)(await first)["props"]!["stats"]);
+        await app.GetRequiredService<DeferredStores>().WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(10), token); // the page does not wait for its write
         var stored = await app.GetRequiredService<IInertiaCacheStore>().GetAsync(new(InertiaCacheEntryKind.Prop, "removal-stats"), token);
         // A value loaded before a removal of its own key is never stored after it.
         Assert.Equal(related, stored is null);
