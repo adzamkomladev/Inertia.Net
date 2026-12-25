@@ -427,15 +427,23 @@ internal sealed partial class DevToolsRecorder
     {
         httpContext.Response.ContentType = "application/json; charset=utf-8";
         httpContext.Response.Headers.CacheControl = "no-store";
-        var body = httpContext.Response.Body;
-        await body.WriteAsync("["u8.ToArray(), httpContext.RequestAborted);
+        var body = httpContext.Response.BodyWriter;
+        var buffered = 0;
+        body.Write("["u8);
         for (var i = 0; i < entries.Count; i++)
         {
-            if (i > 0) await body.WriteAsync(","u8.ToArray(), httpContext.RequestAborted);
-            await body.WriteAsync(entries[i], httpContext.RequestAborted);
+            if (i > 0) body.Write(","u8);
+            buffered += entries[i].Length + 1;
+            if (buffered < 16 * 1024) body.Write(entries[i].Span);
+            else
+            {
+                if ((await body.WriteAsync(entries[i], httpContext.RequestAborted)).IsCompleted) return;
+                buffered = 0;
+            }
         }
 
-        await body.WriteAsync("]"u8.ToArray(), httpContext.RequestAborted);
+        body.Write("]"u8);
+        await body.FlushAsync(httpContext.RequestAborted);
     }
 
     private static async Task WriteJsonAsync(HttpContext httpContext, ReadOnlyMemory<byte> json)

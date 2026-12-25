@@ -393,6 +393,8 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
         }
 
         Assert.Contains("\"w15\":15", await RenderAsync(), StringComparison.Ordinal);
+        // A raw store read bypasses the page writer's pending fills.
+        await _app.GetRequiredService<DeferredStores>().WhenIdleAsync().WaitAsync(Ct);
         for (var i = 0; i < 16; i++) Assert.NotNull(await _app.GetRequiredService<IInertiaCacheStore>().GetAsync(Prop($"w{i}"), Ct));
         Assert.Contains("\"w15\":15", await RenderAsync(), StringComparison.Ordinal);
         Assert.Equal(16, loads);

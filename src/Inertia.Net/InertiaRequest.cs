@@ -63,8 +63,8 @@ public static class InertiaHeaders
     internal static void AppendVary(IHeaderDictionary headers, string token = Inertia)
     {
         var vary = headers.Vary;
-        // The page writer already set this exact list. Middleware may have replaced or extended it since.
-        if (token == Inertia && vary.Count == 1 && ReferenceEquals(vary[0], PageVary)) return;
+        // A cache hit restores the page writer's list as a different string.
+        if (token == Inertia && vary.Count == 1 && vary[0] == PageVary) return;
         vary = CleanVary(headers, vary);
         if (!Lists(vary, token) && !Lists(vary, "*"))
         {
@@ -138,6 +138,7 @@ public static class InertiaHeaders
         // Leave well-formed existing header formatting alone; drop empty field values/tokens when present.
         foreach (var value in vary)
         {
+            if (value == PageVary) continue;
             foreach (var range in value.AsSpan().Split(','))
             {
                 if (!value.AsSpan()[range].Trim().IsEmpty) continue;

@@ -424,6 +424,16 @@ public sealed class PageWriterIndexTests
         Assert.Equal("""{"errors":{},"a":1}""", (await harness.PageAsync(clean))["props"]!.ToJsonString());
     }
 
+    [Fact]
+    public async Task Repeated_dotted_prefixes_keep_empty_segments_and_ordinal_names()
+    {
+        var props = new InertiaProps { ["user..name"] = "A", ["user..Name"] = "B", ["user.tail."] = 1 };
+        for (var i = 0; i < 40; i++) props[$"account.settings.field{i}"] = i;
+        var page = (await new Harness().PageAsync(props))["props"]!;
+        Assert.Equal("""{"":{"name":"A","Name":"B"},"tail":{"":1}}""", page["user"]!.ToJsonString());
+        Assert.Equal(39, (int?)page["account"]!["settings"]!["field39"]);
+    }
+
     // Deviation 19: dot keys under errors are set on a copy of the errors, which stays Always.
     [Fact]
     public async Task Dot_keys_under_errors_keep_validation_errors_and_stay_in_partial_reloads()

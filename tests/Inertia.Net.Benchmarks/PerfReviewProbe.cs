@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -31,6 +32,7 @@ internal static class PerfReviewProbe
             case ["pagebytes"]: await PageBytesAsync(); break;
             case ["kestrel", var clients, var seconds, var pattern]: await KestrelAsync(int.Parse(clients), int.Parse(seconds), pattern); break;
             case ["vary", var shape, var blocks]: Vary(shape, int.Parse(blocks)); break;
+            case ["output-vary", var blocks]: OutputVary(int.Parse(blocks)); break;
             case ["vary-shapes"]: await VaryShapesAsync(); break;
             case ["negotiate", var accept]: await NegotiateAsync(accept); break;
             case ["broadcast", var size, var blocks]: await BroadcastAsync(size, int.Parse(blocks)); break;
@@ -109,6 +111,16 @@ internal static class PerfReviewProbe
         }
 
         for (var i = 0; i < 10; i++) await Render(Small);
+        if (sequence == "dotted")
+        {
+            var props = new InertiaProps();
+            for (var i = 0; i < 32; i++) props[$"account.settings.field{i}"] = i;
+            using var sample = writer.WritePageAsync(context, component, props, request, htmlSafe: false).Result;
+            Console.WriteLine($"dotted page: {Sha(sample.WrittenMemory.Span)}");
+            Block("dotted warm", 2000, () => Render(props).GetAwaiter().GetResult());
+            for (var b = 1; b <= blocks; b++) Block($"dotted block {b}", 10000, () => Render(props).GetAwaiter().GetResult());
+            return;
+        }
         if (sequence == "burst")
         {
             var (largeAllocated, largeLength) = await Render(Large);
@@ -308,6 +320,48 @@ internal static class PerfReviewProbe
         if (blocks == 0) return;
         Block($"vary {shape} warm", 50_000, () => { headers.Vary = initial; InertiaHeaders.AppendPageVary(headers); });
         for (var b = 1; b <= blocks; b++) Block($"vary {shape} block {b}", 500_000, () => { headers.Vary = initial; InertiaHeaders.AppendPageVary(headers); });
+    }
+
+    // Measure the storage policies and the middleware's final Vary check separately from compression and cache I/O.
+    private static void OutputVary(int blocks)
+    {
+        var services = BenchApp.CreateServices();
+        var common = new InertiaOutputCachePolicy();
+        var negotiated = new CompressedInertiaOutputPolicy();
+        foreach (var compressed in new[] { false, true })
+        {
+            var http = BenchApp.CreateContext(services, "/", (InertiaHeaders.Inertia, "true"));
+            var context = new OutputCacheContext { HttpContext = http, AllowCacheStorage = true };
+            context.CacheVaryByRules.HeaderNames = InertiaHeaders.PageVaryHeaders.Where(h => h != InertiaHeaders.Purpose).ToArray();
+            http.Response.ContentType = "application/json; charset=utf-8";
+            var headers = http.Response.Headers;
+            if (compressed)
+            {
+                context.CacheVaryByRules.VaryByValues[CompressedInertiaOutputPolicy.EncodingKey] = "gzip";
+                headers.ContentEncoding = "gzip";
+                headers.Vary = "Accept-Encoding";
+            }
+            InertiaHeaders.AppendPageVary(headers);
+            Measure("store", () =>
+            {
+                common.ServeResponseAsync(context, default).GetAwaiter().GetResult();
+                if (compressed) negotiated.ServeResponseAsync(context, default).GetAwaiter().GetResult();
+            });
+            if (!context.AllowCacheStorage) throw new InvalidOperationException("The public response was rejected.");
+
+            // A cache hit restores the same text, without preserving the page writer's string references.
+            headers.Vary = headers.Vary.Select(value => new string(value.AsSpan())).ToArray();
+            var restored = headers.Vary;
+            Measure("hit", () => InertiaHeaders.AppendVary(headers));
+            if (headers.Vary != restored) throw new InvalidOperationException("The cached Vary changed.");
+
+            void Measure(string stage, Action action)
+            {
+                var name = $"{(compressed ? "compressed" : "plain")} {stage}";
+                Block($"{name} warm", 50_000, action);
+                for (var b = 1; b <= blocks; b++) Block($"{name} block {b}", 100_000, action);
+            }
+        }
     }
 
     // The Vary header each pipeline hands to InertiaResult (and to the middleware's 409 path), and the final response header.

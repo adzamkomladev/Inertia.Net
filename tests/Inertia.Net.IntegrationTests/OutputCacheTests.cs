@@ -13,6 +13,118 @@ namespace Inertia.Net.IntegrationTests;
 public sealed class OutputCacheTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_variants_covered_by_the_output_key_are_stored(bool compressed)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddInertia(o => o.Version = "1");
+        builder.Services.AddOutputCache(o => o.AddBasePolicy(p => p.SetVaryByHeader("X-Region"), excludeDefaultPolicy: true));
+        builder.Services.AddResponseCompression();
+        await using var app = builder.Build();
+        app.UseInertia();
+        app.UseOutputCache();
+        if (compressed) app.UseResponseCompression();
+        var calls = 0;
+        var endpoint = app.MapGet("/{kind}", (HttpContext http, string kind) =>
+        {
+            calls++;
+            var headers = http.Response.Headers;
+            headers.Append("Vary", " x-region, X-Inertia ");
+            if (kind == "wildcard") headers.Append("Vary", "*");
+            if (kind == "unkeyed") headers.Append("Vary", "X-Region, Accept-Language");
+            if (kind == "encoding") headers.Append("Vary", "Accept-Encoding");
+            if (kind is "late" or "late-encoding") http.Response.OnStarting(() =>
+            {
+                headers.Append("Vary", kind == "late" ? "X-Format" : "Accept-Encoding");
+                return Task.CompletedTask;
+            });
+            return Render("Prices", new InertiaProps
+            {
+                ["region"] = http.Request.Headers["X-Region"].ToString(),
+                ["language"] = kind == "unkeyed" ? http.Request.Headers.AcceptLanguage.ToString() : "",
+            });
+        });
+        if (compressed) endpoint.CacheCompressedInertiaOutput();
+        else endpoint.CacheInertiaOutput();
+        app.MapGet("/plain", () => { calls++; return Render("Plain"); });
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add(InertiaHeaders.Inertia, "true");
+        client.DefaultRequestHeaders.Add(InertiaHeaders.Version, "1");
+
+        async Task<string> Visit(string path, string region, string language = "en")
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Add("X-Region", region);
+            request.Headers.Add("Accept-Language", language);
+            using var response = await client.SendAsync(request, ct);
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadAsStringAsync(ct);
+        }
+
+        var eu = await Visit("/keyed", "eu");
+        Assert.Contains("\"region\":\"us\"", await Visit("/keyed", "us"));
+        Assert.Equal(eu, await Visit("/keyed", "eu"));
+        Assert.Equal(2, calls);
+        await Visit("/unkeyed", "eu");
+        Assert.Contains("\"language\":\"fr\"", await Visit("/unkeyed", "eu", "fr"));
+        await Visit("/wildcard", "eu");
+        await Visit("/wildcard", "eu");
+        Assert.Equal(6, calls);
+        await Visit("/late", "eu");
+        await Visit("/late", "eu");
+        Assert.Equal(8, calls);
+        foreach (var path in new[] { "/encoding", "/late-encoding" })
+        {
+            var before = calls;
+            await Visit(path, "eu");
+            await Visit(path, "eu");
+            Assert.Equal(before + (compressed ? 1 : 2), calls);
+        }
+
+        var plain = calls;
+        await Visit("/plain", "eu");
+        await Visit("/plain", "eu");
+        Assert.Equal(plain + 2, calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ordinary_cache_preserves_compression_on_delivery(bool gzipFirst)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddInertia(o => o.Version = "1");
+        builder.Services.AddOutputCache();
+        builder.Services.AddResponseCompression();
+        await using var app = builder.Build();
+        app.UseInertia();
+        app.UseResponseCompression();
+        app.UseOutputCache();
+        var calls = 0;
+        app.MapGet("/", () => { calls++; return Render("Home"); }).CacheInertiaOutput();
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add(InertiaHeaders.Inertia, "true");
+        client.DefaultRequestHeaders.Add(InertiaHeaders.Version, "1");
+        foreach (var gzip in new[] { gzipFirst, !gzipFirst })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/");
+            if (gzip) request.Headers.Add("Accept-Encoding", "gzip");
+            using var response = await client.SendAsync(request, ct);
+            response.EnsureSuccessStatusCode();
+            if (gzip) Assert.Equal("gzip", Assert.Single(response.Content.Headers.ContentEncoding));
+            else Assert.Contains("\"component\":\"Home\"", await response.Content.ReadAsStringAsync(ct));
+        }
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Pages_without_a_cache_control_are_private_unless_the_output_cache_may_store_them(bool inertia)
@@ -34,6 +146,11 @@ public sealed class OutputCacheTests
         app.MapGet("/plain", () => Inertia.Render("About"));
         app.MapGet("/own", (HttpContext c) => { c.Response.Headers.CacheControl = "public, max-age=60"; return Inertia.Render("About"); });
         app.MapGet("/cached", () => Inertia.Render("About")).CacheInertiaOutput(TimeSpan.FromMinutes(1));
+        app.MapGet("/language", (HttpContext http) =>
+        {
+            http.Response.Headers.Vary = "Accept-Language";
+            return Render("About");
+        }).CacheInertiaOutput();
         await app.StartAsync(TestContext.Current.CancellationToken);
         var client = app.GetTestClient();
 
@@ -56,8 +173,11 @@ public sealed class OutputCacheTests
         Assert.Equal((null, false), await Visit("/cached"));
         Assert.Equal((null, true), await Visit("/cached"));
         Assert.Equal(("no-cache, private", false), await Visit("/cached?user=1"));
+        Assert.Equal(("no-cache, private", false), await Visit("/language"));
         app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<InertiaOptions>>().Value.DefaultCacheControl = null;
         Assert.Null((await Visit("/plain")).CacheControl);
+        Assert.Equal((null, false), await Visit("/language"));
+        Assert.Equal((null, false), await Visit("/language"));
         await app.StopAsync(TestContext.Current.CancellationToken);
         root.Delete(recursive: true);
     }
@@ -267,14 +387,23 @@ public sealed class OutputCacheTests
             app.UseOutputCache();
             app.MapGet("/flash", () => Inertia.Render("About")).CacheInertiaOutput();
             app.MapGet("/nonce", () => Inertia.Render("About")).CacheInertiaOutput();
+            app.MapGet("/region", (HttpContext http) =>
+            {
+                http.Response.Headers.Vary = "X-Region";
+                return Render("About");
+            }).CacheInertiaOutput();
             await app.StartAsync(ct);
             using var client = app.GetTestClient();
             using var flash = await client.GetAsync("/flash", ct);
             using var nonce = await client.GetAsync("/nonce", ct);
             flash.EnsureSuccessStatusCode();
             nonce.EnsureSuccessStatusCode();
+            client.DefaultRequestHeaders.Add(InertiaHeaders.Inertia, "true");
+            using var region = await client.GetAsync("/region", ct);
+            region.EnsureSuccessStatusCode();
             Assert.Contains(("lookup", "pending-state"), measurements);
             Assert.Contains(("store", "csp-nonce"), measurements);
+            Assert.Contains(("store", "unkeyed-vary"), measurements);
         }
         finally
         {

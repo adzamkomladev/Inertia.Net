@@ -917,42 +917,44 @@ internal sealed partial class InertiaPageWriter
         var owned = new HashSet<object>(ReferenceEqualityComparer.Instance);
         foreach (var entry in entries)
         {
-            if (!entry.Key.AsSpan().Contains('.'))
-            {
-                continue;
-            }
+            var dot = entry.Key.IndexOf('.');
+            if (dot < 0) continue;
 
-            var segments = entry.Key.Split('.');
-            var position = positions is null ? Find(result, segments[0]) : positions.GetValueOrDefault(segments[0], -1);
+            var name = entry.Key.AsSpan(0, dot);
+            var position = -1;
+            if (positions is null) position = Find(result, name);
+            else if (!positions.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out position)) position = -1;
             if (position < 0)
             {
                 position = result.Count;
-                if (positions is not null) positions[segments[0]] = position;
-                result.Add(new PropEntry(segments[0], null, typeof(object)));
+                var key = name.ToString();
+                if (positions is not null) positions[key] = position;
+                result.Add(new PropEntry(key, null, typeof(object)));
             }
 
             // The errors prop stays Always (props.errors is always present): dot keys below it are set on a copy of its errors,
             // so a partial reload still sends errors and validation errors are kept (deviation 19). Other parents follow Laravel.
-            if (segments[0] == "errors" && result[position].Value is InertiaProp { IsAlways: true } errors && errors.TryGetValue(out var current))
+            var root = result[position].Key;
+            if (root == "errors" && result[position].Value is InertiaProp { IsAlways: true } errors && errors.TryGetValue(out var current))
             {
                 var merged = ToTraversable(current, owned);
-                result[position] = new PropEntry(segments[0], ReferenceEquals(merged, current) ? errors : Inertia.Always(merged), typeof(object));
-                Assign(merged, segments, 1, DotValue(entry), owned);
+                result[position] = new PropEntry(root, ReferenceEquals(merged, current) ? errors : Inertia.Always(merged), typeof(object));
+                Assign(merged, entry.Key, dot + 1, DotValue(entry), owned);
                 continue;
             }
 
             var top = ToTraversable(DotValue(result[position]), owned);
-            result[position] = new PropEntry(segments[0], top, typeof(object));
-            Assign(top, segments, 1, DotValue(entry), owned);
+            result[position] = new PropEntry(root, top, typeof(object));
+            Assign(top, entry.Key, dot + 1, DotValue(entry), owned);
         }
 
         return result;
 
-        static int Find(List<PropEntry> list, string key)
+        static int Find(List<PropEntry> list, ReadOnlySpan<char> key)
         {
             for (var i = list.Count - 1; i >= 0; i--)
             {
-                if (string.Equals(list[i].Key, key, StringComparison.Ordinal)) return i;
+                if (key.SequenceEqual(list[i].Key)) return i;
             }
 
             return -1;
@@ -962,28 +964,30 @@ internal sealed partial class InertiaPageWriter
         static object? DotValue(PropEntry entry) => entry.Serializer is { } serializer ? new PropertyValue(serializer, entry.Value) : entry.Value;
     }
 
-    // Laravel's Arr::set from segments[start], copying the objects on the way. Below a lazy object the rest of the path is
-    // replayed once that object is resolved.
-    private static void Assign(object container, string[] segments, int start, object? value, HashSet<object> owned)
+    // Keep the original path for lazy replay. Only new dictionary keys need their own strings.
+    private static void Assign(object container, string path, int start, object? value, HashSet<object> owned)
     {
-        for (var i = start; ; i++)
+        while (true)
         {
             if (container is LazyDotObject lazy)
             {
-                lazy.Add(segments, i, value);
+                lazy.Add(path, start, value);
                 return;
             }
 
-            var parent = (InertiaProps)container;
-            if (i == segments.Length - 1)
+            var parent = ((InertiaProps)container).GetAlternateLookup<ReadOnlySpan<char>>();
+            var dot = path.IndexOf('.', start);
+            if (dot < 0)
             {
-                parent[segments[i]] = value;
+                parent[path.AsSpan(start)] = value;
                 return;
             }
 
-            parent.TryGetValue(segments[i], out var existing);
+            var key = path.AsSpan(start, dot - start);
+            parent.TryGetValue(key, out var existing);
             container = ToTraversable(existing, owned);
-            parent[segments[i]] = container;
+            if (!ReferenceEquals(container, existing)) parent[key] = container;
+            start = dot + 1;
         }
     }
 
@@ -1033,11 +1037,11 @@ internal sealed partial class InertiaPageWriter
     /// </summary>
     internal sealed class LazyDotObject(InertiaProp source)
     {
-        private readonly List<(string[] Segments, int Start, object? Value)> _assignments = [];
+        private readonly List<(string Path, int Start, object? Value)> _assignments = [];
 
         public InertiaProp Source { get; } = source;
 
-        public void Add(string[] segments, int start, object? value) => _assignments.Add((segments, start, value));
+        public void Add(string path, int start, object? value) => _assignments.Add((path, start, value));
 
         // The caller owns the JsonDocument until the awaited write of this overlay has completed.
         public InertiaProps ApplyCached(JsonElement value, Func<string, bool>? include = null)
@@ -1045,8 +1049,8 @@ internal sealed partial class InertiaPageWriter
             var owned = new HashSet<object>(ReferenceEqualityComparer.Instance);
             var root = CopyCachedObject(value, include);
             owned.Add(root);
-            foreach (var (segments, start, item) in _assignments)
-                Assign(root, segments, start, item, owned);
+            foreach (var (path, start, item) in _assignments)
+                Assign(root, path, start, item, owned);
             return root;
         }
 
@@ -1059,7 +1063,7 @@ internal sealed partial class InertiaPageWriter
                 {
                     var name = property.Name;
                     if (include is not null && property.Value.ValueKind == JsonValueKind.Object
-                        && !include(name) && !_assignments.Any(a => a.Segments[a.Start] == name)) continue;
+                        && !include(name) && !HasAssignment(name)) continue;
                     result[name] = property.Value.ValueKind == JsonValueKind.Object
                         ? CopyCachedObject(property.Value) : property.Value;
                 }
@@ -1068,13 +1072,23 @@ internal sealed partial class InertiaPageWriter
             return result;
         }
 
+        private bool HasAssignment(string name)
+        {
+            foreach (var (path, start, _) in _assignments)
+            {
+                var rest = path.AsSpan(start);
+                if (rest.StartsWith(name, StringComparison.Ordinal) && (rest.Length == name.Length || rest[name.Length] == '.')) return true;
+            }
+            return false;
+        }
+
         public InertiaProps Apply(object? value)
         {
             var owned = new HashSet<object>(ReferenceEqualityComparer.Instance);
             var root = CopyObject(value, owned);
-            foreach (var (segments, start, item) in _assignments)
+            foreach (var (path, start, item) in _assignments)
             {
-                Assign(root, segments, start, item, owned);
+                Assign(root, path, start, item, owned);
             }
 
             return root;
