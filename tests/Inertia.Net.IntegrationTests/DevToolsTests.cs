@@ -275,6 +275,21 @@ public sealed class DevToolsTests
     }
 
     [Fact]
+    public async Task The_entry_list_remains_valid_across_multiple_flushes()
+    {
+        await using var app = await StartAsync(o => o.MaxEntriesPerTab = 100);
+        using var client = app.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        const string url = "/_inertia/devtools/entries?limit=100";
+        Assert.Equal("[]", await client.GetStringAsync(url, ct));
+        for (var i = 0; i < 80; i++)
+            await client.InertiaGetAsync("/dashboard");
+        var bytes = await client.GetByteArrayAsync(url, ct);
+        Assert.True(bytes.Length > 16 * 1024);
+        Assert.Equal(80, JsonNode.Parse(bytes)!.AsArray().Count);
+    }
+
+    [Fact]
     public async Task The_list_is_newest_first_filtered_and_bounded_per_tab()
     {
         await using var app = await StartAsync(o => o.MaxEntriesPerTab = 3);

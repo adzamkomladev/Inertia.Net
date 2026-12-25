@@ -1,6 +1,6 @@
 # Inertia.Net documentation
 
-> Inertia.Net 1.14.3 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
+> Inertia.Net 1.14.4 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
 
 ---
 
@@ -104,7 +104,7 @@ Your .NET app still handles the request. The adapter adds the protocol middlewar
 | Razor root view | no (`app.html` template) | optional (tag helpers) | no (`app.html` template) |
 | Native AOT | yes | no (MVC itself is not AOT) | yes (with the FastEndpoints source generator) |
 
-These guides use **Inertia.Net 1.14.3** with **Inertia.js 3.12.0**. Choose `@inertiajs/react`, `@inertiajs/vue3` or `@inertiajs/svelte`. [Live props](/docs/features#what-changed-in-inertiajs-311) require 3.11.0 or later. Inertia.Net does not support v2 clients.
+These guides use **Inertia.Net 1.14.4** with **Inertia.js 3.12.0**. Choose `@inertiajs/react`, `@inertiajs/vue3` or `@inertiajs/svelte`. [Live props](/docs/features#what-changed-in-inertiajs-311) require 3.11.0 or later. Inertia.Net does not support v2 clients.
 
 ## This documentation site
 
@@ -322,7 +322,7 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.
 Run these commands in the folder where you want to create `MyApp`.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.3
+dotnet new install Inertia.Net.Templates@1.14.4
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -452,7 +452,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/installation
 
 Starting a new project? [Create a working React, Vue or Svelte app](/docs/first-10-minutes) with the templates. For an existing app, install `Inertia.Net` in the web project and follow the [quick start](/docs/quick-start). Minimal APIs are included.
 
-## Upgrading to 1.14.3
+## Upgrading to 1.14.4
 
 - **Cache-Control:** Page responses that set no `Cache-Control` now send `no-cache, private`. If a CDN caches some of your pages, set the header on those endpoints. `o.DefaultCacheControl = null` restores the old behavior.
 - **Typed routes:** A route function throws when a parameter would add a `.` or `..` path segment.
@@ -499,22 +499,22 @@ See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANG
 Run only the commands you need. Install the testing helpers in the test project and Aspire hosting in the AppHost. Install the other libraries in the web project.
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.3
-dotnet add package Inertia.Net.Mvc --version 1.14.3            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.14.3  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.3 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.14.3        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.3   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.14.3        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.14.3          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.14.3       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.14.3        # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.3    # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.14.3        # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.3 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.14.4
+dotnet add package Inertia.Net.Mvc --version 1.14.4            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.14.4  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.4 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.14.4        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.14.4   # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.14.4        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.14.4          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.14.4       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.14.4        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.4    # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.14.4        # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.4 # in a .NET Aspire AppHost
 ```
 
-Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.14.3** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
+Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.14.4** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
 
 ## Requirements
 
@@ -563,7 +563,7 @@ Two packages depend on different versions of other libraries depending on your t
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.3
+dotnet new install Inertia.Net.Templates@1.14.4
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```
@@ -648,7 +648,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/client-setup
 
 > Configure Vite and the React, Vue or Svelte client for an Inertia.Net app.
 
-The [starter templates](/docs/first-10-minutes) include the client and Vite configuration. This guide pairs **Inertia.Net 1.14.3** with **Inertia.js 3.12.0**. Choose one framework. Its package brings in `@inertiajs/core` for you.
+The [starter templates](/docs/first-10-minutes) include the client and Vite configuration. This guide pairs **Inertia.Net 1.14.4** with **Inertia.js 3.12.0**. Choose one framework. Its package brings in `@inertiajs/core` for you.
 
 **Upgrading an existing v3 app?** Update your framework package and, if installed, `@inertiajs/vite` together. For example, run `npm install @inertiajs/react@^3.12.0` and `npm install -D @inertiajs/vite@^3.12.0` for React with the plugin. Check the resolved versions with `npm ls @inertiajs/react @inertiajs/core @inertiajs/vite`. Commit the lockfile and rebuild browser and SSR assets together. [Live props](/docs/live-props) require 3.11.0 or later.
 
@@ -1159,11 +1159,11 @@ Use this guide to add Inertia to an existing ASP.NET Core app. To create a new a
 Run these commands from the folder of your existing server project. Every app needs the core package:
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.3
+dotnet add package Inertia.Net --version 1.14.4
 ```
 
 For MVC, also install `Inertia.Net.Mvc`. For FastEndpoints, install `Inertia.Net.FastEndpoints`.
-Use version `1.14.3` for each. You also need Node.js and Vite to build the client. See
+Use version `1.14.4` for each. You also need Node.js and Vite to build the client. See
 [installation](/docs/installation) for all packages, or [client setup](/docs/client-setup) for the frontend files.
 
 The **root template** is your HTML shell. A **page component** is the React, Vue or Svelte file that renders a screen.
@@ -1461,7 +1461,7 @@ The main thing an agent needs is to know the conventions. This page gives you th
 
 ## Choose the right reference
 
-Use the [guide index](/llms.txt) to pick individual pages or the [full text](/llms-full.txt) for offline reference. These exports cover Inertia.Net 1.14.3 and Inertia.js 3.12.0. Check the project's NuGet and client versions before suggesting a newer API.
+Use the [guide index](/llms.txt) to pick individual pages or the [full text](/llms-full.txt) for offline reference. These exports cover Inertia.Net 1.14.4 and Inertia.js 3.12.0. Check the project's NuGet and client versions before suggesting a newer API.
 
 - **Building an app?** Start with [First 10 minutes](/docs/first-10-minutes), then read the guide for the feature you need.
 - **Changing the adapter?** Read the repository's `AGENTS.md`, `docs/protocol.md`, and the README's **For AI agents** section.
@@ -1616,7 +1616,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/features
 
 > Find the right Inertia.Net feature for a page, a form, a slow query, a live dashboard or a public site.
 
-**Inertia.Net 1.14.3** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
+**Inertia.Net 1.14.4** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
 
 Starting a new app? Follow the [first 10 minutes](/docs/first-10-minutes). Adding Inertia to an existing app? Choose the [server packages](/docs/installation), follow the [quick start](/docs/quick-start) and connect [your client](/docs/client-setup).
 
@@ -3061,7 +3061,7 @@ Call `UseRateLimiter()` after `UseInertia()`, so the flash message of a rejected
 `dotnet new inertia --auth` creates an app with both:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.3
+dotnet new install Inertia.Net.Templates@1.14.4
 dotnet new inertia -n MyApp --auth                # add --framework vue or svelte for another client
 ```
 
@@ -3799,7 +3799,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.3
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.4
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -3886,7 +3886,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.14.3
+dotnet add package Inertia.Net.MongoDB --version 1.14.4
 ```
 
 ```csharp
@@ -4327,7 +4327,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.14.3
+dotnet add package Inertia.Net.Live.Sse --version 1.14.4
 ```
 
 ```csharp
@@ -5323,7 +5323,7 @@ Both embedded engines need a [supported platform](/docs/embedded-ssr#choose-an-e
 This example uses React and managed Node.js. Replace `react` with `vue` or `svelte`, or swap `--ssr` for an engine flag above.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.3
+dotnet new install Inertia.Net.Templates@1.14.4
 dotnet new inertia -n MyApp --framework react --ssr
 cd MyApp
 npm install
@@ -5753,7 +5753,7 @@ The embedded build bundles dependencies into one classic script, commonly called
 The template generates the client, render entry, Vite config and .NET registration for React, Vue or Svelte. Choose one embedded engine. Replace the framework or add `--aot` for a Native AOT build.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.3
+dotnet new install Inertia.Net.Templates@1.14.4
 dotnet new inertia -n MyApp --framework vue --ssr-engine v8
 cd MyApp
 npm install
@@ -5768,7 +5768,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 1. **Generate a reference app for your framework.** Run the template in a separate folder. Select `react`, `vue` or `svelte` to match your existing app.
 
    ```sh
-   dotnet new install Inertia.Net.Templates@1.14.3
+   dotnet new install Inertia.Net.Templates@1.14.4
    dotnet new inertia -n EmbeddedReference --framework react --ssr-engine quickjs
    ```
 
@@ -5776,7 +5776,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 
 3. **Add an embedded Vite build.** Copy the `embedded-ssr` build branch from the reference `vite.config.ts` into yours. It writes one IIFE to `ssr/embedded.js` and bundles the framework and its server renderer. Keep your existing browser build, then add `vite build --mode embedded-ssr` to the end of your build script. Build-time Node.js can run Vite. The deployed embedded renderer only needs the published files and its native library.
 
-4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.14.3 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.14.3` and configure the engine inside your existing `AddInertia` call.
+4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.14.4 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.14.4` and configure the engine inside your existing `AddInertia` call.
 
    ```csharp
    builder.Services.AddInertia(o =>
@@ -8392,7 +8392,18 @@ A prefetch and the visit after it share one entry, so a prefetched page renders 
 
 Both Inertia output policies skip storage for authenticated users, [render-behind](/docs/render-behind) shells, SSR fallbacks, stale props or renders, encrypted history and responses marked `private` or `no-store`. Intentional client-rendered pages can still be cached. Internal prewarm visits bypass lookup and storage. Check `inertia.output_cache.bypasses` by `inertia.cache.stage` and `inertia.cache.reason`.
 
-With `CacheInertiaOutput()`, place `UseResponseCompression()` **before** `UseOutputCache()` to store one uncompressed body and compress it for each client. If the page varies by language, tenant or another request value, key that variation explicitly or skip whole-response caching.
+If a public page varies by language, send `Vary: Accept-Language` on **every** variant, including the default language. Configure the key before lookup. For example, to vary all output-cached routes by this header, replace the `AddOutputCache()` call above with:
+
+```csharp
+builder.Services.AddOutputCache(o =>
+    o.AddBasePolicy(p => p.SetVaryByHeader("Accept-Language"), excludeDefaultPolicy: true));
+```
+
+`excludeDefaultPolicy: true` keeps caching opt-in. Without it, a base policy enables caching on other routes too.
+
+Both policies skip storage for `Vary: *` or an application header missing from the key. Look for `store` / `unkeyed-vary` on the bypass counter. A hit skips the handler, so the policy cannot discover missing `Vary` declarations. Evict old entries when changing the rules. Keep personalized pages out of the output cache.
+
+With `CacheInertiaOutput()`, place `UseResponseCompression()` **before** `UseOutputCache()` to store one uncompressed body and compress it for each client. Let the middleware set `Vary: Accept-Encoding` for delivery.
 
 ### Cache compressed output
 
@@ -9057,7 +9068,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/redis
 `Inertia.Net.Redis` keeps [cached props](/docs/props#cached-props) (`.Cache(...)`) and SSR renders in Redis. Every app instance shares them, and a call to `IInertiaCache.RemoveByTagAsync` on one instance clears them for all instances. Inertia.Net reads a page's cached props from Redis together, not one round trip after another. The loaders of those props still run in turn unless you mark them `Parallel()`.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.14.3
+dotnet add package Inertia.Net.Redis --version 1.14.4
 ```
 
 ```csharp
@@ -10539,6 +10550,8 @@ The recorder's `propValueBytes` object maps top-level prop names to the number o
 
 For cached routes, subscribe to `inertia.output_cache.bypasses` on the `Inertia.Net` meter. `inertia.cache.stage` is `lookup` or `store`; `inertia.cache.reason` identifies an authenticated user, pending state, response state, history encryption, CSP nonce or cache-control. This is an adapter-veto metric. ASP.NET Core can bypass caching independently.
 
+For `store` / `unkeyed-vary`, compare the response's `Vary` fields with the [output cache key](/docs/deploying#output-caching). A wildcard also prevents storage. The metric omits header names and values.
+
 ---
 
 # Troubleshooting
@@ -10764,7 +10777,7 @@ Each feature in this table shows one idea from Inertia.Net. The right column nam
 Install the templates once, then create the app. The `--auth` option adds cookie sign-in, so you do not write that yourself. For the other clients, use `--framework vue` or `--framework svelte`. Then pick the matching tab in the examples below.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.3
+dotnet new install Inertia.Net.Templates@1.14.4
 dotnet new inertia -n ForgetMeNot --framework react --auth
 cd ForgetMeNot
 bun install
@@ -11090,7 +11103,7 @@ Lists and items must survive a restart, so the app needs a database. This tutori
 
 ```sh
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite --version "10.*"
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.3
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.4
 ```
 
 <Callout type="tip" title="On .NET 11?">
@@ -12981,7 +12994,7 @@ Now look at the line that connects the worker to the page. In `ListsPage`, you w
 Install the SignalR transport. It carries the "something changed" message to the browser:
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.3
+dotnet add package Inertia.Net.Live.SignalR --version 1.14.4
 bun add @microsoft/signalr
 ```
 
@@ -13047,7 +13060,7 @@ dotnet new xunit -n ForgetMeNot.Tests
 cd ForgetMeNot.Tests
 dotnet add reference ../ForgetMeNot/ForgetMeNot.csproj
 dotnet add package Microsoft.AspNetCore.Mvc.Testing --version "10.*"
-dotnet add package Inertia.Net.Testing --version 1.14.3
+dotnet add package Inertia.Net.Testing --version 1.14.4
 ```
 
 The test project starts your real app in memory. For that to work, add one line at the very end of the app's `Program.cs`:

@@ -211,6 +211,7 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
         {
             PreviousUrlCookie.Store(httpContext, request, pageWriter.Options.State, component);
         }
+        if (response.Headers.Vary.Count > 0) InertiaOutputCachePolicy.CheckApplicationVary(httpContext);
         InertiaHeaders.AppendPageVary(response.Headers);
 
         if (request.IsInertia)
@@ -267,7 +268,7 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
         if (options.DefaultCacheControl is not { } value || headers.CacheControl.Count > 0) return;
         // A storable page is public by the app's own choice; the policy never stores one for a signed-in user.
         if (httpContext.Features.Get<IOutputCacheFeature>()?.Context.AllowCacheStorage == true
-            && !CompressedInertiaOutputPolicy.IsAuthenticated(httpContext)) return;
+            && !InertiaOutputCachePolicy.IsAuthenticated(httpContext)) return;
         headers.CacheControl = value;
     }
 

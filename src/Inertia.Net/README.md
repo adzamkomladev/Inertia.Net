@@ -4,7 +4,7 @@ Build React, Vue or Svelte pages with ASP.NET Core and [Inertia.js v3](https://i
 
 [Documentation](https://inertia-dotnet.temtem.dev/) · [First 10 minutes](https://inertia-dotnet.temtem.dev/docs/first-10-minutes) · [Samples](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples) · [Changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANGELOG.md)
 
-Current release: **Inertia.Net 1.14.3** for **Inertia.js 3.12.0**. Keep the adapter packages at the same version.
+Current release: **Inertia.Net 1.14.4** for **Inertia.js 3.12.0**. Keep the adapter packages at the same version.
 
 Before enabling optional cache policies, compare the [measured tradeoffs](https://inertia-dotnet.temtem.dev/docs/performance#measured-tradeoffs) for repeated reads, failed loads and one-off URLs.
 
@@ -13,7 +13,7 @@ Before enabling optional cache policies, compare the [measured tradeoffs](https:
 With the .NET 10 SDK and Node.js 22.12 or later, run the following commands to create a working React app.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.3
+dotnet new install Inertia.Net.Templates@1.14.4
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -27,7 +27,7 @@ Open [the Todos page](http://localhost:5180/todos). The app starts Vite for you.
 Install the core package in your .NET 10 or .NET 11 ASP.NET Core project. Minimal APIs are included. For controllers, add [Inertia.Net.Mvc](https://www.nuget.org/packages/Inertia.Net.Mvc). For FastEndpoints, add [Inertia.Net.FastEndpoints](https://www.nuget.org/packages/Inertia.Net.FastEndpoints).
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.3
+dotnet add package Inertia.Net --version 1.14.4
 ```
 
 In a Minimal API project, register the middleware and return a page from an endpoint in `Program.cs`.
@@ -80,6 +80,8 @@ Use an `InertiaPropCache` to share a key, lifetime and tags between `.Cache(reci
 After `.Cache(...)`, `.RefreshAhead(TimeSpan.FromSeconds(30))` lets a hit near expiry queue a refresh after the response. Choose a window shorter than the fresh lifetime. `.RefreshIfChanged(...)` can renew the cached JSON when its revision still matches. Background loaders must work without request state.
 
 For pages identical for all anonymous visitors, `.CacheCompressedInertiaOutput()` caches the negotiated representation. Register output caching and response compression, then call `UseInertia()`, `UseOutputCache()` and `UseResponseCompression()` in that order. Requests with cookies or ranges bypass this policy.
+
+For both ordinary and compressed output, include every application header listed in `Vary` in the output cache key with `SetVaryByHeader`. A missing header or `Vary: *` prevents storage and reports `unkeyed-vary` on `inertia.output_cache.bypasses`.
 
 To refresh related data together, register `builder.Services.AddInertiaCacheDependency("plans", "/pricing")` with output caching enabled. Tag cached props with `plans` and add `.WithInertiaCacheDependency("plans")` to the output-cached endpoint. After committing a change, call `await dependencies.InvalidateAsync("plans")` on `IInertiaCacheDependencies`. Check the returned dictionary for failed steps. Queuing `/pricing` for SSR does not guarantee a successful render.
 

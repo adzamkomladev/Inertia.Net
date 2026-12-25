@@ -51,20 +51,6 @@ jobs:
   data-stores:
     needs: quickjs-native
     runs-on: ubuntu-latest
-    services:
-      redis:
-        image: public.ecr.aws/docker/library/redis:8.2-alpine
-        ports: ["6379:6379"]
-      mongo:
-        image: public.ecr.aws/docker/library/mongo:8.0
-        ports: ["27017:27017"]
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:18-alpine
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
     env:
       REDIS_URL: localhost:6379
       MONGODB_URI: mongodb://localhost:27017
@@ -73,6 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: bash eng/ci-stores.sh redis mongo postgres
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -113,21 +100,11 @@ jobs:
         tfm: [net10.0, net11.0]
         # The smoke app adds the live backplane whose URL is set, so the native binary connects, subscribes and publishes.
         backplane: [postgres, redis]
-    services:
-      redis:
-        image: ${{ matrix.backplane == 'redis' && 'public.ecr.aws/docker/library/redis:8.2-alpine' || '' }}
-        ports: ["6379:6379"]
-      postgres:
-        image: ${{ matrix.backplane == 'postgres' && 'public.ecr.aws/docker/library/postgres:18-alpine' || '' }}
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: bash eng/ci-stores.sh "${{ matrix.backplane }}"
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -235,17 +212,6 @@ jobs:
             dir: MinimalApi.React.QuickJs
             specs: specs/quickjs.spec.ts
             quickjs: true
-    services:
-      redis:
-        image: ${{ matrix.backplane == 'redis' && 'public.ecr.aws/docker/library/redis:8.2-alpine' || '' }}
-        ports: ["6379:6379"]
-      postgres:
-        image: ${{ matrix.backplane == 'postgres' && 'public.ecr.aws/docker/library/postgres:18-alpine' || '' }}
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
     env:
       SAMPLE: ${{ matrix.app || matrix.sample }}
       INERTIA_SSR: ${{ matrix.ssr }}
@@ -258,6 +224,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - if: matrix.backplane
+        run: bash eng/ci-stores.sh "$LIVE_BACKPLANE"
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
