@@ -200,6 +200,9 @@ public sealed class ConformanceController(ConformanceCounters counters) : Contro
     [HttpGet("/mvc/razor")]
     public IResult Razor() => Render("Razor", new InertiaProps { ["message"] = "hello" }).WithViewData("title", "<Razor> & co");
 
+    [HttpGet("/mvc/razor-deferred")]
+    public IResult RazorDeferred() => Render("Razor", new InertiaProps { ["stats"] = Defer(() => 1) });
+
     [HttpGet("/mvc/razor-head")]
     public IResult RazorHead() => Render("Razor").WithHead(h => h.Meta("description", "a & b"));
 

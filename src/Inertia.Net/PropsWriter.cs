@@ -182,6 +182,7 @@ internal sealed partial class PropsWriter
         Reset(ref _matchPropsOn);
         _uncommon = null;
         _resolvedKeys = null;
+        Held = null;
         _integerBuffer = null;
         if (_deferredGroups is { Capacity: > 64 }) _deferredGroups = null;
         if (_deferredProps is { Capacity: > 64 }) _deferredProps = null;
@@ -342,12 +343,16 @@ internal sealed partial class PropsWriter
             if (value is InertiaProp prop)
             {
                 SawParallel |= prop.IsParallel;
-                if ((prop.IsParallel || (prop.Caching is not null && !_localStore))
-                    && Decide(prop, prop, declaredType, parentWasResolved: false) == Inclusion.Resolved)
+                if (prop.IsParallel || (prop.Caching is not null && !_localStore))
                 {
-                    prop = ResolveKey(prop);
-                    if (prop.IsParallel) PlanLoad(prop, key);
-                    else PlanLookup(prop);
+                    var inclusion = Decide(prop, prop, declaredType, parentWasResolved: false);
+                    if (inclusion == Inclusion.Resolved)
+                    {
+                        prop = ResolveKey(prop);
+                        if (prop.IsParallel) PlanLoad(prop, key);
+                        else PlanLookup(prop);
+                    }
+                    else if (inclusion == Inclusion.Excluded && !_localStore && IsLookedUpFirst(prop)) PlanLookup(ResolveKey(prop));
                 }
 
                 return;
@@ -864,12 +869,12 @@ internal sealed partial class PropsWriter
                 CollectLive(p, parentWasResolved);
             }
 
-            switch (inclusion)
+            var onlyCached = inclusion == Inclusion.Excluded && IsLookedUpFirst(p!);
+            if (inclusion == Inclusion.Excluded && !onlyCached)
             {
-                case Inclusion.Excluded:
-                    CollectExcludedMetadata(p!);
-                    if (key is null) _writer.WriteNullValue();
-                    return;
+                CollectExcludedMetadata(p!);
+                if (key is null) _writer.WriteNullValue();
+                return;
             }
 
             var value = prop;
@@ -879,9 +884,10 @@ internal sealed partial class PropsWriter
                 // A cached prop is written by WriteCachedAsync. It shares this await rather than adding one: every entry pays for the
                 // walk's await sites, cached or not.
                 bool resolved;
-                (resolved, value) = await (p.Caching is null ? ResolveAsync(p) : WriteCachedAsync(key, p, parentWasResolved));
+                (resolved, value) = await (p.Caching is null ? ResolveAsync(p) : WriteCachedAsync(key, p, parentWasResolved, onlyCached));
                 if (!resolved)
                 {
+                    if (onlyCached) CollectExcludedMetadata(p); // no cached value: deferred after all
                     if (key is null) _writer.WriteNullValue();
                     return;
                 }
@@ -930,6 +936,7 @@ internal sealed partial class PropsWriter
                 }
                 if (_isPartial && _arrayPathLength == 0 && IsArray(value, type)) _arrayPathLength = _pathLength;
                 CollectMetadata(p, value);
+                if (p.SkipsUnchanged && key is not null && CanHold(p) && TryWriteHeldValue(key, p, value, type)) return;
             }
 
             if (key is not null)
@@ -949,7 +956,8 @@ internal sealed partial class PropsWriter
 
     // A cached prop: a hit is written without its loader (a stale one is refreshed after the response); a miss resolves, is stored, and
     // is written the same way. Resolved (and written) unless its loader failed and was rescued. The caller restores the path marks.
-    private async ValueTask<(bool Resolved, object? Value)> WriteCachedAsync(string? key, InertiaProp prop, bool parentWasResolved)
+    // With onlyCached a miss runs nothing: the prop stays deferred.
+    private async ValueTask<(bool Resolved, object? Value)> WriteCachedAsync(string? key, InertiaProp prop, bool parentWasResolved, bool onlyCached = false)
     {
         prop = ResolveKey(prop);
         var caching = prop.Caching!;
@@ -960,6 +968,7 @@ internal sealed partial class PropsWriter
             hit = await LookupAsync(prop);
             if (hit is null && _stores.TryGetSettled(caching.StoreKey, out var settled)) hit = settled;
         }
+        if (hit is null && onlyCached) return (false, null);
         if (hit is null)
         {
             lookupStarted = 0; // the loader is timed instead
@@ -1000,6 +1009,12 @@ internal sealed partial class PropsWriter
         ConsiderRefresh(prop, cached);
         if (_isPartial && _arrayPathLength == 0 && cached.IsArray) _arrayPathLength = _pathLength;
         CollectMetadata(prop, cached.Scroll);
+        if (prop.SkipsUnchanged && key is not null && CanHold(prop))
+        {
+            WriteHeld(key, prop, cached.Json.Span);
+            return;
+        }
+
         if (key is not null)
         {
             WriteName(key);
@@ -1516,6 +1531,16 @@ internal sealed partial class PropsWriter
     // Optional and deferred props are never part of the initial response, nor are once props an Inertia client already has.
     private bool IsExcludedFromInitialResponse(InertiaProp prop) =>
         prop.Load != PropLoad.Eager || (_request.IsInertia && WasAlreadyLoadedByClient(prop));
+
+    // A deferred prop that is sent now if its value is cached: looked up before it is left out.
+    private bool IsLookedUpFirst(InertiaProp prop) => prop is { IsSentWhenCached: true, Load: PropLoad.Deferred, Caching: not null } && !WasAlreadyLoadedByClient(prop);
+
+    /// <summary>The deferred props of this render, one comma-separated list per group as the client requests them; null without any.</summary>
+    public List<string>? DeferredGroups()
+    {
+        if (_deferredProps is not { Count: > 0 } deferred) return null;
+        return [.. deferred.GroupBy(p => p.Group, StringComparer.Ordinal).Select(g => string.Join(',', g.Select(p => p.Path)))];
+    }
 
     // Props left out of the initial response still report their metadata.
     private void CollectExcludedMetadata(InertiaProp prop)

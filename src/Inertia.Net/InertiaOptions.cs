@@ -39,6 +39,21 @@ public sealed class InertiaOptions
     /// <summary>Resolves the asset version per request; wins over <see cref="Version"/> when it returns non-null.</summary>
     public Func<HttpContext, string?>? VersionResolver { get; set; }
 
+    /// <summary>
+    /// Answers partial reloads (polls, live and deferred props, infinite scroll) from pages opened before a deploy, instead of with a 409 that
+    /// the client ignores for background requests, which leaves such a page without updates. The page keeps its old version, so the next
+    /// full visit still loads the new assets, and a handler that renders another component than the client's is still answered with the 409.
+    /// Default false: the old page can receive a prop whose shape the deploy changed.
+    /// </summary>
+    public bool AnswerReloadsFromOldVersions { get; set; }
+
+    /// <summary>
+    /// Writes a small inline script into the first visit's HTML that requests the page's deferred props while the app's JavaScript is
+    /// still loading. Needs the <c>inertia-props.ts</c> client helper, which hands the responses to Inertia: without it every deferred
+    /// group is requested twice. The script goes before the first head or Vite tag, with the <see cref="CspNonce"/>. Default false.
+    /// </summary>
+    public bool FetchDeferredPropsEarly { get; set; }
+
     /// <summary>Encrypts the browser history state of every page.</summary>
     public bool EncryptHistory { get; set; }
 
@@ -693,6 +708,12 @@ public sealed class InertiaPropsOptions
     /// <c>null</c>, keeps them in the app's <c>IMemoryCache</c> with no bound of their own. Must be positive; other stores ignore it.
     /// </summary>
     public long? CacheMaxBytes { get; set; }
+
+    /// <summary>
+    /// The most bytes of recently sent lists each app instance keeps to work out which rows of an <see cref="InertiaProp.SendChangedRows"/>
+    /// prop changed. Default 16 MiB; must be positive. A list that is no longer kept is sent whole.
+    /// </summary>
+    public long ChangedRowsMaxBytes { get; set; } = 16 * 1024 * 1024;
 
     /// <summary>
     /// On a partial reload, skip the <c>Share(key, factory)</c> factories whose key the request leaves out (not in

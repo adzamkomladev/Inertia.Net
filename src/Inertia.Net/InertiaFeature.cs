@@ -40,6 +40,15 @@ public sealed class InertiaFeature
     internal bool SharedDefaultsCleared { get; private set; }
     internal bool OmitSharedData { get; set; }
 
+    /// <summary>The client's asset version, when this is a partial reload answered although it is out of date.</summary>
+    internal string? OldVersion { get; set; }
+
+    /// <summary>The inline script that requests the page's deferred props, until the root view writes it.</summary>
+    internal EarlyFetch? EarlyFetch { get; set; }
+
+    /// <summary>The value of the <see cref="InertiaHeaders.PropTags"/> response header.</summary>
+    internal string? PropTags { get; set; }
+
     private InertiaHead? _head;
 
     /// <summary>

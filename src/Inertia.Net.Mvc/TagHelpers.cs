@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Html;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Razor.TagHelpers;
@@ -50,6 +51,7 @@ public sealed class InertiaHeadTagHelper : TagHelper
     {
         var ssr = await RazorInertiaRootView.GetSsrAsync(ViewContext.HttpContext);
         output.TagName = null;
+        EarlyFetchScript.Prepend(ViewContext.HttpContext, output);
         output.Content.SetHtmlContent(ssr is { } render ? new Utf8HtmlContent(render.Head)
             : ViewContext.HttpContext.Features.Get<InertiaFeature>()?.HeadHtml is { } tags ? new HtmlString(string.Join('\n', tags))
             : new Utf8HtmlContent(ReadOnlyMemory<byte>.Empty));
@@ -72,6 +74,7 @@ public sealed class ViteTagHelper(ViteAssets vite) : TagHelper
     public override void Process(TagHelperContext context, TagHelperOutput output)
     {
         output.TagName = null;
+        EarlyFetchScript.Prepend(ViewContext.HttpContext, output);
         var (entries, key) = SplitEntries(Entry);
         var http = ViewContext.HttpContext;
         var assets = InertiaMountServices.Mount(http) is { } mount
@@ -120,6 +123,19 @@ public sealed class ViteReactRefreshTagHelper(ViteAssets vite) : TagHelper
     public override void Process(TagHelperContext context, TagHelperOutput output)
     {
         output.TagName = null;
+        EarlyFetchScript.Prepend(ViewContext.HttpContext, output);
         output.Content.SetHtmlContent(new Utf8HtmlContent(vite.RenderReactRefreshUtf8(ViewContext.HttpContext)));
+    }
+}
+
+// Written by the first head or Vite tag helper of the root view: a stylesheet before it would hold the script back.
+internal static class EarlyFetchScript
+{
+    public static void Prepend(HttpContext http, TagHelperOutput output)
+    {
+        if (EarlyFetch.Take(http) is not { } script) return;
+        using var buffer = new PooledBufferWriter(1024);
+        script.Write(buffer, RazorInertiaRootView.TryGetContext(http)?.CspNonce);
+        output.PreContent.SetHtmlContent(new Utf8HtmlContent(buffer.WrittenMemory.ToArray()));
     }
 }

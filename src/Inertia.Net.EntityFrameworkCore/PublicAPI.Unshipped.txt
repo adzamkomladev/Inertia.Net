@@ -18,3 +18,6 @@ Inertia.Net.LiveEventMap.LiveEventMap() -> void
 Inertia.Net.LiveEventMap.On<TEntity>(System.Func<TEntity!, Inertia.Net.LiveEvent!>! event) -> Inertia.Net.LiveEventMap!
 Inertia.Net.LiveEventMap.On<TEntity>(System.Func<TEntity!, Microsoft.EntityFrameworkCore.EntityState, System.Collections.Generic.IEnumerable<Inertia.Net.LiveEvent!>!>! events) -> Inertia.Net.LiveEventMap!
 static Inertia.Net.InertiaLiveEventExtensions.PublishLiveEvents(this Microsoft.EntityFrameworkCore.DbContextOptionsBuilder! builder, Inertia.Net.IInertiaLive! live, System.Action<Inertia.Net.LiveEventMap!>! configure) -> Microsoft.EntityFrameworkCore.DbContextOptionsBuilder!
+Inertia.Net.InertiaTableTrackingExtensions
+static Inertia.Net.InertiaTableTrackingExtensions.TrackCachedTables(this Microsoft.EntityFrameworkCore.DbContextOptionsBuilder! builder, Inertia.Net.IInertiaCache! cache) -> Microsoft.EntityFrameworkCore.DbContextOptionsBuilder!
+static Inertia.Net.InertiaTableTrackingExtensions.TrackTables(this Inertia.Net.InertiaProp! prop, string! file = "", int line = 0) -> Inertia.Net.InertiaProp!

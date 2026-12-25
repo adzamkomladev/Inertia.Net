@@ -166,6 +166,11 @@ internal sealed class RootTemplateView : IInertiaRootView
     {
         var http = context.HttpContext;
         var writer = http.Response.BodyWriter;
+        if (segment.Kind is RootTemplate.Kind.Head or RootTemplate.Kind.Vite or RootTemplate.Kind.ReactRefresh)
+        {
+            EarlyFetch.Take(http)?.Write(writer, context.CspNonce); // before any stylesheet, which would hold the script back
+        }
+
         switch (segment.Kind)
         {
             case RootTemplate.Kind.Literal:

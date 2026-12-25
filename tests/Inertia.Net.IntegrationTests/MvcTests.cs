@@ -147,6 +147,21 @@ public sealed class MvcRazorTests
     }
 
     [Fact]
+    public async Task The_early_script_is_written_once_before_the_first_vite_tag()
+    {
+        await using var app = await StartAsync(o =>
+        {
+            o.FetchDeferredPropsEarly = true;
+            o.CspNonce = _ => "cmF6b3I=";
+        });
+        var html = await HtmlAsync(app.CreateClient(), "/mvc/razor-deferred");
+        Assert.Equal(2, html.Split("__inertiaEarly").Length);
+        var script = html.IndexOf("<script nonce=\"cmF6b3I=\">(function(p)", StringComparison.Ordinal);
+        Assert.InRange(script, 0, html.IndexOf("assets/app-1.css", StringComparison.Ordinal));
+        Assert.DoesNotContain("__inertiaEarly", await HtmlAsync(app.CreateClient()), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Razor_preloads_the_current_page_with_its_nonce()
     {
         await using var app = await StartAsync(o =>

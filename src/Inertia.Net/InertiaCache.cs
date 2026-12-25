@@ -98,6 +98,16 @@ public static class InertiaCacheTags
 
     /// <summary>Carried by every cached SSR render.</summary>
     public const string Ssr = "inertia:ssr";
+
+    /// <summary>
+    /// Carried by the cached props whose loader reads <paramref name="table"/> (<c>TrackTables()</c> in Inertia.Net.EntityFrameworkCore). Remove it after a
+    /// change Entity Framework Core does not see: <c>await cache.RemoveByTagAsync(InertiaCacheTags.Table("orders"))</c>.
+    /// </summary>
+    public static string Table(string table)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(table);
+        return "inertia:table:" + table.ToLowerInvariant();
+    }
 }
 
 /// <summary>

@@ -127,6 +127,7 @@ internal sealed class PropRefresh(InertiaProp prop, string path, CachedProp hit,
                 if (validation is not null && validation.FromJson(replacement.Json) != revision) return;
             }
 
+            if (prop.Tables?.Covers(_settings) == false) return; // it read a table a write could have changed meanwhile
             if (!_settings.Accepts(entry.Length) || !CacheEntry.TryReadProp(original, Now(), out _)) return;
             if (policy is not null && observed is null)
             {

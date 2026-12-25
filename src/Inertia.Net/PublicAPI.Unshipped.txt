@@ -260,3 +260,15 @@ Inertia.Net.SsrNodeProcessOptions.InheritEnvironment.get -> bool
 Inertia.Net.SsrNodeProcessOptions.InheritEnvironment.set -> void
 static Inertia.Net.InertiaLivePresenceExtensions.AddPresence(this Inertia.Net.IInertiaLiveBuilder! builder) -> Inertia.Net.IInertiaLiveBuilder!
 static Inertia.Net.LiveEvent.PresenceChanged(string! channelName) -> Inertia.Net.LiveEvent!
+const Inertia.Net.InertiaHeaders.HeldProps = "X-Inertia-Held-Props" -> string!
+const Inertia.Net.InertiaHeaders.PropTags = "X-Inertia-Prop-Tags" -> string!
+Inertia.Net.InertiaOptions.AnswerReloadsFromOldVersions.get -> bool
+Inertia.Net.InertiaOptions.AnswerReloadsFromOldVersions.set -> void
+Inertia.Net.InertiaOptions.FetchDeferredPropsEarly.get -> bool
+Inertia.Net.InertiaOptions.FetchDeferredPropsEarly.set -> void
+Inertia.Net.InertiaProp.SendChangedRows() -> Inertia.Net.InertiaProp!
+Inertia.Net.InertiaProp.SendWhenCached() -> Inertia.Net.InertiaProp!
+Inertia.Net.InertiaProp.SkipUnchanged() -> Inertia.Net.InertiaProp!
+Inertia.Net.InertiaPropsOptions.ChangedRowsMaxBytes.get -> long
+Inertia.Net.InertiaPropsOptions.ChangedRowsMaxBytes.set -> void
+static Inertia.Net.InertiaCacheTags.Table(string! table) -> string!

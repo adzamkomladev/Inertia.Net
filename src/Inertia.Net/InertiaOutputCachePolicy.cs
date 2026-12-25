@@ -205,6 +205,15 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
             return ValueTask.CompletedTask;
         }
 
+        // A reload from before a deploy echoes the client's own version: any version string would otherwise make an entry.
+        if (context.HttpContext.Features.Get<InertiaFeature>()?.OldVersion is not null)
+        {
+            context.AllowCacheLookup = false;
+            context.AllowCacheStorage = false;
+            writer?.Metrics.RecordOutputCacheBypass("lookup", "old-version", writer.Options.Mount);
+            return ValueTask.CompletedTask;
+        }
+
         // After a deploy, the full reload that follows a 409 sends no version header: keyed on the server's version, it gets fresh HTML.
         if (writer is not null)
             context.CacheVaryByRules.VaryByValues["inertia-version"] = writer.Version(context.HttpContext);

@@ -52,6 +52,18 @@ public static class InertiaHeaders
     /// <summary><c>X-XSRF-TOKEN</c>: the antiforgery token the client copies from the <c>XSRF-TOKEN</c> cookie.</summary>
     public const string XsrfToken = "X-XSRF-TOKEN";
 
+    /// <summary>
+    /// <c>X-Inertia-Held-Props</c>: sent by the <c>inertia-props.ts</c> helper with the fingerprints of the <see cref="InertiaProp.SkipUnchanged"/>
+    /// values it holds (<c>name=tag,name=tag</c>, or <c>none</c>).
+    /// </summary>
+    public const string HeldProps = "X-Inertia-Held-Props";
+
+    /// <summary>
+    /// <c>X-Inertia-Prop-Tags</c>: the fingerprints of the response's <see cref="InertiaProp.SkipUnchanged"/> props (<c>name=tag</c>). A named
+    /// prop that is missing from the page is the value the client holds; <c>name=tag:base</c> marks one sent as changes to the value tagged <c>base</c>.
+    /// </summary>
+    public const string PropTags = "X-Inertia-Prop-Tags";
+
     // The request headers that select a rendered page's status, props or metadata. A shared cache must key a page on all of them:
     // a full and a partial visit to the same URL (or a current and a stale asset version) get different responses.
     internal static readonly string[] PageVaryHeaders =
