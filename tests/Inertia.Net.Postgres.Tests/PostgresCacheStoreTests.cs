@@ -82,8 +82,10 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     {
         var store = Store(o => { o.MaxSsrEntries = 10; o.AutoRemoveExpired = false; });
         await store.SetAsync(Prop("prop"), [1], Entry(TimeSpan.FromSeconds(30)), Ct);
-        for (var i = 0; i < 1024; i++) // the first write and the 1,025th trigger a sweep
+        for (var i = 0; i < 1023; i++)
             await store.SetAsync(Ssr("page" + i), [1], Entry(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(i)), Ct);
+        // The first write and the 1,025th ask for a sweep before their own row is stored, so the 1,025th is not a render: it could be missed.
+        await store.SetAsync(Prop("last"), [1], Entry(TimeSpan.FromSeconds(30)), Ct);
 
         await using var source = NpgsqlDataSource.Create(Url!);
         await using var count = source.CreateCommand($"SELECT count(*) FROM {_table} WHERE starts_with(key, 'inertia:ssr:')");
@@ -94,8 +96,8 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
             await Task.Delay(100, Ct);
         }
 
-        Assert.NotNull(await store.GetAsync(Ssr("page1014"), Ct));
-        Assert.Null(await store.GetAsync(Ssr("page1013"), Ct));
+        Assert.NotNull(await store.GetAsync(Ssr("page1013"), Ct));
+        Assert.Null(await store.GetAsync(Ssr("page1012"), Ct));
         Assert.NotNull(await store.GetAsync(Prop("prop"), Ct));
     }
 
