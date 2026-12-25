@@ -62,6 +62,7 @@ public sealed class FeedRequest
 [JsonSerializable(typeof(Stats))]
 [JsonSerializable(typeof(Plans))]
 [JsonSerializable(typeof(Page<Post>))]
+[JsonSerializable(typeof(Post[]))]
 [JsonSerializable(typeof(CursorPage<Post>))]
 [JsonSerializable(typeof(Page<User>))]
 [JsonSerializable(typeof(LoginForm))]
