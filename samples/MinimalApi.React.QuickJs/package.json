@@ -20,6 +20,6 @@
     "@vitejs/plugin-react": "^6.2.1",
     "core-js": "^3.52.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.4"
+    "vite": "^8.4.5"
   }
 }
