@@ -135,7 +135,7 @@ The backplane reads its options once, at startup. The SSE options are read for e
 
 | Option | Type | Default | Effect |
 |---|---|---|---|
-| `Configuration` | `string?` | `null` | StackExchange.Redis configuration string. Null uses the registered `IConnectionMultiplexer` |
+| `Configuration` | `string?` | `null` | StackExchange.Redis configuration string. Null uses the registered `IConnectionMultiplexer`. Versions after 1.14.3 use StackExchange.Redis 3.5, which speaks RESP3 by default; add `protocol=resp2` if your server or proxy needs it |
 | `Prefix` | `string` | `inertia:` | Prefix of the pub/sub channel names (`{Prefix}live`), so several apps can share one Redis |
 | `UseShardedPubSub` | `bool` | `false` | `SPUBLISH`/`SSUBSCRIBE` for Redis Cluster (Redis 7.0 or later) |
 | `ShardCount` | `int` | `1` | With sharded pub/sub, how many channels (`{Prefix}live:0` to `{Prefix}live:{N-1}`) to spread traffic over. 1 to 1024 |

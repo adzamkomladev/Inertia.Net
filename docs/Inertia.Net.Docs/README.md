@@ -21,7 +21,7 @@ bun run build
 dotnet run -c Release
 ```
 
-The production build writes `wwwroot/build` with a Vite manifest and `ssr/embedded.js`, the bundle QuickJS runs. `app.html`, `content/docs`, the built assets and the SSR bundle are copied to the output on publish.
+`bun run build` type-checks first (`bun run typecheck`); `bun run bundle` builds without the check. The production build writes `wwwroot/build` with a Vite manifest and `ssr/embedded.js`, the bundle QuickJS runs. `app.html`, `content/docs`, the built assets and the SSR bundle are copied to the output on publish.
 
 ## Content
 
@@ -76,7 +76,9 @@ Set `INERTIA_SSR=0` to disable SSR at build time and runtime; the build then rem
 
 ## Deploy on Coolify
 
-The docs app includes a production [`Dockerfile`](Dockerfile) that builds the client and SSR bundle with Bun, publishes the ASP.NET Core app for the target platform only, and runs it on the chiseled ASP.NET runtime image (no shell, package manager, Bun or Node). The health check is the app itself (`dotnet Inertia.Net.Docs.dll --healthcheck`). The container build restores Inertia.Net from NuGet, so it only needs this directory as its build context.
+The docs app includes a production [`Dockerfile`](Dockerfile) that builds the client and SSR bundle with Bun, compiles the app with Native AOT, and runs that one binary on a chiseled image (no shell, package manager, .NET runtime, Bun or Node). The health check is the app itself (`/app/Inertia.Net.Docs --healthcheck`). The image build skips the type check; `bun run build` runs it locally and in CI.
+
+The image restores Inertia.Net from NuGet, so it only needs this directory as its build context. **After a release, deploy once the new version is on NuGet.** A deploy started earlier fails with `NU1102: Unable to find package Inertia.Net`; run it again when the release workflow has finished.
 
 1. Create a new resource in Coolify and connect this repository.
 2. Choose **Dockerfile** as the build pack.

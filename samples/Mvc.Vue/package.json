@@ -10,14 +10,14 @@
   "dependencies": {
     "@inertiajs/vite": "^3.12.0",
     "@inertiajs/vue3": "^3.12.0",
-    "@microsoft/signalr": "^10.0.11",
-    "vue": "^3.5.44"
+    "@microsoft/signalr": "^11.0.0",
+    "vue": "^3.5.48"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
-    "@vitejs/plugin-vue": "^6.0.10",
-    "typescript": "~5.9.3",
-    "vite": "^8.3.8",
-    "vue-tsc": "^3.3.14"
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.4.3"
   }
 }

@@ -41,6 +41,13 @@ builder.Services.AddInertiaRedisCache(o =>
   `IInertiaCache` calls throw, so a failed invalidation is not silent.
 - The cache store is not verified under Native AOT.
 
+## Redis client version
+
+Versions after 1.14.3 need StackExchange.Redis 3.5 or later; 1.14.3 and earlier use 2.13. NuGet upgrades it for you. If your app also uses the Redis connection directly, check two changes:
+
+- Connections use the RESP3 protocol by default. Add `protocol=resp2` to the configuration string if your server or proxy needs the old one.
+- `Execute` refuses admin commands such as `FLUSHALL` unless the configuration sets `allowAdmin=true`. Inertia.Net sends none.
+
 ## Coordinate SSR renewal across replicas
 
 With the Redis cache registered, add `builder.Services.AddInertiaDistributedPrewarm()` to coordinate scheduled visits. Set `o.Ssr.Cache.AutoPrewarm = true` to renew `PrewarmPaths` without traffic. Use the same public `PrewarmOrigin` and `RenderRevision` across replicas of a build.
