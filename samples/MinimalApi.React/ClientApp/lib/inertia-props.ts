@@ -14,7 +14,9 @@ type Early = {
 }
 
 declare global {
-  interface Window { __inertiaEarly?: Early }
+  interface Window {
+    __inertiaEarly?: Early
+  }
 }
 
 const maxEntries = 64
@@ -56,7 +58,7 @@ export function setupInertiaProps({ reuseEarly = false } = {}): void {
       scope = key
       const epoch = generation
       const id = ++sequence
-      const early = reuseEarly && await takeEarly(config)
+      const early = reuseEarly && (await takeEarly(config))
       if (!early && window.__inertiaEarly) {
         window.__inertiaEarly.controller?.abort()
         delete window.__inertiaEarly
@@ -66,16 +68,20 @@ export function setupInertiaProps({ reuseEarly = false } = {}): void {
       const sent = new Map<string, Held>()
       const only = String(headers['X-Inertia-Partial-Data'] ?? '').split(',')
       let tags = ''
-      if (!early && component) for (const [name, item] of held) {
-        if (only[0] && !only.includes(name)) continue
-        const part = (tags ? ',' : '') + name + '=' + item.tag
-        if (tags.length + part.length > maxHeader) break
-        tags += part
-        sent.set(name, item)
-      }
-      const response = early ? await http.processResponse(early) : await client.request({
-        ...config, headers: { ...headers, 'X-Inertia-Held-Props': tags || 'none' },
-      })
+      if (!early && component)
+        for (const [name, item] of held) {
+          if (only[0] && !only.includes(name)) continue
+          const part = (tags ? ',' : '') + name + '=' + item.tag
+          if (tags.length + part.length > maxHeader) break
+          tags += part
+          sent.set(name, item)
+        }
+      const response = early
+        ? await http.processResponse(early)
+        : await client.request({
+            ...config,
+            headers: { ...headers, 'X-Inertia-Held-Props': tags || 'none' },
+          })
       const header = response.headers['x-inertia-prop-tags']
       if (!header || !response.headers['x-inertia']) return response
       try {
@@ -139,8 +145,14 @@ function applyChanges(old: unknown, { from, rows }: Changes): unknown[] {
   let next = 0
   for (let i = 0; i < from.length; i += 2) {
     const [start, count] = [from[i], from[i + 1]]
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || count < 1 || start < -1 ||
-        list.length + count > maxBytes / 8 || (start === -1 ? next + count > rows.length : start + count > old.length)) {
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(count) ||
+      count < 1 ||
+      start < -1 ||
+      list.length + count > maxBytes / 8 ||
+      (start === -1 ? next + count > rows.length : start + count > old.length)
+    ) {
       throw new Error('Invalid row range')
     }
     for (let n = 0; n < count; n++) list.push(start < 0 ? rows[next++] : old[start + n])
@@ -152,17 +164,32 @@ function applyChanges(old: unknown, { from, rows }: Changes): unknown[] {
 async function takeEarly(config: HttpRequestConfig): Promise<HttpResponse | null> {
   const early = window.__inertiaEarly
   const { signal, headers } = config
-  if (!early || !headers || signal?.aborted || config.url !== early.url ||
-    Object.keys(config.params ?? {}).length || (config.data && Object.keys(config.data).length)) return null
+  if (
+    !early ||
+    !headers ||
+    signal?.aborted ||
+    config.url !== early.url ||
+    Object.keys(config.params ?? {}).length ||
+    (config.data && Object.keys(config.data).length)
+  )
+    return null
   const names = String(headers['X-Inertia-Partial-Data'] ?? '')
   const expected: Record<string, string> = {
-    'Cache-Control': 'no-cache', 'X-Inertia': 'true', 'X-Requested-With': 'XMLHttpRequest', Accept: 'text/html, application/xhtml+xml',
-    'X-Inertia-Partial-Component': early.component, 'X-Inertia-Partial-Data': names,
+    'Cache-Control': 'no-cache',
+    'X-Inertia': 'true',
+    'X-Requested-With': 'XMLHttpRequest',
+    Accept: 'text/html, application/xhtml+xml',
+    'X-Inertia-Partial-Component': early.component,
+    'X-Inertia-Partial-Data': names,
   }
   if (early.once) expected['X-Inertia-Except-Once-Props'] = early.once
   if (early.version) expected['X-Inertia-Version'] = early.version
-  if (!Object.hasOwn(early.groups, names) || Object.keys(headers).length !== Object.keys(expected).length ||
-      Object.entries(expected).some(([k, v]) => String(headers[k]) !== v)) return null
+  if (
+    !Object.hasOwn(early.groups, names) ||
+    Object.keys(headers).length !== Object.keys(expected).length ||
+    Object.entries(expected).some(([k, v]) => String(headers[k]) !== v)
+  )
+    return null
 
   const result = early.groups[names]
   delete early.groups[names]
@@ -172,8 +199,13 @@ async function takeEarly(config: HttpRequestConfig): Promise<HttpResponse | null
     const answer = await result
     if (signal?.aborted || early.controller?.signal.aborted || answer?.status !== 200 || !answer.headers['x-inertia']) return null
     const page = JSON.parse(answer.data)
-    return page.component === early.component && page.version === early.version &&
-      page.props && typeof page.props === 'object' && !Array.isArray(page.props) ? answer : null
+    return page.component === early.component &&
+      page.version === early.version &&
+      page.props &&
+      typeof page.props === 'object' &&
+      !Array.isArray(page.props)
+      ? answer
+      : null
   } catch {
     return null
   } finally {
