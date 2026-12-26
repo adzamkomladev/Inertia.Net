@@ -7,6 +7,10 @@ order: 4
 
 Starting a new project? [Create a working React, Vue or Svelte app](/docs/first-10-minutes) with the templates. For an existing app, install `Inertia.Net` in the web project and follow the [quick start](/docs/quick-start). Minimal APIs are included.
 
+## Upgrading to 1.15.0
+
+Upgrade existing NuGet references together. [PWA support](/docs/pwa) is opt-in. The core wire protocol is unchanged. Install Inertia.Net.Pwa only where the host needs it. Existing copied helpers can be replaced individually with imports from the shared client. Avoid initializing a helper twice.
+
 ## Upgrading to 1.14.6
 
 Update all Inertia.Net packages together and regenerate [typed routes](/docs/typed-routes). The existing flat contracts remain available. When methods share a name, select the method-specific request and response types.
@@ -55,6 +59,7 @@ See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANG
 | [`Inertia.Net.Mvc`](https://www.nuget.org/packages/Inertia.Net.Mvc) | you use MVC controllers: `ModelState` filter, Razor root view and tag helpers |
 | [`Inertia.Net.FastEndpoints`](https://www.nuget.org/packages/Inertia.Net.FastEndpoints) | you use FastEndpoints: `Send` extensions, validation pre-processor and Precognition |
 | [`Inertia.Net.Live.SignalR`](https://www.nuget.org/packages/Inertia.Net.Live.SignalR) | you deliver [live props](/docs/live-props) over SignalR: hub, channel authorization and local transport |
+| [`Inertia.Net.Pwa`](https://www.nuget.org/packages/Inertia.Net.Pwa) | your app needs installation, saved records, offline sync or Web Push |
 | [`Inertia.Net.Live.Sse`](https://www.nuget.org/packages/Inertia.Net.Live.Sse) | you deliver [live props](/docs/live-props#server-sent-events) over Server-Sent Events, with no client library |
 | [`Inertia.Net.Redis`](https://www.nuget.org/packages/Inertia.Net.Redis) | you share [cached props](/docs/props#cached-props) and SSR renders, or carry [live props across instances](/docs/live-props-at-scale), through Redis |
 | [`Inertia.Net.Postgres`](https://www.nuget.org/packages/Inertia.Net.Postgres) | you carry [live props across instances](/docs/live-props-at-scale) and workers over PostgreSQL `LISTEN`/`NOTIFY`, with publish on commit, or keep cached props and SSR renders in a [PostgreSQL table](/docs/postgres-cache) |
@@ -71,22 +76,23 @@ See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANG
 Run only the commands you need. Install the testing helpers in the test project and Aspire hosting in the AppHost. Install the other libraries in the web project.
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.6
-dotnet add package Inertia.Net.Mvc --version 1.14.6            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.14.6  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.6 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.14.6        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.6   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.14.6        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.14.6          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.14.6       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.14.6        # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.6    # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.14.6        # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.6 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.15.0
+dotnet add package Inertia.Net.Mvc --version 1.15.0            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.15.0  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.0 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.15.0        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.15.0   # live props over SignalR
+dotnet add package Inertia.Net.Pwa --version 1.15.0 # optional PWA support
+dotnet add package Inertia.Net.Live.Sse --version 1.15.0        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.15.0          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.15.0       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.15.0        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.0    # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.15.0        # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.0 # in a .NET Aspire AppHost
 ```
 
-Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.14.6** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
+Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.15.0** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
 
 ## Requirements
 
@@ -135,7 +141,7 @@ Two packages depend on different versions of other libraries depending on your t
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.6
+dotnet new install Inertia.Net.Templates@1.15.0
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```

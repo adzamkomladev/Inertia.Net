@@ -1,6 +1,6 @@
 # Samples and the shared sample contract
 
-The samples reference the adapter projects in this checkout. The latest published adapter is **Inertia.Net 1.14.6**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
+The samples reference the adapter projects in this checkout. This checkout targets **Inertia.Net 1.15.0**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
 
 | Sample | Backend | Client | Backend port | Vite dev port |
 |---|---|---|---|---|
@@ -8,6 +8,29 @@ The samples reference the adapter projects in this checkout. The latest publishe
 | `Mvc.Vue` | MVC controllers | Vue 3 | 5102 | 5174 |
 | `FastEndpoints.Svelte` | FastEndpoints | Svelte 5 | 5103 | 5175 |
 | `MinimalApi.React.QuickJs` | Minimal API, embedded SSR with QuickJS | React 19 | 5104 | 5176 |
+
+## Field Notes
+
+Build the shared client once before building any of the three main samples. Run these commands from the repository root, replacing MinimalApi.React with Mvc.Vue or FastEndpoints.Svelte as needed.
+
+```sh
+npm ci --prefix packages/client
+npm run build --prefix packages/client
+cd samples/MinimalApi.React
+npm ci
+npm run build
+dotnet run -c Release
+```
+
+Follow **Field Notes** in the layout. Start an inspection online, save the public manual, then disconnect. Save a draft and queue the change. Reopen the home URL in the same profile and reconnect. Choose **Sync now** to retry. An eight-hour login cookie keeps each demo workspace independent and survives a browser restart. Use sample text only. **End session** removes the local workspace. The disposable SQLite files inspections.db and devices.db belong to the sample and stay on the server.
+
+For a disposable device test, run `PWA_CONTACT=mailto:your-team@example.com bash eng/pwa-device.sh` from the repository root with a real contact. The script generates temporary keys and runs the React host on loopback. Follow the [HTTPS and device checklist](../docs/evidence/1.15.0/validation.md#test-on-devices). Choose **Send in 30 seconds**, wait for the queue confirmation and close the app to test a notification with no open window.
+
+For a push demonstration with persistent keys, set Push__PublicKey, Push__PrivateKey and Push__Subject through your host's secret store. Use stable VAPID credentials, restart and enable alerts on a consenting device. Send a test alert to that demo login. The worker opens the live inbox. This single-worker example uses a SQLite job queue and shares the existing demo unread count. Replace the demo identity and global count with your own authorization, private live channel and persistent inbox before deployment.
+
+Run `PWA_BROWSERS=1 SAMPLE=react npx playwright test` from tests/e2e with Chromium, Firefox and WebKit installed. Run `node push-worker.mjs` there to inject a local Chromium push into the built worker. Run `node pwa-receipts.mjs` after a Release build of the React host to check concurrent writes and server restarts in a temporary directory. A live provider and a device tap need separate checks.
+
+## Shared contract
 
 The first three samples implement the shared contract below. From [`tests/e2e`](../tests/e2e), run
 `SAMPLE=react npx playwright test` for the React sample, or replace `react` with `vue` or `svelte`.
@@ -19,7 +42,7 @@ The QuickJS sample builds its browser assets and `ssr/embedded.js` with one Vite
 To generate a separate V8 app on Linux x64 (glibc 2.39+) or Windows x64 or arm64, run these commands in an empty directory:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.6
+dotnet new install Inertia.Net.Templates@1.15.0
 dotnet new inertia --ssr-engine v8 --framework react
 ```
 

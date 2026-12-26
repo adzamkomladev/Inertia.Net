@@ -311,11 +311,19 @@ public sealed class QuickJsEngineTests : IDisposable
               return JSON.stringify({ head: [], body: "<p>ok</p>" })
             }
             """), o => o.MemoryLimitBytes = 16 * 1024 * 1024);
-        var result = await RenderAsync(engine, """{"component":"Big"}"""u8.ToArray());
-        Assert.Equal(SsrFailure.RenderError, result.Failure);
-        Assert.Contains("MemoryLimitBytes", result.Message, StringComparison.Ordinal);
-        Assert.Equal(1, Recycled(engine, 1));
-        Assert.NotNull((await RenderAsync(engine, """{"component":"Ok"}"""u8.ToArray())).Render);
+        // A second allocation failure while building the exception stack used to terminate the process.
+        // Exercise repeated failures and verify that each replacement runtime can render a normal page.
+        var large = """{"component":"Big"}"""u8.ToArray();
+        var small = """{"component":"Ok"}"""u8.ToArray();
+        for (var attempt = 1; attempt <= 8; attempt++)
+        {
+            var result = await RenderAsync(engine, large);
+            Assert.Equal(SsrFailure.RenderError, result.Failure);
+            Assert.Contains("MemoryLimitBytes", result.Message, StringComparison.Ordinal);
+            Assert.Equal(attempt, Recycled(engine, attempt));
+            using var render = Assert.IsType<SsrRender>((await RenderAsync(engine, small)).Render);
+            Assert.Equal("<p>ok</p>", Encoding.UTF8.GetString(render.Body.Span));
+        }
     }
 
     [Fact]

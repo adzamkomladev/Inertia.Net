@@ -7,6 +7,22 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.15.0] - Release candidate
+
+### Added
+
+- The optional Inertia.Net.Pwa package provides a web manifest, authenticated projections, revision-aware commands, subscription management and a scoped Web Push sender for .NET 10 and 11.
+- The shared @inertia-dotnet/client package provides independent prop, live, PWA, push and build imports. The React, Vue and Svelte samples include a working offline editor and a downloadable manual.
+- The starter accepts `--pwa=install`, `--pwa offline` and `--push`. Push includes cookie sign-in. Configure server-side VAPID credentials before enrollment.
+
+### Fixed
+
+- Applied the [upstream QuickJS correction](https://github.com/bellard/quickjs/commit/cd97c2b4a85a0cbd3bf3a56681c2d2c92f4bda68) for a process crash while formatting an out-of-memory stack trace. Redeploy the native library and restart running processes.
+
+### Upgrading
+
+Upgrade the NuGet references together. Existing apps need no worker or client migration. Keep one Inertia core instance and one worker per mount. Review [the deployment and storage guidance](docs/Inertia.Net.Docs/content/docs/pwa.mdx) before allowing private records or replay. See the [candidate results and outstanding checks](docs/evidence/1.15.0/README.md) before publishing.
+
 ## [1.14.6] - 2026-12-26
 
 ### Security

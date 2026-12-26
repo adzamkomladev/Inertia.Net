@@ -4,7 +4,7 @@
     <IsPackable>true</IsPackable>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <Version>1.14.6</Version>
+    <Version>1.15.0</Version>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <Authors>Inertia.Net contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -18,11 +18,22 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion Condition="'$(MSBuildProjectName)' != 'Inertia.Net.Templates' and '$(MSBuildProjectName)' != 'Inertia.Net.Analyzers'">1.14.2</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion Condition="'$(MSBuildProjectName)' != 'Inertia.Net.Pwa' and '$(MSBuildProjectName)' != 'Inertia.Net.Templates' and '$(MSBuildProjectName)' != 'Inertia.Net.Analyzers'">1.14.2</PackageValidationBaselineVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Templates pack source files without a library API; the analyzers ship inside Inertia.Net and have none either. -->
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" Condition="'$(MSBuildProjectName)' != 'Inertia.Net.Templates' and '$(MSBuildProjectName)' != 'Inertia.Net.Analyzers'" />
-    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="README.md" Pack="true" PackagePath="\" Condition="'$(MSBuildProjectName)' != 'Inertia.Net'" />
   </ItemGroup>
+  <!-- Stamp the core package readme during packing without editing the adapter source tree. -->
+  <Target Name="PrepareCoreReadme" BeforeTargets="_GetPackageFiles" Condition="'$(MSBuildProjectName)' == 'Inertia.Net'">
+    <PropertyGroup>
+      <_CoreReadme>$(BaseIntermediateOutputPath)$(Configuration)/package/README.md</_CoreReadme>
+      <_CoreText>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/README.md').Replace('1.14.6', '$(Version)').TrimEnd())</_CoreText>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_CoreReadme)" Lines="$([MSBuild]::Escape($(_CoreText)))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <None Include="$(_CoreReadme)" Pack="true" PackagePath="\" />
+    </ItemGroup>
+  </Target>
 </Project>

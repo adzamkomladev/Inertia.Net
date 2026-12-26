@@ -1,6 +1,6 @@
 # Inertia.Net documentation
 
-> Inertia.Net 1.14.6 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
+> Inertia.Net 1.15.0 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
 
 ---
 
@@ -104,7 +104,7 @@ Your .NET app still handles the request. The adapter adds the protocol middlewar
 | Razor root view | no (`app.html` template) | optional (tag helpers) | no (`app.html` template) |
 | Native AOT | yes | no (MVC itself is not AOT) | yes (with the FastEndpoints source generator) |
 
-These guides use **Inertia.Net 1.14.6** with **Inertia.js 3.12.0**. Choose `@inertiajs/react`, `@inertiajs/vue3` or `@inertiajs/svelte`. [Live props](/docs/features#what-changed-in-inertiajs-311) require 3.11.0 or later. Inertia.Net does not support v2 clients.
+These guides use **Inertia.Net 1.15.0** with **Inertia.js 3.12.0**. Choose `@inertiajs/react`, `@inertiajs/vue3` or `@inertiajs/svelte`. [Live props](/docs/features#what-changed-in-inertiajs-311) require 3.11.0 or later. Inertia.Net does not support v2 clients.
 
 ## This documentation site
 
@@ -326,7 +326,7 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.
 Run these commands in the folder where you want to create `MyApp`.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.6
+dotnet new install Inertia.Net.Templates@1.15.0
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -460,6 +460,10 @@ URL: https://inertia-dotnet.temtem.dev/docs/installation
 
 Starting a new project? [Create a working React, Vue or Svelte app](/docs/first-10-minutes) with the templates. For an existing app, install `Inertia.Net` in the web project and follow the [quick start](/docs/quick-start). Minimal APIs are included.
 
+## Upgrading to 1.15.0
+
+Upgrade existing NuGet references together. [PWA support](/docs/pwa) is opt-in. The core wire protocol is unchanged. Install Inertia.Net.Pwa only where the host needs it. Existing copied helpers can be replaced individually with imports from the shared client. Avoid initializing a helper twice.
+
 ## Upgrading to 1.14.6
 
 Update all Inertia.Net packages together and regenerate [typed routes](/docs/typed-routes). The existing flat contracts remain available. When methods share a name, select the method-specific request and response types.
@@ -508,6 +512,7 @@ See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANG
 | [`Inertia.Net.Mvc`](https://www.nuget.org/packages/Inertia.Net.Mvc) | you use MVC controllers: `ModelState` filter, Razor root view and tag helpers |
 | [`Inertia.Net.FastEndpoints`](https://www.nuget.org/packages/Inertia.Net.FastEndpoints) | you use FastEndpoints: `Send` extensions, validation pre-processor and Precognition |
 | [`Inertia.Net.Live.SignalR`](https://www.nuget.org/packages/Inertia.Net.Live.SignalR) | you deliver [live props](/docs/live-props) over SignalR: hub, channel authorization and local transport |
+| [`Inertia.Net.Pwa`](https://www.nuget.org/packages/Inertia.Net.Pwa) | your app needs installation, saved records, offline sync or Web Push |
 | [`Inertia.Net.Live.Sse`](https://www.nuget.org/packages/Inertia.Net.Live.Sse) | you deliver [live props](/docs/live-props#server-sent-events) over Server-Sent Events, with no client library |
 | [`Inertia.Net.Redis`](https://www.nuget.org/packages/Inertia.Net.Redis) | you share [cached props](/docs/props#cached-props) and SSR renders, or carry [live props across instances](/docs/live-props-at-scale), through Redis |
 | [`Inertia.Net.Postgres`](https://www.nuget.org/packages/Inertia.Net.Postgres) | you carry [live props across instances](/docs/live-props-at-scale) and workers over PostgreSQL `LISTEN`/`NOTIFY`, with publish on commit, or keep cached props and SSR renders in a [PostgreSQL table](/docs/postgres-cache) |
@@ -524,22 +529,23 @@ See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANG
 Run only the commands you need. Install the testing helpers in the test project and Aspire hosting in the AppHost. Install the other libraries in the web project.
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.6
-dotnet add package Inertia.Net.Mvc --version 1.14.6            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.14.6  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.6 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.14.6        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.6   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.14.6        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.14.6          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.14.6       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.14.6        # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.6    # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.14.6        # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.6 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.15.0
+dotnet add package Inertia.Net.Mvc --version 1.15.0            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.15.0  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.0 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.15.0        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.15.0   # live props over SignalR
+dotnet add package Inertia.Net.Pwa --version 1.15.0 # optional PWA support
+dotnet add package Inertia.Net.Live.Sse --version 1.15.0        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.15.0          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.15.0       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.15.0        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.0    # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.15.0        # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.0 # in a .NET Aspire AppHost
 ```
 
-Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.14.6** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
+Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.15.0** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
 
 ## Requirements
 
@@ -588,7 +594,7 @@ Two packages depend on different versions of other libraries depending on your t
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.6
+dotnet new install Inertia.Net.Templates@1.15.0
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```
@@ -673,7 +679,9 @@ URL: https://inertia-dotnet.temtem.dev/docs/client-setup
 
 > Configure Vite and the React, Vue or Svelte client for an Inertia.Net app.
 
-The [starter templates](/docs/first-10-minutes) include the client and Vite configuration. This guide pairs **Inertia.Net 1.14.6** with **Inertia.js 3.12.0**. Choose one framework. Its package brings in `@inertiajs/core` for you.
+Use the [shared client](/docs/pwa#connect-an-existing-app) to import just the props, live transport, PWA or push features you need. The templates keep local copies so installation works before adopting the npm package.
+
+The [starter templates](/docs/first-10-minutes) include the client and Vite configuration. This guide pairs **Inertia.Net 1.15.0** with **Inertia.js 3.12.0**. Choose one framework. Its package brings in `@inertiajs/core` for you.
 
 **Upgrading an existing v3 app?** Update your framework package and, if installed, `@inertiajs/vite` together. For example, run `npm install @inertiajs/react@^3.12.0` and `npm install -D @inertiajs/vite@^3.12.0` for React with the plugin. Check the resolved versions with `npm ls @inertiajs/react @inertiajs/core @inertiajs/vite`. Commit the lockfile and rebuild browser and SSR assets together. [Live props](/docs/live-props) require 3.11.0 or later.
 
@@ -1188,11 +1196,11 @@ Use this guide to add Inertia to an existing ASP.NET Core app. To create a new a
 Run these commands from the folder of your existing server project. Every app needs the core package:
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.6
+dotnet add package Inertia.Net --version 1.15.0
 ```
 
 For MVC, also install `Inertia.Net.Mvc`. For FastEndpoints, install `Inertia.Net.FastEndpoints`.
-Use version `1.14.6` for each. You also need Node.js and Vite to build the client. See
+Use version `1.15.0` for each. You also need Node.js and Vite to build the client. See
 [installation](/docs/installation) for all packages, or [client setup](/docs/client-setup) for the frontend files.
 
 The **root template** is your HTML shell. A **page component** is the React, Vue or Svelte file that renders a screen.
@@ -1490,7 +1498,7 @@ The main thing an agent needs is to know the conventions. This page gives you th
 
 ## Choose the right reference
 
-Use the [guide index](/llms.txt) to pick individual pages or the [full text](/llms-full.txt) for offline reference. These exports cover Inertia.Net 1.14.6 and Inertia.js 3.12.0. Check the project's NuGet and client versions before suggesting a newer API.
+Use the [guide index](/llms.txt) to pick individual pages or the [full text](/llms-full.txt) for offline reference. These exports cover Inertia.Net 1.15.0 and Inertia.js 3.12.0. Check the project's NuGet and client versions before suggesting a newer API.
 
 - **Building an app?** Start with [First 10 minutes](/docs/first-10-minutes), then read the guide for the feature you need.
 - **Changing the adapter?** Read the repository's `AGENTS.md`, `docs/protocol.md`, and the README's **For AI agents** section.
@@ -1645,9 +1653,15 @@ URL: https://inertia-dotnet.temtem.dev/docs/features
 
 > Find the right Inertia.Net feature for a page, a form, a slow query, a live dashboard or a public site.
 
-**Inertia.Net 1.14.6** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
+**Inertia.Net 1.15.0** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
 
 Starting a new app? Follow the [first 10 minutes](/docs/first-10-minutes). Adding Inertia to an existing app? Choose the [server packages](/docs/installation), follow the [quick start](/docs/quick-start) and connect [your client](/docs/client-setup).
+
+## What's new in Inertia.Net 1.15.0
+
+- [Install an app and save work offline](/docs/pwa) with a public launch page, explicit saved records, drafts and recoverable writes.
+- [Enable Web Push](/docs/pwa#send-web-push) independently of the live transport.
+- [Use the shared client](/docs/pwa#connect-an-existing-app) with React, Vue or Svelte.
 
 ## What's new in Inertia.Net 1.14.6
 
@@ -3201,7 +3215,7 @@ Call `UseRateLimiter()` after `UseInertia()`, so the flash message of a rejected
 `dotnet new inertia --auth` creates an app with both:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.6
+dotnet new install Inertia.Net.Templates@1.15.0
 dotnet new inertia -n MyApp --auth                # add --framework vue or svelte for another client
 ```
 
@@ -3223,7 +3237,7 @@ builder.Services.AddInertia(o => o.Share("viewerName", http => http.User.Identit
 
 After verifying credentials, accept a local return URL only. Import `Microsoft.AspNetCore.Http.HttpResults` for `RedirectHttpResult`. The starter uses `Results.LocalRedirect(RedirectHttpResult.IsLocalUrl(input.ReturnUrl) ? input.ReturnUrl! : "/dashboard")`. Keep the validation and submission rate limits separate. Behind a proxy, [configure trusted forwarded headers](/docs/deploying#forwarded-headers) before using the client IP.
 
-Use [authorization policies](/docs/authorization) on the dashboard and each write. Protect [JSON and form submissions](/docs/csrf-and-antiforgery). The 1.14.6 auth starter encrypts dashboard history and [clears the history key after sign-out](/docs/history-encryption#clear-history-when-signing-out). Revoke access separately when ending sessions on all devices.
+Use [authorization policies](/docs/authorization) on the dashboard and each write. Protect [JSON and form submissions](/docs/csrf-and-antiforgery). The 1.15.0 auth starter encrypts dashboard history and [clears the history key after sign-out](/docs/history-encryption#clear-history-when-signing-out). Revoke access separately when ending sessions on all devices.
 
 ---
 
@@ -4171,7 +4185,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.6
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.0
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -4258,7 +4272,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.14.6
+dotnet add package Inertia.Net.MongoDB --version 1.15.0
 ```
 
 ```csharp
@@ -4699,7 +4713,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.14.6
+dotnet add package Inertia.Net.Live.Sse --version 1.15.0
 ```
 
 ```csharp
@@ -5827,7 +5841,7 @@ Both embedded engines need a [supported platform](/docs/embedded-ssr#choose-an-e
 This example uses React and managed Node.js. Replace `react` with `vue` or `svelte`, or swap `--ssr` for an engine flag above.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.6
+dotnet new install Inertia.Net.Templates@1.15.0
 dotnet new inertia -n MyApp --framework react --ssr
 cd MyApp
 npm install
@@ -6259,7 +6273,7 @@ The embedded build bundles dependencies into one classic script, commonly called
 The template generates the client, render entry, Vite config and .NET registration for React, Vue or Svelte. Choose one embedded engine. Replace the framework or add `--aot` for a Native AOT build.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.6
+dotnet new install Inertia.Net.Templates@1.15.0
 dotnet new inertia -n MyApp --framework vue --ssr-engine v8
 cd MyApp
 npm install
@@ -6274,7 +6288,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 1. **Generate a reference app for your framework.** Run the template in a separate folder. Select `react`, `vue` or `svelte` to match your existing app.
 
    ```sh
-   dotnet new install Inertia.Net.Templates@1.14.6
+   dotnet new install Inertia.Net.Templates@1.15.0
    dotnet new inertia -n EmbeddedReference --framework react --ssr-engine quickjs
    ```
 
@@ -6282,7 +6296,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 
 3. **Add an embedded Vite build.** Copy the `embedded-ssr` build branch from the reference `vite.config.ts` into yours. It writes one IIFE to `ssr/embedded.js` and bundles the framework and its server renderer. Keep your existing browser build, then add `vite build --mode embedded-ssr` to the end of your build script. Build-time Node.js can run Vite. The deployed embedded renderer only needs the published files and its native library.
 
-4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.14.6 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.14.6` and configure the engine inside your existing `AddInertia` call.
+4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.15.0 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.15.0` and configure the engine inside your existing `AddInertia` call.
 
    ```csharp
    builder.Services.AddInertia(o =>
@@ -9536,7 +9550,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/redis
 `Inertia.Net.Redis` keeps [cached props](/docs/props#cached-props) (`.Cache(...)`) and SSR renders in Redis. Every app instance shares them, and a call to `IInertiaCache.RemoveByTagAsync` on one instance clears them for all instances. Inertia.Net reads a page's cached props from Redis together, not one round trip after another. The loaders of those props still run in turn unless you mark them `Parallel()`.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.14.6
+dotnet add package Inertia.Net.Redis --version 1.15.0
 ```
 
 ```csharp
@@ -9659,6 +9673,262 @@ As with Redis, a failing store is logged (rate-limited) while a page renders, an
 ## Expired rows
 
 The first write and every 1,024 successful writes after it signal a background sweep that deletes up to 4,096 expired rows. The write does not wait for cleanup, and a table-level advisory lock keeps replicas from sweeping concurrently. Set `AutoRemoveExpired = false` if you run your own maintenance. Expired values are ignored by reads in either mode.
+
+---
+
+# Progressive web apps
+
+URL: https://inertia-dotnet.temtem.dev/docs/pwa
+
+> Install an app, save selected work offline, recover edits and send visible Web Push notifications.
+
+Use **Inertia.Net.Pwa** for an installable ASP.NET Core app, saved records, queued writes or Web Push. Choose each feature independently. The [shared client](https://github.com/adzamkomladev/Inertia.Net/tree/main/packages/client) also packages the existing prop, SSE, SignalR and live reload helpers. Existing applications can keep their current setup.
+
+## Try a starter
+
+```sh
+dotnet new install Inertia.Net.Templates@1.15.0
+dotnet new inertia -n Catalogue --pwa=install
+dotnet new inertia -n Notes --pwa offline
+dotnet new inertia -n Alerts --push
+dotnet new inertia -n Field --framework vue --pwa offline --push
+cd Field
+npm install
+npm run build
+dotnet run
+```
+
+Keep the equals sign in `--pwa=install` so the SDK parses the value as an option. This adds a manifest and icons. Offline mode adds a worker and a public fallback for the home and Todos pages. The push option includes cookie authentication, a SQLite device registry and an alerts screen at `/pwa/alerts.html`. Set the three Push settings below to activate enrollment. The two options share one worker. The default starter registers none of these features.
+
+For an editable example open **Field Notes** in one of the [three framework samples](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples). Start an inspection online. Save the manual, disconnect, save a draft and queue an edit. Close the tab, open the home URL offline, then reconnect and choose **Sync now**. Only use sample data. The demo creates a temporary login for that device.
+
+## Connect an existing app
+
+```sh
+dotnet add package Inertia.Net.Pwa --version 1.15.0
+npm install @inertia-dotnet/client
+```
+
+Bun users can run `bun add @inertia-dotnet/client`. During a local rollout, install the tested tarball by path until the package is on the registry. Use the same Inertia core instance throughout the app. Import `@inertia-dotnet/client/props`, `/sse`, `/signalr` or `/live-reload` in place of the matching local helper. Only the SignalR transport needs the SignalR peer. Test both browser and SSR builds after switching.
+
+```csharp
+using Inertia.Net.Pwa;
+
+builder.Services.AddInertiaPwa(o =>
+{
+    o.Name = "Field Notes";
+    o.ShortName = "Field";
+    o.ThemeColor = "#0f172a";
+});
+```
+
+Place the following in the host pipeline. Keep any existing authentication, authorization and rate limits on API requests. Use the page branch for Inertia state and error pages. An API request during a redirect must leave validation and flash data for the next page.
+
+```csharp
+app.UseStaticFiles();
+app.UseRouting();
+// Run configured authentication and authorization here.
+app.UseWhen(c => !c.IsInertiaPwaRequest(), pages =>
+{
+    pages.UseInertiaErrorPages();
+    pages.UseInertia();
+    pages.UseInertiaAntiforgery();
+});
+app.MapInertiaPwa();
+```
+
+Set `UsePathBase` before static files for a mounted app. For the mount `/field/`, link `/field/manifest.webmanifest` in the root HTML or Razor view. Publish 192 and 512 pixel PNG files in `wwwroot/icons`. Leave a safe area around the artwork for masked icons. Set a theme-color meta tag and an apple-touch-icon link. Use `CustomizeManifest` to add public screenshots, shortcuts, a launch handler or a share target. Validate all URLs against the mount. Avoid adding secrets to the manifest.
+
+## Build a single worker
+
+Use HTTPS or localhost. Set the site's content security policy to allow the same origin for workers and manifests. Publish a stable `sw.js` on the application origin. Exclude worker scripts from immutable asset caching. Keep the existing Vite client and SSR builds and run this additional step with Node after the client build.
+
+```js
+import { buildWorker } from '@inertia-dotnet/client/vite'
+await buildWorker('ClientApp/sw.ts', 'wwwroot')
+```
+
+This worker expects a public, self-contained HTML file in `wwwroot/pwa/offline.html`. If you already have a worker, compose the desired handlers there and ensure only one handler responds to each fetch.
+
+```ts
+import { installWorker } from '@inertia-dotnet/client/pwa'
+import { installPush } from '@inertia-dotnet/client/push'
+
+declare const self: ServiceWorkerGlobalScope
+installWorker(self, {
+  revision: 'field-1',
+  shell: 'pwa/offline.html',
+  assets: [{ path: 'pwa/offline.html', type: 'text/html' }],
+  entries: ['', 'inspections'],
+  recover: ['reports'],
+})
+installPush(self, { inbox: 'inbox', icon: 'icons/192.png' })
+```
+
+Call `await registerPwa({ base: '/field/' })` from the browser using the `/pwa` entry. Omit the handlers for disabled features. For push alone, pass the existing registration directly to `createPush`. For installation alone, link the manifest and skip registration.
+
+The worker tries each allowed navigation online. A network failure opens the public shell for entries or a 503 recovery page for recover paths. HTTP errors, redirects, other documents and Inertia requests keep their normal semantics. Keep logins, callbacks, downloads, live streams and API paths out of both lists. A failed in-app visit should leave the form visible and offer a normal link to saved work.
+
+Use a new revision whenever a required asset changes. The worker fetches exact paths anonymously, rejects redirects and private responses, checks MIME types and limits public assets to 100 entries and 8 MiB. Keep previous files available while clients move to a new revision. Use `updates(registration, ready)` to offer activation after saving edits. For emergency rollback deploy a pass-through worker at the same URL. Remove only caches owned by the retired mount. Preserve pending drafts until the user can recover them.
+
+## Save documents and edit records
+
+Use `savePublic(base, 'pwa/manual.txt')` for explicitly selected public plain text. The helper stores text, revision, size and time in IndexedDB. Use `savedPublic`, `readPublic` and `removePublic` to list, view and delete copies. An interrupted refresh preserves the previous copy. Browser storage can be denied or evicted. Verify the actual save before announcing success.
+
+For private records supply a scoped `IOfflineStore`. For writes also supply `IOfflineCommandStore`. In the options callback, enable only named views and resolve a unique opaque login partition issued by the server.
+
+```csharp
+o.Partition = http => http.User.FindFirst("offline-session")?.Value;
+o.EnableOffline("inspections");
+o.EnableBackgroundSync();
+```
+
+Return an authorized projection and a strong quoted ETag. Never pass a complete Inertia response, upload, flash, auth cookie or token to storage. A saved view needs a public component that can start without fetching the current page. Obtain consent, define expiry and offer removal. An offline device cannot immediately learn that a remote session was revoked. Keep high-sensitivity data online.
+
+```ts
+import { offline, sync } from '@inertia-dotnet/client/pwa'
+
+const base = '/field/'
+const { partition } = await offline.session(base)
+const workspace = await offline.openWorkspace({
+  base, partition, view: 'inspections', registration, writable: true,
+})
+const gate = await workspace.get('gate') ?? await workspace.refresh('gate')
+const draft = await workspace.saveDraft(gate, { text: 'Gate secured' })
+await workspace.enqueue(draft, draft.draft!)
+await sync.flush(workspace)
+```
+
+The example bootstraps online. To reopen offline, keep only the opaque partition and expiry for the consenting login. Recheck the session on return and before sending. Call `sync.watch(workspace, render, showError)` for foreground recovery and dispose the returned listener. The optional worker sync callback in [Field Notes](https://github.com/adzamkomladev/Inertia.Net/blob/main/samples/Pwa/sw.js) opens the same partition and flushes it under the same lock. Always offer a manual retry.
+
+| Endpoint under the mount | Contract |
+|---|---|
+| GET pwa/session | Get a fresh antiforgery header, token, authenticated partition and optional VAPID public settings. Keep the token in memory |
+| GET pwa/views/inspections/gate | Supply X-Pwa-Partition and return only the authorized JSON projection and ETag |
+| PUT pwa/views/inspections/gate | Send schema 1 and data with X-Pwa-Partition, X-Operation-Id, If-Match and fresh antiforgery protection |
+| GET or PUT `pwa/subscriptions/{installation}` | Check the binding or save endpoint, keys, preference and key ID. The server resolves ownership |
+| DELETE `pwa/subscriptions/{installation}` | Require the matching X-Registration-Id to retire this version |
+| DELETE pwa/subscriptions | Revoke every installation belonging to the current partition |
+
+Limit each command envelope to 32 KiB and each workspace to 100 records. Save only the displayed revision. Use `list()` to show saved, pending, expired and conflicting work. A lost reply must retry the same ID. In one database transaction check the user's permission, match a prior receipt against owner, action, entity, body and revision, then apply the revision check and persist both the mutation and receipt. Preserve receipts longer than the seven-day client replay window. Use a unique constraint across instances.
+
+- A matching 204 receipt retires the command. Refresh the record and any affected held or prefetched props. A failed refresh leaves a visible pending refresh.
+- Network failures, 429 and server failures leave work pending. Honor Retry-After. The client limits automatic attempts and supports explicit retry.
+- For 401, 403 or 419, pause and verify the login. On logout, stop observers, revoke devices on the server, purge each workspace and notify other tabs before reusing the device.
+- For 409 or 412 show both versions. For 422 preserve the draft. After review, call `revise` to submit with a new operation ID, or `discard` to remove the local copy. Give users a chance to export pending work before retiring old schemas.
+
+## Send Web Push
+
+Store stable base64url VAPID credentials in server configuration under `Push:PublicKey`, `Push:PrivateKey` and `Push:Subject`. The subject is a mailto or HTTPS contact. Keep private keys out of browser configuration, SSR environment variables, telemetry and source control. Configure the sender in the same options callback.
+
+```csharp
+o.EnablePushNotifications(push =>
+{
+    push.Subject = builder.Configuration["Push:Subject"];
+    push.PublicKey = builder.Configuration["Push:PublicKey"];
+    push.PrivateKey = builder.Configuration["Push:PrivateKey"];
+    push.KeyId = "2026-12";
+});
+```
+
+Set the partition resolver and register a durable `IPushSubscriptionStore`. The [SQLite example](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/Inertia.Net.Templates/content/push/DeviceStore.cs) protects credentials with ASP.NET Core Data Protection. Persist the key ring. Bind each installation and endpoint to one owner atomically. Use a fresh registration ID on changes. Enforce per-account quotas, request rate limits and authorization. Revoke devices during logout and expiry.
+
+```ts
+import { createPush, pushPermission } from '@inertia-dotnet/client/push'
+
+const info = await offline.session(base)
+if (info.publicKey && info.keyId && pushPermission() !== 'unsupported') {
+  const alerts = createPush({ registration, partition: info.partition, publicKey: info.publicKey, keyId: info.keyId })
+  enable.onclick = () => alerts.enable().then(renderStatus).catch(showError)
+  disable.onclick = () => alerts.disable().then(renderStatus).catch(showError)
+  await alerts.reconcile()
+}
+```
+
+Call enable only on a user gesture. Offer an inbox when permission is denied. Use `preference(false)` to mute and `disable(true)` to revoke the partition. Reconcile on foreground return. After rotating credentials, keep old keys available for existing jobs and ask the user to enroll again. The supplied sender uses one active key per configuration.
+
+Commit the inbox event and one delivery job per eligible installation together. Resolve an authorized audience on the server, check quiet hours, deduplicate by event and registration, and recheck authorization immediately before dispatch. Resolve the scoped `IInboxPushSender` in a job scope. Call `SendAsync(binding, eventId, unread, expires, cancellationToken)` once per attempt. It sends a versioned inbox alert and checks the current binding. Notification text and click destinations come from the worker. Reauthorize the inbox on open.
+
+The sender accepts HTTPS endpoints on fcm.googleapis.com, updates.push.services.mozilla.com and web.push.apple.com over port 443. Other services need a reviewed provider policy. Constrain network egress too. A 201 means provider acceptance. A 404 or 410 revokes the matching version. Respect 429 Retry-After, retry transient failures within the original expiry, and investigate 400, 401, 403 and 413 before sending again. Observe attempts through the Inertia.Net.Pwa meter. Keep application-level opt-in, errors and click counters separate from confirmed reads.
+
+## Adapt the examples to production
+
+### Store receipts and devices with EF Core
+
+Use the [transactional SQLite sample](https://github.com/adzamkomladev/Inertia.Net/blob/main/samples/Pwa/FieldStore.cs) as a reference for the ordering. With EF Core, configure database constraints in your own context. This example assumes a receipt per operation, a device per installation and an outbox containing jobs for individual device registrations.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder model)
+{
+    model.Entity<Receipt>().HasKey(r => r.OperationId);
+    model.Entity<Inspection>().Property(i => i.Version).IsConcurrencyToken();
+    var devices = model.Entity<Installation>();
+    devices.HasKey(d => d.InstallationId);
+    devices.HasIndex(d => d.EndpointDigest).IsUnique();
+    devices.Property(d => d.RegistrationId).IsConcurrencyToken();
+    model.Entity<Delivery>().HasIndex(j => new { j.EventId, j.RegistrationId }).IsUnique();
+}
+```
+
+Look up the receipt inside the write transaction after authorization. A retry must match all the original fields. Use the original inspection version for the conditional update and increment it on success. Save the receipt and update together. If another transaction wins, roll back and recheck the receipt in a fresh context before returning a stale result. Calculate the endpoint digest on the absolute provider URL and protect the credentials separately. Match both owner and registration ID on removal.
+
+For group delivery, snapshot the authorized recipients when creating the event. Assign a due time, expiry and unique registration to each job. Atomically claim due jobs across instances. Recheck membership, quiet hours, user preferences and revocation when sending. Log a coarse result code and attempt count. Never put endpoint URLs, subscription material or VAPID keys in a log.
+
+### Keep the inbox current
+
+```ts
+import { onInbox } from '@inertia-dotnet/client/push'
+
+// Inside the mounted inbox, using the framework router.
+const stop = onInbox(() => router.reload({ only: ['inbox'] }))
+// Call stop() on disposal.
+```
+
+Use the refreshed unread count to call `badge.set(count)`. Clear the badge on read or logout. Treat a worker message as a refresh hint. A live or push event may arrive first. Deduplicate application toasts by your persisted event ID. The worker uses one notification tag and ignores click URLs in the payload. It focuses only an exact inbox match or opens a separate window. The standard sender uses classic worker notifications. Test any declarative notification format separately on a supported device before switching formats.
+
+### Receive content safely
+
+Use `CustomizeManifest` for platform extensions. For example, an installed app at /field/ with its own preview route could declare these members.
+
+```json
+{
+  "share_target": {
+    "action": "/field/import/preview",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": { "text": "text" }
+  },
+  "protocol_handlers": [
+    { "protocol": "web+fieldnotes", "url": "/field/import/link?target=%s" }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" }
+}
+```
+
+The preview endpoint must accept only a small bounded request, render escaped text and perform no authenticated action. Keep its response private with no-store. Only save on a separate authenticated, antiforgery-protected confirmation. For the protocol example accept only a fixed scheme, action and short opaque record ID. Resolve a local authorized route from that ID. Never redirect to the supplied string. Keep private data out of links. For files use `platform.onLaunch` and `platform.textPreview` with the same limits as manual upload. Preserve an existing draft before offering a preview.
+
+### Downloads, display and vendor features
+
+- Refresh a saved public manual on demand. Call `platform.periodic(registration, true)` only if a user asks for automatic refresh. Handle the worker's periodic event with the same validated download code. Disable with false.
+- For large public packs, feature-detect Background Fetch on the registration. Use a fixed list of same-origin resources, show progress and offer abort. Validate all results into a new revision before making it current. On failure keep the old revision and offer a regular download with retry.
+- Call `platform.index(registration, id, description)` only after a public item has been saved. Omit the description to remove the entry. Handle a browser content deletion event by deleting only the corresponding public item. Never delete drafts in response to that event.
+- Request `platform.keepAwake()` from a button and release the returned lock on hide or disposal. Handle the release event too. If a full-screen display benefits from an orientation lock, offer an explicit toggle and unlock on exit. Keep both portrait and landscape layouts usable.
+- Reserve the title bar area when using a desktop controls overlay. For [Windows widgets](https://learn.microsoft.com/en-us/microsoft-edge/progressive-web-apps-chromium/how-to/widgets), start with a public summary and a fixed in-scope link that rechecks authentication. Keep the equivalent summary in the app. Verify installation and update behavior on Windows separately.
+
+## Platform fallbacks
+
+| Capability | When unavailable or denied |
+|---|---|
+| Install prompt | Offer browser menu instructions. On iPhone and iPad explain Add to Home Screen. Check readiness inside the installed app |
+| Push | On iOS and iPadOS 16.4+ use an installed Home Screen web app and an explicit gesture. Refresh missed inbox items on return on every platform |
+| One-off and periodic sync | Drain on launch, reconnect, focus or user action. No exact background schedule is guaranteed |
+| Badges and alerts | Always show a readable inbox count. Show sync status in the page and avoid prompting on launch |
+| Share sheet | Use share.send with a public URL. Offer copy, selectable text or download. Treat cancellation as final |
+| File, protocol and share targets | Offer a paste or file input. Limit size, validate the type and scheme and preview before an authenticated write |
+| Background fetch and content index | Offer foreground download with cancel and retry, keep a visible list of saved items and check available space |
+| Wake lock, orientation and desktop controls | Keep the layout usable without a lock or window overlay. Release locks when hidden and respect safe areas |
+
+See [WebKit's Home Screen push guidance](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) and [MDN's Background Sync compatibility table](https://developer.mozilla.org/en-US/docs/Web/API/Background_Synchronization_API). Test the actual installation, closed-app alert, OS click, logout and offline launch on each supported device.
 
 ---
 
@@ -11288,7 +11558,7 @@ Each feature in this table shows one idea from Inertia.Net. The right column nam
 Install the templates once, then create the app. The `--auth` option adds cookie sign-in, so you do not write that yourself. For the other clients, use `--framework vue` or `--framework svelte`. Then pick the matching tab in the examples below.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.6
+dotnet new install Inertia.Net.Templates@1.15.0
 dotnet new inertia -n ForgetMeNot --framework react --auth
 cd ForgetMeNot
 bun install
@@ -11614,7 +11884,7 @@ Lists and items must survive a restart, so the app needs a database. This tutori
 
 ```sh
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite --version "10.*"
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.6
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.0
 ```
 
 <Callout type="tip" title="On .NET 11?">
@@ -13510,7 +13780,7 @@ Now look at the line that connects the worker to the page. In `ListsPage`, you w
 Install the SignalR transport. It carries the "something changed" message to the browser:
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.6
+dotnet add package Inertia.Net.Live.SignalR --version 1.15.0
 bun add @microsoft/signalr
 ```
 
@@ -13577,7 +13847,7 @@ dotnet new xunit -n ForgetMeNot.Tests
 cd ForgetMeNot.Tests
 dotnet add reference ../ForgetMeNot/ForgetMeNot.csproj
 dotnet add package Microsoft.AspNetCore.Mvc.Testing --version "10.*"
-dotnet add package Inertia.Net.Testing --version 1.14.6
+dotnet add package Inertia.Net.Testing --version 1.15.0
 ```
 
 The test project starts your real app in memory. For that to work, add one line at the very end of the app's `Program.cs`:

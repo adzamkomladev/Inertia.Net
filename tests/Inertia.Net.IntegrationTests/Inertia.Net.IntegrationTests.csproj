@@ -18,6 +18,7 @@
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../src/Inertia.Net.Pwa/Inertia.Net.Pwa.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net\Inertia.Net.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net.Mvc\Inertia.Net.Mvc.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net.FastEndpoints\Inertia.Net.FastEndpoints.csproj" />

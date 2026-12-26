@@ -138,6 +138,41 @@
       "datatype": "bool",
       "defaultValue": "false",
       "description": "Publishes with Native AOT (PublishAot): a self-contained native executable with a fast start."
+    },
+    "pwa": {
+      "type": "parameter",
+      "datatype": "choice",
+      "defaultValue": "none",
+      "description": "Add install metadata or an offline launch page.",
+      "choices": [
+        {
+          "choice": "none"
+        },
+        {
+          "choice": "install"
+        },
+        {
+          "choice": "offline"
+        }
+      ]
+    },
+    "push": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "Enable cookie sign-in and Web Push support. Set Push configuration to activate enrollment."
+    },
+    "withAuth": {
+      "type": "computed",
+      "value": "(auth || push)"
+    },
+    "withPwa": {
+      "type": "computed",
+      "value": "(pwa != \"none\" || push)"
+    },
+    "withWorker": {
+      "type": "computed",
+      "value": "(pwa == \"offline\" || push)"
     }
   },
   "sources": [
@@ -146,7 +181,7 @@
       "target": "./",
       "modifiers": [
         {
-          "condition": "(auth)",
+          "condition": "(withAuth)",
           "exclude": [
             "ClientApp/types/**"
           ]
@@ -159,7 +194,7 @@
       "condition": "(framework == \"react\")",
       "modifiers": [
         {
-          "condition": "(auth)",
+          "condition": "(withAuth)",
           "exclude": [
             "ClientApp/Layout.tsx"
           ]
@@ -172,7 +207,7 @@
       "condition": "(framework == \"vue\")",
       "modifiers": [
         {
-          "condition": "(auth)",
+          "condition": "(withAuth)",
           "exclude": [
             "ClientApp/Layout.vue"
           ]
@@ -185,7 +220,7 @@
       "condition": "(framework == \"svelte\")",
       "modifiers": [
         {
-          "condition": "(auth)",
+          "condition": "(withAuth)",
           "exclude": [
             "ClientApp/Layout.svelte"
           ]
@@ -195,22 +230,22 @@
     {
       "source": "./auth/common/",
       "target": "./",
-      "condition": "(auth)"
+      "condition": "(withAuth)"
     },
     {
       "source": "./auth/react/",
       "target": "./",
-      "condition": "(auth && framework == \"react\")"
+      "condition": "(withAuth && framework == \"react\")"
     },
     {
       "source": "./auth/vue/",
       "target": "./",
-      "condition": "(auth && framework == \"vue\")"
+      "condition": "(withAuth && framework == \"vue\")"
     },
     {
       "source": "./auth/svelte/",
       "target": "./",
-      "condition": "(auth && framework == \"svelte\")"
+      "condition": "(withAuth && framework == \"svelte\")"
     },
     {
       "source": "./ssr/react/",
@@ -246,6 +281,26 @@
       "source": "./quickjs/svelte/",
       "target": "./",
       "condition": "(embeddedSsr && framework == \"svelte\")"
+    },
+    {
+      "source": "./manifest/",
+      "target": "./",
+      "condition": "(withPwa)"
+    },
+    {
+      "source": "./worker/",
+      "target": "./",
+      "condition": "(withWorker)"
+    },
+    {
+      "source": "./offline/",
+      "target": "./",
+      "condition": "(pwa == \"offline\")"
+    },
+    {
+      "source": "./push/",
+      "target": "./",
+      "condition": "(push)"
     }
   ],
   "primaryOutputs": [

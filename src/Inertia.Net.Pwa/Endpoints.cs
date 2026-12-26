@@ -1,0 +1,246 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Net.Http.Headers;
+
+namespace Inertia.Net.Pwa;
+
+/// <summary>Registration, isolation and endpoint routing for the companion.</summary>
+public static class InertiaPwaExtensions
+{
+    /// <summary>Register the selected capabilities. Use the same antiforgery header configuration as the host.</summary>
+    public static IServiceCollection AddInertiaPwa(this IServiceCollection services, Action<InertiaPwaOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var options = new InertiaPwaOptions();
+        configure(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.Name);
+        if (options.Private && options.Partition == null || options.Sync && options.Views.Count == 0)
+        {
+            throw new InvalidOperationException("Private PWA APIs require a partition resolver. Sync requires a registered view.");
+        }
+        if (options.Private) services.AddAntiforgery();
+        if (options.Push is { } push)
+        {
+            InboxSender.Validate(push);
+            services.AddSingleton(push);
+            services.AddSingleton(_ => new EnrollmentLimits());
+            services.AddSingleton(_ => new PushTransport());
+            services.AddScoped<IInboxPushSender, InboxSender>();
+        }
+        return services.AddSingleton(options);
+    }
+
+    /// <summary>Exclude these paths from page and flash middleware after UsePathBase. Serve static files first.</summary>
+    public static bool IsInertiaPwaRequest(this HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var path = context.Request.Path;
+        return path.StartsWithSegments("/pwa") || path.StartsWithSegments("/manifest.webmanifest")
+            || path.StartsWithSegments("/sw.js") || path.StartsWithSegments("/icons");
+    }
+
+    /// <summary>Expose public metadata and the explicitly enabled API routes under the current application mount.</summary>
+    public static IEndpointConventionBuilder MapInertiaPwa(this IEndpointRouteBuilder endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        var options = endpoints.ServiceProvider.GetRequiredService<InertiaPwaOptions>();
+        var registrations = endpoints.ServiceProvider.GetRequiredService<IServiceProviderIsService>();
+        void Require<T>()
+        {
+            if (!registrations.IsService(typeof(T))) throw new InvalidOperationException($"Register {typeof(T).Name} before mapping PWA endpoints.");
+        }
+        if (options.Views.Count > 0) Require<IOfflineStore>();
+        if (options.Sync) Require<IOfflineCommandStore>();
+        if (options.Push != null) Require<IPushSubscriptionStore>();
+
+        endpoints.MapGet("/manifest.webmanifest", (RequestDelegate)(async context =>
+        {
+            context.Response.Headers.CacheControl = "no-cache";
+            await context.Response.WriteAsJsonAsync(options.Manifest(context.Request.PathBase), PwaJson.Default.JsonObject,
+                "application/manifest+json", context.RequestAborted).ConfigureAwait(false);
+        })).AllowAnonymous();
+
+        if (options.Offline || options.Push != null)
+        {
+            endpoints.MapGet("/sw.js", (RequestDelegate)(async context =>
+            {
+                var files = context.RequestServices.GetRequiredService<IWebHostEnvironment>().WebRootFileProvider;
+                var worker = files.GetFileInfo("sw.js");
+                context.Response.Headers.CacheControl = "no-cache";
+                context.Response.Headers.XContentTypeOptions = "nosniff";
+                if (!worker.Exists || worker.IsDirectory)
+                {
+                    context.Response.StatusCode = 404;
+                    return;
+                }
+                context.Response.ContentType = "text/javascript";
+                await context.Response.SendFileAsync(worker, context.RequestAborted).ConfigureAwait(false);
+            })).AllowAnonymous();
+        }
+        var group = endpoints.MapGroup("/pwa");
+        group.Map("/{**path}", (RequestDelegate)(context => DispatchAsync(context, options)));
+        return group;
+    }
+
+    private static async Task DispatchAsync(HttpContext http, InertiaPwaOptions options)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        http.Response.Headers.XContentTypeOptions = "nosniff";
+        int status;
+        try
+        {
+            status = await HandleAsync(http, options).ConfigureAwait(false);
+        }
+        catch (JsonException)
+        {
+            status = 400;
+        }
+        if (status == 0) return;
+        http.Response.StatusCode = status;
+        if (status >= 400)
+        {
+            await WriteAsync(http, new JsonObject { ["status"] = status }).ConfigureAwait(false);
+        }
+    }
+
+    private static Task WriteAsync(HttpContext http, JsonObject result) =>
+        http.Response.WriteAsJsonAsync(result, PwaJson.Default.JsonObject, cancellationToken: http.RequestAborted);
+
+    private static async Task<int> HandleAsync(HttpContext http, InertiaPwaOptions options)
+    {
+        var request = http.Request;
+        var path = ((string?)request.RouteValues["path"] ?? "").Split('/');
+        if (request.Headers.ContainsKey("X-Inertia")) return 400;
+        var session = path is ["session"] && options.Private;
+        var subscriptions = path is ["subscriptions"] or ["subscriptions", _] && options.Push != null;
+        var view = path is ["views", _, _] && options.Views.Contains(path[1]) && path[2].Length is > 0 and <= 128;
+        if (!session && !subscriptions && !view) return 404;
+        var partition = options.Partition!(http);
+        if (http.User.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(partition)) return 401;
+        var services = http.RequestServices;
+        var csrf = services.GetRequiredService<IAntiforgery>();
+        var token = http.RequestAborted;
+        var get = HttpMethods.IsGet(request.Method);
+        if (session)
+        {
+            if (!get) return 405;
+            var pair = csrf.GetAndStoreTokens(http);
+            await WriteAsync(http, new JsonObject
+            {
+                ["partition"] = partition, ["token"] = pair.RequestToken, ["header"] = pair.HeaderName,
+                ["publicKey"] = options.Push?.PublicKey, ["keyId"] = options.Push?.KeyId
+            }).ConfigureAwait(false);
+            return 0;
+        }
+        if (request.Headers["X-Pwa-Partition"].ToString() != partition) return 403;
+        if (!get)
+        {
+            if (!HttpMethods.IsPut(request.Method) && !(subscriptions && HttpMethods.IsDelete(request.Method))) return 405;
+            if (request.HasFormContentType || !await csrf.IsRequestValidAsync(http).ConfigureAwait(false)) return 419;
+        }
+        if (subscriptions) return await SubscriptionAsync(http, partition, path, options.Push!).ConfigureAwait(false);
+        if (get)
+        {
+            var record = await services.GetRequiredService<IOfflineStore>().ReadAsync(partition, path[1], path[2], token).ConfigureAwait(false);
+            if (record == null) return 404;
+            http.Response.Headers.ETag = record.ETag;
+            await http.Response.WriteAsJsonAsync(record.Data, PwaJson.Default.JsonElement, cancellationToken: token).ConfigureAwait(false);
+            return 0;
+        }
+        if (!options.Sync) return 405;
+        if (!Guid.TryParseExact(request.Headers["X-Operation-Id"], "D", out var id) || id == Guid.Empty ||
+            !EntityTagHeaderValue.TryParse(request.Headers.IfMatch.ToString(), out var tag) || tag.IsWeak || tag.Tag == "*") return 400;
+        if (!request.HasJsonContentType()) return 415;
+        var body = await BodyAsync(request, token).ConfigureAwait(false);
+        if (body == null) return 413;
+        if (body.Value.ValueKind != JsonValueKind.Object || !body.Value.TryGetProperty("schema", out var schema) ||
+            schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out var version) || version != 1 ||
+            !body.Value.TryGetProperty("data", out var fields) || fields.ValueKind != JsonValueKind.Object) return 422;
+        var command = new OfflineCommand(partition, path[1], path[2], id, tag.ToString(), fields);
+        var result = await services.GetRequiredService<IOfflineCommandStore>().ApplyAsync(command, token).ConfigureAwait(false);
+        if (result == SyncResult.Accepted) http.Response.Headers["X-Operation-Id"] = id.ToString();
+        return (int)result;
+    }
+
+    private static async Task<JsonElement?> BodyAsync(HttpRequest request, CancellationToken token)
+    {
+        const int Limit = 32768;
+        if (request.ContentLength > Limit) return null;
+        var buffer = new byte[Limit + 1];
+        var length = await request.Body.ReadAtLeastAsync(buffer, buffer.Length, false, token).ConfigureAwait(false);
+        return length > Limit ? null : JsonSerializer.Deserialize(buffer.AsSpan(0, length), PwaJson.Default.JsonElement);
+    }
+
+    private static async Task<int> SubscriptionAsync(HttpContext http, string partition, string[] path, PushOptions options)
+    {
+        var request = http.Request;
+        var token = http.RequestAborted;
+        var store = http.RequestServices.GetRequiredService<IPushSubscriptionStore>();
+        if (path.Length == 1)
+        {
+            if (!HttpMethods.IsDelete(request.Method)) return 405;
+            await store.RevokeAsync(partition, null, null, token).ConfigureAwait(false);
+            return 204;
+        }
+        if (!Guid.TryParseExact(path[1], "D", out var installation) || installation == Guid.Empty) return 400;
+        if (HttpMethods.IsDelete(request.Method))
+        {
+            if (!Guid.TryParseExact(request.Headers["X-Registration-Id"], "D", out var registration)) return 400;
+            await store.RevokeAsync(partition, installation, registration, token).ConfigureAwait(false);
+            return 204;
+        }
+        if (HttpMethods.IsGet(request.Method))
+        {
+            var binding = await store.FindAsync(partition, installation, token).ConfigureAwait(false);
+            if (binding == null) return 404;
+            await WriteAsync(http, new JsonObject
+            {
+                ["registration"] = binding.Registration, ["enabled"] = binding.Device.Enabled, ["keyId"] = binding.Device.KeyId
+            }).ConfigureAwait(false);
+            return 0;
+        }
+        if (!request.HasJsonContentType()) return 415;
+        var body = await BodyAsync(request, token).ConfigureAwait(false);
+        if (body == null) return 413;
+        using var lease = http.RequestServices.GetRequiredService<EnrollmentLimits>().Limiter.AttemptAcquire(partition);
+        if (!lease.IsAcquired)
+        {
+            http.Response.Headers.RetryAfter = "60";
+            return 429;
+        }
+        var device = body.Value.Deserialize(PwaJson.Default.PushDevice);
+        if (device == null || !InboxSender.ValidDevice(device, options)) return 422;
+        var id = await store.BindAsync(partition, installation, device, token).ConfigureAwait(false);
+        if (id == null) return 409;
+        await WriteAsync(http, new JsonObject { ["registration"] = id.Value }).ConfigureAwait(false);
+        return 0;
+    }
+}
+
+internal sealed class EnrollmentLimits : IDisposable
+{
+    internal PartitionedRateLimiter<string> Limiter { get; } = PartitionedRateLimiter.Create<string, string>(partition =>
+        RateLimitPartition.GetFixedWindowLimiter(partition, _ => new FixedWindowRateLimiterOptions
+        {
+            Window = TimeSpan.FromMinutes(1), PermitLimit = 30, QueueLimit = 0
+        }));
+
+    public void Dispose() => Limiter.Dispose();
+}
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSerializable(typeof(JsonObject))]
+[JsonSerializable(typeof(JsonElement))]
+[JsonSerializable(typeof(PushDevice))]
+[JsonSerializable(typeof(InboxNotification))]
+internal sealed partial class PwaJson : JsonSerializerContext;
+
+internal sealed record InboxNotification(int V, string Kind, Guid EventId, int Unread);

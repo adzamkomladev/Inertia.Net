@@ -1,0 +1,57 @@
+name: client-release
+on:
+  push:
+    tags: ['client-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      checksum: ${{ steps.pack.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Verify the tag, source and packed consumer
+        id: pack
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          test "$GITHUB_REF_NAME" = "client-v$(node -p "require('./packages/client/package.json').version")"
+          bash eng/test-client.sh
+          cd artifacts
+          set -- inertia-dotnet-client-*.tgz
+          test "$#" -eq 1
+          echo "checksum=$(sha256sum "$1")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client
+          path: artifacts/inertia-dotnet-client-*.tgz
+          if-no-files-found: error
+  publish:
+    needs: verify
+    environment: npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: client
+      - name: Publish the verified tarball
+        env:
+          CHECKSUM: ${{ needs.verify.outputs.checksum }}
+        run: |
+          echo "$CHECKSUM" | sha256sum --check --strict
+          npm publish --ignore-scripts --access public --provenance ./inertia-dotnet-client-*.tgz

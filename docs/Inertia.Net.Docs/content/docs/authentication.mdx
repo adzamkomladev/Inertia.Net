@@ -65,7 +65,7 @@ Call `UseRateLimiter()` after `UseInertia()`, so the flash message of a rejected
 `dotnet new inertia --auth` creates an app with both:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.6
+dotnet new install Inertia.Net.Templates@1.15.0
 dotnet new inertia -n MyApp --auth                # add --framework vue or svelte for another client
 ```
 
@@ -87,4 +87,4 @@ builder.Services.AddInertia(o => o.Share("viewerName", http => http.User.Identit
 
 After verifying credentials, accept a local return URL only. Import `Microsoft.AspNetCore.Http.HttpResults` for `RedirectHttpResult`. The starter uses `Results.LocalRedirect(RedirectHttpResult.IsLocalUrl(input.ReturnUrl) ? input.ReturnUrl! : "/dashboard")`. Keep the validation and submission rate limits separate. Behind a proxy, [configure trusted forwarded headers](/docs/deploying#forwarded-headers) before using the client IP.
 
-Use [authorization policies](/docs/authorization) on the dashboard and each write. Protect [JSON and form submissions](/docs/csrf-and-antiforgery). The 1.14.6 auth starter encrypts dashboard history and [clears the history key after sign-out](/docs/history-encryption#clear-history-when-signing-out). Revoke access separately when ending sessions on all devices.
+Use [authorization policies](/docs/authorization) on the dashboard and each write. Protect [JSON and form submissions](/docs/csrf-and-antiforgery). The 1.15.0 auth starter encrypts dashboard history and [clears the history key after sign-out](/docs/history-encryption#clear-history-when-signing-out). Revoke access separately when ending sessions on all devices.

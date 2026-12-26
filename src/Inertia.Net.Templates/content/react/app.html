@@ -7,6 +7,14 @@
     <title>InertiaStarter</title> <!-- the fallback: a title from @inertiaHead comes first -->
     @viteReactRefresh
     @vite("ClientApp/app.tsx")
+<!--#if (withPwa) -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/192.png" />
+    <meta name="theme-color" content="#0f172a" />
+<!--#endif -->
+<!--#if (withWorker) -->
+    <script defer src="/pwa/register.js"></script>
+<!--#endif -->
   </head>
   <body>
     @inertia

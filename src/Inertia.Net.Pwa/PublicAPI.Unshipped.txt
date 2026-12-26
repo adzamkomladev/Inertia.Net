@@ -1,0 +1,137 @@
+#nullable enable
+Inertia.Net.Pwa.IInboxPushSender
+Inertia.Net.Pwa.IInboxPushSender.SendAsync(Inertia.Net.Pwa.PushBinding! binding, System.Guid eventId, int unread, System.DateTimeOffset expires, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.PushResult!>!
+Inertia.Net.Pwa.InertiaPwaExtensions
+Inertia.Net.Pwa.InertiaPwaOptions
+Inertia.Net.Pwa.InertiaPwaOptions.CustomizeManifest.get -> System.Action<System.Text.Json.Nodes.JsonObject!>?
+Inertia.Net.Pwa.InertiaPwaOptions.CustomizeManifest.set -> void
+Inertia.Net.Pwa.InertiaPwaOptions.EnableBackgroundSync() -> void
+Inertia.Net.Pwa.InertiaPwaOptions.EnableOffline(params string![]! views) -> void
+Inertia.Net.Pwa.InertiaPwaOptions.EnablePushNotifications(System.Action<Inertia.Net.Pwa.PushOptions!>! configure) -> void
+Inertia.Net.Pwa.InertiaPwaOptions.IconDirectory.get -> string!
+Inertia.Net.Pwa.InertiaPwaOptions.IconDirectory.set -> void
+Inertia.Net.Pwa.InertiaPwaOptions.InertiaPwaOptions() -> void
+Inertia.Net.Pwa.InertiaPwaOptions.Name.get -> string!
+Inertia.Net.Pwa.InertiaPwaOptions.Name.set -> void
+Inertia.Net.Pwa.InertiaPwaOptions.Partition.get -> System.Func<Microsoft.AspNetCore.Http.HttpContext!, string?>?
+Inertia.Net.Pwa.InertiaPwaOptions.Partition.set -> void
+Inertia.Net.Pwa.InertiaPwaOptions.ShortName.get -> string?
+Inertia.Net.Pwa.InertiaPwaOptions.ShortName.set -> void
+Inertia.Net.Pwa.InertiaPwaOptions.ThemeColor.get -> string!
+Inertia.Net.Pwa.InertiaPwaOptions.ThemeColor.set -> void
+Inertia.Net.Pwa.IOfflineCommandStore
+Inertia.Net.Pwa.IOfflineCommandStore.ApplyAsync(Inertia.Net.Pwa.OfflineCommand! command, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.SyncResult>!
+Inertia.Net.Pwa.IOfflineStore
+Inertia.Net.Pwa.IOfflineStore.ReadAsync(string! partition, string! view, string! key, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.OfflineSnapshot?>!
+Inertia.Net.Pwa.IPushSubscriptionStore
+Inertia.Net.Pwa.IPushSubscriptionStore.BindAsync(string! partition, System.Guid installation, Inertia.Net.Pwa.PushDevice! device, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Guid?>!
+Inertia.Net.Pwa.IPushSubscriptionStore.FindAsync(string! partition, System.Guid installation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.PushBinding?>!
+Inertia.Net.Pwa.IPushSubscriptionStore.RevokeAsync(string! partition, System.Guid? installation, System.Guid? registration, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Inertia.Net.Pwa.OfflineCommand
+Inertia.Net.Pwa.OfflineCommand.<Clone>$() -> Inertia.Net.Pwa.OfflineCommand!
+Inertia.Net.Pwa.OfflineCommand.Data.get -> System.Text.Json.JsonElement
+Inertia.Net.Pwa.OfflineCommand.Data.init -> void
+Inertia.Net.Pwa.OfflineCommand.Deconstruct(out string! Partition, out string! View, out string! Key, out System.Guid OperationId, out string! ExpectedTag, out System.Text.Json.JsonElement Data) -> void
+Inertia.Net.Pwa.OfflineCommand.Equals(Inertia.Net.Pwa.OfflineCommand? other) -> bool
+Inertia.Net.Pwa.OfflineCommand.ExpectedTag.get -> string!
+Inertia.Net.Pwa.OfflineCommand.ExpectedTag.init -> void
+Inertia.Net.Pwa.OfflineCommand.Key.get -> string!
+Inertia.Net.Pwa.OfflineCommand.Key.init -> void
+Inertia.Net.Pwa.OfflineCommand.OfflineCommand(string! Partition, string! View, string! Key, System.Guid OperationId, string! ExpectedTag, System.Text.Json.JsonElement Data) -> void
+Inertia.Net.Pwa.OfflineCommand.OperationId.get -> System.Guid
+Inertia.Net.Pwa.OfflineCommand.OperationId.init -> void
+Inertia.Net.Pwa.OfflineCommand.Partition.get -> string!
+Inertia.Net.Pwa.OfflineCommand.Partition.init -> void
+Inertia.Net.Pwa.OfflineCommand.View.get -> string!
+Inertia.Net.Pwa.OfflineCommand.View.init -> void
+Inertia.Net.Pwa.OfflineSnapshot
+Inertia.Net.Pwa.OfflineSnapshot.<Clone>$() -> Inertia.Net.Pwa.OfflineSnapshot!
+Inertia.Net.Pwa.OfflineSnapshot.Data.get -> System.Text.Json.JsonElement
+Inertia.Net.Pwa.OfflineSnapshot.Data.init -> void
+Inertia.Net.Pwa.OfflineSnapshot.Deconstruct(out System.Text.Json.JsonElement Data, out string! ETag) -> void
+Inertia.Net.Pwa.OfflineSnapshot.Equals(Inertia.Net.Pwa.OfflineSnapshot? other) -> bool
+Inertia.Net.Pwa.OfflineSnapshot.ETag.get -> string!
+Inertia.Net.Pwa.OfflineSnapshot.ETag.init -> void
+Inertia.Net.Pwa.OfflineSnapshot.OfflineSnapshot(System.Text.Json.JsonElement Data, string! ETag) -> void
+Inertia.Net.Pwa.PushBinding
+Inertia.Net.Pwa.PushBinding.<Clone>$() -> Inertia.Net.Pwa.PushBinding!
+Inertia.Net.Pwa.PushBinding.Deconstruct(out string! Partition, out System.Guid Installation, out System.Guid Registration, out Inertia.Net.Pwa.PushDevice! Device) -> void
+Inertia.Net.Pwa.PushBinding.Device.get -> Inertia.Net.Pwa.PushDevice!
+Inertia.Net.Pwa.PushBinding.Device.init -> void
+Inertia.Net.Pwa.PushBinding.Equals(Inertia.Net.Pwa.PushBinding? other) -> bool
+Inertia.Net.Pwa.PushBinding.Installation.get -> System.Guid
+Inertia.Net.Pwa.PushBinding.Installation.init -> void
+Inertia.Net.Pwa.PushBinding.Partition.get -> string!
+Inertia.Net.Pwa.PushBinding.Partition.init -> void
+Inertia.Net.Pwa.PushBinding.PushBinding(string! Partition, System.Guid Installation, System.Guid Registration, Inertia.Net.Pwa.PushDevice! Device) -> void
+Inertia.Net.Pwa.PushBinding.Registration.get -> System.Guid
+Inertia.Net.Pwa.PushBinding.Registration.init -> void
+Inertia.Net.Pwa.PushDevice
+Inertia.Net.Pwa.PushDevice.<Clone>$() -> Inertia.Net.Pwa.PushDevice!
+Inertia.Net.Pwa.PushDevice.Auth.get -> string!
+Inertia.Net.Pwa.PushDevice.Auth.init -> void
+Inertia.Net.Pwa.PushDevice.Deconstruct(out string! Endpoint, out string! P256dh, out string! Auth, out string! KeyId, out bool Enabled) -> void
+Inertia.Net.Pwa.PushDevice.Enabled.get -> bool
+Inertia.Net.Pwa.PushDevice.Enabled.init -> void
+Inertia.Net.Pwa.PushDevice.Endpoint.get -> string!
+Inertia.Net.Pwa.PushDevice.Endpoint.init -> void
+Inertia.Net.Pwa.PushDevice.Equals(Inertia.Net.Pwa.PushDevice? other) -> bool
+Inertia.Net.Pwa.PushDevice.KeyId.get -> string!
+Inertia.Net.Pwa.PushDevice.KeyId.init -> void
+Inertia.Net.Pwa.PushDevice.P256dh.get -> string!
+Inertia.Net.Pwa.PushDevice.P256dh.init -> void
+Inertia.Net.Pwa.PushDevice.PushDevice(string! Endpoint, string! P256dh, string! Auth, string! KeyId, bool Enabled = true) -> void
+Inertia.Net.Pwa.PushOptions
+Inertia.Net.Pwa.PushOptions.KeyId.get -> string!
+Inertia.Net.Pwa.PushOptions.KeyId.set -> void
+Inertia.Net.Pwa.PushOptions.PrivateKey.get -> string?
+Inertia.Net.Pwa.PushOptions.PrivateKey.set -> void
+Inertia.Net.Pwa.PushOptions.PublicKey.get -> string?
+Inertia.Net.Pwa.PushOptions.PublicKey.set -> void
+Inertia.Net.Pwa.PushOptions.PushOptions() -> void
+Inertia.Net.Pwa.PushOptions.Subject.get -> string?
+Inertia.Net.Pwa.PushOptions.Subject.set -> void
+Inertia.Net.Pwa.PushResult
+Inertia.Net.Pwa.PushResult.<Clone>$() -> Inertia.Net.Pwa.PushResult!
+Inertia.Net.Pwa.PushResult.Deconstruct(out int Status, out System.TimeSpan? RetryAfter) -> void
+Inertia.Net.Pwa.PushResult.Equals(Inertia.Net.Pwa.PushResult? other) -> bool
+Inertia.Net.Pwa.PushResult.PushResult(int Status, System.TimeSpan? RetryAfter = null) -> void
+Inertia.Net.Pwa.PushResult.RetryAfter.get -> System.TimeSpan?
+Inertia.Net.Pwa.PushResult.RetryAfter.init -> void
+Inertia.Net.Pwa.PushResult.Status.get -> int
+Inertia.Net.Pwa.PushResult.Status.init -> void
+Inertia.Net.Pwa.PushResult.Transient.get -> bool
+Inertia.Net.Pwa.SyncResult
+Inertia.Net.Pwa.SyncResult.Accepted = 204 -> Inertia.Net.Pwa.SyncResult
+Inertia.Net.Pwa.SyncResult.Conflict = 409 -> Inertia.Net.Pwa.SyncResult
+Inertia.Net.Pwa.SyncResult.Forbidden = 403 -> Inertia.Net.Pwa.SyncResult
+Inertia.Net.Pwa.SyncResult.Invalid = 422 -> Inertia.Net.Pwa.SyncResult
+Inertia.Net.Pwa.SyncResult.Stale = 412 -> Inertia.Net.Pwa.SyncResult
+override Inertia.Net.Pwa.OfflineCommand.Equals(object? obj) -> bool
+override Inertia.Net.Pwa.OfflineCommand.GetHashCode() -> int
+override Inertia.Net.Pwa.OfflineCommand.ToString() -> string!
+override Inertia.Net.Pwa.OfflineSnapshot.Equals(object? obj) -> bool
+override Inertia.Net.Pwa.OfflineSnapshot.GetHashCode() -> int
+override Inertia.Net.Pwa.OfflineSnapshot.ToString() -> string!
+override Inertia.Net.Pwa.PushBinding.Equals(object? obj) -> bool
+override Inertia.Net.Pwa.PushBinding.GetHashCode() -> int
+override Inertia.Net.Pwa.PushBinding.ToString() -> string!
+override Inertia.Net.Pwa.PushDevice.Equals(object? obj) -> bool
+override Inertia.Net.Pwa.PushDevice.GetHashCode() -> int
+override Inertia.Net.Pwa.PushDevice.ToString() -> string!
+override Inertia.Net.Pwa.PushResult.Equals(object? obj) -> bool
+override Inertia.Net.Pwa.PushResult.GetHashCode() -> int
+override Inertia.Net.Pwa.PushResult.ToString() -> string!
+static Inertia.Net.Pwa.InertiaPwaExtensions.AddInertiaPwa(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Inertia.Net.Pwa.InertiaPwaOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Inertia.Net.Pwa.InertiaPwaExtensions.IsInertiaPwaRequest(this Microsoft.AspNetCore.Http.HttpContext! context) -> bool
+static Inertia.Net.Pwa.InertiaPwaExtensions.MapInertiaPwa(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+static Inertia.Net.Pwa.OfflineCommand.operator !=(Inertia.Net.Pwa.OfflineCommand? left, Inertia.Net.Pwa.OfflineCommand? right) -> bool
+static Inertia.Net.Pwa.OfflineCommand.operator ==(Inertia.Net.Pwa.OfflineCommand? left, Inertia.Net.Pwa.OfflineCommand? right) -> bool
+static Inertia.Net.Pwa.OfflineSnapshot.operator !=(Inertia.Net.Pwa.OfflineSnapshot? left, Inertia.Net.Pwa.OfflineSnapshot? right) -> bool
+static Inertia.Net.Pwa.OfflineSnapshot.operator ==(Inertia.Net.Pwa.OfflineSnapshot? left, Inertia.Net.Pwa.OfflineSnapshot? right) -> bool
+static Inertia.Net.Pwa.PushBinding.operator !=(Inertia.Net.Pwa.PushBinding? left, Inertia.Net.Pwa.PushBinding? right) -> bool
+static Inertia.Net.Pwa.PushBinding.operator ==(Inertia.Net.Pwa.PushBinding? left, Inertia.Net.Pwa.PushBinding? right) -> bool
+static Inertia.Net.Pwa.PushDevice.operator !=(Inertia.Net.Pwa.PushDevice? left, Inertia.Net.Pwa.PushDevice? right) -> bool
+static Inertia.Net.Pwa.PushDevice.operator ==(Inertia.Net.Pwa.PushDevice? left, Inertia.Net.Pwa.PushDevice? right) -> bool
+static Inertia.Net.Pwa.PushResult.operator !=(Inertia.Net.Pwa.PushResult? left, Inertia.Net.Pwa.PushResult? right) -> bool
+static Inertia.Net.Pwa.PushResult.operator ==(Inertia.Net.Pwa.PushResult? left, Inertia.Net.Pwa.PushResult? right) -> bool

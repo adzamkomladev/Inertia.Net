@@ -12,3 +12,6 @@ ssr/
 .env.*.local
 *.user
 appsettings.*.local.json
+devices.db*
+wwwroot/sw.js
+wwwroot/pwa/alerts.js

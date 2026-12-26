@@ -101,7 +101,7 @@ jobs:
         run: |
           cd artifacts/packages
           ls -l
-          for id in Inertia.Net Inertia.Net.Aspire.Hosting Inertia.Net.EntityFrameworkCore Inertia.Net.MongoDB Inertia.Net.Redis Inertia.Net.Postgres Inertia.Net.Mvc Inertia.Net.FastEndpoints Inertia.Net.Live.SignalR Inertia.Net.Live.Sse Inertia.Net.Ssr.QuickJs Inertia.Net.Ssr.V8 Inertia.Net.Testing Inertia.Net.Templates; do
+          for id in Inertia.Net Inertia.Net.Aspire.Hosting Inertia.Net.EntityFrameworkCore Inertia.Net.MongoDB Inertia.Net.Redis Inertia.Net.Postgres Inertia.Net.Pwa Inertia.Net.Mvc Inertia.Net.FastEndpoints Inertia.Net.Live.SignalR Inertia.Net.Live.Sse Inertia.Net.Ssr.QuickJs Inertia.Net.Ssr.V8 Inertia.Net.Testing Inertia.Net.Templates; do
             test -f "$id.$VERSION.nupkg" || { echo "Missing $id.$VERSION.nupkg"; exit 1; }
           done
           natives=$(unzip -Z1 "Inertia.Net.Ssr.QuickJs.$VERSION.nupkg" | grep -cE '^runtimes/[^/]+/native/(lib)?inertia_quickjs\.(so|dylib|dll)$')

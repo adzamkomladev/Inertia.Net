@@ -6,11 +6,13 @@ no Node.js or Bun server to install, start, supervise or call over HTTP, so you 
 compiler, so rendering is usually slower than on Node.js: pair it with the response cache. The
 [Embedded SSR docs](https://inertia-dotnet.temtem.dev/docs/embedded-ssr) explain when to choose it and how it works.
 
-For Inertia.Net 1.14.6 and Inertia.js 3.12.0:
+For Inertia.Net 1.15.0 and Inertia.js 3.12.0:
 
 ```sh
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.6
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.0
 ```
+
+The native libraries include [QuickJS 2026-06-04](https://bellard.org/quickjs/) with the [upstream fix for out-of-memory stack traces](https://github.com/bellard/quickjs/commit/cd97c2b4a85a0cbd3bf3a56681c2d2c92f4bda68). Upgrade the native library alongside the managed package and restart existing processes. For a source build, install `patch` and rerun `bash eng/quickjs/build-native.sh linux-x64` with the appropriate runtime identifier. The build verifies the downloaded archive and the patched source.
 
 The example sets four workers explicitly. The default is half the available processors, bounded to 1–8 workers. Check [worker sizing](https://inertia-dotnet.temtem.dev/docs/embedded-ssr#workers-and-failures), [page modes](https://inertia-dotnet.temtem.dev/docs/ssr-modes) and [render metrics](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics#observability) before tuning.
 

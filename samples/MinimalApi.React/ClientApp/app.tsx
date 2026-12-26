@@ -1,5 +1,5 @@
 import { createInertiaApp } from '@inertiajs/react'
-import { setupInertiaProps } from './lib/inertia-props'
+import { setupInertiaProps } from '@inertia-dotnet/client/props'
 import { live } from './lib/live'
 
 setupInertiaProps({ reuseEarly: true }) // for SkipUnchanged(), SendChangedRows() and o.FetchDeferredPropsEarly

@@ -154,6 +154,11 @@
       "order": 4,
       "headings": [
         {
+          "id": "upgrading-to-1150",
+          "text": "Upgrading to 1.15.0",
+          "depth": 2
+        },
+        {
           "id": "upgrading-to-1146",
           "text": "Upgrading to 1.14.6",
           "depth": 2
@@ -383,6 +388,11 @@
       "section": "Get started",
       "order": 8,
       "headings": [
+        {
+          "id": "whats-new-in-inertianet-1150",
+          "text": "What's new in Inertia.Net 1.15.0",
+          "depth": 2
+        },
         {
           "id": "whats-new-in-inertianet-1146",
           "text": "What's new in Inertia.Net 1.14.6",
@@ -2381,6 +2391,71 @@
         {
           "id": "expired-rows",
           "text": "Expired rows",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "pwa",
+      "url": "/docs/pwa",
+      "title": "Progressive web apps",
+      "description": "Install an app, save selected work offline, recover edits and send visible Web Push notifications.",
+      "section": "Production",
+      "order": 10,
+      "headings": [
+        {
+          "id": "try-a-starter",
+          "text": "Try a starter",
+          "depth": 2
+        },
+        {
+          "id": "connect-an-existing-app",
+          "text": "Connect an existing app",
+          "depth": 2
+        },
+        {
+          "id": "build-a-single-worker",
+          "text": "Build a single worker",
+          "depth": 2
+        },
+        {
+          "id": "save-documents-and-edit-records",
+          "text": "Save documents and edit records",
+          "depth": 2
+        },
+        {
+          "id": "send-web-push",
+          "text": "Send Web Push",
+          "depth": 2
+        },
+        {
+          "id": "adapt-the-examples-to-production",
+          "text": "Adapt the examples to production",
+          "depth": 2
+        },
+        {
+          "id": "store-receipts-and-devices-with-ef-core",
+          "text": "Store receipts and devices with EF Core",
+          "depth": 3
+        },
+        {
+          "id": "keep-the-inbox-current",
+          "text": "Keep the inbox current",
+          "depth": 3
+        },
+        {
+          "id": "receive-content-safely",
+          "text": "Receive content safely",
+          "depth": 3
+        },
+        {
+          "id": "downloads-display-and-vendor-features",
+          "text": "Downloads, display and vendor features",
+          "depth": 3
+        },
+        {
+          "id": "platform-fallbacks",
+          "text": "Platform fallbacks",
           "depth": 2
         }
       ]

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { InfiniteScroll, router, useProp } from '@inertiajs/svelte'
   import Layout from '../../Layout.svelte'
-  import { liveReload } from '../../lib/inertia-live-reload'
+  import { onInbox } from '@inertia-dotnet/client/push'
+  import { badge } from '@inertia-dotnet/client/pwa'
+  import { liveReload } from '@inertia-dotnet/client/live-reload'
   import { live } from '../../lib/live'
   import { liveEvents, routes } from '../../types/routes'
 
@@ -14,6 +16,8 @@
   // A live prop reads like any other; useProp also says when a live reload is in flight.
   const counter = useProp<Counter>('counter')
   const inbox = useProp<{ unread: number }>('inbox')
+  $effect(() => { void badge.set(inbox.value?.unread ?? 0).catch(() => {}) })
+  $effect(() => onInbox(() => router.reload({ only: ['inbox'] })))
   let hold = $state(false)
   let held = $state(0)
 

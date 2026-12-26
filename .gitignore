@@ -499,3 +499,9 @@ samples/*/wwwroot/hot
 samples/*/wwwroot/build/
 tests/Inertia.Net.HostingProbe/ssr/
 tests/Inertia.Net.HostingProbe/wwwroot/build/
+!/packages/client/
+/packages/client/dist/
+samples/*/wwwroot/pwa/
+samples/*/wwwroot/icons/
+samples/*/wwwroot/sw.js
+samples/*/*.db*

@@ -36,6 +36,9 @@ status_is() { [ "$STATUS" = "$1" ] || fail "status $STATUS, expected $1"; }
 header_is() { tr -d '\r' <"$T/h" | grep -qix "$1: $2" || fail "header '$1: $2' missing"; }
 has() { grep -qF -- "$1" "$T/b" || fail "body lacks: $1"; }
 lacks() { ! grep -qF -- "$1" "$T/b" || fail "body should not contain: $1"; }
+req GET /manifest.webmanifest
+status_is 200
+has '"name":"AOT smoke"'
 # Generate typed query options from the published binary, with JSON reflection disabled.
 CURRENT="--inertia-types"
 INERTIA_SMOKE_ROUTES_PATH="$T/routes.ts" ASPNETCORE_URLS="http://127.0.0.1:0" timeout 30s "$BIN" --inertia-types >"$T/routes.log" 2>&1 ||

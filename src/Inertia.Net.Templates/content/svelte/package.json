@@ -14,6 +14,10 @@
     //#else
     "build": "svelte-check --tsgo --tsconfig ./tsconfig.json && vite build",
     //#endif
+    //#if (withWorker)
+    "postbuild": "node worker.mjs",
+    "predev": "node worker.mjs",
+    //#endif
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check"

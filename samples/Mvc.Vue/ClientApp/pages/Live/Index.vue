@@ -2,7 +2,9 @@
 import { InfiniteScroll, router, useProp } from '@inertiajs/vue3'
 import { onMounted, onUnmounted, ref, watchEffect } from 'vue'
 import Layout from '../../Layout.vue'
-import { liveReload } from '../../lib/inertia-live-reload'
+import { onInbox } from '@inertia-dotnet/client/push'
+import { badge } from '@inertia-dotnet/client/pwa'
+import { liveReload } from '@inertia-dotnet/client/live-reload'
 import { live } from '../../lib/live'
 import { liveEvents, routes } from '../../types/routes'
 
@@ -11,6 +13,10 @@ defineProps<{ posts: { data: { id: number; title: string }[] } }>()
 // A live prop reads like any other; useProp also says when a live reload is in flight.
 const { value: counter, loading: counterLoading } = useProp<{ value: number }>('counter')
 const { value: inbox } = useProp<{ unread: number }>('inbox')
+watchEffect(() => { if (typeof navigator !== 'undefined') void badge.set(inbox.value?.unread ?? 0).catch(() => {}) })
+let stopInbox: (() => void) | undefined
+onMounted(() => { stopInbox = onInbox(() => router.reload({ only: ['inbox'] })) })
+onUnmounted(() => stopInbox?.())
 const hold = ref(false)
 const held = ref(0)
 

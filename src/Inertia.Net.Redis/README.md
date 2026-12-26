@@ -5,7 +5,7 @@ shared by every app instance, and `IInertiaCache.RemoveByTagAsync` removes them 
 Use a properly sized Redis instance with the `noeviction` policy when tag invalidation must be reliable. Redis eviction can discard a tag index while its cached value survives until expiration.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.14.6
+dotnet add package Inertia.Net.Redis --version 1.15.0
 ```
 
 ```csharp

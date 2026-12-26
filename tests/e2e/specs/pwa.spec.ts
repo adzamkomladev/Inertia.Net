@@ -1,0 +1,341 @@
+import { chromium, expect, test as base, type Page } from '@playwright/test'
+
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
+// Playwright's offline flag can leave Firefox worker fetches online. Disconnect a real loopback origin
+// so the document and its worker see the same failure, even with navigator.onLine still true.
+const test = base.extend<{ link: { origin: string; down: boolean; unavailable: boolean; drop: boolean; revision: number; commits: string[] } }>({
+  link: async ({ baseURL }, use) => {
+    const link = { origin: '', down: false, unavailable: false, drop: false, revision: 1, commits: [] as string[] }
+    const server = createServer((incoming, response) => {
+      if (link.down) return incoming.destroy()
+      if (link.unavailable && incoming.url === '/pwa/session') return response.writeHead(503).end()
+      if (incoming.url === '/sw.js') {
+        delete incoming.headers['if-none-match']
+        delete incoming.headers['if-modified-since']
+        delete incoming.headers['accept-encoding']
+      }
+      const upstream = request(baseURL + incoming.url!, { method: incoming.method, headers: incoming.headers }, result => {
+        if (result.headers['x-operation-id']) {
+          link.commits.push(String(result.headers['x-operation-id']))
+          if (link.drop) { result.resume(); response.destroy(); return }
+        }
+        if (incoming.url === '/sw.js' && result.statusCode === 200) {
+          let code = ''
+          result.setEncoding('utf8')
+          result.on('data', chunk => { code += chunk })
+          result.on('end', () => {
+            response.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-cache' })
+            response.end(code.replace(/[a-f0-9]{64}/g, 'release-' + link.revision))
+          })
+          return
+        }
+        response.writeHead(result.statusCode!, result.headers)
+        result.pipe(response)
+      })
+      upstream.on('error', () => response.destroy())
+      incoming.pipe(upstream)
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    link.origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+    try { await use(link) } finally { server.closeAllConnections(); server.close() }
+  },
+})
+const editor = '/pwa/field.html'
+async function start(page: Page, origin = '') {
+  await page.goto(origin + editor)
+  await expect(page.locator('#ready')).toHaveText('Offline files ready')
+  await page.locator('#start').click()
+  await expect(page.locator('#status')).toHaveText('Synced')
+}
+
+test('the offline workspace recovers across tabs and syncs once after reconnect', async ({ context, page, link }) => {
+  await start(page, link.origin)
+  await page.locator('#download').click()
+  await expect(page.locator('#documentStatus')).toContainText('bytes saved')
+  link.down = true
+  await page.locator('#draft').fill('Observed offline')
+  await page.locator('#save').click()
+  await expect(page.locator('#status')).toHaveText('Saved on this device')
+  const next = await context.newPage()
+  await page.close()
+  await next.goto(link.origin + '/')
+  await expect(next.locator('#draft')).toHaveValue('Observed offline')
+  await next.locator('#read').click()
+  await expect(next.locator('#manual')).toContainText('Inertia.Net')
+  await next.locator('#queue').click()
+  await expect(next.locator('#status')).toHaveText('Pending')
+  await next.reload()
+  await expect(next.locator('#status')).toHaveText('Pending')
+  link.down = false
+  await next.locator('#sync').click()
+  await expect(next.locator('#status')).toHaveText('Synced')
+  await expect(next.locator('#server')).toContainText('Observed offline')
+  const urls = await next.evaluate(async () => (await Promise.all((await caches.keys()).map(async key =>
+    (await (await caches.open(key)).keys()).map(request => new URL(request.url).pathname)))).flat())
+  expect(urls.sort()).toEqual(['/icons/192.png', '/pwa/editor.js', '/pwa/field.html'])
+})
+
+test('normal requests and validation are isolated from the offline fallback', async ({ page, link }) => {
+  await start(page, link.origin)
+  await page.locator('#draft').fill(' ')
+  await page.locator('#queue').click()
+  await expect(page.locator('#status')).toContainText('Needs review')
+  await page.locator('#draft').fill('corrected')
+  await page.locator('#revise').click()
+  await expect(page.locator('#status')).toHaveText('Synced')
+  link.down = true
+  expect(await page.evaluate(() => fetch('/users', { headers: { 'X-Inertia': 'true' }, cache: 'no-store' }).then(() => true, () => false))).toBe(false)
+  expect((await page.goto(link.origin + '/users'))?.status()).toBe(503)
+  await page.getByText('Open saved work').click()
+  await expect(page.locator('#draft')).toHaveValue('corrected')
+})
+
+test('offline storage failure never reports a saved draft', async ({ page }) => {
+  await page.addInitScript(() => { indexedDB.open = () => { throw new Error('Storage unavailable') } })
+  await page.goto(editor)
+  await expect(page.locator('#ready')).toHaveText('Offline files ready')
+  await expect(page.locator('#update')).toBeHidden()
+  await page.locator('#start').click()
+  await expect(page.locator('#status')).toContainText('Storage unavailable')
+  await expect(page.locator('#editor')).toBeHidden()
+})
+
+test('a response lost after commit replays the original operation', async ({ page, link }) => {
+  await start(page, link.origin)
+  link.drop = true
+  await page.locator('#draft').fill('Lost acknowledgement')
+  await page.locator('#queue').click()
+  await expect.poll(() => link.commits.length).toBeGreaterThan(0)
+  await expect(page.locator('#status')).toHaveText('Pending')
+  link.drop = false
+  await page.locator('#sync').click()
+  await expect(page.locator('#status')).toHaveText('Synced')
+  expect(link.commits.length).toBeGreaterThan(1)
+  expect(new Set(link.commits).size).toBe(1)
+})
+
+test('receipts are bound to content and competing writes preserve the draft', async ({ page }) => {
+  await start(page)
+  const result = await page.evaluate(async () => {
+    const session = await (await fetch('/pwa/session')).json()
+    const url = '/pwa/views/inspections/gate'
+    const headers = { 'X-Pwa-Partition': session.partition, [session.header]: session.token, 'Content-Type': 'application/json' }
+    const tag = async () => (await fetch(url, { headers })).headers.get('ETag')!
+    const original = await tag()
+    const id = crypto.randomUUID()
+    const write = async (text: string) => (await fetch(url, { method: 'PUT',
+      headers: { ...headers, 'If-Match': original, 'X-Operation-Id': id },
+      body: JSON.stringify({ schema: 1, data: { text } }),
+    })).status
+    return [await write('Concurrent version'), await tag(), await write('Concurrent version'), await tag(), await write('Changed')]
+  })
+  expect(result).toEqual([204, '"2"', 204, '"2"', 409])
+  await page.locator('#draft').fill('My inspection')
+  await page.locator('#queue').click()
+  await expect(page.locator('#status')).toContainText('Needs review')
+  await expect(page.locator('#server')).toContainText('Concurrent version')
+  await expect(page.locator('#draft')).toHaveValue('My inspection')
+  await page.locator('#revise').click()
+  await expect(page.locator('#status')).toHaveText('Synced')
+})
+
+test('ending a session clears the previous saved inspection', async ({ page }) => {
+  await start(page)
+  await page.locator('#draft').fill('Private draft')
+  await page.locator('#save').click()
+  await expect(page.locator('#status')).toHaveText('Saved on this device')
+  page.once('dialog', dialog => dialog.accept())
+  await page.locator('#end').click()
+  await expect(page.locator('#start')).toBeVisible()
+  await page.locator('#start').click()
+  await expect(page.locator('#draft')).toHaveValue('Check the west gate')
+})
+
+test('a stale window cannot replace a newer draft', async ({ context, page, link }) => {
+  await start(page, link.origin)
+  const other = await context.newPage()
+  await other.goto(link.origin + editor)
+  await expect(other.locator('#status')).toHaveText('Synced')
+  await other.locator('#draft').fill('Still editable')
+  await page.locator('#draft').fill('Draft from the first tab')
+  await page.locator('#save').click()
+  await expect(page.locator('#status')).toHaveText('Saved on this device')
+  await other.locator('#save').click()
+  await expect(other.locator('#status')).toContainText('Changed in another tab')
+  await expect(other.locator('#draft')).toHaveValue('Still editable')
+  await page.reload()
+  await expect(page.locator('#draft')).toHaveValue('Draft from the first tab')
+})
+
+test('an offline command cannot follow a new login', async ({ page, context, link }) => {
+  await start(page, link.origin)
+  link.down = true
+  await page.locator('#draft').fill('Account A')
+  await page.locator('#queue').click()
+  await expect(page.locator('#status')).toHaveText('Pending')
+  await context.clearCookies()
+  link.down = false
+  await page.reload()
+  await expect(page.locator('#start')).toBeVisible()
+  await page.locator('#start').click()
+  await expect(page.locator('#draft')).toHaveValue('Check the west gate')
+  await page.locator('#sync').click()
+  expect(link.commits).toEqual([])
+})
+
+test('a failed download cannot replace an existing manual', async ({ page, link }) => {
+  await start(page, link.origin)
+  await page.locator('#download').click()
+  await expect(page.locator('#documentStatus')).toContainText('bytes saved')
+  link.down = true
+  await page.locator('#download').click()
+  await expect(page.locator('#status')).toContainText('Keep your text')
+  await page.locator('#read').click()
+  await expect(page.locator('#manual')).toContainText('Inertia.Net')
+  await page.locator('#remove').click()
+  await expect(page.locator('#documentStatus')).toHaveText('Removed')
+  await page.locator('#read').click()
+  await expect(page.locator('#manual')).toContainText('No copy available')
+})
+
+test('subscription preferences, versioned revocation and ownership in SQLite', async ({ context, page, link }) => {
+  await start(page, link.origin)
+  const device = await page.evaluate(async () => {
+    const { publicKey, keyId } = await (await fetch('/pwa/session')).json()
+    return { endpoint: 'https://web.push.apple.com/' + crypto.randomUUID(), p256dh: publicKey,
+      auth: 'AAAAAAAAAAAAAAAAAAAAAA', keyId, enabled: true }
+  })
+  const id = 'pwa/subscriptions/' + crypto.randomUUID()
+  const run = (method: string, registration = '') => page.evaluate(async ({ method, registration, device, id }) => {
+    const info = await (await fetch('/pwa/session')).json()
+    const result = await fetch('/' + id, {
+      method, headers: { [info.header]: info.token, 'X-Pwa-Partition': info.partition, 'X-Registration-Id': registration,
+        'Content-Type': 'application/json' },
+      body: method === 'PUT' ? JSON.stringify(device) : undefined,
+    })
+    return { status: result.status, ...result.status === 200 && await result.json() }
+  }, { method, registration, device, id })
+  const first = await run('PUT')
+  expect(first.status).toBe(200)
+  expect((await run('PUT')).registration).toEqual(first.registration)
+  device.enabled = false
+  const replacement = await run('PUT')
+  expect(replacement.registration).not.toEqual(first.registration)
+  expect((await run('DELETE', first.registration)).status).toBe(204)
+  expect((await run('GET')).enabled).toBe(false)
+  // A muted installation must never queue a real delivery, even for the delayed test alert.
+  expect(await page.evaluate(async () => {
+    const info = await (await fetch('/pwa/session')).json()
+    return (await fetch('/pwa/inbox?later=1', { method: 'POST', headers: { [info.header]: info.token } })).status
+  })).toBe(204)
+  const cookies = await context.cookies()
+  await context.clearCookies()
+  await page.reload()
+  await page.locator('#start').click()
+  await expect(page.locator('#status')).toHaveText('Synced')
+  expect((await run('GET')).status).toBe(404)
+  expect((await run('PUT')).status).toBe(409)
+  await context.clearCookies()
+  await context.addCookies(cookies)
+  expect((await run('DELETE', replacement.registration)).status).toBe(204)
+  expect((await run('GET')).status).toBe(404)
+})
+
+test('updating the worker preserves a saved draft and unrelated caches', async ({ page, link, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Deterministic worker activation and rollback test on Chromium')
+  await start(page, link.origin)
+  await page.evaluate(() => caches.open('another-app').then(cache => cache.put('/other', new Response('unrelated'))))
+  await page.locator('#draft').fill('Before update')
+  await page.locator('#save').click()
+  await expect(page.locator('#status')).toHaveText('Saved on this device')
+  for (const revision of [2, 1]) {
+    link.revision = revision
+    await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update() })
+    await expect(page.locator('#update')).toBeVisible()
+    await Promise.all([page.waitForEvent('load'), page.locator('#update').click()])
+    await expect(page.locator('#draft')).toHaveValue('Before update')
+    const keys = await page.evaluate(() => caches.keys())
+    expect(keys.filter(key => key.includes(':assets:'))).toEqual(['inertia:' + link.origin + '/:assets:release-' + revision])
+    expect(keys).toContain('another-app')
+  }
+})
+
+test('manual import needs review before a write', async ({ page, link }) => {
+  await start(page, link.origin)
+  await page.locator('#import').setInputFiles({ name: 'work.txt', mimeType: 'text/plain', buffer: Buffer.from('Review me') })
+  await expect(page.locator('#status')).toContainText('Preview only')
+  await expect(page.locator('#draft')).toHaveValue('Review me')
+  expect(link.commits).toEqual([])
+})
+
+test('the editor keeps online use available without a worker', async ({ page }) => {
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'serviceWorker', { value: undefined }) })
+  await page.goto(editor)
+  await expect(page.locator('#ready')).toContainText('Offline launch unavailable')
+  await page.locator('#start').click()
+  await expect(page.locator('#status')).toHaveText('Synced')
+})
+
+test('a session service outage preserves the unexpired draft', async ({ page, link }) => {
+  await start(page, link.origin)
+  await page.locator('#draft').fill('Still here')
+  await page.locator('#save').click()
+  await expect(page.locator('#status')).toHaveText('Saved on this device')
+  link.unavailable = true
+  await page.reload()
+  await expect(page.locator('#draft')).toHaveValue('Still here')
+  link.unavailable = false
+  await page.reload()
+  await expect(page.locator('#draft')).toHaveValue('Still here')
+})
+
+test('evicting the shell removes the readiness claim and leaves recovery available', async ({ page, link }) => {
+  await start(page, link.origin)
+  await page.evaluate(async () => {
+    for (const name of await caches.keys()) await (await caches.open(name)).delete('/pwa/field.html')
+  })
+  await page.reload()
+  await expect(page.locator('#ready')).toContainText('Offline launch unavailable')
+  link.down = true
+  expect((await page.goto(link.origin + '/'))?.status()).toBe(503)
+  await expect(page.getByText('Retry')).toBeVisible()
+})
+
+test('cold launch offline preserves a queued inspection through two browser restarts', async ({ browserName, link }) => {
+  test.skip(browserName !== 'chromium', 'Uses a local persistent Chromium profile')
+  const profile = await mkdtemp(join(tmpdir(), 'field-notes-'))
+  const visit = async (run: (page: Page) => Promise<void>) => {
+    const context = await chromium.launchPersistentContext(profile)
+    try { await run(await context.newPage()) } finally { await context.close() }
+  }
+  try {
+    await visit(async page => {
+      await start(page, link.origin)
+      link.down = true
+      await page.locator('#draft').fill('Cold launch')
+      await page.locator('#queue').click()
+      await expect(page.locator('#status')).toHaveText('Pending')
+    })
+    await visit(async page => {
+      await page.goto(link.origin + '/')
+      await expect(page.locator('#draft')).toHaveValue('Cold launch')
+      await expect(page.locator('#status')).toHaveText('Pending')
+    })
+    await visit(async page => {
+      await page.goto(link.origin + editor)
+      await expect(page.locator('#status')).toHaveText('Pending')
+      link.down = false
+      const start = Date.now()
+      await page.locator('#sync').click()
+      await expect(page.locator('#status')).toHaveText('Synced')
+      await expect(page.locator('#server')).toContainText('Cold launch')
+      console.log('Foreground recovery in ms', Date.now() - start)
+      expect(new Set(link.commits).size).toBe(1)
+    })
+  } finally { await rm(profile, { recursive: true, force: true }) }
+})

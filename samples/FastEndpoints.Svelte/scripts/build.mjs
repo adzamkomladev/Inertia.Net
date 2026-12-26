@@ -9,3 +9,5 @@ const run = (cmd) => {
 run('svelte-check --tsconfig ./tsconfig.json')
 run('vite build')
 if (process.env.INERTIA_SSR === '1') run('vite build --ssr')
+
+await import('../../Pwa/build.mjs')

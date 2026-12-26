@@ -9,3 +9,5 @@ const run = (cmd) => {
 run('vue-tsc --noEmit')
 run('vite build')
 if (process.env.INERTIA_SSR === '1') run('vite build --ssr')
+
+await import('../../Pwa/build.mjs')

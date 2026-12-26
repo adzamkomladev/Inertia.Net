@@ -17,6 +17,8 @@
     <NoWarn>$(NoWarn);NU5128</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="../../packages/client/src/api.ts;../../packages/client/src/worker.ts;../../packages/client/src/store.ts;../../packages/client/src/push.ts"
+             Pack="true" PackagePath="content/worker/pwa-lib/" />
     <Content Include="content\**\*" Exclude="content\**\bin\**;content\**\obj\**;content\**\node_modules\**;content\**\wwwroot\build\**" />
   </ItemGroup>
 </Project>

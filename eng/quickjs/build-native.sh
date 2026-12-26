@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the QuickJS bridge library for Inertia.Net.Ssr.QuickJs from pinned, checksummed sources.
+# Builds the QuickJS bridge library for Inertia.Net.Ssr.QuickJs from pinned, checksummed sources. Requires patch for Bellard builds.
 #
 #   eng/quickjs/build-native.sh <rid> [--pgo] [--flavor bellard|ng]
 #
@@ -48,6 +48,12 @@ if [ "$flavor" = bellard ]; then
   version=2026-06-04; q="$work/quickjs-$version"
   fetch "https://bellard.org/quickjs/quickjs-$version.tar.xz" "quickjs-$version.tar.xz" b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a
   tar -xJf "$src/quickjs-$version.tar.xz" -C "$work"
+  # Keep the exception alive while formatting an out-of-memory backtrace. Drop this backport
+  # when upgrading to a release containing https://github.com/bellard/quickjs/commit/cd97c2b4a85a0cbd3bf3a56681c2d2c92f4bda68
+  patch "$q/quickjs.c" < "$here/backtrace-oom.patch"
+  [ "$(sha256 "$q/quickjs.c")" = 089ff951e039c97945bb1d06f7c83b859a87c08e4ebd70fc09f8127fac4f1b19 ] || {
+    echo "checksum mismatch for the patched QuickJS source" >&2; exit 1;
+  }
   sources=("$q/quickjs.c" "$q/dtoa.c" "$q/libregexp.c" "$q/libunicode.c" "$q/cutils.c")
   defines=(-fwrapv -D_GNU_SOURCE "-DCONFIG_VERSION=\"$version\"" -I "$q")
 elif [ "$flavor" = ng ]; then

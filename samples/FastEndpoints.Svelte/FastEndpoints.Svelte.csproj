@@ -7,6 +7,9 @@
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Pwa/*.cs" />
+    <Compile Include="../../src/Inertia.Net.Templates/content/push/DeviceStore.cs" />
+    <ProjectReference Include="../../src/Inertia.Net.Pwa/Inertia.Net.Pwa.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net.FastEndpoints\Inertia.Net.FastEndpoints.csproj" />
     <!-- Source-generated endpoint discovery (DiscoveredTypes.All), the Native AOT friendly way to register endpoints. -->
     <PackageReference Include="FastEndpoints.Generator" PrivateAssets="all" />

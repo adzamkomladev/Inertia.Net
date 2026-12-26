@@ -16,6 +16,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           <Link href={routes.feed.index()} data-testid="nav-feed">Feed</Link>
           <Link href={routes.live.index()} data-testid="nav-live">Live</Link>
           <Link href={routes.login()} data-testid="nav-login">Login</Link>
+          <a href="/pwa/field.html">Field Notes</a>
         </nav>
         <div data-testid="flash">{flash.success ?? null}</div>
       </header>

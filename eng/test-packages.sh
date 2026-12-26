@@ -22,6 +22,19 @@ sed -i 's/^\(\s*\)internal sealed partial class AppJsonContext/\1[JsonSerializab
 dotnet build -c Release -warnaserror -p:InertiaGenerateTypesOnBuild=true
 grep -Fq "'Categories/Form'" ClientApp/types/inertia.d.ts
 
+# Exercise the packaged worker sources and the optional companion without a registry dependency.
+cd "$work"
+dotnet new inertia -n FieldNotes --framework react --pwa offline --push
+cd FieldNotes
+test -f pwa-lib/worker.ts
+test -f pwa-lib/push.ts
+test -f wwwroot/icons/512.png
+dotnet build -c Release -warnaserror
+npm install --no-fund --no-audit
+npm run build
+test -s wwwroot/sw.js
+test -s wwwroot/pwa/alerts.js
+
 # Reference every library at the exact release version, including the native SSR packages.
 cd "$work"
 mkdir Optional
