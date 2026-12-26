@@ -43,7 +43,7 @@ public static class InertiaLivePresenceExtensions
 /// Every instance keeps its own members and a copy of every other's. It sends only joins and leaves, a heartbeat so that a crashed
 /// instance expires, and its whole list when another instance says hello (it started, or it missed messages).
 /// </summary>
-internal sealed partial class LivePresence(IServiceProvider services, ILogger<LivePresence> logger, TimeProvider? time = null) : IInertiaLivePresence, IHostedService, IDisposable
+internal sealed partial class LivePresence(IServiceProvider services, ILogger<LivePresence> logger, TimeProvider? time = null) : BackgroundService, IInertiaLivePresence
 {
     internal const string Event = "inertia:presence";
     private const string Prefix = "presence:";
@@ -70,8 +70,6 @@ internal sealed partial class LivePresence(IServiceProvider services, ILogger<Li
     private readonly Dictionary<string, string[]> _told = new(StringComparer.Ordinal);
     private bool _hello = true, _full = true;
     private long _lastSent;
-    private readonly CancellationTokenSource _stopping = new();
-    private Task _loop = Task.CompletedTask;
 
     private sealed class Peer
     {
@@ -195,7 +193,7 @@ internal sealed partial class LivePresence(IServiceProvider services, ILogger<Li
     }
 
     /// <summary>One round of the loop; false when the other instances could not be told.</summary>
-    internal async Task<bool> RunOnceAsync()
+    internal async Task<bool> RunOnceAsync(CancellationToken stoppingToken)
     {
         var relay = services.GetRequiredService<LiveBackplaneRelay>();
         List<JsonElement> messages = [];
@@ -236,10 +234,10 @@ internal sealed partial class LivePresence(IServiceProvider services, ILogger<Li
         var sent = true;
         try
         {
-            foreach (var message in messages) await relay.PublishControlAsync(new LiveMessage(new LiveEvent(Event, Channel), message), _stopping.Token);
+            foreach (var message in messages) await relay.PublishControlAsync(new LiveMessage(new LiveEvent(Event, Channel), message), stoppingToken);
             if (messages.Count > 0) _lastSent = _time.GetTimestamp();
         }
-        catch (Exception exception) when (!_stopping.IsCancellationRequested)
+        catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
             sent = false;
             LogPublishFailed(logger, exception);
@@ -275,7 +273,7 @@ internal sealed partial class LivePresence(IServiceProvider services, ILogger<Li
         foreach (var channel in due)
         {
             var changed = LiveEvent.PresenceChanged(channel);
-            await relay.DeliverLocallyAsync(new LiveMessage(changed, LiveEnvelope.Build(changed, writeProps: null)), _stopping.Token);
+            await relay.DeliverLocallyAsync(new LiveMessage(changed, LiveEnvelope.Build(changed, writeProps: null)), stoppingToken);
         }
 
         return sent;
@@ -331,13 +329,7 @@ internal sealed partial class LivePresence(IServiceProvider services, ILogger<Li
         }
     }
 
-    public Task StartAsync(CancellationToken cancellationToken)
-    {
-        _loop = Task.Run(LoopAsync, CancellationToken.None);
-        return Task.CompletedTask;
-    }
-
-    private async Task LoopAsync()
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(Tick, _time);
         try
@@ -347,26 +339,25 @@ internal sealed partial class LivePresence(IServiceProvider services, ILogger<Li
                 var sent = false;
                 try
                 {
-                    sent = await RunOnceAsync();
+                    sent = await RunOnceAsync(stoppingToken);
                 }
-                catch (Exception exception) when (!_stopping.IsCancellationRequested)
+                catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
                 {
                     LogPublishFailed(logger, exception); // the loop must survive: without it, members never leave
                 }
 
-                if (!sent) await Task.Delay(RetryDelay, _time, _stopping.Token);
+                if (!sent) await Task.Delay(RetryDelay, _time, stoppingToken);
             }
-            while (await timer.WaitForNextTickAsync(_stopping.Token));
+            while (await timer.WaitForNextTickAsync(stoppingToken));
         }
-        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
         }
     }
 
-    public async Task StopAsync(CancellationToken cancellationToken)
+    public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        await _stopping.CancelAsync();
-        await _loop;
+        await base.StopAsync(cancellationToken);
         try
         {
             var bye = JsonElement.Parse("{\"__inertia\":{\"event\":\"" + Event + "\"},\"bye\":true}");
@@ -377,8 +368,6 @@ internal sealed partial class LivePresence(IServiceProvider services, ILogger<Li
             LogPublishFailed(logger, exception); // the others drop this instance's members after Expiry
         }
     }
-
-    public void Dispose() => _stopping.Dispose();
 
     [LoggerMessage(1, LogLevel.Warning, "Sharing live presence with the other app instances failed; it is sent again shortly.")]
     private static partial void LogPublishFailed(ILogger logger, Exception exception);

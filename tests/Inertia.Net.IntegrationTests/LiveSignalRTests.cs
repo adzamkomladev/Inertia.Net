@@ -27,6 +27,63 @@ public sealed class LiveSignalRTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Long_polling_disconnect_cleans_up_after_the_request_scope_ends()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        builder.Services.AddInertia();
+        builder.Services.AddInertiaLive().AddSignalR(o => o.MaxConnectionLifetime = TimeSpan.FromMinutes(5));
+        var probe = new DisconnectProbe();
+        builder.Services.AddSignalR().AddHubOptions<InertiaLiveHub>(o => o.AddFilter(probe));
+        await using var app = builder.Build();
+        app.MapInertiaLiveHub();
+        await app.StartAsync(Ct);
+
+        var connections = app.Services.GetRequiredService<SignalRLiveConnections>();
+        await using (var client = new HubConnectionBuilder()
+            .WithUrl(app.Urls.Single() + "/inertia-live", o => o.Transports = HttpTransportType.LongPolling)
+            .Build())
+        {
+            await client.StartAsync(Ct);
+            Assert.True(await client.InvokeAsync<bool>("Subscribe", "public", "stats", Ct));
+            Assert.Single(connections.Members("public:stats"));
+        }
+
+        await probe.Completed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.Empty(connections.All);
+        Assert.Empty(connections.Members("public:stats"));
+        await app.StopAsync(Ct);
+    }
+
+    private sealed class DisconnectProbe : IHubFilter
+    {
+        public TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task OnDisconnectedAsync(HubLifetimeContext context, Exception? exception, Func<HubLifetimeContext, Exception?, Task> next)
+        {
+            // Model the last poll ending before disconnect dispatch while the host is still running.
+            var http = context.Context.GetHttpContext()!;
+            var original = http.RequestServices;
+            try
+            {
+                using (var scope = context.ServiceProvider.CreateScope()) http.RequestServices = scope.ServiceProvider;
+                await next(context, exception);
+                Completed.SetResult();
+            }
+            catch (Exception error)
+            {
+                Completed.SetException(error);
+                throw;
+            }
+            finally
+            {
+                http.RequestServices = original;
+            }
+        }
+    }
+
+    [Fact]
     public async Task The_sixty_fifth_subscription_is_refused_and_unsubscribe_frees_a_slot()
     {
         await using var app = await LiveApp.StartAsync();
