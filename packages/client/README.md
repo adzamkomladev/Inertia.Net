@@ -1,6 +1,6 @@
 # @inertia-dotnet/client
 
-Independently importable ESM helpers for Inertia.Net 1.15.0, React, Vue and Svelte. Use the same `@inertiajs/core` 3.12.x instance as your framework adapter. TypeScript declarations are included.
+Independently importable ESM helpers for Inertia.Net 1.15.1, React, Vue and Svelte. Use the same `@inertiajs/core` 3.12.x instance as your framework adapter. TypeScript declarations are included.
 
 ```sh
 npm install @inertia-dotnet/client
@@ -8,7 +8,7 @@ npm install @inertia-dotnet/client
 bun add @inertia-dotnet/client
 ```
 
-For a local release candidate, run `bash eng/test-client.sh` from the repository root and install the resulting `artifacts/inertia-dotnet-client-1.15.0.tgz` by path. Templates contain local sources and can run independently of npm publication.
+For a local release candidate, run `bash eng/test-client.sh` from the repository root and install the resulting `artifacts/inertia-dotnet-client-1.15.1.tgz` by path. Templates contain local sources and can run independently of npm publication.
 
 | Import from @inertia-dotnet/client | Use |
 |---|---|

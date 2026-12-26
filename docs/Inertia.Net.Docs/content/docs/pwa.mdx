@@ -10,7 +10,7 @@ Use **Inertia.Net.Pwa** for an installable ASP.NET Core app, saved records, queu
 ## Try a starter
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.0
+dotnet new install Inertia.Net.Templates@1.15.1
 dotnet new inertia -n Catalogue --pwa=install
 dotnet new inertia -n Notes --pwa offline
 dotnet new inertia -n Alerts --push
@@ -28,11 +28,11 @@ For an editable example open **Field Notes** in one of the [three framework samp
 ## Connect an existing app
 
 ```sh
-dotnet add package Inertia.Net.Pwa --version 1.15.0
+dotnet add package Inertia.Net.Pwa --version 1.15.1
 npm install @inertia-dotnet/client
 ```
 
-Bun users can run `bun add @inertia-dotnet/client`. During a local rollout, install the tested tarball by path until the package is on the registry. Use the same Inertia core instance throughout the app. Import `@inertia-dotnet/client/props`, `/sse`, `/signalr` or `/live-reload` in place of the matching local helper. Only the SignalR transport needs the SignalR peer. Test both browser and SSR builds after switching.
+Bun users can run `bun add @inertia-dotnet/client`. Use the same Inertia core instance throughout the app. Import `@inertia-dotnet/client/props`, `/sse`, `/signalr` or `/live-reload` in place of the matching local helper. Only the SignalR transport needs the SignalR peer. Test both browser and SSR builds after switching.
 
 ```csharp
 using Inertia.Net.Pwa;
@@ -136,9 +136,13 @@ The example bootstraps online. To reopen offline, keep only the opaque partition
 Limit each command envelope to 32 KiB and each workspace to 100 records. Save only the displayed revision. Use `list()` to show saved, pending, expired and conflicting work. A lost reply must retry the same ID. In one database transaction check the user's permission, match a prior receipt against owner, action, entity, body and revision, then apply the revision check and persist both the mutation and receipt. Preserve receipts longer than the seven-day client replay window. Use a unique constraint across instances.
 
 - A matching 204 receipt retires the command. Refresh the record and any affected held or prefetched props. A failed refresh leaves a visible pending refresh.
-- Network failures, 429 and server failures leave work pending. Honor Retry-After. The client limits automatic attempts and supports explicit retry.
+- Network failures, 429 and server failures leave work pending. Honor Retry-After. Automatic replay stops after six attempts or seven days. The client rechecks the revision and the workspace after requesting a session. Only the server can stop a write already in flight.
 - For 401, 403 or 419, pause and verify the login. On logout, stop observers, revoke devices on the server, purge each workspace and notify other tabs before reusing the device.
 - For 409 or 412 show both versions. For 422 preserve the draft. After review, call `revise` to submit with a new operation ID, or `discard` to remove the local copy. Give users a chance to export pending work before retiring old schemas.
+
+The default one-day display limit and the seven-day replay limit do not erase drafts. Offer export and discard, choose a retention period and explain it before users save private fields. A disconnected browser only learns about remote revocation when it reconnects. Keep sensitive data online when that delay is unacceptable.
+
+The Field Notes sample uses a fixed eight-hour login in SQLite. Reads, writes and receipt lookups check that login. Ending the session retires its partition across processes. Each login gets up to 120 sync PUTs and 30 subscription PUTs per clock minute. The sample can prune receipts with a retired partition because that partition can never replay again.
 
 ## Send Web Push
 
@@ -171,6 +175,12 @@ if (info.publicKey && info.keyId && pushPermission() !== 'unsupported') {
 Call enable only on a user gesture. Offer an inbox when permission is denied. Use `preference(false)` to mute and `disable(true)` to revoke the partition. Reconcile on foreground return. After rotating credentials, keep old keys available for existing jobs and ask the user to enroll again. The supplied sender uses one active key per configuration.
 
 Commit the inbox event and one delivery job per eligible installation together. Resolve an authorized audience on the server, check quiet hours, deduplicate by event and registration, and recheck authorization immediately before dispatch. Resolve the scoped `IInboxPushSender` in a job scope. Call `SendAsync(binding, eventId, unread, expires, cancellationToken)` once per attempt. It sends a versioned inbox alert and checks the current binding. Notification text and click destinations come from the worker. Reauthorize the inbox on open.
+
+### Bound delivery costs
+
+The push starter allows ten installations per login, including muted devices. Updating a device already registered can still succeed at capacity. The Field Notes sample allows ten events per rolling minute per login and at most ten deliveries per event. Its database holds up to 100 queued jobs. Each worker claims one job every three seconds. Jobs expire after five minutes or five attempts. Every claim reserves part of the shared 1,000-attempt UTC daily budget before network I/O. Once it is spent, dispatch pauses and the inbox endpoint returns 429. A crash or stale binding can still cost a reservation.
+
+These are example limits. Choose budgets per account and tenant across logins, cap concurrent workers and queue storage, and enforce limits in your shared store. The package's built-in enrollment limit of 30 PUTs per partition per minute applies within one app instance. Track retries and queue age. Test revocation after enqueue and verify delivery on consenting devices under your production proxy and worker scope.
 
 The sender accepts HTTPS endpoints on fcm.googleapis.com, updates.push.services.mozilla.com and web.push.apple.com over port 443. Other services need a reviewed provider policy. Constrain network egress too. A 201 means provider acceptance. A 404 or 410 revokes the matching version. Respect 429 Retry-After, retry transient failures within the original expiry, and investigate 400, 401, 403 and 413 before sending again. Observe attempts through the Inertia.Net.Pwa meter. Keep application-level opt-in, errors and click counters separate from confirmed reads.
 

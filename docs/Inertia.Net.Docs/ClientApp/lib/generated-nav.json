@@ -154,8 +154,8 @@
       "order": 4,
       "headings": [
         {
-          "id": "upgrading-to-1150",
-          "text": "Upgrading to 1.15.0",
+          "id": "upgrading-to-1151",
+          "text": "Upgrading to 1.15.1",
           "depth": 2
         },
         {
@@ -389,8 +389,8 @@
       "order": 8,
       "headings": [
         {
-          "id": "whats-new-in-inertianet-1150",
-          "text": "What's new in Inertia.Net 1.15.0",
+          "id": "whats-new-in-inertianet-1151",
+          "text": "What's new in Inertia.Net 1.15.1",
           "depth": 2
         },
         {
@@ -2427,6 +2427,11 @@
           "id": "send-web-push",
           "text": "Send Web Push",
           "depth": 2
+        },
+        {
+          "id": "bound-delivery-costs",
+          "text": "Bound delivery costs",
+          "depth": 3
         },
         {
           "id": "adapt-the-examples-to-production",

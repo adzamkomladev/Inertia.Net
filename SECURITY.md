@@ -15,24 +15,38 @@ Only the latest minor release receives security fixes.
 
 | Version | Supported |
 |---|---|
-| 1.14.x | Yes |
-| 1.13.x and earlier | No |
+| 1.15.x | Yes |
+| 1.14.x and earlier | No |
 
 ## Scope
 
-This policy covers the packages published from `src/` (`Inertia.Net` and its `.Mvc`, `.FastEndpoints`, `.Live.SignalR`, `.Live.Sse`,
+This policy covers the packages published from `src/` (`Inertia.Net` and its `.Pwa`, `.Mvc`, `.FastEndpoints`, `.Live.SignalR`, `.Live.Sse`,
 `.Redis`, `.Postgres`, `.EntityFrameworkCore`, `.MongoDB`, `.Ssr.QuickJs`, `.Ssr.V8`, `.Aspire.Hosting`, `.Testing` and `.Templates`
-packages), the native QuickJS and V8 libraries inside the two SSR packages, and the apps that `dotnet new inertia` creates.
+packages), the first-party npm package `@inertia-dotnet/client`, the native QuickJS and V8 libraries inside the two SSR packages, and the apps that `dotnet new inertia` creates.
 
-This policy does not cover the samples, the docs site, or the Inertia client packages (`@inertiajs/*`). Report vulnerabilities in
+This policy does not cover the samples, the docs site, or the upstream Inertia client packages (`@inertiajs/*`). Report vulnerabilities in
 those client packages to [inertiajs/inertia](https://github.com/inertiajs/inertia/security).
+
+Update the NuGet packages together and the shared client separately. Installing templates only affects new projects. For an
+existing app, generate a fresh starter with matching options, compare copied helpers, worker sources and the device store,
+then apply the relevant changes and rebuild the bundles. See [the upgrade instructions](CHANGELOG.md) for each patch.
+
 The app trusts its own SSR bundle and cache store (Redis or PostgreSQL) by design. It writes their output into pages without escaping it.
 The app also trusts senders and readers on its configured Redis or PostgreSQL live backplane. On PostgreSQL, any role that can connect to the
 database can `NOTIFY` on the live channel, so restrict database access.
 
 The managed Node SSR sidecar's `/render` and `/shutdown` are unauthenticated on loopback. The app trusts the sidecar only after its own
 process prints the ready line (`SsrNodeProcessOptions.ReadyOutput`), so a process another local user started on the port is not used.
-Use an absolute `Executable` path in production.
+Use an absolute `Executable` path and disable environment inheritance in production. Pass only the settings the renderer needs.
+
+## Deployment checks
+
+- Reauthorize each private record and command at the store, including retries. Isolate logins and tenants. Revoke server
+  sessions and device bindings on logout, retire local workspaces and define a retention policy for drafts on disconnected devices.
+- Limit writes, device count, queued work, concurrent workers, retries and daily send attempts across replicas. The
+  [PWA guide](https://inertia-dotnet.temtem.dev/docs/pwa) explains the sample budgets and what applications must enforce.
+- Bound prop cache memory with `Props.CacheMaxBytes`. Set separate budgets for remote stores, live connections and SSR workers.
+  Set `MaxConnectionLifetime` or `MaxStreamLifetime` to bound the time to reauthorization if the backplane is unavailable.
 
 ## Verifying release provenance
 
@@ -41,9 +55,9 @@ the same files to the [GitHub Release](https://github.com/adzamkomladev/Inertia.
 release with the GitHub CLI:
 
 ```sh
-gh release download v1.14.6 -R adzamkomladev/Inertia.Net -p 'Inertia.Net.1.14.6.nupkg'
-gh attestation verify Inertia.Net.1.14.6.nupkg -R adzamkomladev/Inertia.Net \
-  --signer-workflow adzamkomladev/Inertia.Net/.github/workflows/release.yml --source-ref refs/tags/v1.14.6
+gh release download v1.15.1 -R adzamkomladev/Inertia.Net -p 'Inertia.Net.1.15.1.nupkg'
+gh attestation verify Inertia.Net.1.15.1.nupkg -R adzamkomladev/Inertia.Net \
+  --signer-workflow adzamkomladev/Inertia.Net/.github/workflows/release.yml --source-ref refs/tags/v1.15.1
 ```
 
 The copy on nuget.org does not match the attestation byte for byte: nuget.org adds its repository signature as a `.signature.p7s`
@@ -51,14 +65,14 @@ entry. To check a nuget.org package, verify the release asset as above, then com
 `.signature.p7s` may differ:
 
 ```sh
-curl -fsSLo nuget.nupkg https://api.nuget.org/v3-flatcontainer/inertia.net/1.14.6/inertia.net.1.14.6.nupkg
-mkdir release nuget && unzip -q Inertia.Net.1.14.6.nupkg -d release && unzip -q nuget.nupkg -d nuget
+curl -fsSLo nuget.nupkg https://api.nuget.org/v3-flatcontainer/inertia.net/1.15.1/inertia.net.1.15.1.nupkg
+mkdir release nuget && unzip -q Inertia.Net.1.15.1.nupkg -d release && unzip -q nuget.nupkg -d nuget
 diff -r -x .signature.p7s release nuget
 ```
 
 ## Maintainer checks
 
-Review .NET, QuickJS, V8 and Node.js advisories monthly and before publishing a release. The scheduled [servicing check](.github/workflows/dotnet-security.yml) compares the pinned .NET SDK and benchmark images with Microsoft's security release metadata. The monthly [engine check](.github/workflows/engine-check.yml) fails when a newer Rusty V8, QuickJS or QuickJS-NG release than the pinned one exists. Solution builds audit direct and transitive NuGet dependencies.
+Review .NET, QuickJS, V8 and Node.js advisories monthly and before publishing a release. The scheduled [servicing check](.github/workflows/dotnet-security.yml) compares the pinned .NET SDK and benchmark images with Microsoft's security release metadata. The monthly [engine check](.github/workflows/engine-check.yml) fails when a newer Rusty V8, QuickJS or QuickJS-NG release than the pinned one exists. Solution builds audit direct and transitive NuGet dependencies. The client test script checks its npm lockfile for high and critical advisories. The weekly servicing workflow also audits the Laravel benchmark's production lockfile.
 
 - Compare the QuickJS pins in [the native build script](eng/quickjs/build-native.sh) with [Bellard's releases](https://bellard.org/quickjs/) and [QuickJS-NG advisories](https://github.com/quickjs-ng/quickjs/security) when using the optional NG build.
 - Compare the bundled V8 version against [Chrome security release notes](https://chromereleases.googleblog.com/) and [Rusty V8 releases](https://github.com/denoland/rusty_v8/releases). Use the [native update and smoke checks](eng/v8/README.md) when changing the version.
