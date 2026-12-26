@@ -14,20 +14,28 @@ namespace Inertia.Net;
 internal sealed class HeldProps
 {
     private const int MaxHeld = 64; // the header comes from the client; a page has a handful of these props
-    private readonly Dictionary<string, string> _held = new(StringComparer.Ordinal);
+    private const int MaxHeaderBytes = 4096;
+    private Dictionary<string, string>? _held;
+    private int _answered;
     private readonly InertiaPageWriter _owner;
     private StringBuilder? _tags;
 
     public HeldProps(string header, InertiaPageWriter owner)
     {
         _owner = owner;
+        if (header is "none" or { Length: > MaxHeaderBytes }) return;
+        var remaining = MaxHeld;
         foreach (var range in header.AsSpan().Split(','))
         {
+            if (remaining-- == 0) break;
             var entry = header.AsSpan()[range].Trim();
             var separator = entry.IndexOf('=');
-            if (separator <= 0) continue; // "none"
-            if (_held.Count == MaxHeld) break;
-            _held[entry[..separator].ToString()] = entry[(separator + 1)..].ToString();
+            if (separator <= 0 || entry.Length - separator != 17) continue;
+            var name = entry[..separator].ToString();
+            if (!IsName(name)) continue;
+            _held ??= new(StringComparer.Ordinal);
+            if (!_held.TryAdd(name, entry[(separator + 1)..].ToString()))
+                _held[name] = ""; // ambiguous, always send the complete value
         }
     }
 
@@ -35,10 +43,15 @@ internal sealed class HeldProps
 
     public string? ResponseTags => _tags?.ToString();
 
-    public string? TagOf(string prop) => _held.GetValueOrDefault(prop);
+    public string? TagOf(string prop) => _held?.GetValueOrDefault(prop) is { Length: 16 } tag ? tag : null;
+
+    // ASCII name, optional comma, equals sign, 16-character tag and optional colon plus base.
+    public bool CanAnswer(string prop, bool delta) =>
+        _answered < MaxHeld && (_tags?.Length ?? 0) + prop.Length + (delta ? 35 : 18) <= MaxHeaderBytes;
 
     public void Answer(string prop, string tag, string? changesTo = null)
     {
+        _answered++;
         _tags = _tags is null ? new StringBuilder() : _tags.Append(',');
         _tags.Append(prop).Append('=').Append(tag);
         if (changesTo is not null) _tags.Append(':').Append(changesTo);
@@ -65,7 +78,7 @@ internal sealed class HeldProps
 }
 
 /// <summary>The JSON of lists sent lately, by prop and fingerprint, within a byte budget; least recently used first out.</summary>
-internal sealed class SentLists(long maxBytes, TimeProvider time) : IDisposable
+internal sealed class SentLists(long maxBytes, TimeProvider time, InertiaMetrics? metrics = null) : IDisposable
 {
     private static readonly TimeSpan Kept = TimeSpan.FromMinutes(5);
     private readonly MemoryCache _lists = new(new MemoryCacheOptions { SizeLimit = maxBytes, Clock = new MemoryInertiaCacheStore.CacheClock(time) });
@@ -74,11 +87,26 @@ internal sealed class SentLists(long maxBytes, TimeProvider time) : IDisposable
 
     public void Keep(string prop, string tag, ReadOnlySpan<byte> json)
     {
-        if (json.Length > maxBytes / 4 || _lists.TryGetValue((prop, tag), out _)) return; // reading it also renews it
-        using var entry = _lists.CreateEntry((prop, tag));
-        entry.Size = json.Length;
-        entry.SlidingExpiration = Kept;
-        entry.Value = json.ToArray();
+        // Even a single copy run needs 32 bytes and must fit within half the current payload.
+        // Include cache bookkeeping and the retained key, so tiny values cannot dominate memory.
+        var charge = json.Length + 320L + 2L * (prop.Length + tag.Length);
+        if (json.Length < 64 || json[0] != (byte)'[' || json.Length > maxBytes / 4 || charge > maxBytes)
+        {
+            metrics?.RecordRows("skipped");
+            return;
+        }
+
+        if (_lists.TryGetValue((prop, tag), out _)) return; // reading it also renews it
+        using (var entry = _lists.CreateEntry((prop, tag)))
+        {
+            entry.Size = charge;
+            entry.SlidingExpiration = Kept;
+            entry.Value = json.ToArray();
+            if (metrics?.RowEventsEnabled == true)
+                entry.RegisterPostEvictionCallback(static (_, _, _, state) => ((InertiaMetrics)state!).RecordRows("evicted"), metrics);
+        }
+
+        metrics?.RecordRows("submitted");
     }
 
     /// <summary>
@@ -88,6 +116,7 @@ internal sealed class SentLists(long maxBytes, TimeProvider time) : IDisposable
     /// </summary>
     public static bool TryWriteChanges(ReadOnlySpan<byte> old, ReadOnlySpan<byte> current, IBufferWriter<byte> output)
     {
+        if (TryWriteAlignedChanges(old, current, output)) return true;
         if (Rows(old) is not { } oldRows || Rows(current) is not { } rows) return false;
         List<(int Start, int Count)> runs = [];
         List<Range> sent = [];
@@ -145,6 +174,79 @@ internal sealed class SentLists(long maxBytes, TimeProvider time) : IDisposable
         return true;
     }
 
+    // A short run of replacements or tail appends needs no row index. Nothing reaches output
+    // until the shape and the size have been checked, so moves can use the general path.
+    private static bool TryWriteAlignedChanges(ReadOnlySpan<byte> old, ReadOnlySpan<byte> current, IBufferWriter<byte> output)
+    {
+        if (current.Length < 96) return false;
+        // A short aligned edit usually leaves at least one end untouched. When both ends
+        // differ, go straight to the general comparison. This hint never decides equality.
+        const int edge = 64;
+        if (old.Length >= 2 * edge && current.Length >= 2 * edge &&
+            !old[..edge].SequenceEqual(current[..edge]) && !old[^edge..].SequenceEqual(current[^edge..])) return false;
+
+        var options = new JsonReaderOptions { MaxDepth = int.MaxValue };
+        var before = new Utf8JsonReader(old, options);
+        var after = new Utf8JsonReader(current, options);
+        if (!before.Read() || before.TokenType != JsonTokenType.StartArray ||
+            !after.Read() || after.TokenType != JsonTokenType.StartArray) return false;
+
+        var index = 0;
+        var edit = -1;
+        Span<Range> changed = stackalloc Range[4];
+        var count = 0;
+        var bytes = 0;
+        while (after.Read() && after.TokenType != JsonTokenType.EndArray)
+        {
+            var start = (int)after.TokenStartIndex;
+            after.Skip();
+            var row = start..(int)after.BytesConsumed;
+            if (before.TokenType != JsonTokenType.EndArray && before.Read() && before.TokenType != JsonTokenType.EndArray)
+            {
+                var previous = (int)before.TokenStartIndex;
+                before.Skip();
+                if (old[previous..(int)before.BytesConsumed].SequenceEqual(current[row]))
+                {
+                    index++;
+                    continue;
+                }
+            }
+
+            if (edit < 0) edit = index;
+            if (count == changed.Length || index != edit + count) return false;
+            changed[count++] = row;
+            bytes += current[row].Length;
+            index++;
+        }
+
+        if (edit < 0 || bytes + 48 > current.Length / 2 ||
+            (before.TokenType != JsonTokenType.EndArray && before.Read() && before.TokenType != JsonTokenType.EndArray)) return false;
+
+        using var writer = new Utf8JsonWriter(output);
+        writer.WriteStartObject();
+        writer.WriteStartArray("from");
+        if (edit > 0)
+        {
+            writer.WriteNumberValue(0);
+            writer.WriteNumberValue(edit);
+        }
+
+        writer.WriteNumberValue(-1);
+        writer.WriteNumberValue(count);
+        if (index > edit + count)
+        {
+            writer.WriteNumberValue(edit + count);
+            writer.WriteNumberValue(index - edit - count);
+        }
+
+        writer.WriteEndArray();
+        writer.WriteStartArray("rows");
+        foreach (var row in changed[..count]) writer.WriteRawValue(current[row], skipInputValidation: true);
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        return true;
+    }
+
     private static int Hash(ReadOnlySpan<byte> row)
     {
         var hash = new HashCode();
@@ -161,6 +263,8 @@ internal sealed class SentLists(long maxBytes, TimeProvider time) : IDisposable
         {
             var start = (int)reader.TokenStartIndex;
             reader.Skip();
+            // Bound the general index even for very dense arrays of tiny values.
+            if (rows.Count == 65_536) return null;
             rows.Add(start..(int)reader.BytesConsumed);
         }
 
@@ -177,7 +281,7 @@ internal sealed partial class PropsWriter
 
     // A top-level prop that is sent whole: a reload of part of a value is merged by the client.
     private bool CanHold(InertiaProp prop) =>
-        Held is not null && _rootKey is { } key && _pathLength == key.Length && HeldProps.IsName(key)
+        Held is not null && _rootKey is { } key && _pathLength == key.Length && HeldProps.IsName(key) && Held.CanAnswer(key, delta: false)
         && (!_isPartial || ((prop.IsAlways || _request.Only is not { } only || Contains(only, Path))
             && !LeadsToAny(_request.Only ?? [], Path) && !LeadsToAny(_request.Except ?? [], Path)));
 
@@ -213,10 +317,10 @@ internal sealed partial class PropsWriter
             || (info.Kind == JsonTypeInfoKind.Enumerable && value is System.Collections.IList list && ItemsHoldNoProps(list, info));
     }
 
-    private void WriteHeld(string key, InertiaProp prop, ReadOnlySpan<byte> json)
+    private void WriteHeld(string key, InertiaProp prop, ReadOnlySpan<byte> json, string? cachedTag = null)
     {
         var held = Held!;
-        var tag = HeldProps.Fingerprint(json);
+        var tag = cachedTag ?? HeldProps.Fingerprint(json);
         var has = _isPartial && !Contains(_request.Reset, Path) ? held.TagOf(key) : null;
         if (string.Equals(has, tag, StringComparison.Ordinal))
         {
@@ -230,16 +334,20 @@ internal sealed partial class PropsWriter
         if (prop.SendsChangedRows)
         {
             held.Lists.Keep(key, tag, json);
-            if (has is not null && held.Lists.Get(key, has) is { } old)
+            if (has is not null && held.CanAnswer(key, delta: true) && held.Lists.Get(key, has) is { } old)
             {
                 using var changes = new PooledBufferWriter(1024);
                 if (SentLists.TryWriteChanges(old, json, changes))
                 {
                     _writer.WriteRawValue(changes.WrittenMemory.Span, skipInputValidation: true);
                     held.Answer(key, tag, changesTo: has);
+                    _owner.Metrics.RecordRows("delta");
                     return;
                 }
+
+                _owner.Metrics.RecordRows("full");
             }
+            else if (has is not null) _owner.Metrics.RecordRows("unavailable");
         }
 
         _writer.WriteRawValue(json, skipInputValidation: true);

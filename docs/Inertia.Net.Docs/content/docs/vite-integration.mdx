@@ -138,6 +138,8 @@ o.Vite.PrefetchEntriesForPage = component => component == "Orders/Index"
 
 The tags get one small inline script. The script lists the chunks the entries can import later: dynamic imports, then their static imports and CSS. Chunks that are already loaded are left out. The script is rendered once per entry set.
 
+Vite downloads JavaScript assets. The Inertia client can also prefetch page data. In the React sample the Users link uses `cacheTags={['users']}` and a successful delete invalidates `users`. Use a public tag for that browser cache. Invalidate [server-side props](/docs/props#cached-props) separately and avoid exposing private cache keys.
+
 ## Subresource integrity
 
 With a Vite plugin that writes an `integrity` member on each manifest chunk, such as `vite-plugin-manifest-sri`, set `o.Vite.Integrity = true`. Production script, stylesheet and modulepreload tags then carry `integrity="sha384-..."`. A file without a hash in the manifest gets no attribute.

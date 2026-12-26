@@ -44,7 +44,7 @@ Each feature in this table shows one idea from Inertia.Net. The right column nam
 Install the templates once, then create the app. The `--auth` option adds cookie sign-in, so you do not write that yourself. For the other clients, use `--framework vue` or `--framework svelte`. Then pick the matching tab in the examples below.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.5
+dotnet new install Inertia.Net.Templates@1.14.6
 dotnet new inertia -n ForgetMeNot --framework react --auth
 cd ForgetMeNot
 bun install
@@ -199,7 +199,7 @@ import Layout from '../../Layout'
 import type { InertiaPages } from '../../types/inertia'
 import { routes } from '../../types/routes'
 
-export default function Login({ returnUrl }: InertiaPages['Auth/Login']) {
+export default function Login({ returnUrl, demoAccount }: InertiaPages['Auth/Login']) {
   // Precognition: each field is checked on the server when you leave it, with the same rules as the submit.
   const form = useForm({ email: '', password: '', returnUrl }).withPrecognition(routes.login.store())
 
@@ -213,7 +213,7 @@ export default function Login({ returnUrl }: InertiaPages['Auth/Login']) {
       <Card className="mx-auto max-w-sm">
         <CardHeader>
           <CardTitle>Welcome back</CardTitle>
-          <CardDescription>Use demo@example.com and the password "password".</CardDescription>
+          {demoAccount && (<CardDescription>Use demo@example.com and the password "password".</CardDescription>)}
         </CardHeader>
         <CardContent>
           <form onSubmit={submit}>
@@ -283,7 +283,7 @@ const submit = () => form.submit(routes.login.store(), { onFinish: () => form.re
     <Card class="mx-auto max-w-sm">
       <CardHeader>
         <CardTitle>Welcome back</CardTitle>
-        <CardDescription>Use demo@example.com and the password "password".</CardDescription>
+        <CardDescription v-if="props.demoAccount">Use demo@example.com and the password "password".</CardDescription>
       </CardHeader>
       <CardContent>
         <form @submit.prevent="submit">
@@ -322,7 +322,7 @@ const submit = () => form.submit(routes.login.store(), { onFinish: () => form.re
   import type { InertiaPages } from '../../types/inertia'
   import { routes } from '../../types/routes'
 
-  let { returnUrl }: InertiaPages['Auth/Login'] = $props()
+  let { returnUrl, demoAccount }: InertiaPages['Auth/Login'] = $props()
 
   // Precognition: each field is checked on the server when you leave it, with the same rules as the submit.
   const form = useForm({ email: '', password: '', returnUrl }).withPrecognition(routes.login.store())
@@ -336,7 +336,7 @@ const submit = () => form.submit(routes.login.store(), { onFinish: () => form.re
   <Card class="mx-auto max-w-sm">
     <CardHeader>
       <CardTitle>Welcome back</CardTitle>
-      <CardDescription>Use demo@example.com and the password "password".</CardDescription>
+      {#if demoAccount}<CardDescription>Use demo@example.com and the password "password".</CardDescription>{/if}
     </CardHeader>
     <CardContent>
       <form onsubmit={submit}>
@@ -370,7 +370,7 @@ Lists and items must survive a restart, so the app needs a database. This tutori
 
 ```sh
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite --version "10.*"
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.5
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.6
 ```
 
 <Callout type="tip" title="On .NET 11?">
@@ -387,7 +387,7 @@ namespace ForgetMeNot;
 public sealed class TodoList
 {
     public int Id { get; set; }
-    public required string OwnerEmail { get; set; }
+    public required string OwnerId { get; set; }
     public required string Title { get; set; }
 
     /// <summary>The secret part of the public URL. Null while the list is private.</summary>
@@ -419,7 +419,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 
     protected override void OnModelCreating(ModelBuilder model)
     {
-        model.Entity<TodoList>().HasIndex(l => l.OwnerEmail);
+        model.Entity<TodoList>().HasIndex(l => l.OwnerId);
         model.Entity<TodoList>().HasIndex(l => l.ShareSlug).IsUnique();
     }
 }
@@ -427,7 +427,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 
 A few choices are worth explaining:
 
-- **`OwnerEmail` instead of a users table.** The template's demo user already has an email in the sign-in cookie. Using that email as the owner key keeps this guide short. In a real app you would use ASP.NET Core Identity and a user id.
+- **`OwnerId`** comes from the signed-in user's `NameIdentifier` claim. Use a stable, tenant-scoped ID in the database, private channels and cache tags. Keep the email address out of those keys.
 - **`ShareSlug` is null until you share.** A random secret in the URL is the only thing that opens a public list. There is nothing to guess. When you turn sharing off, the app removes the secret.
 - **`RemindedAt` makes reminders safe to repeat.** If the app restarts halfway through, a reminder that was already sent is never sent twice.
 - **`DateTime`, not `DateTimeOffset`, for reminders.** SQLite cannot compare `DateTimeOffset` values inside a query. The app stores UTC times as plain `DateTime`, so the query `RemindAt <= now` works.
@@ -467,7 +467,7 @@ Production and tests need a different database than your laptop. With `GetConnec
 
 ## 4. Decide what the browser sees
 
-Never send a database entity to the browser. An entity may have columns you did not mean to share, such as `OwnerEmail`. Every change to the table would also change your page. Instead, send small **records** that hold only what a page needs.
+Never send a database entity to the browser. An entity may have columns you did not mean to share, such as `OwnerId`. Every change to the table would also change your page. Instead, send small **records** that hold only what a page needs.
 
 Create `Models.cs`:
 
@@ -508,21 +508,22 @@ public sealed class NewItem
 // value.</summary>
 public static class Events
 {
-    public static LiveEvent RemindersChanged(string email) => new("RemindersChanged", LiveChannel.Private($"users.{email}"));
+    public static LiveEvent RemindersChanged(string ownerId) => new("RemindersChanged", LiveChannel.Private($"users.{ownerId}"));
 }
 
 public static class UserExtensions
 {
-    /// <summary>The signed-in person's email: our key for "whose list is this?".</summary>
-    public static string Email(this ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.Email)!;
+    /// <summary>A stable account identifier, unique across tenants.</summary>
+    public static string OwnerId(this ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.NameIdentifier)
+        ?? throw new InvalidOperationException("The account has no ID.");
 }
 ```
 
 Three things here are easy to miss:
 
 - **Form classes are `public`.** The validation generator, `AddValidation()`, skips `internal` types. With a private form class, the `[Required]` rules do nothing, and you get no error.
-- **`Events.RemindersChanged(email)` is one value used twice.** The page uses it to say "refresh me when this happens", and the worker uses it to say "this happened". Because both use the same value, the page and the worker always agree.
-- **`Email()` hides one claim lookup.** Every endpoint asks the same question, "whose list is this?", so the code asks it in one place.
+- **`Events.RemindersChanged(ownerId)` is one value used twice.** The page uses it to say "refresh me when this happens", and the worker uses it to say "this happened". Because both use the same value, the page and the worker always agree.
+- **`OwnerId()` hides one claim lookup.** Every endpoint asks the same question, "whose list is this?", so the code asks it in one place.
 
 The template turned off reflection-based JSON. This keeps the app ready for Native AOT. In return, you must list every type that goes to or from the browser. Add these lines to `AppJsonContext` at the bottom of `Program.cs`:
 
@@ -561,10 +562,10 @@ public sealed record ListsPage(
 
     public static async Task<IResult> Handle(ClaimsPrincipal user, AppDb db, CancellationToken ct)
     {
-        var email = user.Email();
+        var ownerId = user.OwnerId();
 
         var lists = await db.Lists.AsNoTracking()
-            .Where(l => l.OwnerEmail == email)
+            .Where(l => l.OwnerId == ownerId)
             .OrderBy(l => l.Title)
             .Select(l => new ListCard(l.Id, l.Title, l.Items.Count(i => !i.IsDone), l.Items.Count, l.ShareSlug != null))
             .ToListAsync(ct);
@@ -573,19 +574,19 @@ public sealed record ListsPage(
             lists,
             // Slow part: sent after the page shows. Cached per person, and cleared by tag whenever their
             // data changes.
-            Defer(c => LoadStats(db, email, c))
-                .Cache($"stats:{email}", TimeSpan.FromMinutes(5), tags: [$"user:{email}"]),
+            Defer(c => LoadStats(db, ownerId, c))
+                .Cache($"stats:{ownerId}", TimeSpan.FromMinutes(5), tags: [$"user:{ownerId}"]),
             // Refreshes by itself when the reminder worker publishes this event.
-            Defer(c => LoadReminders(db, email, c)).Live(Events.RemindersChanged(email))));
+            Defer(c => LoadReminders(db, ownerId, c)).Live(Events.RemindersChanged(ownerId))));
     }
 
-    private static async Task<Stats> LoadStats(AppDb db, string email, CancellationToken ct) =>
-        new(await db.Items.CountAsync(i => i.List.OwnerEmail == email && !i.IsDone, ct),
-            await db.Items.CountAsync(i => i.List.OwnerEmail == email && i.IsDone, ct));
+    private static async Task<Stats> LoadStats(AppDb db, string ownerId, CancellationToken ct) =>
+        new(await db.Items.CountAsync(i => i.List.OwnerId == ownerId && !i.IsDone, ct),
+            await db.Items.CountAsync(i => i.List.OwnerId == ownerId && i.IsDone, ct));
 
-    private static Task<List<ReminderRow>> LoadReminders(AppDb db, string email, CancellationToken ct) =>
+    private static Task<List<ReminderRow>> LoadReminders(AppDb db, string ownerId, CancellationToken ct) =>
         db.Items.AsNoTracking()
-            .Where(i => i.List.OwnerEmail == email && i.RemindedAt != null && !i.IsDone)
+            .Where(i => i.List.OwnerId == ownerId && i.RemindedAt != null && !i.IsDone)
             .OrderByDescending(i => i.Id)
             .Take(10)
             .Select(i => new ReminderRow(i.Id, i.TodoListId, i.Title, i.RemindAt!.Value))
@@ -597,7 +598,7 @@ Add `[JsonSerializable(typeof(ListsPage))]` to `AppJsonContext`, then read the h
 
 1. The query reads `lists` straight from the database into `ListCard` records. `AsNoTracking()` tells EF Core that the code will not change these rows, which makes the query cheaper.
 2. `Stats` is **deferred**. The server sends the page right away, and the browser asks for the numbers a moment later. The visitor sees the page sooner, even if counting is slow.
-3. `.Cache(...)` keeps the finished stats for five minutes, so a second visit does not count again. The `tags` give you a way to clear the cached stats. Every write removes the tag `user:email`, so the numbers are never wrong for long.
+3. `.Cache(...)` keeps the finished stats for five minutes, so a second visit does not count again. The `tags` give you a way to clear the cached stats. Every write removes the tag `user:ownerId`, so the numbers are never wrong for long.
 4. `Reminders` is deferred and **live**. Step 8 explains it.
 
 Now add the routes. Create `Endpoints.cs`:
@@ -614,7 +615,7 @@ public static class ForgetMeNotEndpoints
     {
         // Everything in this group needs a signed-in person. The cookie handler sends everyone else to
         // /login.
-        var signedIn = app.MapGroup("").RequireAuthorization();
+        var signedIn = app.MapGroup("").RequireAuthorization().WithInertiaHistoryEncryption();
 
         // Each .WithName(...) gives the route a typed function in ClientApp/types/routes.ts.
         signedIn.MapGet("/lists", ListsPage.Handle).WithName("lists.index");
@@ -622,11 +623,11 @@ public static class ForgetMeNotEndpoints
         signedIn.MapPost("/lists", async (
             NewList input, ClaimsPrincipal user, AppDb db, IInertiaCache cache, CancellationToken ct) =>
         {
-            var list = new TodoList { OwnerEmail = user.Email(), Title = input.Title!.Trim() };
+            var list = new TodoList { OwnerId = user.OwnerId(), Title = input.Title!.Trim() };
             db.Lists.Add(list);
             await db.SaveChangesAsync(ct);
             // the cached stats are out of date now
-            await cache.RemoveByTagAsync($"user:{user.Email()}", ct);
+            await cache.RemoveByTagAsync($"user:{user.OwnerId()}", ct);
             return Results.Redirect($"/lists/{list.Id}");
         }).WithInertiaPrecognition().WithName("lists.store");
     }
@@ -1021,11 +1022,11 @@ public sealed record ListPage(
     public static async Task<IResult> Handle(
         int id, PageRequest request, ClaimsPrincipal user, AppDb db, LinkGenerator links, CancellationToken ct)
     {
-        var email = user.Email();
+        var ownerId = user.OwnerId();
 
         var row = await db.Lists.AsNoTracking()
             // another person's list looks like a missing one
-            .Where(l => l.Id == id && l.OwnerEmail == email)
+            .Where(l => l.Id == id && l.OwnerId == ownerId)
             .Select(l => new { l.Id, l.Title, l.ShareSlug })
             .FirstOrDefaultAsync(ct);
         if (row is null) return Results.NotFound();
@@ -1061,35 +1062,35 @@ signedIn.MapGet("/lists/{id:int}", ListPage.Handle).WithName("lists.show");
 signedIn.MapPost("/lists/{id:int}/items", async (
     int id, NewItem input, ClaimsPrincipal user, AppDb db, IInertiaCache cache, CancellationToken ct) =>
 {
-    if (!await db.Lists.AnyAsync(l => l.Id == id && l.OwnerEmail == user.Email(), ct)) return Results.NotFound();
+    if (!await db.Lists.AnyAsync(l => l.Id == id && l.OwnerId == user.OwnerId(), ct)) return Results.NotFound();
 
     db.Items.Add(new TodoItem { TodoListId = id, Title = input.Title!.Trim(), RemindAt = input.RemindAt });
     await db.SaveChangesAsync(ct);
-    await cache.RemoveByTagAsync($"user:{user.Email()}", ct);
+    await cache.RemoveByTagAsync($"user:{user.OwnerId()}", ct);
     return Back($"/lists/{id}").WithFlash("success", "Added");
 }).WithInertiaPrecognition().WithName("items.store");
 
 signedIn.MapPatch("/items/{id:int}/toggle", async (
     int id, ClaimsPrincipal user, AppDb db, IInertiaCache cache, CancellationToken ct) =>
 {
-    var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id && i.List.OwnerEmail == user.Email(), ct);
+    var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id && i.List.OwnerId == user.OwnerId(), ct);
     if (item is null) return Results.NotFound();
 
     item.IsDone = !item.IsDone;
     await db.SaveChangesAsync(ct);
-    await cache.RemoveByTagAsync($"user:{user.Email()}", ct);
+    await cache.RemoveByTagAsync($"user:{user.OwnerId()}", ct);
     return Back($"/lists/{item.TodoListId}");
 }).WithName("items.toggle");
 
 signedIn.MapDelete("/items/{id:int}", async (
     int id, ClaimsPrincipal user, AppDb db, IInertiaCache cache, CancellationToken ct) =>
 {
-    var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id && i.List.OwnerEmail == user.Email(), ct);
+    var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id && i.List.OwnerId == user.OwnerId(), ct);
     if (item is null) return Results.NotFound();
 
     db.Items.Remove(item);
     await db.SaveChangesAsync(ct);
-    await cache.RemoveByTagAsync($"user:{user.Email()}", ct);
+    await cache.RemoveByTagAsync($"user:{user.OwnerId()}", ct);
     return Back($"/lists/{item.TodoListId}").WithFlash("success", "Deleted");
 }).WithName("items.destroy");
 
@@ -1097,7 +1098,7 @@ signedIn.MapDelete("/items/{id:int}", async (
 signedIn.MapPost("/lists/{id:int}/share", async (
     int id, ClaimsPrincipal user, AppDb db, CancellationToken ct) =>
 {
-    var list = await db.Lists.FirstOrDefaultAsync(l => l.Id == id && l.OwnerEmail == user.Email(), ct);
+    var list = await db.Lists.FirstOrDefaultAsync(l => l.Id == id && l.OwnerId == user.OwnerId(), ct);
     if (list is null) return Results.NotFound();
 
     list.ShareSlug = list.ShareSlug is null ? Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant() : null;
@@ -2002,7 +2003,11 @@ Turn SSR on. In `AddInertia(...)` in `Program.cs`, add:
 // Server-side rendering: Bun runs the bundle that "vite build --ssr" writes. While Vite runs in
 // development, Vite renders instead.
 o.Ssr.BundlePath = "ssr/ssr.js";
-o.Ssr.UseNodeProcess(n => n.Executable = "bun");
+o.Ssr.UseNodeProcess(n =>
+{
+    n.Executable = "bun";
+    n.InheritEnvironment = false;
+});
 ```
 
 `UseNodeProcess` makes the app start and watch the SSR process for you. If the SSR process stops answering, the app restarts it. While the SSR process is down, the pages are rendered in the browser instead. Use `n.Executable = "node"` if you do not have Bun.
@@ -2241,9 +2246,9 @@ public sealed class ReminderWorker(IServiceScopeFactory scopes, ILogger<Reminder
         foreach (var item in due) item.RemindedAt = now;
         await db.SaveChangesAsync(ct);
 
-        foreach (var email in due.Select(i => i.List.OwnerEmail).Distinct())
+        foreach (var ownerId in due.Select(i => i.List.OwnerId).Distinct())
         {
-            await live.PublishAsync(Events.RemindersChanged(email), cancellationToken: ct);
+            await live.PublishAsync(Events.RemindersChanged(ownerId), cancellationToken: ct);
         }
 
         if (due.Count > 0) logger.LogInformation("Sent {Count} reminders", due.Count);
@@ -2256,12 +2261,12 @@ public sealed class ReminderWorker(IServiceScopeFactory scopes, ILogger<Reminder
 - **Save first, publish second.** The worker marks the reminders as sent before it tells anyone. If the app stops between the two steps, nobody gets the same reminder twice.
 - **`try`/`catch` around the work.** If one round fails, the worker logs the error and tries again next time. It does not stop.
 
-Now look at the line that connects the worker to the page. In `ListsPage`, you wrote `.Live(Events.RemindersChanged(email))`. When the worker publishes that event, the browser reloads **only** the `reminders` prop. Nothing else on the page changes.
+Now look at the line that connects the worker to the page. In `ListsPage`, you wrote `.Live(Events.RemindersChanged(ownerId))`. When the worker publishes that event, the browser reloads **only** the `reminders` prop. Nothing else on the page changes.
 
 Install the SignalR transport. It carries the "something changed" message to the browser:
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.5
+dotnet add package Inertia.Net.Live.SignalR --version 1.14.6
 bun add @microsoft/signalr
 ```
 
@@ -2273,14 +2278,15 @@ builder.Services.AddHostedService<ReminderWorker>();
 // Live props: the server can tell a signed-in browser that something changed.
 builder.Services.AddInertiaLive().AddSignalR(o =>
     o.Authorize((context, channel, ct) =>
-        ValueTask.FromResult(channel.Name == $"users.{context.User?.FindFirstValue(ClaimTypes.Email)}")));
+        ValueTask.FromResult(context.User?.Identity?.IsAuthenticated == true &&
+            context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } ownerId && channel.Name == $"users.{ownerId}")));
 
 // ...after app.MapInertiaDevTools();
 app.MapInertiaLiveHub(); // the SignalR connection, at /inertia-live
 ```
 
 <Callout type="danger" title="This Authorize rule is the security">
-Without it, nobody can join a private channel. With it, a person can join only the channel named after their own email. Without this check, anyone could listen to anyone's reminders. Keep the rule tight.
+Without it, nobody can join a private channel. With it, a person can join only the channel for their own account. Without this check, anyone could listen to anyone's reminders. Keep the rule tight.
 </Callout>
 
 Finally, turn the client side on. The template already includes `ClientApp/lib/inertia-signalr.ts`. Import it in the client entry (`app.tsx` or `app.ts`) and pass it to `createInertiaApp`:
@@ -2327,7 +2333,7 @@ dotnet new xunit -n ForgetMeNot.Tests
 cd ForgetMeNot.Tests
 dotnet add reference ../ForgetMeNot/ForgetMeNot.csproj
 dotnet add package Microsoft.AspNetCore.Mvc.Testing --version "10.*"
-dotnet add package Inertia.Net.Testing --version 1.14.5
+dotnet add package Inertia.Net.Testing --version 1.14.6
 ```
 
 The test project starts your real app in memory. For that to work, add one line at the very end of the app's `Program.cs`:
@@ -2432,7 +2438,7 @@ public sealed class ListTests : IClassFixture<WebApplicationFactory<Program>>, I
             .Component("Lists/Index")
             .HasDeferred("stats")
             .Missing("stats")
-            .HasLive("reminders", "private:users.demo@example.com", "RemindersChanged");
+            .HasLive("reminders", "private:users.demo:1", "RemindersChanged");
 
         var loaded = await page.LoadDeferredPropsAsync(_client);
         new AssertableInertia(loaded).Has("stats", stats => stats.Where("open", 1).Where("done", 0).Etc());
@@ -2525,6 +2531,7 @@ using System.Threading.RateLimiting;
 using ForgetMeNot;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -2539,7 +2546,7 @@ builder.Services.AddResponseCompression();
 builder.Services.AddDbContext<AppDb>(o =>
     o.UseSqlite(builder.Configuration.GetConnectionString("Default") ?? "Data Source=forgetmenot.db"));
 builder.Services.AddHostedService<ReminderWorker>();
-builder.Services.AddSingleton<UserStore>();
+builder.Services.AddSingleton(new UserStore(demoEnabled: builder.Environment.IsDevelopment()));
 // Cookie sign-in. UseInertiaRedirects(): an Inertia visit to a protected page is redirected to /login like a browser request
 // (303 after a POST, PUT or DELETE), not answered with 401.
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -2569,7 +2576,8 @@ builder.Services.AddRateLimiter(o =>
 // Live props: the server can push "something changed" to a signed-in browser. A person may only join their own channel.
 builder.Services.AddInertiaLive().AddSignalR(o =>
     o.Authorize((context, channel, ct) =>
-        ValueTask.FromResult(channel.Name == $"users.{context.User?.FindFirstValue(ClaimTypes.Email)}")));
+        ValueTask.FromResult(context.User?.Identity?.IsAuthenticated == true &&
+            context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } ownerId && channel.Name == $"users.{ownerId}")));
 builder.Services.AddInertia(o =>
 {
     o.Share("appName", "ForgetMeNot");
@@ -2586,7 +2594,11 @@ builder.Services.AddInertia(o =>
     o.TypeScript.AddGeneratedPages().FlashData<Flash>(); // every IInertiaPage record, listed at compile time
     // Server-side rendering: Bun runs the bundle that "vite build --ssr" writes. While Vite runs in development, Vite renders instead.
     o.Ssr.BundlePath = "ssr/ssr.js";
-    o.Ssr.UseNodeProcess(n => n.Executable = "bun");
+    o.Ssr.UseNodeProcess(n =>
+    {
+        n.Executable = "bun";
+        n.InheritEnvironment = false;
+    });
 });
 // Render the Error page for production navigation errors; Development keeps its diagnostics.
 builder.Services.AddInertiaErrorPages();
@@ -2623,7 +2635,7 @@ app.MapInertiaLiveHub(); // the SignalR hub at /inertia-live
 app.MapInertia("/", HomePage.Component, new HomePage("Welcome to ForgetMeNot, an Inertia.js app on ASP.NET Core.")).WithName("home");
 
 // The cookie handler sends signed-out visitors here with ?ReturnUrl=/the/page; the form posts it back.
-app.MapGet("/login", (string? returnUrl) => Render(new LoginPage(returnUrl))).WithName("login");
+app.MapGet("/login", (string? returnUrl, UserStore users) => Render(new LoginPage(returnUrl, users.DemoEnabled))).WithName("login");
 
 // WithInertiaPrecognition(): the form checks each field as you leave it, with the same validation as the submit.
 app.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input) =>
@@ -2634,16 +2646,17 @@ app.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input
     }
 
     var identity = new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, user.Name), new Claim(ClaimTypes.Email, user.Email)], CookieAuthenticationDefaults.AuthenticationScheme);
+        [new Claim(ClaimTypes.NameIdentifier, UserStore.DemoId), new Claim(ClaimTypes.Name, user.Name), new Claim(ClaimTypes.Email, user.Email)], CookieAuthenticationDefaults.AuthenticationScheme);
     await http.SignInAsync(new ClaimsPrincipal(identity));
 
     // Only a path on this site: an absolute or protocol-relative URL here would be an open redirect.
-    return Results.Redirect(input.ReturnUrl is ['/'] or ['/', not ('/' or '\\'), ..] ? input.ReturnUrl : "/lists");
+    return Results.LocalRedirect(RedirectHttpResult.IsLocalUrl(input.ReturnUrl) ? input.ReturnUrl! : "/lists");
 }).WithInertiaPrecognition().RequireRateLimiting("login").WithName("login.store");
 
 app.MapPost("/logout", async (HttpContext http) =>
 {
     await http.SignOutAsync();
+    http.Inertia().ClearHistory();
     return Results.Redirect("/");
 }).WithName("logout");
 
@@ -2664,7 +2677,7 @@ namespace ForgetMeNot
     /// <summary>The flash data the pages read (<c>page.flash</c>).</summary>
     public sealed record Flash(string? Success, string? Error);
 
-    public sealed record LoginPage(string? ReturnUrl) : IInertiaPage
+    public sealed record LoginPage(string? ReturnUrl, bool DemoAccount) : IInertiaPage
     {
         public static string Component => "Auth/Login";
     }
@@ -2686,19 +2699,21 @@ namespace ForgetMeNot
         public string? ReturnUrl { get; set; }
     }
 
-    /// <summary>One demo user (demo@example.com / password). Swap it for ASP.NET Core Identity or your user database.</summary>
-    public sealed class UserStore
+    public sealed class UserStore(bool demoEnabled)
     {
-        private readonly PasswordHasher<AuthUser> _hasher = new();
-        private readonly AuthUser _demo = new("Demo User", "demo@example.com");
-        private readonly string _hash;
+        // Replace this single demo account with the stable, tenant-scoped ID from your user store.
+        public const string DemoId = "demo:1";
+        private static readonly PasswordHasher<AuthUser> Hasher = new();
+        private static readonly AuthUser Demo = new("Demo User", "demo@example.com");
+        private readonly string _hash = Hasher.HashPassword(Demo, "password");
 
-        public UserStore() => _hash = _hasher.HashPassword(_demo, "password");
+        public bool DemoEnabled => demoEnabled;
 
         public AuthUser? Find(string email, string password) =>
-            string.Equals(email, _demo.Email, StringComparison.OrdinalIgnoreCase)
-            && _hasher.VerifyHashedPassword(_demo, _hash, password) != PasswordVerificationResult.Failed
-                ? _demo
+            demoEnabled
+            && string.Equals(email, Demo.Email, StringComparison.OrdinalIgnoreCase)
+            && Hasher.VerifyHashedPassword(Demo, _hash, password) != PasswordVerificationResult.Failed
+                ? Demo
                 : null;
     }
 
@@ -2736,3 +2751,7 @@ You used page records, named and typed routes, Precognition, deferred and cached
 - [Authentication](/docs/authentication): replace the demo user with ASP.NET Core Identity.
 - [Native AOT](/docs/native-aot): a much smaller and faster-starting app, once you avoid EF Core.
 - [Performance](/docs/performance): what each feature costs, measured.
+
+## Verify access after logout
+
+The demo store has one account. When you add accounts, replace `demo:1` with the stable, tenant-scoped identifier from your store. Recheck ownership or list membership on every list handler, including live reloads. Preserve anonymous access only on the intended public route. Test [authorization](/docs/authorization) with another account, submit with a stale [CSRF token](/docs/csrf-and-antiforgery), then sign out and [try Back](/docs/history-encryption).

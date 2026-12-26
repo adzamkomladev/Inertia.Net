@@ -62,3 +62,5 @@ A `VersionResolver` that returns a random value on every call makes the client r
 ## Path base
 
 `X-Inertia-Location` holds the path base, the path and the query of the request. It has no scheme or host, so the client resolves it against the page it is on, and a reverse proxy cannot make it wrong. Other features still need forwarded headers behind a proxy. See [Deploying](/docs/deploying).
+
+Update copied `inertia-props.ts` files together with the app. Follow the [early request migration](/docs/smaller-reloads#request-deferred-props-early) before enabling the server option.

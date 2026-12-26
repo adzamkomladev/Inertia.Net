@@ -41,9 +41,9 @@ the same files to the [GitHub Release](https://github.com/adzamkomladev/Inertia.
 release with the GitHub CLI:
 
 ```sh
-gh release download v1.14.5 -R adzamkomladev/Inertia.Net -p 'Inertia.Net.1.14.5.nupkg'
-gh attestation verify Inertia.Net.1.14.5.nupkg -R adzamkomladev/Inertia.Net \
-  --signer-workflow adzamkomladev/Inertia.Net/.github/workflows/release.yml --source-ref refs/tags/v1.14.5
+gh release download v1.14.6 -R adzamkomladev/Inertia.Net -p 'Inertia.Net.1.14.6.nupkg'
+gh attestation verify Inertia.Net.1.14.6.nupkg -R adzamkomladev/Inertia.Net \
+  --signer-workflow adzamkomladev/Inertia.Net/.github/workflows/release.yml --source-ref refs/tags/v1.14.6
 ```
 
 The copy on nuget.org does not match the attestation byte for byte: nuget.org adds its repository signature as a `.signature.p7s`
@@ -51,8 +51,8 @@ entry. To check a nuget.org package, verify the release asset as above, then com
 `.signature.p7s` may differ:
 
 ```sh
-curl -fsSLo nuget.nupkg https://api.nuget.org/v3-flatcontainer/inertia.net/1.14.5/inertia.net.1.14.5.nupkg
-mkdir release nuget && unzip -q Inertia.Net.1.14.5.nupkg -d release && unzip -q nuget.nupkg -d nuget
+curl -fsSLo nuget.nupkg https://api.nuget.org/v3-flatcontainer/inertia.net/1.14.6/inertia.net.1.14.6.nupkg
+mkdir release nuget && unzip -q Inertia.Net.1.14.6.nupkg -d release && unzip -q nuget.nupkg -d nuget
 diff -r -x .signature.p7s release nuget
 ```
 

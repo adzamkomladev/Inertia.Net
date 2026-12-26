@@ -1,0 +1,103 @@
+---
+title: Authorization
+description: Protect endpoints and individual orders with ASP.NET Core policies, then share abilities with the UI.
+section: Security
+order: 2
+---
+
+[Authentication](/docs/authentication) identifies the visitor. Authorization decides whether that visitor may read this order or change its status. Check permissions on the server for every request, even when the page only needs a count.
+
+## Require a policy
+
+Suppose a user needs the `orders.read` permission to see orders in their own tenant. Register the policy before building the app. Use a tenant claim issued by your trusted sign-in service.
+
+```csharp
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("Orders.Read", policy => policy.RequireAuthenticatedUser()
+        .RequireClaim("permission", "orders.read")
+        .RequireClaim("tenant"));
+});
+```
+
+After `UseAuthentication()` and `UseAuthorization()`, apply the policy to each endpoint. The examples below use the same policy with three hosts.
+
+<Tabs>
+  <Tab label="Minimal API">
+
+```csharp
+app.MapGet("/orders", () => Render("Orders/Index"))
+    .RequireAuthorization("Orders.Read");
+```
+
+  </Tab>
+  <Tab label="MVC">
+
+```csharp
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = "Orders.Read")]
+[HttpGet("/orders")]
+public IResult Index() => Render("Orders/Index");
+```
+
+  </Tab>
+  <Tab label="FastEndpoints">
+
+```csharp
+public override void Configure()
+{
+    Get("/orders");
+    Policies("Orders.Read");
+}
+```
+
+  </Tab>
+</Tabs>
+
+A signed-out visitor triggers a challenge. A signed-in visitor missing the policy gets a forbid result. With [cookie redirects](/docs/authentication#cookie-sign-in), the client goes to login or the configured denied page. To render a 403 directly, configure [error pages](/docs/error-pages).
+
+## Check the individual order
+
+Scope the lookup to the current tenant. For a decision such as ownership that depends on the loaded order, register a resource policy and call `IAuthorizationService`. This example assumes `Order` has `Id`, `TenantId`, `OwnerId` and `Status` properties. The user identifiers are strings.
+
+```csharp
+builder.Services.AddAuthorization(options =>
+    options.AddPolicy("Orders.View", policy => policy.RequireAuthenticatedUser()
+        .RequireAssertion(context => context.Resource is Order order
+            && context.User.HasClaim(ClaimTypes.NameIdentifier, order.OwnerId)
+            && context.User.HasClaim("tenant", order.TenantId))));
+```
+
+```csharp
+app.MapGet("/orders/{id:long}", async Task<IResult> (
+    long id, ClaimsPrincipal user, AppDb db, IAuthorizationService authorization, CancellationToken ct) =>
+{
+    var tenant = user.FindFirstValue("tenant");
+    var order = await db.Orders.SingleOrDefaultAsync(o => o.Id == id && o.TenantId == tenant, ct);
+    if (order is null) return Results.NotFound();
+    if (!(await authorization.AuthorizeAsync(user, order, "Orders.View")).Succeeded)
+        return Results.Forbid();
+
+    return Render("Orders/Show", new InertiaProps { ["id"] = order.Id, ["status"] = order.Status });
+}).RequireAuthorization("Orders.Read");
+```
+
+Use `System.Security.Claims`, `Microsoft.AspNetCore.Authorization` and `Microsoft.EntityFrameworkCore`. See [resource authorization in ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/resource-based). For an edit, check the write permission and the resource again before saving. Keep [CSRF protection](/docs/csrf-and-antiforgery) on cookie-authenticated writes.
+
+## Share abilities with the UI
+
+```csharp
+builder.Services.AddInertia(o => o.ShareAbilities("can", "Orders.Read"));
+```
+
+Use `page.props.can["Orders.Read"]` to show a link. This [shared prop](/docs/shared-data) describes a policy evaluated at render time. A visitor can still send a request directly. A resource-specific decision belongs next to the resource lookup.
+
+## Protect every delivery path
+
+- Run the policy and resource check before any loader that returns private data. Partial selectors, deferred groups, prefetches, stale asset versions and held prop tags all come from the client.
+- Scope [cached values](/docs/props#cached-props) by every dimension that affects access, such as tenant, user and permissions. Invalidate affected entries after access changes. Keep personalized output private.
+- Check membership when joining a [live channel](/docs/live-props) and when reloading its data. Every subscriber receives an inline event value. Publish a notification alone when recipients need different data.
+- After revoking access, close affected live connections and check permissions on reconnect. Use [history encryption](/docs/history-encryption) on protected pages.
+
+## Verify the boundary
+
+Test the same URL as an anonymous visitor, the owner, another user in the same tenant and a user in another tenant. Repeat as a partial reload after removing the permission. Assert that denied responses contain no order fields, counts or live values.

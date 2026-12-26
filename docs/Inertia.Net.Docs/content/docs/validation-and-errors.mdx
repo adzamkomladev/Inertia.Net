@@ -148,6 +148,8 @@ await check.post('/contacts/check')   // check.errors.email after a 422
 
 To skip an expensive rule while the user edits another field, [check the rule's dependencies](/docs/precognition#skip-unrelated-rules) with `InertiaPrecognition.ShouldValidate`. Selecting fields alone only filters the errors in the response.
 
+Check [access to the resource](/docs/authorization) before returning a field error that could reveal private data. A [419 response](/docs/csrf-and-antiforgery) needs a fresh token. Let the user review and resubmit the form.
+
 ## Error bags in the client
 
 <Tabs>

@@ -1,7 +1,41 @@
+using Microsoft.AspNetCore.Http;
+
 namespace Inertia.Net.Testing.Tests;
 
 public class ClientTests
 {
+    [Fact]
+    public async Task Query_reload_sends_fresh_content()
+    {
+        await using var server = await FakeServer.StartAsync();
+        var page = await (await server.Client.InertiaGetAsync("/users")).GetInertiaPageAsync();
+        var created = 0;
+        for (var i = 0; i < 2; i++)
+            await page.ReloadQueryAsync(server.Client, () => new StringContent((++created).ToString(System.Globalization.CultureInfo.InvariantCulture)), "users");
+        Assert.Equal(2, created);
+        Assert.All(server.Requests.Skip(1), r => Assert.Equal("QUERY", r.Method));
+    }
+
+    [Fact]
+    public async Task Held_reload_preserves_wire_and_restores_changes()
+    {
+        await using var server = await FakeServer.StartAsync(async http =>
+        {
+            http.Response.Headers["X-Inertia"] = "true";
+            http.Response.Headers["X-Inertia-Prop-Tags"] = "rows=bbbbbbbbbbbbbbbb:aaaaaaaaaaaaaaaa";
+            await http.Response.WriteAsync("""{"component":"List","url":"/users","props":{"rows":{"from":[0,1,-1,1],"rows":[2]}}}""");
+        });
+        using var response = ParsingTests.JsonResponse("""{"component":"List","url":"/users","props":{"rows":[1]}}""");
+        response.Headers.Add("X-Inertia-Prop-Tags", "rows=aaaaaaaaaaaaaaaa");
+        var first = await response.GetInertiaPageAsync();
+        var (wire, restored) = await first.ReloadHeldAsync(server.Client, "rows");
+        Assert.Equal("rows=aaaaaaaaaaaaaaaa", server.Requests.Single().Headers["X-Inertia-Held-Props"]);
+        Assert.True(wire.HasProp("rows.from"));
+        Assert.Equal("[1,2]", restored.Prop("rows")!.ToJsonString());
+        Assert.Equal(wire.PageJsonBytes, restored.PageJsonBytes);
+        await Assert.ThrowsAsync<InertiaAssertionException>(() => restored.ReloadHeldAsync(server.Client, "rows"));
+    }
+
     [Fact]
     public async Task InertiaGetAsync_sends_inertia_headers()
     {

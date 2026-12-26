@@ -1,8 +1,8 @@
 ---
-title: CSRF protection
+title: CSRF Protection
 description: Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.
-section: Production
-order: 4
+section: Security
+order: 3
 ---
 
 The Inertia client reads the `XSRF-TOKEN` cookie and sends its value as the `X-XSRF-TOKEN` header on every request. `UseInertiaAntiforgery()` issues that cookie and validates it, so one call protects every form.
@@ -10,8 +10,9 @@ The Inertia client reads the `XSRF-TOKEN` cookie and sends its value as the `X-X
 ```csharp
 builder.Services.AddAntiforgery(o => o.HeaderName = InertiaHeaders.XsrfToken);   // "X-XSRF-TOKEN"
 
-app.UseAuthentication();                 // if the app signs users in: the token is bound to the signed-in user
 app.UseInertia();
+app.UseAuthentication();                 // issue the token for the signed-in user
+app.UseAuthorization();
 app.UseInertiaAntiforgery();
 ```
 
@@ -20,7 +21,7 @@ app.UseInertiaAntiforgery();
 - **Issue.** A page load gets the request token in a cookie. A page load is a GET or HEAD request that is an Inertia request or accepts `text/html`. The cookie is script-readable and essential: `HttpOnly` off, `SameSite=Lax`, `Path=/`, `Secure` per `SecurePolicy`. Essential means a cookie-consent policy does not withhold it.
 - **Validate.** `IAntiforgery.ValidateRequestAsync` checks every unsafe request. An unsafe request is anything but GET, HEAD, OPTIONS and TRACE. The check covers JSON bodies and form bodies, and Inertia requests and other requests. A plain cross-site HTML form post is rejected, and so is a forged XHR. `UseInertiaAntiforgery()` also sets the antiforgery feature, so form-binding endpoints work without `app.UseAntiforgery()`.
 - **Reject.** A request with a missing or wrong token gets **`419`** (page expired, as in Laravel). The handler does not run.
-- **Opt out** per endpoint with `.DisableAntiforgery()`, for example for webhooks and test hooks. Opt out for whole areas with `ShouldValidate`.
+- **Opt out** per endpoint with `.DisableAntiforgery()`, for example for webhooks and test hooks. Keep every cookie-authenticated API protected, including QUERY.
 
 ## .NET 11 automatic CSRF check
 
@@ -33,12 +34,21 @@ app.UseInertiaAntiforgery(o =>
 {
     o.CookieName = "XSRF-TOKEN";                                  // default
     o.SecurePolicy = CookieSecurePolicy.Always;                   // default SameAsRequest
-    o.ShouldValidate = ctx => !ctx.Request.Path.StartsWithSegments("/api");
     o.OnRejected = (ctx, error) => Back().WithFlash("error", "The page expired, please try again.");
 });
 ```
 
 `OnRejected` runs after `UseInertia()`. Returning `Back()` gives the tab a fresh token and a message instead of the client's error dialog.
+
+## Narrow exceptions
+
+Only exempt an endpoint with independent authentication. For example, `ReceiveVerifiedWebhook` below must validate the provider signature and reject invalid requests before processing data.
+
+```csharp
+app.MapPost("/hooks/payments", ReceiveVerifiedWebhook).DisableAntiforgery();
+```
+
+A custom `ShouldValidate` replaces this middleware’s metadata decision. A URL prefix alone cannot establish how a caller authenticated. The readable request token is separate from the antiforgery cookie and the [sign-in cookie](/docs/authentication). On .NET 10 configure token validation explicitly. Keep it on .NET 11 for JSON, form and QUERY requests as well. Run token issuance before output caching so a cache hit can still supply a missing token. On 419 reload and ask the user to confirm the submission again.
 
 ## Lazy refresh
 

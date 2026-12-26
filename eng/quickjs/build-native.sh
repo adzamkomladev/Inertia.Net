@@ -5,7 +5,7 @@
 #
 # <rid>: linux-x64, linux-arm64, linux-musl-x64, linux-musl-arm64 (built on a machine of that RID), osx-arm64 (on macOS) or win-x64
 # (cross-compiled on Linux with MinGW-w64). --pgo (Linux only) trains a profiled build on the test fixtures and rebuilds with the
-# profile. --flavor ng builds quickjs-ng v0.18.0 instead of Bellard's QuickJS 2026-06-04.
+# profile. --flavor ng builds quickjs-ng v0.19.0 instead of Bellard's QuickJS 2026-06-04.
 # Output: artifacts/native/<rid>/ (libinertia_quickjs.so, libinertia_quickjs.dylib or inertia_quickjs.dll). Except for win-x64, the
 # library is then smoke-tested: the fixture bundles render each fixture page and must match its golden HTML. The engine's license is
 # copied next to it. Build glibc libraries on the oldest glibc to support (CI: AlmaLinux 8, glibc 2.28): they need its version or later.
@@ -51,8 +51,8 @@ if [ "$flavor" = bellard ]; then
   sources=("$q/quickjs.c" "$q/dtoa.c" "$q/libregexp.c" "$q/libunicode.c" "$q/cutils.c")
   defines=(-fwrapv -D_GNU_SOURCE "-DCONFIG_VERSION=\"$version\"" -I "$q")
 elif [ "$flavor" = ng ]; then
-  version=0.18.0; q="$work/quickjs-$version"
-  fetch "https://github.com/quickjs-ng/quickjs/archive/refs/tags/v$version.tar.gz" "quickjs-ng-$version.tar.gz" 28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd
+  version=0.19.0; q="$work/quickjs-$version"
+  fetch "https://github.com/quickjs-ng/quickjs/archive/refs/tags/v$version.tar.gz" "quickjs-ng-$version.tar.gz" 99e20b45dc75293abad3a795957de1a5302e16bdbc707c93550aaf20c9891baf
   tar -xzf "$src/quickjs-ng-$version.tar.gz" -C "$work"
   sources=("$q/quickjs.c" "$q/dtoa.c" "$q/libregexp.c" "$q/libunicode.c")
   defines=(-funsigned-char -D_GNU_SOURCE -DQUICKJS_NG_BUILD -I "$q")

@@ -10,6 +10,19 @@ namespace Inertia.Net.IntegrationTests;
 /// <summary>The Inertia DevTools protocol: discovery, correlation headers, entries and the read API.</summary>
 public sealed class DevToolsTests
 {
+    [Fact]
+    public async Task Prop_fingerprints_are_redacted_in_both_directions()
+    {
+        await using var app = await StartAsync();
+        using var client = app.CreateClient();
+        client.DefaultRequestHeaders.Add("x-INERTIA-held-props", "rows=aaaaaaaaaaaaaaaa");
+        using var response = await client.GetAsync("/raw/json", TestContext.Current.CancellationToken);
+        var entry = (await EntryAsync(client, response))["http"]!;
+        Assert.Equal("[REDACTED]", (string?)entry["requestHeaders"]!["x-inertia-held-props"]);
+        Assert.Equal("[REDACTED]", (string?)entry["responseHeaders"]!["x-inertia-prop-tags"]);
+        Assert.Equal("rows=bbbbbbbbbbbbbbbb", response.Headers.GetValues("X-Inertia-Prop-Tags").Single());
+    }
+
     [Theory]
     [InlineData("json", "present", null)]
     [InlineData("malformed", "omitted", "unserializable")]
@@ -533,6 +546,7 @@ public sealed class DevToolsTests
             }));
             app.MapGet("/raw/{kind}", async (HttpContext http, string kind) =>
             {
+                http.Response.Headers[InertiaHeaders.PropTags] = "rows=bbbbbbbbbbbbbbbb";
                 if (kind == "empty") { http.Response.StatusCode = 204; return; }
                 http.Response.ContentType = kind switch
                 {

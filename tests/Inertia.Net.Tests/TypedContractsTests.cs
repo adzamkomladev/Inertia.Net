@@ -199,6 +199,43 @@ public sealed class TypedContractsTests
     }
 
     [Fact]
+    public async Task Query_bodies_and_long_ids_are_preserved_by_the_generator()
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapMethods("/items/{id:long}", ["QUERY"], () => Results.Ok())
+            .WithName("items").Accepts<ExplicitPage>("application/json").Produces<OtherTodosPage>()
+            .WithInertiaQuery("after", typeof(long)).WithInertiaQuery("ids", typeof(ulong[]));
+        var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(s => s.Endpoints);
+        var types = new TypeScriptGenerator(JsonSerializerOptions.Web, new InertiaOptions(), RoutesGenerator.ReservedNames);
+        var code = new RoutesGenerator(types).Generate(endpoints);
+        Assert.Contains("id: number | bigint", code, StringComparison.Ordinal);
+        Assert.Contains("ids?: Array<number | bigint>", code, StringComparison.Ordinal);
+        Assert.Contains("after?: number | bigint", code, StringComparison.Ordinal);
+        Assert.Contains("'items': ExplicitPage", code, StringComparison.Ordinal);
+        Assert.Contains("query: ExplicitPage", code, StringComparison.Ordinal);
+        Assert.Contains("query: OtherTodosPage", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Body_and_response_contracts_survive_route_merging_in_either_order()
+    {
+        await using var app = WebApplication.CreateBuilder().Build();
+        app.MapMethods("/items", ["QUERY"], () => Results.Ok())
+            .WithName("items").Accepts<ExplicitPage>("application/json").Produces<OtherTodosPage>();
+        app.MapPost("/items", () => Results.Ok())
+            .WithName("items").Accepts<OtherTodosPage>("application/json").Produces<ExplicitPage>();
+        var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(s => s.Endpoints).ToArray();
+        static string Generate(IEnumerable<Endpoint> source) =>
+            new RoutesGenerator(new TypeScriptGenerator(JsonSerializerOptions.Web, new InertiaOptions(), RoutesGenerator.ReservedNames))
+                .Generate(source).ReplaceLineEndings("\n");
+
+        var code = Generate(endpoints);
+        Assert.Equal(code, Generate(endpoints.Reverse()));
+        Assert.Contains("post: OtherTodosPage\n    query: ExplicitPage", code, StringComparison.Ordinal);
+        Assert.Contains("post: ExplicitPage\n    query: OtherTodosPage", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Query_contracts_are_per_method_and_ambiguous_methods_stay_open()
     {
         RouteEndpoint Typed(RouteEndpoint endpoint, params InertiaRouteQuery[] fields) =>
@@ -297,6 +334,7 @@ public sealed class TypedContractsTests
         [
             Endpoint("/todos/{id:int}", "todos.show", "GET"),
             Endpoint("/todos/{id:int}", "todos.update", "PUT", "PATCH"),
+            Endpoint("/orders/{id:long}", "orders", "GET"),
             Endpoint("/posts/{slug}/{page=1}", "posts.show", "GET"),
             Endpoint("/archive/{year=2024}/{month=1}", "archive", "GET"),
             Endpoint("/files/{*path}", "files", "GET"),
@@ -322,6 +360,8 @@ public sealed class TypedContractsTests
             assert.equal(routes.files.url('docs/a b.txt'), '/files/docs/a%20b.txt')
             assert.equal(routes.search.url(), '/search')
             assert.equal(routes.search.url('q'), '/search/q')
+            const id = 9223372036854775807n
+            assert.equal(routes.orders.url(id, { query: { after: id } }), '/orders/9223372036854775807?after=9223372036854775807')
             assert.equal(routes.home.url(), '/')
             const search = routes.typedSearch.url({ query: { 'page-size': 3, tag: ['a b', 'x&y'], active: null } })
             assert.equal(search, '/typed-search?page-size=3&tag=a+b&tag=x%26y')

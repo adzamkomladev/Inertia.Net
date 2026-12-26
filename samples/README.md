@@ -1,6 +1,6 @@
 # Samples and the shared sample contract
 
-The samples reference the adapter projects in this checkout. The latest published adapter is **Inertia.Net 1.14.5**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
+The samples reference the adapter projects in this checkout. The latest published adapter is **Inertia.Net 1.14.6**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
 
 | Sample | Backend | Client | Backend port | Vite dev port |
 |---|---|---|---|---|
@@ -19,7 +19,7 @@ The QuickJS sample builds its browser assets and `ssr/embedded.js` with one Vite
 To generate a separate V8 app on Linux x64 (glibc 2.39+) or Windows x64 or arm64, run these commands in an empty directory:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.5
+dotnet new install Inertia.Net.Templates@1.14.6
 dotnet new inertia --ssr-engine v8 --framework react
 ```
 
@@ -163,3 +163,5 @@ Enabled with the environment variable `INERTIA_SSR=1`:
 - set `INERTIA_SSR_PORT` to the same free port during both the frontend build and backend run to avoid collisions; managed mode rejects an occupied endpoint and does not shut down another server;
 - the Vite configuration explicitly binds SSR to `127.0.0.1`; the backend stops a managed SSR server that also answers on another address. For intentional remote SSR, configure the listener host explicitly and use `o.Ssr.Urls` without `UseNodeProcess()` in .NET;
 - the server-rendered HTML contains `data-server-rendered="true"`.
+
+The React users page demonstrates typed QUERY filtering, a tagged prefetch and invalidation on a successful deletion. The other samples share the held-prop recovery tests. Run `SAMPLE=react npx playwright test specs/props.spec.ts` in `tests/e2e` after the client build.

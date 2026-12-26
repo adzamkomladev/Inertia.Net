@@ -61,3 +61,5 @@ static Inertia.Net.Testing.InertiaClientExtensions.FollowRedirectAsync(this Syst
 Inertia.Net.Testing.AssertableInertia.PageJsonAtMost(int maxBytes) -> Inertia.Net.Testing.AssertableInertia!
 Inertia.Net.Testing.InertiaPage.PageJsonBytes.get -> int
 Inertia.Net.Testing.InertiaPage.VisitWithOncePropsAsync(System.Net.Http.HttpClient! client, string! url, System.TimeProvider? timeProvider = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage!>!
+Inertia.Net.Testing.InertiaPage.ReloadHeldAsync(System.Net.Http.HttpClient! client, params string![]! only) -> System.Threading.Tasks.Task<(Inertia.Net.Testing.InertiaPage! Wire, Inertia.Net.Testing.InertiaPage! Restored)>!
+Inertia.Net.Testing.InertiaPage.ReloadQueryAsync(System.Net.Http.HttpClient! client, System.Func<System.Net.Http.HttpContent!>! content, params string![]! only) -> System.Threading.Tasks.Task<Inertia.Net.Testing.InertiaPage!>!

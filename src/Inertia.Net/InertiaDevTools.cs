@@ -1034,7 +1034,7 @@ internal sealed partial class DevToolsRecorder
         {
             var text = value.ToString();
             var nameLower = header.ToLowerInvariant();
-            writer.WriteString(nameLower, IsSensitive(header) ? Redacted : nameLower switch
+            writer.WriteString(nameLower, nameLower is "x-inertia-held-props" or "x-inertia-prop-tags" || IsSensitive(header) ? Redacted : nameLower switch
             {
                 "referer" or "location" or "content-location" or "x-inertia-location" or "x-inertia-redirect" => RedactUrl(text),
                 "link" => RedactLinks(text),

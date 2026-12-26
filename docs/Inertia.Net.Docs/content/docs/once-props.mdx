@@ -58,6 +58,8 @@ o.Share("plans", Once(() => plans.All()));
 
 A shared once prop is the equivalent of Laravel's `shareOnce`. The client keeps the value across visits.
 
+A once key can survive navigation. Use it for shared reference data such as a country list. For balances, permissions and tenant-specific settings, reload the value after a change of identity or scope. Always check [authorization](/docs/authorization) on the server, including when a client says it already holds a value.
+
 ## Testing
 
 `InertiaPage.OnceProps` exposes the metadata:

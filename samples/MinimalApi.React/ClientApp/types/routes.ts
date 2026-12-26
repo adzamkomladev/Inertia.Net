@@ -6,7 +6,7 @@ export const routeConfig = { base: '' }
 
 export type Method = 'get' | 'post' | 'put' | 'patch' | 'delete' | 'query'
 export type RouteDefinition<M extends Method = Method> = { url: string; method: M; component?: string }
-type QueryScalar = string | number | boolean
+type QueryScalar = string | number | bigint | boolean
 export type RouteOptions = { query?: Record<string, QueryScalar | QueryScalar[] | null | undefined> }
 type Part = string | [name: string, optional: boolean, fallback: string | null, catchAll: boolean]
 
@@ -189,6 +189,16 @@ const r12 = Object.assign(
   },
 )
 
+const r13_url = (options?: RouteOptions): string => build([['users'], ['search']], [], undefined, options)
+const r13 = Object.assign(
+  (options?: RouteOptions): RouteDefinition<'query'> => ({ url: r13_url(options), method: 'query' }),
+  {
+    url: r13_url,
+    definition: { methods: ['query'] as const, url: '/users/search' },
+    query: (options?: RouteOptions): RouteDefinition<'query'> => ({ url: r13_url(options), method: 'query' }),
+  },
+)
+
 export const routes = {
   contacts: {
     check: r0,
@@ -215,6 +225,7 @@ export const routes = {
   users: {
     destroy: r11,
     index: r12,
+    search: r13,
   },
 }
 
@@ -229,6 +240,25 @@ export interface RouteBodies {
   'contacts.store': ContactForm
   'login.store': LoginForm
   'newsletter.store': NewsletterForm
+  'users.search': UserFilter
+}
+
+export interface RouteBodiesByMethod {
+  'contacts.check': {
+    post: ContactForm
+  }
+  'contacts.store': {
+    post: ContactForm
+  }
+  'login.store': {
+    post: LoginForm
+  }
+  'newsletter.store': {
+    post: NewsletterForm
+  }
+  'users.search': {
+    query: UserFilter
+  }
 }
 
 export interface ContactForm {
@@ -243,5 +273,9 @@ export interface LoginForm {
 
 export interface NewsletterForm {
   email: string | null
+}
+
+export interface UserFilter {
+  name: string | null
 }
 

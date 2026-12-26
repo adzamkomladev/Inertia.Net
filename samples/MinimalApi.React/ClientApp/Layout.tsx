@@ -11,7 +11,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <strong data-testid="app-name">{props.appName}</strong>
         <nav style={{ display: 'flex', flexWrap: 'wrap', gap: 12, margin: '8px 0' }}>
           <Link href={routes.home()} data-testid="nav-home">Home</Link>
-          <Link href={routes.users.index()} data-testid="nav-users">Users</Link>
+          <Link href={routes.users.index()} prefetch="hover" cacheTags={["users"]} data-testid="nav-users">Users</Link>
           <Link href={routes.contacts.create()} data-testid="nav-contacts">Contacts</Link>
           <Link href={routes.feed.index()} data-testid="nav-feed">Feed</Link>
           <Link href={routes.live.index()} data-testid="nav-live">Live</Link>

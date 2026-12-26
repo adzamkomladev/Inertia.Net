@@ -1011,7 +1011,7 @@ internal sealed partial class PropsWriter
         CollectMetadata(prop, cached.Scroll);
         if (prop.SkipsUnchanged && key is not null && CanHold(prop))
         {
-            WriteHeld(key, prop, cached.Json.Span);
+            WriteHeld(key, prop, cached.Json.Span, _owner.CachedFingerprint(cached));
             return;
         }
 
@@ -1534,6 +1534,9 @@ internal sealed partial class PropsWriter
 
     // A deferred prop that is sent now if its value is cached: looked up before it is left out.
     private bool IsLookedUpFirst(InertiaProp prop) => prop is { IsSentWhenCached: true, Load: PropLoad.Deferred, Caching: not null } && !WasAlreadyLoadedByClient(prop);
+
+    /// <summary>The once keys a deferred request excludes after receiving this page.</summary>
+    public string? EarlyOnceKeys => _onceProps is { Count: > 0 } ? string.Join(',', _onceProps.Keys) : null;
 
     /// <summary>The deferred props of this render, one comma-separated list per group as the client requests them; null without any.</summary>
     public List<string>? DeferredGroups()

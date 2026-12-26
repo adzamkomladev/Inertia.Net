@@ -63,6 +63,8 @@ In MVC, `return this.InertiaView(props);` renders the action's own component. Th
 
 ## History encryption
 
+See [History Encryption](/docs/history-encryption) for browser key storage, route groups and logout behavior.
+
 ```csharp
 builder.Services.AddInertia(o => o.EncryptHistory = true);   // every page
 
@@ -74,9 +76,12 @@ context.Inertia().EncryptHistory(false);                     // opt out for this
 
 ## Clearing history
 
+Clear the key after signing out. [Test Back and Forward](/docs/history-encryption#test-back-and-forward) after the redirect.
+
 ```csharp
-app.MapPost("/logout", (HttpContext context) =>
+app.MapPost("/logout", async (HttpContext context) =>
 {
+    await context.SignOutAsync();
     context.Inertia().ClearHistory();
     return Results.Redirect("/login");
 });
@@ -100,6 +105,6 @@ The page object's `url` is PathBase, Path and QueryString. If your app runs behi
 o.UrlResolver = ctx => ctx.Request.GetEncodedUrl();
 ```
 
-<Callout type="tip" title="History state is in the cookie">
+<Callout type="tip" title="Redirect flags share the state store">
 Flash data, errors, `clearHistory` and `preserveFragment` share the state store. By default the state store is an encrypted cookie. See [Flash data](/docs/flash-data#where-state-is-kept).
 </Callout>

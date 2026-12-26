@@ -17,7 +17,7 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.
 Run these commands in the folder where you want to create `MyApp`.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.5
+dotnet new install Inertia.Net.Templates@1.14.6
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -136,3 +136,7 @@ const submit = () => form.submit(routes.todos.store(), { onSuccess: () => form.r
 
 - [Test a form submission](/docs/testing#testing-a-form-with-antiforgery) to check the validation error in a .NET test.
 - [Add Inertia to an existing ASP.NET Core app](/docs/quick-start) to bring the same workflow to your own project.
+
+## Secure your app
+
+Start with `dotnet new inertia --auth`. Test a signed-out visit and a form submission with an expired token. Follow [Authentication](/docs/authentication), [Authorization](/docs/authorization), [CSRF Protection](/docs/csrf-and-antiforgery) and [History Encryption](/docs/history-encryption).

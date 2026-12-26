@@ -1,4 +1,5 @@
 import { Deferred, router } from '@inertiajs/react'
+import { SearchForm } from './Search'
 import Layout from '../../Layout'
 
 interface Props {
@@ -16,11 +17,12 @@ export default function Index({ users, stats, plans }: Props) {
   return (
     <Layout>
       <h1>Users</h1>
+      <SearchForm />
       <ul>
         {users.data.map((user) => (
           <li key={user.id} data-testid="user-row">
             {user.name}{' '}
-            <button data-testid={`delete-user-${user.id}`} onClick={() => router.delete(`/users/${user.id}`)}>Delete</button>
+            <button data-testid={`delete-user-${user.id}`} onClick={() => router.delete(`/users/${user.id}`, { invalidateCacheTags: ['users'] })}>Delete</button>
           </li>
         ))}
       </ul>

@@ -142,7 +142,11 @@ public sealed partial class InertiaPage
         if (raw["component"] is not JsonValue c || !c.TryGetValue<string>(out _)) throw Invalid("page has no string 'component'.");
         if (raw["url"] is not JsonValue u || !u.TryGetValue<string>(out _)) throw Invalid("page has no string 'url'.");
         if (raw["props"] is not JsonObject props) throw Invalid("page has no 'props' object.");
-        return new InertiaPage(raw, props, json) { StatusCode = (int)response.StatusCode, PageJsonBytes = Encoding.UTF8.GetByteCount(json) };
+        return new InertiaPage(raw, props, json)
+        {
+            StatusCode = (int)response.StatusCode, PageJsonBytes = Encoding.UTF8.GetByteCount(json),
+            PropTags = response.Headers.TryGetValues("X-Inertia-Prop-Tags", out var tags) ? string.Join(',', tags) : null,
+        };
     }
 
     /// <summary>

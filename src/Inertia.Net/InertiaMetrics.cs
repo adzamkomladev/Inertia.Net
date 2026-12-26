@@ -35,6 +35,7 @@ internal sealed class InertiaMetrics
     private readonly Counter<long> _droppedRefreshes;
     private readonly Counter<long> _outputCacheBypasses;
     private readonly Counter<long> _propLookups;
+    private readonly Counter<long> _rowEvents;
     private readonly Histogram<double> _propLookupDuration;
     private readonly Counter<long>[] _backplane;
     private readonly Counter<long> _stores, _rejectedBytes, _transferred, _decoded, _unused, _joins, _retries;
@@ -76,6 +77,7 @@ internal sealed class InertiaMetrics
         _droppedRefreshes = meter.CreateCounter<long>("inertia.cache.refresh.dropped", "{refresh}", "Cache refreshes dropped because the background queue is full or stopping.");
         _outputCacheBypasses = meter.CreateCounter<long>("inertia.output_cache.bypasses", "{response}",
             "Requests for which the Inertia output-cache policy vetoed lookup or storage.");
+        _rowEvents = meter.CreateCounter<long>("inertia.props.changed_rows", "{event}", "Row comparison, retention and fallback events.");
         _propLookups = meter.CreateCounter<long>("inertia.cache.prop.lookups", "{lookup}", "Prop cache key lookups by outcome.");
         _propLookupDuration = meter.CreateHistogram<double>("inertia.cache.prop.lookup.duration", "s", "Time until the prop cache store answers.");
         _backplane =
@@ -271,6 +273,13 @@ internal sealed class InertiaMetrics
         {
             _droppedRefreshes.Add(1, new KeyValuePair<string, object?>("inertia.cache.kind", kind));
         }
+    }
+
+    internal bool RowEventsEnabled => _rowEvents.Enabled;
+
+    internal void RecordRows(string outcome)
+    {
+        if (_rowEvents.Enabled) _rowEvents.Add(1, new KeyValuePair<string, object?>("inertia.rows.outcome", outcome));
     }
 
     public void RecordOutputCacheBypass(string stage, string reason, string? mount)

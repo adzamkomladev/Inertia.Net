@@ -50,7 +50,7 @@ The helper starts remembering values with the first Inertia response that contai
 
 This does everything `.SkipUnchanged()` does. When part of a list changed, the server also compares it with the list the browser holds and sends the new and changed rows, plus where every row goes. Added, edited, removed and moved rows all work, and rows need no ID.
 
-To compare, each app instance keeps the lists it sent lately in memory, for up to five minutes since they were last used and within `o.Props.ChangedRowsMaxBytes` (16 MiB by default). The list is sent whole when:
+To compare, each mount on each instance keeps the lists it sent lately in memory, for up to five minutes since they were last used and within `o.Props.ChangedRowsMaxBytes` (16 MiB by default). The list is sent whole when:
 
 - this instance no longer has the old list, or another instance sent it;
 - more than about half of it changed;
@@ -77,8 +77,14 @@ The helper hands back the object it holds. Code that edits a prop directly, such
 [Deferred props](/docs/deferred-props) are normally requested once the app has downloaded, started and mounted. This option requests them as soon as the browser reads the first lines of the HTML:
 
 ```csharp
-builder.Services.AddInertia(o => o.FetchDeferredPropsEarly = true);
+builder.Services.AddInertia(o =>
+{
+    o.FetchDeferredPropsEarly = true;
+    o.AllowEarlyFetch = (http, props) => http.Request.Path == "/reports" && props == "stats";
+});
 ```
+
+Pair this option with `setupInertiaProps({ reuseEarly: true })`. Copy the updated helper when upgrading. Enable both sides together. A server with the option enabled and a client without reuse can request each group twice. Keep early requests off for custom HTTP clients, request hooks and data selected by private or locale headers. `AllowEarlyFetch` runs before dispatch and receives the comma-separated prop names for one group. Omitting it allows all groups.
 
 The page gets a small inline script, with your [CSP nonce](/docs/vite-integration), before the first head or Vite tag. The helper hands its responses to Inertia when the app asks for the same groups. A request that failed, or an answer that isn't a normal page, is requested again as usual.
 
@@ -86,3 +92,11 @@ The page gets a small inline script, with your [CSP nonce](/docs/vite-integratio
 - **It helps most with a slow connection or a large bundle.** The server gets the same requests, only sooner. If the deferred query is slower than loading the JavaScript, the page still waits for the query.
 - **It only affects first visits in HTML.** Link visits already have the JavaScript running.
 - **Custom root views:** the script is written by `@inertiaHead`, `@vite` or `@viteReactRefresh`, or the matching Razor tag helpers. A root view that uses none of them doesn't get it.
+
+## Bounds and recovery
+
+Each page writer has a 16 MiB list budget by default. Allow for each independent mount, concurrent comparison buffers and the rest of the application when sizing the process. The budget includes estimated entry and key overhead. Tiny lists under 64 bytes skip retention. The browser keeps up to 64 values with an estimated 16 MiB budget. Both tag headers have a 4 KiB limit. The server sends a complete value if its tag would exceed the limit. A server cache miss returns the complete selected value immediately. A browser that cannot reconstruct a response can retry once with an ordinary GET. Writes are never replayed by this helper.
+
+Use [authorization](/docs/authorization) before loading a value. A tag tells the server which data the client holds and grants no permission. A replacement page, reset or [clear history](/docs/history-encryption) response discards remembered values.
+
+Watch `inertia.props.changed_rows` by `inertia.rows.outcome`. A value submitted to the cache can still be evicted. Compare `delta` with `full` (the comparison chose a complete value) and `unavailable` (no usable base or room for its tag). A `skipped` retention attempt is separate from the response decision. Avoid logging either fingerprint header.

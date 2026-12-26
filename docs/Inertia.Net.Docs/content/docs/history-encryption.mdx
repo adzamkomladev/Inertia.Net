@@ -1,0 +1,58 @@
+---
+title: History Encryption
+description: Encrypt browser history for private pages and clear history on logout, including after a redirect.
+section: Security
+order: 4
+---
+
+After logout, Back can restore a page from the browser without asking your server. Inertia can encrypt the page data in browser history. The client keeps the key in the tab’s session storage. When it clears the key, an earlier encrypted entry can no longer be decoded. Inertia requests the page again and your [authorization policy](/docs/authorization) runs.
+
+Use HTTPS in production. The client needs the browser’s Web Crypto API in a secure context. See [how Inertia history encryption works](https://inertiajs.com/docs/v3/security/history-encryption).
+
+## Choose which pages to protect
+
+Encryption is off by default. To enable it for every Inertia page, set the application option.
+
+```csharp
+builder.Services.AddInertia(o => o.EncryptHistory = true);
+```
+
+For an app with public pages, apply it to a protected endpoint or route group instead.
+
+```csharp
+var account = app.MapGroup("/account")
+    .RequireAuthorization()
+    .WithInertiaHistoryEncryption();
+
+account.MapGet("/profile", () => Render("Account/Profile"));
+```
+
+MVC controllers and actions can use `[InertiaEncryptHistory]`. In any handler, `http.Inertia().EncryptHistory()` enables it for that response. Passing `false` overrides a global setting. A redirect does not carry this setting to its destination. Protect the endpoint that renders the page.
+
+## Clear history when signing out
+
+Use a [CSRF-protected POST](/docs/csrf-and-antiforgery) for logout. This example uses the default cookie scheme and `Microsoft.AspNetCore.Authentication`.
+
+```csharp
+app.MapPost("/logout", async (HttpContext http) =>
+{
+    await http.SignOutAsync();
+    http.Inertia().ClearHistory();
+    return Results.LocalRedirect("/login");
+});
+```
+
+Server sign-out ends the cookie session. `ClearHistory()` sets a flag in the [redirect state store](/docs/flash-data#where-state-is-kept). It survives redirects and is consumed by the next rendered page. The client then discards its previous key. The server state cookie holds the flag. The encrypted page and key stay in the browser.
+
+## What remains after logout
+
+Clearing the key leaves unencrypted entries and browser URLs intact. It cannot revoke another device’s credentials, remove content already visible in another tab, close live connections, or clear a browser HTTP cache. Keep sensitive data out of URLs and public caches. Recheck access after session changes and follow the [live revocation guidance](/docs/live-props#limits-proxies-and-authorization-changes).
+
+## Test Back and Forward
+
+1. Sign in, visit a protected page, then follow a link to another page.
+2. Sign out. Check `clearHistory` on the first rendered response after the redirect and confirm the following visit consumes no further flag.
+3. Go Back and Forward. Verify the app rechecks access before it displays protected data.
+4. Sign in as a different user, then repeat in a second tab. Test full browser navigation separately from Inertia visits.
+
+The [testing helpers](/docs/testing) expose `EncryptHistory` and `ClearHistory`. Browser tests verify that session storage and navigation actually behave as expected.

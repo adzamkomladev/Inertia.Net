@@ -13,7 +13,7 @@ Behind a load balancer or reverse proxy that terminates TLS, Kestrel sees plain 
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    // o.KnownProxies / o.KnownNetworks: list your proxy, or headers from anyone else are ignored
+    // o.KnownProxies / o.KnownIPNetworks: list your proxy, or headers from anyone else are ignored
 });
 
 app.UseForwardedHeaders();               // first

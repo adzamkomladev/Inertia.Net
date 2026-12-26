@@ -373,3 +373,5 @@ If the loader throws, Inertia.Net logs the exception and leaves the prop out of 
 - Without it the render fails with a `TimeoutException`, as for any loader exception.
 - It works on sequential and `Parallel()` loaders, on cache misses and on stale-while-revalidate refreshes.
 - A synchronous loader cannot be interrupted: it finishes before the timeout is checked.
+
+Table tracking skips command memoization for long SQL, quoted strings and comments. Dependency detection still runs. Parameterize queries to keep command templates reusable.

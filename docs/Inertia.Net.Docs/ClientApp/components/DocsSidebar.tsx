@@ -1,5 +1,6 @@
 import { Link, usePage } from '@inertiajs/react'
-import { useLayoutEffect, useRef } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { navigation } from '../lib/content'
 import { cn } from '../lib/utils'
 
@@ -7,6 +8,14 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const { url } = usePage()
   const path = url.split('?')[0].split('#')[0]
   const ref = useRef<HTMLElement>(null)
+
+  const securityId = useId()
+  const [collapsed, setCollapsed] = useState(false)
+  useLayoutEffect(() => {
+    if (navigation.find(section => section.title === 'Security')?.pages.some(page => page.url === path)) {
+      setCollapsed(false)
+    }
+  }, [path])
 
   // Keep the current page visible when the sidebar is taller than the viewport.
   useLayoutEffect(() => {
@@ -18,14 +27,31 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
     if (top < bounds.top || bottom > bounds.bottom) {
       scroller.scrollTop += top - bounds.top - bounds.height / 3
     }
-  }, [path])
+  }, [path, collapsed])
 
   return (
     <nav ref={ref} className="space-y-6 pb-10 text-sm" aria-label="Documentation">
       {navigation.map((section) => (
         <div key={section.title}>
-          <p className="mb-1.5 px-2.5 text-xs font-semibold text-foreground">{section.title}</p>
-          <ul className="space-y-px">
+          {section.title === 'Security' ? (
+            <button
+              type="button"
+              className="mb-1.5 flex w-full items-center justify-between rounded-md px-2.5 py-1 text-sm font-semibold text-foreground focus-visible:ring-2 focus-visible:ring-primary"
+              aria-expanded={!collapsed}
+              aria-controls={securityId}
+              onClick={() => setCollapsed(value => !value)}
+            >
+              Security
+              <ChevronDown aria-hidden="true" className={cn('size-4 text-muted-foreground', collapsed && '-rotate-90')} />
+            </button>
+          ) : (
+            <p className="mb-1.5 px-2.5 text-xs font-semibold text-foreground">{section.title}</p>
+          )}
+          <ul
+            id={section.title === 'Security' ? securityId : undefined}
+            hidden={section.title === 'Security' && collapsed}
+            className={cn('space-y-px', section.title === 'Security' && 'ml-2.5 border-l border-border pl-1.5')}
+          >
             {section.pages.map((page) => {
               const active = path === page.url
               return (

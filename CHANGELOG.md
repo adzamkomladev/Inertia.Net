@@ -7,6 +7,30 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.14.6] - 2026-12-26
+
+### Security
+
+- Bound held-prop headers, verify the base and row ranges before reconstructing values, and redact prop fingerprints in DevTools. Early requests are restricted to the same origin and reject redirects.
+- New auth starters give the demo account a stable ID, encrypt dashboard history and clear it after sign-out. New Node starters restrict environment inheritance.
+- Updated the optional QuickJS-NG build to 0.19.0. Bellard remains the default.
+
+### Added
+
+- `AllowEarlyFetch` filters deferred groups before a request is sent. The documentation has a Security section covering authentication, authorization, CSRF and browser history.
+- Generated URLs accept bigint for 64-bit IDs. QUERY bodies and per-method body and response types are generated. The testing package adds `ReloadQueryAsync` and `ReloadHeldAsync`.
+
+### Performance
+
+- Single edits and appends can skip the row index. Recent list retention charges estimated overhead and skips tiny values. Owned cached values reuse fingerprints. Presence reads reuse a read-only snapshot until membership changes.
+- EF Core avoids retaining long and ad hoc SQL for dependency detection.
+
+### Upgrading
+
+Update Inertia.Net packages together, replace copied `inertia-props.ts` files and rebuild client and SSR bundles. When `FetchDeferredPropsEarly` is on, pair it with `setupInertiaProps({ reuseEarly: true })`. Keep both off with request hooks, private headers or a custom HTTP client. Without the matching client setup speculative requests may be repeated. Apps using ordinary delivery need no changes.
+
+Review [the security guides](https://inertia-dotnet.temtem.dev/docs/authentication) for changes to apply to existing starters. The list budget can now evict entries earlier. Missing bases receive complete values.
+
 ## [1.14.5] - 2026-12-26
 
 ### Added

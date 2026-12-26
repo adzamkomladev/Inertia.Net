@@ -56,6 +56,8 @@ router.reload({ only: ['posts'], reset: ['posts'] })
 
 Merge metadata is skipped for paths in the reset list. On partial reloads, it is also skipped for paths the reload did not ask for.
 
+Reset a list when the active tenant, account or filter changes. Run the new query against the [authorized records](/docs/authorization#check-the-individual-order) for that visitor. A reset changes how the browser combines results.
+
 ## Match on a stable key
 
 `.MatchOn("id")` replaces an item with the same key instead of appending a duplicate. Use a stable, unique key from your data. Without a match key, incremental updates append every item again.

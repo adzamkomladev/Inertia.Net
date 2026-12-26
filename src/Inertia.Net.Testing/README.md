@@ -3,7 +3,7 @@
 Test helpers for [Inertia.Net](https://inertia-dotnet.temtem.dev/): Laravel-style fluent assertions over Inertia responses, for any test framework. It parses JSON responses and the first-visit HTML `<script data-page>`, and throws `InertiaAssertionException` when an assertion fails.
 
 ```sh
-dotnet add package Inertia.Net.Testing --version 1.14.5
+dotnet add package Inertia.Net.Testing --version 1.14.6
 ```
 
 ```csharp
@@ -125,3 +125,5 @@ visit.PageJsonAtMost(64 * 1024).PropJsonAtMost("users", 32 * 1024);
 ### Test live form validation
 
 Use the existing antiforgery setup, then mark the request with `WithPrecognition("items.0.email")`. Omit field names to validate the whole form. Use `response.AssertSuccessfulPrecognition()` for a 204 with the Precognition headers, or `await response.AssertPrecognitionErrorAsync("items.0.email")` for a validation error. Assert separately that the submit handler made no changes.
+
+Use `ReloadQueryAsync(client, () => new StringContent(json, Encoding.UTF8, "application/json"), "orders")` to send a fresh filter body. `ReloadHeldAsync(client, "rows")` returns the wire page for byte assertions and the reconstructed page for assertions and the next reload.

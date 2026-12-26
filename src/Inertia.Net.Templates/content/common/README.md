@@ -1,6 +1,6 @@
 # InertiaStarter
 
-An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.5 with an Inertia.js client (`^3.12.0` in `package.json`).
+An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.6 with an Inertia.js client (`^3.12.0` in `package.json`).
 
 ## Run it
 
@@ -42,6 +42,8 @@ The build script type-checks before it bundles. Three more scripts check the cli
 <!--#if (auth) -->
 ## Sign-in
 
+The demo ID belongs to one Development account. Use a unique, stable user ID in your application and authorize each resource. The dashboard encrypts browser history. The logout handler signs out and clears the Inertia history key. See the [security guides](https://inertia-dotnet.temtem.dev/docs/authentication).
+
 In Development you can sign in with `demo@example.com` and the password `password`. In any other environment (Production,
 Staging) the demo account is switched off and the login page hides the hint: replace `UserStore` in `Program.cs` with ASP.NET Core
 Identity or your user database before you publish.
@@ -51,7 +53,7 @@ Identity or your user database before you publish.
 ## Server-side rendering
 
 The first visit to a page is rendered on the server. In Development, Vite renders it while `dotnet watch` runs. The `build`
-script also writes `ssr/ssr.js`, a Node server. In other environments the app starts it (`o.Ssr.UseNodeProcess()`), restarts it
+script also writes `ssr/ssr.js`, a Node server. In other environments the app starts it with restricted environment inheritance (`o.Ssr.UseNodeProcess(n => n.InheritEnvironment = false)`), restarts it
 if it exits and stops it with the app, so Node.js and the production `node_modules` must be installed where the app runs. A failed
 render falls back to the client, and identical pages share a render for a minute (`o.Ssr.Cache.Duration`). To run the server
 yourself, start the `ssr` script and replace `o.Ssr.UseNodeProcess()` with `o.Ssr.Mode = SsrMode.Preferred`.

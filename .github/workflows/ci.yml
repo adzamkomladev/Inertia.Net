@@ -289,6 +289,7 @@ jobs:
           bun install --frozen-lockfile
           bun audit --audit-level=high
           bun run build
+          git diff --exit-code -- ClientApp/lib/generated-nav.json ClientApp/lib/generated-search.json wwwroot/llms.txt wwwroot/llms-full.txt
 
   # dotnet new inertia options (--ssr, --live, --aot): create the app, regenerate its types, build the server and the client.
   template-options:

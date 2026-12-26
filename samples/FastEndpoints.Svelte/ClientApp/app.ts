@@ -2,7 +2,7 @@ import { createInertiaApp } from '@inertiajs/svelte'
 import { setupInertiaProps } from './lib/inertia-props'
 import { live } from './lib/live'
 
-setupInertiaProps() // for SkipUnchanged(), SendChangedRows() and o.FetchDeferredPropsEarly
+setupInertiaProps({ reuseEarly: true }) // for SkipUnchanged(), SendChangedRows() and o.FetchDeferredPropsEarly
 
 // @inertiajs/vite injects the page resolver (ClientApp/pages/**) and hydrates when the page was server-rendered.
 createInertiaApp({

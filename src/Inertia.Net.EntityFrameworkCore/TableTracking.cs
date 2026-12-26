@@ -60,14 +60,25 @@ internal sealed partial class TableInterceptor(IInertiaCache cache) : DbCommandI
     {
         private readonly (string Name, string Tag)[] _tables = [.. model.GetRelationalModel().Tables.Select(t => t.Name).Distinct(StringComparer.OrdinalIgnoreCase)
             .Select(name => (name, InertiaCacheTags.Table(name)))];
+        private readonly Lock _admission = new();
         private readonly ConcurrentDictionary<string, string[]> _commands = new(StringComparer.Ordinal);
 
         /// <summary>The tags of the tables named in <paramref name="sql"/>; one named in a literal or a comment counts too, which only removes more.</summary>
-        public string[] Tags(string sql)
+        public string[] Tags(string sql, CommandSource source)
         {
-            if (_commands.TryGetValue(sql, out var tags)) return tags;
+            // Retain short, reusable templates only. Never skip detection on uncached commands.
+            var reusable = source is CommandSource.LinqQuery or CommandSource.SaveChanges
+                && sql.Length <= 4096 && !sql.Contains('\'') && !sql.Contains("--", StringComparison.Ordinal)
+                && !sql.Contains("/*", StringComparison.Ordinal);
+            if (reusable && _commands.TryGetValue(sql, out var tags)) return tags;
             tags = [.. _tables.Where(t => HasWord(sql, t.Name)).Select(t => t.Tag)];
-            if (_commands.Count < MaxCommands) _commands.TryAdd(sql, tags);
+            if (reusable)
+            {
+                lock (_admission)
+                {
+                    if (_commands.Count < MaxCommands) _commands.TryAdd(sql, tags);
+                }
+            }
             return tags;
         }
     }
@@ -110,7 +121,7 @@ internal sealed partial class TableInterceptor(IInertiaCache cache) : DbCommandI
         var writes = Writes(command, data.CommandSource);
         var reads = TableReads.Current.Value;
         if (!writes && reads is null) return;
-        var tags = Models.GetValue(context.Model, static model => new ModelTables(model)).Tags(command.CommandText);
+        var tags = Models.GetValue(context.Model, static model => new ModelTables(model)).Tags(command.CommandText, data.CommandSource);
         if (tags.Length == 0) return;
         reads?.Add(tags);
         if (!writes) return;

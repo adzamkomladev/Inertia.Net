@@ -6,7 +6,7 @@ export const routeConfig = { base: '' }
 
 export type Method = 'get' | 'post' | 'put' | 'patch' | 'delete' | 'query'
 export type RouteDefinition<M extends Method = Method> = { url: string; method: M; component?: string }
-type QueryScalar = string | number | boolean
+type QueryScalar = string | number | bigint | boolean
 export type RouteOptions = { query?: Record<string, QueryScalar | QueryScalar[] | null | undefined> }
 type Part = string | [name: string, optional: boolean, fallback: string | null, catchAll: boolean]
 
@@ -121,6 +121,12 @@ export const routes = {
 
 export interface RouteBodies {
   'todos.store': NewTodo
+}
+
+export interface RouteBodiesByMethod {
+  'todos.store': {
+    post: NewTodo
+  }
 }
 
 export interface NewTodo {

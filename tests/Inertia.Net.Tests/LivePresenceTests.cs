@@ -58,6 +58,9 @@ public sealed class LivePresenceTests
         var (sa, a, onA) = await InstanceAsync();
         await using var _1 = sa;
         a.Join(Room, "alice");
+        var snapshot = a.Members("room");
+        Assert.Same(snapshot, a.Members("room"));
+        Assert.Throws<NotSupportedException>(() => ((IList<string>)snapshot)[0] = "changed");
         a.Join(Room, "alice"); // a second tab
         a.Join(Room, null); // anonymous
         a.Join("private:room", "carol"); // not a presence channel

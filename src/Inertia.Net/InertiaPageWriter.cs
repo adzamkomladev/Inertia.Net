@@ -273,7 +273,12 @@ internal sealed partial class InertiaPageWriter : IDisposable
             if (Options.FetchDeferredPropsEarly && !request.IsInertia && HttpMethods.IsGet(httpContext.Request.Method)
                 && propsWriter.DeferredGroups() is { } groups)
             {
-                httpContext.Inertia().EarlyFetch = new EarlyFetch(component, version, groups);
+                if (Options.AllowEarlyFetch is { } allow)
+                {
+                    for (var i = groups.Count - 1; i >= 0; i--)
+                        if (!allow(httpContext, groups[i])) groups.RemoveAt(i);
+                }
+                if (groups.Count > 0) httpContext.Inertia().EarlyFetch = new EarlyFetch(component, version, groups, propsWriter.EarlyOnceKeys);
             }
 
             if (PreserveBigIntegers)
@@ -344,7 +349,7 @@ internal sealed partial class InertiaPageWriter : IDisposable
     private SentLists? _sentLists;
 
     /// <summary>The lists sent lately, for <see cref="InertiaProp.SendChangedRows"/>; made by the first prop that uses it.</summary>
-    internal SentLists SentLists => _sentLists ?? Interlocked.CompareExchange(ref _sentLists, new SentLists(Options.Props.ChangedRowsMaxBytes, TimeProvider), null) ?? _sentLists;
+    internal SentLists SentLists => _sentLists ?? Interlocked.CompareExchange(ref _sentLists, new SentLists(Options.Props.ChangedRowsMaxBytes, TimeProvider, Metrics), null) ?? _sentLists;
 
     public void Dispose() => _sentLists?.Dispose();
 

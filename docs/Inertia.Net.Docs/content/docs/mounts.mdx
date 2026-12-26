@@ -122,3 +122,5 @@ public static IApplicationBuilder MapDashboard(this IApplicationBuilder app, str
 ```
 
 Mounts are adapter configuration. The Inertia protocol on the wire does not change.
+
+Each mount has a separate [changed-row budget](/docs/smaller-reloads#bounds-and-recovery). Count them all when sizing an instance.

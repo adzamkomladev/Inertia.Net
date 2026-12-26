@@ -78,6 +78,8 @@ defineProps<{ posts: { data: { id: number }[] } }>()
   </Tab>
 </Tabs>
 
+Apply ownership and tenant filters before ordering or paging. Repeat the check on every scroll request. When the scope changes, [reset the merge](/docs/merging-props#resetting-a-merge) so the first batch replaces the old list.
+
 ## Metadata
 
 `ScrollMetadata(PageName, PreviousPage, NextPage, CurrentPage)` is a record. Page values can be `int`, `long`, `string` or `null`. Cursor paging uses strings.

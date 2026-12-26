@@ -79,10 +79,18 @@ internal sealed partial class LivePresence(IServiceProvider services, ILogger<Li
         public Dictionary<string, HashSet<string>> Channels { get; } = new(StringComparer.Ordinal);
     }
 
+    private readonly Dictionary<string, IReadOnlyList<string>> _snapshots = new(StringComparer.Ordinal);
+
     public IReadOnlyList<string> Members(string channelName)
     {
         ArgumentException.ThrowIfNullOrEmpty(channelName);
-        lock (_gate) return Snapshot(channelName);
+        lock (_gate)
+        {
+            if (_snapshots.TryGetValue(channelName, out var members)) return members;
+            var snapshot = Snapshot(channelName);
+            if (snapshot.Length == 0) return Array.Empty<string>();
+            return _snapshots[channelName] = Array.AsReadOnly(snapshot);
+        }
     }
 
     private string[] Snapshot(string channel)
@@ -105,7 +113,11 @@ internal sealed partial class LivePresence(IServiceProvider services, ILogger<Li
             var known = users.TryGetValue(user, out var count);
             users[user] = count + 1;
             _leaving.Remove((channel, user));
-            if (!known) _unsent[(channel, user)] = true;
+            if (!known)
+            {
+                _snapshots.Remove(channel);
+                _unsent[(channel, user)] = true;
+            }
         }
     }
 
@@ -176,7 +188,11 @@ internal sealed partial class LivePresence(IServiceProvider services, ILogger<Li
         lock (_gate) _hello = _full = true;
     }
 
-    private void Changed(string channel) => _changed.TryAdd(channel, _time.GetTimestamp());
+    private void Changed(string channel)
+    {
+        _snapshots.Remove(channel);
+        _changed.TryAdd(channel, _time.GetTimestamp());
+    }
 
     /// <summary>One round of the loop; false when the other instances could not be told.</summary>
     internal async Task<bool> RunOnceAsync()
@@ -193,6 +209,7 @@ internal sealed partial class LivePresence(IServiceProvider services, ILogger<Li
                 _leaving.Remove(member); // allowed while enumerating
                 var users = _local[member.Channel];
                 users.Remove(member.User);
+                _snapshots.Remove(member.Channel);
                 if (users.Count == 0) _local.Remove(member.Channel);
                 _unsent[member] = false;
             }

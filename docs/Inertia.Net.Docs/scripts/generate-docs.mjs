@@ -12,6 +12,7 @@ const output = path.join(root, 'ClientApp', 'lib')
 const sectionOrder = [
   'Get started',
   'Essentials',
+  'Security',
   'Loading data',
   'Type safety',
   'Server-side rendering (SSR)',
@@ -93,6 +94,11 @@ for (const file of files) {
     throw new Error(`${path.relative(root, file)} must define title, section and a numeric order in frontmatter`)
   }
 
+  if (!sectionOrder.includes(frontmatter.section)) throw new Error('Unknown section in ' + slug)
+  if (frontmatter.section === 'Security' && pages.some(p => p.section === 'Security' && p.order === frontmatter.order)) {
+    throw new Error('Duplicate Security order in ' + slug)
+  }
+
   const page = {
     slug,
     url: `/docs/${slug}`,
@@ -116,6 +122,18 @@ for (const file of files) {
   })
 }
 
+// Check article links before emitting assets. Code samples can contain example URLs.
+for (const [slug, body] of sourceBySlug) {
+  const prose = body.replace(/```[\s\S]*?```/g, '')
+  for (const [, link] of prose.matchAll(/(?:\]\(|href=")(\/docs\/[^)"\s]+|#[^)"\s]+)/g)) {
+    const [path, fragment] = link.split('#')
+    const page = pages.find(p => p.slug === (path ? path.slice(6) : slug))
+    if (!page || (fragment && !page.headings.some(h => h.id === fragment))) {
+      throw new Error('Missing link in ' + slug + ' to ' + link)
+    }
+  }
+}
+
 pages.sort((a, b) => {
   const section = sectionOrder.indexOf(a.section) - sectionOrder.indexOf(b.section)
   return section || a.order - b.order || a.title.localeCompare(b.title)
@@ -127,7 +145,7 @@ await fs.writeFile(path.join(output, 'generated-search.json'), `${JSON.stringify
 
 // llms.txt (https://llmstxt.org) and the full plain-text docs for coding agents.
 const siteUrl = 'https://inertia-dotnet.temtem.dev'
-const summary = 'Inertia.Net 1.14.5 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.'
+const summary = 'Inertia.Net 1.14.6 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.'
 const llmsIndex = [
   '# Inertia.Net',
   '',

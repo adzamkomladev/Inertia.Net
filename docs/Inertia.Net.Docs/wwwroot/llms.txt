@@ -1,6 +1,6 @@
 # Inertia.Net
 
-> Inertia.Net 1.14.5 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
+> Inertia.Net 1.14.6 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
 
 Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt. Agent conventions: https://inertia-dotnet.temtem.dev/docs/ai-agents.
 
@@ -25,8 +25,14 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 - [Flash data](https://inertia-dotnet.temtem.dev/docs/flash-data): Carry a one-time message, toast or typed value across a redirect.
 - [Redirects and history](https://inertia-dotnet.temtem.dev/docs/redirects-and-history): Redirects, Back, Location, history encryption, clearing and URL fragments.
 - [Error pages](https://inertia-dotnet.temtem.dev/docs/error-pages): Render routing failures and unhandled exceptions as Inertia pages, with shared props and the original status.
-- [Authentication and rate limiting](https://inertia-dotnet.temtem.dev/docs/authentication): Redirect Inertia visits to the login page, send rate-limited forms back with a flash message, and start from the --auth template.
 - [Head tags](https://inertia-dotnet.temtem.dev/docs/head-tags): Set the page title, meta and link tags on the server, in the first HTML response and on every visit.
+
+## Security
+
+- [Authentication](https://inertia-dotnet.temtem.dev/docs/authentication): Redirect Inertia visits to the login page, send rate-limited forms back with a flash message, and start from the --auth template.
+- [Authorization](https://inertia-dotnet.temtem.dev/docs/authorization): Protect endpoints and individual orders with ASP.NET Core policies, then share abilities with the UI.
+- [CSRF Protection](https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery): Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.
+- [History Encryption](https://inertia-dotnet.temtem.dev/docs/history-encryption): Encrypt browser history for private pages and clear history on logout, including after a redirect.
 
 ## Loading data
 
@@ -61,7 +67,6 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 
 - [Vite](https://inertia-dotnet.temtem.dev/docs/vite-integration): Vite manifest tags, SPA and SSR preload timings, prefetching, the dev server, asset URLs and CSP nonces.
 - [Asset versioning](https://inertia-dotnet.temtem.dev/docs/asset-versioning): Tell the client when its JavaScript and CSS are stale, and reload once when they are.
-- [CSRF protection](https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery): Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.
 - [Deploying behind a proxy](https://inertia-dotnet.temtem.dev/docs/deploying): Forwarded headers, secure cookies, compression, asset caching and multi-instance state.
 - [Native AOT](https://inertia-dotnet.temtem.dev/docs/native-aot): Publish a Native AOT Inertia.Net app with source-generated JSON metadata.
 - [Performance](https://inertia-dotnet.temtem.dev/docs/performance): Memory, throughput and CPU with and without Inertia, plus measured tradeoffs for caching, prefetch, cursor paging and SSR renewal.

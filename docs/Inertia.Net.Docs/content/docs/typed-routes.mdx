@@ -151,3 +151,17 @@ app.MapGet("/orders/{id:int}", (int id) => Render("Orders/Show", new { id }))
 ```
 
 The client shows the destination while the GET is pending. Let the page render a loading state until its page-specific data arrives. Use an ordinary link for conditional destinations. If a component transformer is configured, use explicit metadata only when you can declare the final name for that route.
+
+## Long IDs and QUERY bodies
+
+A route with `{id:long}` accepts a `number` or `bigint`. Declare typed query values with `.WithInertiaQuery("after", typeof(long))`. The URL builder formats the integer directly. Converting a large ID through `Number` can round it.
+
+```ts
+import { routes, type RouteBodiesByMethod } from '../types/routes'
+
+const id = 9223372036854775807n
+const url = routes.order.url(id, { query: { after: id } })
+type Filter = RouteBodiesByMethod['search']['query']
+```
+
+Here `search` names a QUERY endpoint with a JSON body declared using `.Accepts<Search>("application/json")`. Use `RouteQueries` for URL fields. `RouteBodiesByMethod` and `RouteResponsesByMethod` describe declared contracts per HTTP method. Existing flat exports keep the first available contract. Prefer the method maps when verbs differ. Conflicting declarations for the same method produce a warning. URL formatting does not add bigint support to JSON body serializers. See [CSRF Protection](/docs/csrf-and-antiforgery) and [testing reloads](/docs/testing#testing-optimized-reloads).

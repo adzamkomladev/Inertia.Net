@@ -33,6 +33,21 @@ test('a failed early request falls back to the normal one', async ({ page }) => 
   await expect(page.getByTestId('early-stats')).toHaveText('3')
 })
 
+test('an early response for a different page is discarded', async ({ page }) => {
+  const requests: string[] = []
+  await page.route('**/__e2e/props', async route => {
+    const request = route.request()
+    if (request.headers()['x-inertia-partial-data'] !== 'stats') return route.continue()
+    requests.push(request.resourceType())
+    if (request.resourceType() !== 'fetch') return route.continue()
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), component: 'Other', props: { stats: null } } })
+  })
+  await page.goto('/__e2e/props')
+  await expect(page.getByTestId('early-stats')).toHaveText('3')
+  expect(requests).toEqual(['fetch', 'xhr'])
+})
+
 test('reloads send nothing for an unchanged list and only the new rows of a changed one', async ({ page }) => {
   await page.goto('/__e2e/props')
   await expect(page.getByTestId('early-stats')).toHaveText('3')
@@ -89,4 +104,56 @@ test('a tab from before a deploy keeps receiving reloads', async ({ page }) => {
   await addPosts(page, 1)
   expect((await reloadRows(page)).status()).toBe(200)
   await expect(page.getByTestId('held-row')).toHaveCount(16)
+})
+
+test('a mismatched base recovers with one ordinary GET', async ({ page }) => {
+  await page.goto('/__e2e/props')
+  await expect(page.getByTestId('early-stats')).toHaveText('3')
+  await reloadRows(page)
+  await addPosts(page, 1)
+  const sent: (string | undefined)[] = []
+  await page.route('**/__e2e/props', async route => {
+    sent.push(route.request().headers()['x-inertia-held-props'])
+    if (sent.length > 1) return route.continue()
+    const response = await route.fetch()
+    await route.fulfill({ response, headers: { ...response.headers(), 'x-inertia-prop-tags': 'rows=aaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbb' } })
+  })
+  await page.getByTestId('reload-rows').click()
+  await expect(page.getByTestId('held-row')).toHaveCount(16)
+  expect(sent).toEqual([expect.stringMatching(/^rows=/), undefined])
+})
+
+test('QUERY retains the latest filter for deferred and partial visits', async ({ page }) => {
+  test.skip(process.env.SAMPLE !== 'react', 'React search example')
+  await page.goto('/users')
+  for (const [name, match] of [['Ada', 'Ada Lovelace'], ['Grace', 'Grace Hopper']]) {
+    await page.getByLabel('Filter users').fill(name)
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    await expect(page.getByTestId('match')).toHaveText(match)
+    await expect(page.getByTestId('matches-count')).toHaveText('1')
+    const sent = page.waitForRequest(r => r.headers()['x-inertia-partial-data'] === 'matches')
+    await page.getByRole('button', { name: 'Refresh results' }).click()
+    expect((await sent).method()).toBe('QUERY')
+    expect((await sent).postDataJSON()).toEqual({ name })
+  }
+  await page.reload()
+  await expect(page).toHaveURL(/\/users$/)
+})
+
+test('deleting a user invalidates the prefetched Users list', async ({ page }) => {
+  test.skip(process.env.SAMPLE !== 'react', 'React cache tags example')
+  await page.goto('/')
+  const link = page.getByTestId('nav-users')
+  const prefetch = page.waitForResponse(r => r.url().endsWith('/users') && r.request().headers().purpose === 'prefetch')
+  await link.hover()
+  expect((await prefetch).status()).toBe(200)
+  await link.click()
+  await expect(page.getByTestId('user-row')).toHaveCount(3)
+  await page.getByTestId('delete-user-1').click()
+  await expect(page.getByTestId('flash')).toHaveText('User deleted')
+  await page.getByTestId('nav-home').click()
+  await expect(page).toHaveURL(/\/$/)
+  await page.getByTestId('nav-users').click()
+  await expect(page.getByTestId('user-row')).toHaveCount(2)
+  await expect(page.getByTestId('delete-user-1')).toHaveCount(0)
 })
