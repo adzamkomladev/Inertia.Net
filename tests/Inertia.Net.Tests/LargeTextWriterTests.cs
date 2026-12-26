@@ -58,6 +58,20 @@ public sealed class LargeTextWriterTests
     }
 
     [Fact]
+    public async Task Segmentation_accepts_a_distinct_instance_of_the_builtin_string_converter()
+    {
+        // Model concurrent first use of JsonMetadataServices without relying on thread timing.
+        var builtin = System.Text.Json.Serialization.Metadata.JsonMetadataServices.StringConverter;
+        var other = (JsonConverter<string>)Activator.CreateInstance(builtin.GetType(), nonPublic: true)!;
+        var harness = new Harness(o => o.SegmentLargeStrings = true, configureServices: services =>
+            services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(other)));
+        var owner = harness.Services.GetRequiredService<InertiaPageWriter>();
+        var props = new InertiaProps { ["text"] = new string('a', 512 * 1024) };
+        using var page = await owner.WritePageAsync(harness.Context(), "Text", props, default, htmlSafe: false);
+        Assert.False(page.RequestedSpaceBeyondPool);
+    }
+
+    [Fact]
     public async Task Large_strings_keep_the_registered_string_converter()
     {
         var harness = new Harness(o => o.SegmentLargeStrings = true, configureServices: services => services.ConfigureHttpJsonOptions(o =>

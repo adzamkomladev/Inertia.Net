@@ -113,6 +113,8 @@ The same type works for `except` and `reset`. It uses page and shared JSON names
 
 Inertia.Net infers shared props from the values passed to `o.Share(...)`. Dot keys nest. A factory is typed by what it returns. For example, `o.Share("user", ctx => new UserDto(...))` gives `user: UserDto`. A factory cast to `Func<HttpContext, object?>` is `unknown`. Shares added per request (middleware, `HttpContext.Inertia().Share(...)`) are not known at startup. Type them with `o.TypeScript.SharedProps<T>()`, which replaces the inference with an explicit type. The `InertiaConfig` augmentation types `usePage().props` and `flash`.
 
+Keep the shared contract small and explicit. For example, `public sealed record Viewer(string DisplayName);` only sends a name when used in place of a full identity. Add [policy results](/docs/authorization#share-abilities-with-the-ui) for controls the user can see. For 64-bit path parameters and method-specific request bodies, see [typed routes](/docs/typed-routes#long-ids-and-query-bodies).
+
 ## Flash data
 
 `FlashData<T>()` types the whole flash object, not one entry. Each property of `T` is a flash key. To type

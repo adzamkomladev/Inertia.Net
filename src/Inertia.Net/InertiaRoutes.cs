@@ -32,7 +32,7 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
     private readonly IRouteBodySource[] _sources = [.. bodySources ?? [], .. Registered.Values];
 
     /// <summary>Top-level names the file declares, kept free for the request-body types.</summary>
-    internal static readonly string[] ReservedNames = ["routeConfig", "Method", "RouteDefinition", "QueryScalar", "RouteOptions", "Part", "build", "routes", "RouteBodies", "RouteResponses", "RouteQueries", "liveEvents"];
+    internal static readonly string[] ReservedNames = ["routeConfig", "Method", "RouteDefinition", "QueryScalar", "RouteOptions", "Part", "build", "routes", "RouteBodies", "RouteResponses", "RouteQueries", "RouteBodiesByMethod", "RouteResponsesByMethod", "liveEvents"];
 
     private static readonly string[] ClientMethods = ["get", "post", "put", "patch", "delete", "query"];
 
@@ -85,6 +85,8 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
             var queries = endpoint.Metadata.GetOrderedMetadata<InertiaRouteQuery>()
                 .GroupBy(q => q.Name, StringComparer.Ordinal).Select(group => group.Last())
                 .OrderBy(q => q.Name, StringComparer.Ordinal).ToArray();
+            var body = methods.Any(CarriesBody) ? BodyType(endpoint) : null;
+            var responses = types is null ? [] : ResponseTypes(endpoint);
             if (routes.TryGetValue(name, out var existing))
             {
                 if (existing.Pattern.Template != pattern.Template)
@@ -99,18 +101,20 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
                 }
 
                 existing.AddQueries(methods, queries);
+                existing.AddContracts(methods, body, responses, Warnings);
                 existing.Methods.AddRange(methods.Where(m => !existing.Methods.Contains(m)));
                 continue;
             }
 
-            // Only these methods carry a body the client sends as form data; GET/DELETE request DTOs are bound from the route and query.
+            // Keep the original flat aliases for existing consumers. GET/DELETE request DTOs are bound from the route and query.
             routes[name] = new Route(name, pattern, methods)
             {
                 Component = component,
-                Body = methods.Any(m => m is "post" or "put" or "patch") ? BodyType(endpoint) : null,
-                Responses = types is null ? [] : ResponseTypes(endpoint),
+                Body = body,
+                Responses = responses,
             };
             routes[name].AddQueries(methods, queries);
+            routes[name].AddContracts(methods, body, responses, Warnings);
         }
 
         var text = new StringBuilder();
@@ -201,6 +205,35 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
             }
 
             text.Append("}\n");
+        }
+
+        if (types is not null)
+        {
+            WriteContracts("RouteBodiesByMethod", true);
+            WriteContracts("RouteResponsesByMethod", false);
+        }
+
+        void WriteContracts(string name, bool bodies)
+        {
+            var started = false;
+            foreach (var route in routes.Values)
+            {
+                var wrote = false;
+                foreach (var (method, contract) in route.Contracts)
+                {
+                    var fields = bodies ? contract.Body is null ? [] : new[] { contract.Body } : contract.Responses;
+                    if (fields.Length == 0) continue;
+                    if (!started) text.Append("\nexport interface ").Append(name).Append(" {\n");
+                    if (!wrote) text.Append("  ").Append(Quote(route.Name)).Append(": {\n");
+                    started = wrote = true;
+                    text.Append("    ").Append(method).Append(": ")
+                        .Append(string.Join(" | ", fields.Select(t => types!.Reference(t)).Distinct(StringComparer.Ordinal))).Append('\n');
+                }
+
+                if (wrote) text.Append("  }\n");
+            }
+
+            if (started) text.Append("}\n");
         }
 
         if (types?.Declarations() is { Length: > 0 } declarations)
@@ -385,9 +418,12 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
         return new Pattern("[" + string.Join(", ", segments) + "]", template.Length == 0 ? "/" : template.ToString(), parameters);
     }
 
+    private static bool CarriesBody(string method) => method is "post" or "put" or "patch" or "query";
+
     private static string Type(RoutePatternParameterPart parameter)
     {
         var names = parameter.ParameterPolicies.Select(p => p.Content is { } content ? content.Split('(')[0].ToLowerInvariant() : null).ToList();
+        if (names.Contains("long")) return "number | bigint";
         if (names.Any(n => n is "int" or "long" or "decimal" or "double" or "float" or "min" or "max" or "range"))
         {
             return "number";
@@ -427,9 +463,29 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
 
         public string? Identifier { get; set; }
 
-        public Type? Body { get; init; }
+        public Dictionary<string, (Type? Body, Type[] Responses)> Contracts { get; } = new(StringComparer.Ordinal);
 
-        public Type[] Responses { get; init; } = [];
+        public void AddContracts(List<string> verbs, Type? body, Type[] responses, List<string> warnings)
+        {
+            foreach (var method in verbs)
+            {
+                var input = CarriesBody(method) ? body : null;
+                if (Contracts.TryGetValue(method, out var other) && (other.Body != input || !other.Responses.SequenceEqual(responses)))
+                {
+                    warnings.Add($"route '{Name}' has conflicting {method} contracts. The ambiguous method is omitted.");
+                    Contracts[method] = (null, []);
+                    continue;
+                }
+
+                Contracts[method] = (input, responses);
+                Body ??= input;
+                if (Responses.Length == 0) Responses = responses;
+            }
+        }
+
+        public Type? Body { get; set; }
+
+        public Type[] Responses { get; set; } = [];
 
         public string? Component { get; set; }
 
@@ -465,7 +521,7 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
 
         export type Method = 'get' | 'post' | 'put' | 'patch' | 'delete' | 'query'
         export type RouteDefinition<M extends Method = Method> = { url: string; method: M; component?: string }
-        type QueryScalar = string | number | boolean
+        type QueryScalar = string | number | bigint | boolean
         export type RouteOptions = { query?: Record<string, QueryScalar | QueryScalar[] | null | undefined> }
         type Part = string | [name: string, optional: boolean, fallback: string | null, catchAll: boolean]
 

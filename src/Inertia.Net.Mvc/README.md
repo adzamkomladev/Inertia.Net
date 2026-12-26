@@ -1,10 +1,10 @@
 # Inertia.Net.Mvc
 
-MVC integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.5 on .NET 10 and .NET 11 with Inertia.js 3.12.0. Install it next to `Inertia.Net`:
+MVC integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.6 on .NET 10 and .NET 11 with Inertia.js 3.12.0. Install it next to `Inertia.Net`:
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.5
-dotnet add package Inertia.Net.Mvc --version 1.14.5
+dotnet add package Inertia.Net --version 1.14.6
+dotnet add package Inertia.Net.Mvc --version 1.14.6
 ```
 
 ```csharp

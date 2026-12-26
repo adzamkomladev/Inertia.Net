@@ -264,3 +264,22 @@ using var next = await page.VisitWithOncePropsAsync(client, "/another-page");
 ```
 
 Use the same cookie-enabled client. The helper sends the page's asset version and only once keys whose values are present and unexpired. Pass a `TimeProvider` to test expiry deterministically; deferred metadata without a delivered value does not count.
+
+## Testing optimized reloads
+
+```csharp
+var (first, current) = await page.ReloadHeldAsync(client, "rows");
+var (wire, restored) = await current.ReloadHeldAsync(client, "rows");
+Assert.False(wire.HasProp("rows")); // unchanged
+Assert.True(restored.HasProp("rows"));
+Assert.True(wire.PageJsonBytes < first.PageJsonBytes);
+```
+
+For an opt-in `SendChangedRows()` prop, use the restored result as the next base. Keep the wire result for size and shape assertions. For filtered reloads supply a fresh JSON body each time.
+
+```csharp
+var results = await page.ReloadQueryAsync(client,
+    () => new StringContent("""{"name":"Book"}""", System.Text.Encoding.UTF8, "application/json"), "orders");
+```
+
+Configure antiforgery on the client and repeat the [access checks](/docs/authorization#verify-the-boundary) for each policy. Check `EncryptHistory` and `ClearHistory` before testing browser navigation.

@@ -263,6 +263,8 @@ o.Ssr.UseNodeProcess(n =>
 
 ### Keep secrets out of the renderer
 
+New 1.14.6 Node starters set `InheritEnvironment = false`. Existing apps retain their setting. Allow only the runtime variables your bundle needs and test startup, restart and timeouts in production mode. Treat the bundle as trusted code.
+
 By default the process gets all of the app's environment variables, connection strings included, and every npm package in the SSR bundle can read them. Turn that off and pass only what the bundle needs:
 
 ```csharp

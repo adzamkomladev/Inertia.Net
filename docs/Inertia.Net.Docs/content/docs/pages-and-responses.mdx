@@ -210,3 +210,5 @@ builder.Services.AddInertia(o => o.UrlResolver = ctx => ctx.Request.GetEncodedUr
 ```
 
 `Back()` and the Vite asset URLs also respect the path base.
+
+Check [resource access](/docs/authorization) before rendering. Exclude sensitive fields from page props, even when the component hides them.

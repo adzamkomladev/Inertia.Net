@@ -5,9 +5,15 @@ section: Get started
 order: 8
 ---
 
-**Inertia.Net 1.14.5** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
+**Inertia.Net 1.14.6** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
 
 Starting a new app? Follow the [first 10 minutes](/docs/first-10-minutes). Adding Inertia to an existing app? Choose the [server packages](/docs/installation), follow the [quick start](/docs/quick-start) and connect [your client](/docs/client-setup).
+
+## What's new in Inertia.Net 1.14.6
+
+- [Typed routes](/docs/typed-routes#long-ids-and-query-bodies) preserve large identifiers and expose request and response types by method.
+- [Smaller reloads](/docs/smaller-reloads#bounds-and-recovery) bound retained lists and browser state. Review the early fetch setup when upgrading.
+- [Test reloads](/docs/testing#testing-optimized-reloads) with held values and QUERY bodies.
 
 ## What's new in Inertia.Net 1.14.5
 
@@ -76,3 +82,7 @@ The browser can draw the entire page. A normal Inertia link visit still requests
 - **Verification:** [DevTools](/docs/devtools), [response and payload assertions](/docs/testing), [troubleshooting](/docs/troubleshooting) and the [configuration reference](/docs/configuration).
 - **Hosting:** [Native AOT](/docs/native-aot), [proxies, compression and output caching](/docs/deploying), [Redis](/docs/redis) or [PostgreSQL](/docs/postgres-cache). [Choose a cache layer](/docs/performance#choose-a-cache-layer) by the work you need to avoid.
 - **Examples:** [Why Inertia?](/docs/why-inertia), the [Kitchen Sink walkthrough](/docs/kitchen-sink), the [Forget Me Not tutorial](/docs/forget-me-not), [framework benchmarks](/docs/framework-comparison) and [documentation for coding agents](/docs/ai-agents).
+
+## Secure your app
+
+Start with `dotnet new inertia --auth`. Test a signed-out visit and a form submission with an expired token. Follow [Authentication](/docs/authentication), [Authorization](/docs/authorization), [CSRF Protection](/docs/csrf-and-antiforgery) and [History Encryption](/docs/history-encryption).

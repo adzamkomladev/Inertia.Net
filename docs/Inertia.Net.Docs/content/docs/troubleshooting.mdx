@@ -178,3 +178,14 @@ Compare the public URL and query order, origin, mount, page JSON, asset version 
 ## A cached prop loader runs every request
 
 Check that the key and duration are stable and the cache store works. Dot-key props support caching. Include every user or tenant dependency in the cache key. A stale refresh needs its own scope and may be dropped when the background queue is full. See [Props](/docs/props#cached-props).
+
+## Sign-in and access
+
+| Status | Check |
+|---|---|
+| 401 | [Cookie events and the login challenge](/docs/authentication#cookie-sign-in) |
+| 403 | [Resource policy, tenant and user](/docs/authorization) |
+| 419 | [Antiforgery token and shared key ring](/docs/csrf-and-antiforgery#troubleshooting-419) |
+| 429 | [Submission and validation limits](/docs/authentication#rate-limiting) |
+
+If a protected page reappears after sign-out, [check the history flags](/docs/history-encryption).

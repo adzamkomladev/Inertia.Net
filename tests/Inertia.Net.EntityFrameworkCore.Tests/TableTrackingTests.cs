@@ -118,6 +118,7 @@ public sealed class TableTrackingTests : IAsyncLifetime
     [InlineData("update")]
     [InlineData("delete")]
     [InlineData("sql")]
+    [InlineData("longSql")]
     [InlineData("returning")]
     [InlineData("transaction")]
     [InlineData("ambient")]
@@ -134,6 +135,9 @@ public sealed class TableTrackingTests : IAsyncLifetime
                 case "save-sync": db.Add(new Order()); db.SaveChanges(); break;
                 case "update": await db.Orders.ExecuteUpdateAsync(s => s.SetProperty(o => o.Name, "x"), Ct); break;
                 case "delete": await db.Orders.ExecuteDeleteAsync(Ct); break;
+                case "longSql":
+                    await db.Database.ExecuteSqlRawAsync("""UPDATE "Orders" SET "Name" = 'y'""".PadRight(5000), Ct);
+                    break;
                 case "sql": await db.Database.ExecuteSqlRawAsync("""UPDATE "Orders" SET "Name" = 'y'""", Ct); break;
                 case "returning": await db.Orders.FromSqlRaw("""UPDATE "Orders" SET "Name" = 'z' RETURNING *""").AsNoTracking().ToListAsync(Ct); break;
                 case "transaction":
@@ -156,7 +160,7 @@ public sealed class TableTrackingTests : IAsyncLifetime
                     break;
             }
         });
-        var expected = kind switch { "delete" => 0, "update" or "sql" or "returning" => 1, _ => 2 };
+        var expected = kind switch { "delete" => 0, "update" or "sql" or "longSql" or "returning" => 1, _ => 2 };
         Assert.Equal(expected, (int?)await CountAsync(kind));
         Assert.Equal(1, _loads);
     }

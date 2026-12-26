@@ -1,6 +1,6 @@
 # Inertia.Net documentation
 
-> Inertia.Net 1.14.5 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
+> Inertia.Net 1.14.6 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
 
 ---
 
@@ -104,7 +104,7 @@ Your .NET app still handles the request. The adapter adds the protocol middlewar
 | Razor root view | no (`app.html` template) | optional (tag helpers) | no (`app.html` template) |
 | Native AOT | yes | no (MVC itself is not AOT) | yes (with the FastEndpoints source generator) |
 
-These guides use **Inertia.Net 1.14.5** with **Inertia.js 3.12.0**. Choose `@inertiajs/react`, `@inertiajs/vue3` or `@inertiajs/svelte`. [Live props](/docs/features#what-changed-in-inertiajs-311) require 3.11.0 or later. Inertia.Net does not support v2 clients.
+These guides use **Inertia.Net 1.14.6** with **Inertia.js 3.12.0**. Choose `@inertiajs/react`, `@inertiajs/vue3` or `@inertiajs/svelte`. [Live props](/docs/features#what-changed-in-inertiajs-311) require 3.11.0 or later. Inertia.Net does not support v2 clients.
 
 ## This documentation site
 
@@ -127,6 +127,10 @@ Use the starter template: `dotnet new install Inertia.Net.Templates`, then `dotn
 - [Install the packages](/docs/installation) in an existing app.
 - [Follow the quick start](/docs/quick-start) for a minimal end-to-end setup.
 - [Read the props reference](/docs/props) when you are ready to model page data.
+
+## Secure your app
+
+Start with `dotnet new inertia --auth`. Test a signed-out visit and a form submission with an expired token. Follow [Authentication](/docs/authentication), [Authorization](/docs/authorization), [CSRF Protection](/docs/csrf-and-antiforgery) and [History Encryption](/docs/history-encryption).
 
 ---
 
@@ -322,7 +326,7 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.
 Run these commands in the folder where you want to create `MyApp`.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.5
+dotnet new install Inertia.Net.Templates@1.14.6
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -442,6 +446,10 @@ const submit = () => form.submit(routes.todos.store(), { onSuccess: () => form.r
 - [Test a form submission](/docs/testing#testing-a-form-with-antiforgery) to check the validation error in a .NET test.
 - [Add Inertia to an existing ASP.NET Core app](/docs/quick-start) to bring the same workflow to your own project.
 
+## Secure your app
+
+Start with `dotnet new inertia --auth`. Test a signed-out visit and a form submission with an expired token. Follow [Authentication](/docs/authentication), [Authorization](/docs/authorization), [CSRF Protection](/docs/csrf-and-antiforgery) and [History Encryption](/docs/history-encryption).
+
 ---
 
 # Installation
@@ -452,9 +460,17 @@ URL: https://inertia-dotnet.temtem.dev/docs/installation
 
 Starting a new project? [Create a working React, Vue or Svelte app](/docs/first-10-minutes) with the templates. For an existing app, install `Inertia.Net` in the web project and follow the [quick start](/docs/quick-start). Minimal APIs are included.
 
+## Upgrading to 1.14.6
+
+Update all Inertia.Net packages together and regenerate [typed routes](/docs/typed-routes). The existing flat contracts remain available. When methods share a name, select the method-specific request and response types.
+
+1. If your app uses [smaller reloads](/docs/smaller-reloads), replace your copied `inertia-props.ts`. Deploy the server and client together when possible. Keep `FetchDeferredPropsEarly` off during a mixed rollout. Enable it with `setupInertiaProps({ reuseEarly: true })` only when the default client and the early request produce equivalent results. Rebuild your browser and SSR bundles.
+2. Watch list retention during rollout. The per-mount budget now includes key and entry overhead. When a base expires or a tag cannot fit, the affected value travels in full. You can remove `SendChangedRows()` or `SkipUnchanged()` on individual props to compare ordinary responses.
+3. Review the [auth starter](/docs/authentication), [logout flow](/docs/history-encryption) and [Node environment](/docs/ssr-node#keep-secrets-out-of-the-renderer). Installing the templates does not edit existing projects.
+
 ## Upgrading to 1.14.5
 
-Nothing changes until you turn it on. Update all Inertia.Net packages together, then pick what your app needs:
+If you skipped this release, the following options are available.
 
 - **Tabs opened before a deploy:** [`o.AnswerReloadsFromOldVersions = true`](/docs/asset-versioning#keep-old-tabs-updating) keeps their polls and live props working. New starters set it.
 - **Smaller reloads:** [`.SkipUnchanged()` and `.SendChangedRows()`](/docs/smaller-reloads) need the new `inertia-props.ts` client file.
@@ -508,22 +524,22 @@ See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANG
 Run only the commands you need. Install the testing helpers in the test project and Aspire hosting in the AppHost. Install the other libraries in the web project.
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.5
-dotnet add package Inertia.Net.Mvc --version 1.14.5            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.14.5  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.5 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.14.5        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.5   # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.14.5        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.14.5          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.14.5       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.14.5        # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.5    # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.14.5        # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.5 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.14.6
+dotnet add package Inertia.Net.Mvc --version 1.14.6            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.14.6  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.6 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.14.6        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.14.6   # live props over SignalR
+dotnet add package Inertia.Net.Live.Sse --version 1.14.6        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.14.6          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.14.6       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.14.6        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.6    # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.14.6        # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.6 # in a .NET Aspire AppHost
 ```
 
-Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.14.5** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
+Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.14.6** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
 
 ## Requirements
 
@@ -572,7 +588,7 @@ Two packages depend on different versions of other libraries depending on your t
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.5
+dotnet new install Inertia.Net.Templates@1.14.6
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```
@@ -657,7 +673,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/client-setup
 
 > Configure Vite and the React, Vue or Svelte client for an Inertia.Net app.
 
-The [starter templates](/docs/first-10-minutes) include the client and Vite configuration. This guide pairs **Inertia.Net 1.14.5** with **Inertia.js 3.12.0**. Choose one framework. Its package brings in `@inertiajs/core` for you.
+The [starter templates](/docs/first-10-minutes) include the client and Vite configuration. This guide pairs **Inertia.Net 1.14.6** with **Inertia.js 3.12.0**. Choose one framework. Its package brings in `@inertiajs/core` for you.
 
 **Upgrading an existing v3 app?** Update your framework package and, if installed, `@inertiajs/vite` together. For example, run `npm install @inertiajs/react@^3.12.0` and `npm install -D @inertiajs/vite@^3.12.0` for React with the plugin. Check the resolved versions with `npm ls @inertiajs/react @inertiajs/core @inertiajs/vite`. Commit the lockfile and rebuild browser and SSR assets together. [Live props](/docs/live-props) require 3.11.0 or later.
 
@@ -1155,6 +1171,10 @@ export default defineConfig({
 
 Keep the SSR listener on the loopback address (`127.0.0.1`). The renderer trusts its output and has no authentication. The [Node.js and Bun guide](/docs/ssr-node) covers the full setup.
 
+## Secure your app
+
+Start with `dotnet new inertia --auth`. Test a signed-out visit and a form submission with an expired token. Follow [Authentication](/docs/authentication), [Authorization](/docs/authorization), [CSRF Protection](/docs/csrf-and-antiforgery) and [History Encryption](/docs/history-encryption).
+
 ---
 
 # Quick start
@@ -1168,11 +1188,11 @@ Use this guide to add Inertia to an existing ASP.NET Core app. To create a new a
 Run these commands from the folder of your existing server project. Every app needs the core package:
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.5
+dotnet add package Inertia.Net --version 1.14.6
 ```
 
 For MVC, also install `Inertia.Net.Mvc`. For FastEndpoints, install `Inertia.Net.FastEndpoints`.
-Use version `1.14.5` for each. You also need Node.js and Vite to build the client. See
+Use version `1.14.6` for each. You also need Node.js and Vite to build the client. See
 [installation](/docs/installation) for all packages, or [client setup](/docs/client-setup) for the frontend files.
 
 The **root template** is your HTML shell. A **page component** is the React, Vue or Svelte file that renders a screen.
@@ -1470,7 +1490,7 @@ The main thing an agent needs is to know the conventions. This page gives you th
 
 ## Choose the right reference
 
-Use the [guide index](/llms.txt) to pick individual pages or the [full text](/llms-full.txt) for offline reference. These exports cover Inertia.Net 1.14.5 and Inertia.js 3.12.0. Check the project's NuGet and client versions before suggesting a newer API.
+Use the [guide index](/llms.txt) to pick individual pages or the [full text](/llms-full.txt) for offline reference. These exports cover Inertia.Net 1.14.6 and Inertia.js 3.12.0. Check the project's NuGet and client versions before suggesting a newer API.
 
 - **Building an app?** Start with [First 10 minutes](/docs/first-10-minutes), then read the guide for the feature you need.
 - **Changing the adapter?** Read the repository's `AGENTS.md`, `docs/protocol.md`, and the README's **For AI agents** section.
@@ -1625,9 +1645,15 @@ URL: https://inertia-dotnet.temtem.dev/docs/features
 
 > Find the right Inertia.Net feature for a page, a form, a slow query, a live dashboard or a public site.
 
-**Inertia.Net 1.14.5** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
+**Inertia.Net 1.14.6** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
 
 Starting a new app? Follow the [first 10 minutes](/docs/first-10-minutes). Adding Inertia to an existing app? Choose the [server packages](/docs/installation), follow the [quick start](/docs/quick-start) and connect [your client](/docs/client-setup).
+
+## What's new in Inertia.Net 1.14.6
+
+- [Typed routes](/docs/typed-routes#long-ids-and-query-bodies) preserve large identifiers and expose request and response types by method.
+- [Smaller reloads](/docs/smaller-reloads#bounds-and-recovery) bound retained lists and browser state. Review the early fetch setup when upgrading.
+- [Test reloads](/docs/testing#testing-optimized-reloads) with held values and QUERY bodies.
 
 ## What's new in Inertia.Net 1.14.5
 
@@ -1696,6 +1722,10 @@ The browser can draw the entire page. A normal Inertia link visit still requests
 - **Verification:** [DevTools](/docs/devtools), [response and payload assertions](/docs/testing), [troubleshooting](/docs/troubleshooting) and the [configuration reference](/docs/configuration).
 - **Hosting:** [Native AOT](/docs/native-aot), [proxies, compression and output caching](/docs/deploying), [Redis](/docs/redis) or [PostgreSQL](/docs/postgres-cache). [Choose a cache layer](/docs/performance#choose-a-cache-layer) by the work you need to avoid.
 - **Examples:** [Why Inertia?](/docs/why-inertia), the [Kitchen Sink walkthrough](/docs/kitchen-sink), the [Forget Me Not tutorial](/docs/forget-me-not), [framework benchmarks](/docs/framework-comparison) and [documentation for coding agents](/docs/ai-agents).
+
+## Secure your app
+
+Start with `dotnet new inertia --auth`. Test a signed-out visit and a form submission with an expired token. Follow [Authentication](/docs/authentication), [Authorization](/docs/authorization), [CSRF Protection](/docs/csrf-and-antiforgery) and [History Encryption](/docs/history-encryption).
 
 ---
 
@@ -1910,6 +1940,8 @@ builder.Services.AddInertia(o => o.UrlResolver = ctx => ctx.Request.GetEncodedUr
 ```
 
 `Back()` and the Vite asset URLs also respect the path base.
+
+Check [resource access](/docs/authorization) before rendering. Exclude sensitive fields from page props, even when the component hides them.
 
 ---
 
@@ -2288,6 +2320,8 @@ If the loader throws, Inertia.Net logs the exception and leaves the prop out of 
 - It works on sequential and `Parallel()` loaders, on cache misses and on stale-while-revalidate refreshes.
 - A synchronous loader cannot be interrupted: it finishes before the timeout is checked.
 
+Table tracking skips command memoization for long SQL, quoted strings and comments. Dependency detection still runs. Parameterize queries to keep command templates reusable.
+
 ---
 
 # Shared data
@@ -2389,6 +2423,8 @@ Shared factories run on every render by default, partial reloads included. Set `
 ## TypeScript
 
 The generated declarations infer shared props from the values passed to `o.Share(...)`. Factories and per-request shares are typed as `unknown`. Use `o.TypeScript.SharedProps<T>()` when you want an explicit shape. See [TypeScript types](/docs/typescript).
+
+Use [authorization](/docs/authorization#share-abilities-with-the-ui) to decide access on the server. Share only UI hints and a minimal user record.
 
 ---
 
@@ -2540,6 +2576,8 @@ await check.post('/contacts/check')   // check.errors.email after a 422
 [Precognition](/docs/precognition) validates a request without running the handler. Minimal APIs use `.WithInertiaPrecognition()` instead of `.WithInertiaValidation()`. FastEndpoints enables Precognition with `ConfigureInertia()`. MVC does not support Precognition.
 
 To skip an expensive rule while the user edits another field, [check the rule's dependencies](/docs/precognition#skip-unrelated-rules) with `InertiaPrecognition.ShouldValidate`. Selecting fields alone only filters the errors in the response.
+
+Check [access to the resource](/docs/authorization) before returning a field error that could reveal private data. A [419 response](/docs/csrf-and-antiforgery) needs a fresh token. Let the user review and resubmit the form.
 
 ## Error bags in the client
 
@@ -2768,8 +2806,9 @@ In a multi-instance deployment, configure Data Protection with a shared key ring
 `encryptHistory` is written only when set and is not carried across redirects. `clearHistory` and `preserveFragment` go through the state store. They apply to the next page rendered after the redirects, and are then consumed.
 
 ```csharp
-app.MapPost("/logout", (HttpContext context) =>
+app.MapPost("/logout", async (HttpContext context) =>
 {
+    await context.SignOutAsync();
     context.Inertia().ClearHistory();
     return Results.Redirect("/login");
 });
@@ -2843,6 +2882,8 @@ In MVC, `return this.InertiaView(props);` renders the action's own component. Th
 
 ## History encryption
 
+See [History Encryption](/docs/history-encryption) for browser key storage, route groups and logout behavior.
+
 ```csharp
 builder.Services.AddInertia(o => o.EncryptHistory = true);   // every page
 
@@ -2854,9 +2895,12 @@ context.Inertia().EncryptHistory(false);                     // opt out for this
 
 ## Clearing history
 
+Clear the key after signing out. [Test Back and Forward](/docs/history-encryption#test-back-and-forward) after the redirect.
+
 ```csharp
-app.MapPost("/logout", (HttpContext context) =>
+app.MapPost("/logout", async (HttpContext context) =>
 {
+    await context.SignOutAsync();
     context.Inertia().ClearHistory();
     return Results.Redirect("/login");
 });
@@ -2880,7 +2924,7 @@ The page object's `url` is PathBase, Path and QueryString. If your app runs behi
 o.UrlResolver = ctx => ctx.Request.GetEncodedUrl();
 ```
 
-<Callout type="tip" title="History state is in the cookie">
+<Callout type="tip" title="Redirect flags share the state store">
 Flash data, errors, `clearHistory` and `preserveFragment` share the state store. By default the state store is an encrypted cookie. See [Flash data](/docs/flash-data#where-state-is-kept).
 </Callout>
 
@@ -3033,9 +3077,65 @@ status-code responses remain unchanged. Loaded flash and validation state is con
 
 Validation redirects keep their existing behavior. The exception pipeline can handle a required SSR failure. Configure the error page so that it can render without relying on the same failed renderer. Rate-limit responses with an existing body are preserved. Configure the rejection response explicitly, including the Precognition header for validation requests. See [Precognition](/docs/precognition#rate-limiting).
 
+For a 401, check the [cookie challenge](/docs/authentication#cookie-sign-in). For a 403, check [policies and resource access](/docs/authorization). A 419 usually means the [CSRF token](/docs/csrf-and-antiforgery) has expired or is missing. For a 429, review the [login rate limiter](/docs/authentication).
+
 ---
 
-# Authentication and rate limiting
+# Head tags
+
+URL: https://inertia-dotnet.temtem.dev/docs/head-tags
+
+> Set the page title, meta and link tags on the server, in the first HTML response and on every visit.
+
+Set the page's `<title>`, meta and link tags on the server. The tags are in the first HTML response. No JavaScript is needed, so crawlers and link previews see them. The tags are also sent with every visit as the `head` prop.
+
+```csharp
+return Render("Posts/Show", post).WithHead(h => h
+    .Title(post.Title)
+    .Meta("description", post.Summary)
+    .Property("og:image", post.ImageUrl)
+    .Link("canonical", $"https://example.com/posts/{post.Slug}"));
+```
+
+## A title template and per-request tags
+
+```csharp
+builder.Services.AddInertia(o => o.Head.TitleTemplate = "{0} - My App");   // optional
+
+// per request, e.g. middleware
+app.Use((http, next) => { http.Inertia().Head.Meta("robots", "noindex"); return next(http); });
+```
+
+## On the client
+
+```ts
+createInertiaApp({ serverHead: true })   // the client keeps the tags up to date on every visit
+```
+
+Put `@inertiaHead` (or `<inertia-head />` in Razor) before the template's own `<title>`. See [the root template](/docs/pages-and-responses#the-root-template).
+
+## How tags are keyed
+
+- Values are HTML-encoded.
+- Each tag is keyed (`data-inertia`) by `title`, the meta name or property, or the link rel. A later call with the same key replaces the tag. `Remove(key)` removes a tag that was set earlier, for example by middleware.
+- With SSR the server-rendered head is used, which the client builds from the same prop.
+- `o.Head.PropName` renames the prop.
+
+In tests, `HasHead("title", "Users - App")` asserts a tag. See [Testing](/docs/testing).
+## Alternate-language URLs
+
+```csharp
+return Inertia.Render("About").WithHead(head => head
+    .Alternate("en", "/en/about")
+    .Alternate("fr", "/fr/a-propos")
+    .Alternate("x-default", "/about"));
+```
+
+Each link gets an independent `head-key`, for example `alternate:fr`. Replacing or removing it leaves the other languages in place. The normal canonical link stays independent.
+
+---
+
+# Authentication
 
 URL: https://inertia-dotnet.temtem.dev/docs/authentication
 
@@ -3045,7 +3145,7 @@ Use `UseInertiaRedirects()` to redirect Inertia visits to the login page, and `I
 
 ## Cookie sign-in
 
-The cookie handler answers an Inertia visit with 401, because the client sends `X-Requested-With`. Call `UseInertiaRedirects()` so that Inertia visits are redirected to the login page like browser requests. The redirect is a 303 after a `POST`, `PUT`, `PATCH` or `DELETE`. `fetch` calls and Precognition validation keep their 401. When access is denied, the 403 error page renders if `AddInertiaErrorPages()` handles 403. Otherwise the request is redirected to `AccessDeniedPath`.
+The cookie handler answers an Inertia visit with 401, because the client sends `X-Requested-With`. Call `UseInertiaRedirects()` so that Inertia visits are redirected to the login page like browser requests. The redirect is a 302 for GET and HEAD and a 303 for other Inertia methods, including QUERY. Ordinary requests and Precognition validation keep the configured cookie handlers. When access is denied, the 403 error page renders if `AddInertiaErrorPages()` handles 403. Otherwise the request is redirected to `AccessDeniedPath`.
 
 ```csharp
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -3101,7 +3201,7 @@ Call `UseRateLimiter()` after `UseInertia()`, so the flash message of a rejected
 `dotnet new inertia --auth` creates an app with both:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.5
+dotnet new install Inertia.Net.Templates@1.14.6
 dotnet new inertia -n MyApp --auth                # add --framework vue or svelte for another client
 ```
 
@@ -3113,59 +3213,265 @@ dotnet new inertia -n MyApp --auth                # add --framework vue or svelt
 
 The cookie handler sends signed-out visitors to `/login?ReturnUrl=/the/page`, and the login form posts the value back. Replace the in-memory `UserStore` with ASP.NET Core Identity or your user database.
 
+## Keep the session boundary clear
+
+Issue a stable `ClaimTypes.NameIdentifier` for each account, unique across tenants. Share only the fields needed by the UI. Do not send the authentication ticket, access tokens or the full claims collection as page props.
+
+```csharp
+builder.Services.AddInertia(o => o.Share("viewerName", http => http.User.Identity?.Name));
+```
+
+After verifying credentials, accept a local return URL only. Import `Microsoft.AspNetCore.Http.HttpResults` for `RedirectHttpResult`. The starter uses `Results.LocalRedirect(RedirectHttpResult.IsLocalUrl(input.ReturnUrl) ? input.ReturnUrl! : "/dashboard")`. Keep the validation and submission rate limits separate. Behind a proxy, [configure trusted forwarded headers](/docs/deploying#forwarded-headers) before using the client IP.
+
+Use [authorization policies](/docs/authorization) on the dashboard and each write. Protect [JSON and form submissions](/docs/csrf-and-antiforgery). The 1.14.6 auth starter encrypts dashboard history and [clears the history key after sign-out](/docs/history-encryption#clear-history-when-signing-out). Revoke access separately when ending sessions on all devices.
+
 ---
 
-# Head tags
+# Authorization
 
-URL: https://inertia-dotnet.temtem.dev/docs/head-tags
+URL: https://inertia-dotnet.temtem.dev/docs/authorization
 
-> Set the page title, meta and link tags on the server, in the first HTML response and on every visit.
+> Protect endpoints and individual orders with ASP.NET Core policies, then share abilities with the UI.
 
-Set the page's `<title>`, meta and link tags on the server. The tags are in the first HTML response. No JavaScript is needed, so crawlers and link previews see them. The tags are also sent with every visit as the `head` prop.
+[Authentication](/docs/authentication) identifies the visitor. Authorization decides whether that visitor may read this order or change its status. Check permissions on the server for every request, even when the page only needs a count.
 
-```csharp
-return Render("Posts/Show", post).WithHead(h => h
-    .Title(post.Title)
-    .Meta("description", post.Summary)
-    .Property("og:image", post.ImageUrl)
-    .Link("canonical", $"https://example.com/posts/{post.Slug}"));
-```
+## Require a policy
 
-## A title template and per-request tags
+Suppose a user needs the `orders.read` permission to see orders in their own tenant. Register the policy before building the app. Use a tenant claim issued by your trusted sign-in service.
 
 ```csharp
-builder.Services.AddInertia(o => o.Head.TitleTemplate = "{0} - My App");   // optional
-
-// per request, e.g. middleware
-app.Use((http, next) => { http.Inertia().Head.Meta("robots", "noindex"); return next(http); });
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("Orders.Read", policy => policy.RequireAuthenticatedUser()
+        .RequireClaim("permission", "orders.read")
+        .RequireClaim("tenant"));
+});
 ```
 
-## On the client
+After `UseAuthentication()` and `UseAuthorization()`, apply the policy to each endpoint. The examples below use the same policy with three hosts.
 
-```ts
-createInertiaApp({ serverHead: true })   // the client keeps the tags up to date on every visit
-```
-
-Put `@inertiaHead` (or `<inertia-head />` in Razor) before the template's own `<title>`. See [the root template](/docs/pages-and-responses#the-root-template).
-
-## How tags are keyed
-
-- Values are HTML-encoded.
-- Each tag is keyed (`data-inertia`) by `title`, the meta name or property, or the link rel. A later call with the same key replaces the tag. `Remove(key)` removes a tag that was set earlier, for example by middleware.
-- With SSR the server-rendered head is used, which the client builds from the same prop.
-- `o.Head.PropName` renames the prop.
-
-In tests, `HasHead("title", "Users - App")` asserts a tag. See [Testing](/docs/testing).
-## Alternate-language URLs
+<Tabs>
+  <Tab label="Minimal API">
 
 ```csharp
-return Inertia.Render("About").WithHead(head => head
-    .Alternate("en", "/en/about")
-    .Alternate("fr", "/fr/a-propos")
-    .Alternate("x-default", "/about"));
+app.MapGet("/orders", () => Render("Orders/Index"))
+    .RequireAuthorization("Orders.Read");
 ```
 
-Each link gets an independent `head-key`, for example `alternate:fr`. Replacing or removing it leaves the other languages in place. The normal canonical link stays independent.
+  </Tab>
+  <Tab label="MVC">
+
+```csharp
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = "Orders.Read")]
+[HttpGet("/orders")]
+public IResult Index() => Render("Orders/Index");
+```
+
+  </Tab>
+  <Tab label="FastEndpoints">
+
+```csharp
+public override void Configure()
+{
+    Get("/orders");
+    Policies("Orders.Read");
+}
+```
+
+  </Tab>
+</Tabs>
+
+A signed-out visitor triggers a challenge. A signed-in visitor missing the policy gets a forbid result. With [cookie redirects](/docs/authentication#cookie-sign-in), the client goes to login or the configured denied page. To render a 403 directly, configure [error pages](/docs/error-pages).
+
+## Check the individual order
+
+Scope the lookup to the current tenant. For a decision such as ownership that depends on the loaded order, register a resource policy and call `IAuthorizationService`. This example assumes `Order` has `Id`, `TenantId`, `OwnerId` and `Status` properties. The user identifiers are strings.
+
+```csharp
+builder.Services.AddAuthorization(options =>
+    options.AddPolicy("Orders.View", policy => policy.RequireAuthenticatedUser()
+        .RequireAssertion(context => context.Resource is Order order
+            && context.User.HasClaim(ClaimTypes.NameIdentifier, order.OwnerId)
+            && context.User.HasClaim("tenant", order.TenantId))));
+```
+
+```csharp
+app.MapGet("/orders/{id:long}", async Task<IResult> (
+    long id, ClaimsPrincipal user, AppDb db, IAuthorizationService authorization, CancellationToken ct) =>
+{
+    var tenant = user.FindFirstValue("tenant");
+    var order = await db.Orders.SingleOrDefaultAsync(o => o.Id == id && o.TenantId == tenant, ct);
+    if (order is null) return Results.NotFound();
+    if (!(await authorization.AuthorizeAsync(user, order, "Orders.View")).Succeeded)
+        return Results.Forbid();
+
+    return Render("Orders/Show", new InertiaProps { ["id"] = order.Id, ["status"] = order.Status });
+}).RequireAuthorization("Orders.Read");
+```
+
+Use `System.Security.Claims`, `Microsoft.AspNetCore.Authorization` and `Microsoft.EntityFrameworkCore`. See [resource authorization in ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/resource-based). For an edit, check the write permission and the resource again before saving. Keep [CSRF protection](/docs/csrf-and-antiforgery) on cookie-authenticated writes.
+
+## Share abilities with the UI
+
+```csharp
+builder.Services.AddInertia(o => o.ShareAbilities("can", "Orders.Read"));
+```
+
+Use `page.props.can["Orders.Read"]` to show a link. This [shared prop](/docs/shared-data) describes a policy evaluated at render time. A visitor can still send a request directly. A resource-specific decision belongs next to the resource lookup.
+
+## Protect every delivery path
+
+- Run the policy and resource check before any loader that returns private data. Partial selectors, deferred groups, prefetches, stale asset versions and held prop tags all come from the client.
+- Scope [cached values](/docs/props#cached-props) by every dimension that affects access, such as tenant, user and permissions. Invalidate affected entries after access changes. Keep personalized output private.
+- Check membership when joining a [live channel](/docs/live-props) and when reloading its data. Every subscriber receives an inline event value. Publish a notification alone when recipients need different data.
+- After revoking access, close affected live connections and check permissions on reconnect. Use [history encryption](/docs/history-encryption) on protected pages.
+
+## Verify the boundary
+
+Test the same URL as an anonymous visitor, the owner, another user in the same tenant and a user in another tenant. Repeat as a partial reload after removing the permission. Assert that denied responses contain no order fields, counts or live values.
+
+---
+
+# CSRF Protection
+
+URL: https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery
+
+> Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.
+
+The Inertia client reads the `XSRF-TOKEN` cookie and sends its value as the `X-XSRF-TOKEN` header on every request. `UseInertiaAntiforgery()` issues that cookie and validates it, so one call protects every form.
+
+```csharp
+builder.Services.AddAntiforgery(o => o.HeaderName = InertiaHeaders.XsrfToken);   // "X-XSRF-TOKEN"
+
+app.UseInertia();
+app.UseAuthentication();                 // issue the token for the signed-in user
+app.UseAuthorization();
+app.UseInertiaAntiforgery();
+```
+
+## What it does
+
+- **Issue.** A page load gets the request token in a cookie. A page load is a GET or HEAD request that is an Inertia request or accepts `text/html`. The cookie is script-readable and essential: `HttpOnly` off, `SameSite=Lax`, `Path=/`, `Secure` per `SecurePolicy`. Essential means a cookie-consent policy does not withhold it.
+- **Validate.** `IAntiforgery.ValidateRequestAsync` checks every unsafe request. An unsafe request is anything but GET, HEAD, OPTIONS and TRACE. The check covers JSON bodies and form bodies, and Inertia requests and other requests. A plain cross-site HTML form post is rejected, and so is a forged XHR. `UseInertiaAntiforgery()` also sets the antiforgery feature, so form-binding endpoints work without `app.UseAntiforgery()`.
+- **Reject.** A request with a missing or wrong token gets **`419`** (page expired, as in Laravel). The handler does not run.
+- **Opt out** per endpoint with `.DisableAntiforgery()`, for example for webhooks and test hooks. Keep every cookie-authenticated API protected, including QUERY.
+
+## .NET 11 automatic CSRF check
+
+Apps built with `WebApplication.CreateBuilder` on .NET 11 also get the framework's automatic CSRF middleware. That middleware checks `Sec-Fetch-Site` and `Origin` on unsafe requests, issues no tokens, and only records a verdict. `UseInertiaAntiforgery()` remains the token check Inertia needs. Like `app.UseAntiforgery()`, it replaces that verdict with its own. A request with a valid token passes, and a request without one still gets `419`. `.DisableAntiforgery()` opts an endpoint out of both checks. The configuration setting `DisableCsrfProtection=true` turns the automatic check off.
+
+## Options
+
+```csharp
+app.UseInertiaAntiforgery(o =>
+{
+    o.CookieName = "XSRF-TOKEN";                                  // default
+    o.SecurePolicy = CookieSecurePolicy.Always;                   // default SameAsRequest
+    o.OnRejected = (ctx, error) => Back().WithFlash("error", "The page expired, please try again.");
+});
+```
+
+`OnRejected` runs after `UseInertia()`. Returning `Back()` gives the tab a fresh token and a message instead of the client's error dialog.
+
+## Narrow exceptions
+
+Only exempt an endpoint with independent authentication. For example, `ReceiveVerifiedWebhook` below must validate the provider signature and reject invalid requests before processing data.
+
+```csharp
+app.MapPost("/hooks/payments", ReceiveVerifiedWebhook).DisableAntiforgery();
+```
+
+A custom `ShouldValidate` replaces this middleware’s metadata decision. A URL prefix alone cannot establish how a caller authenticated. The readable request token is separate from the antiforgery cookie and the [sign-in cookie](/docs/authentication). On .NET 10 configure token validation explicitly. Keep it on .NET 11 for JSON, form and QUERY requests as well. Run token issuance before output caching so a cache hit can still supply a missing token. On 419 reload and ask the user to confirm the submission again.
+
+## Lazy refresh
+
+By default, every page load issues a fresh token, and antiforgery marks that response `Cache-Control: no-cache, no-store`. That header also keeps the page out of the browser's back/forward cache.
+
+`o.CookieRefresh = XsrfCookieRefresh.Lazy` keeps a token that still validates. Responses that keep the token get no `Set-Cookie`, and their `Cache-Control` is [`o.DefaultCacheControl`](/docs/configuration) (`no-cache, private`). A token issued before a sign-in or sign-out is replaced on the next page load.
+
+Lazy is also the faster mode, and the one we recommend. A token pair that validated is remembered for a minute (per user), so most page loads skip the check: about a third of the CPU and half the allocations of `Always` per page load. Pairs are not remembered when an `IAntiforgeryAdditionalDataProvider` is registered.
+
+<Callout type="info" title="Session changes">
+A session that expires or a sign-in that changes the user invalidates the token in an open tab. The next page load issues a new token. Returning `Back()` from `OnRejected` gives that tab a fresh token and a message.
+</Callout>
+
+## MVC and FastEndpoints
+
+`UseInertiaAntiforgery()` covers controllers too. `[AutoValidateAntiforgeryToken]` as a global filter still works, but is not needed. The middleware covers FastEndpoints as well. FastEndpoints' own `EnableAntiforgery()` is not needed for Inertia forms.
+
+## Issue only
+
+`UseInertiaAntiforgeryCookie(cookieName = "XSRF-TOKEN")` is the 1.0 API. It only writes the cookie. You then validate in two places: `app.UseAntiforgery()` checks form bodies only, and your own check covers JSON bodies (`await antiforgery.ValidateRequestAsync(context)`). Prefer `UseInertiaAntiforgery()`.
+
+## Troubleshooting 419
+
+- Was the page loaded through the middleware? The middleware sets the cookie.
+- Does the cookie reach the browser? `Secure` cookies are dropped on plain HTTP. Behind a proxy that terminates TLS, configure forwarded headers or set `CookieSecurePolicy.Always`.
+- Do all instances share the Data Protection key ring?
+- Does `UseAuthentication()` run before the antiforgery middleware?
+- Did a sign-in or sign-out change the token? Reload the page, or use `OnRejected`.
+
+See [Deploying](/docs/deploying) for proxy and multi-instance settings.
+
+---
+
+# History Encryption
+
+URL: https://inertia-dotnet.temtem.dev/docs/history-encryption
+
+> Encrypt browser history for private pages and clear history on logout, including after a redirect.
+
+After logout, Back can restore a page from the browser without asking your server. Inertia can encrypt the page data in browser history. The client keeps the key in the tab’s session storage. When it clears the key, an earlier encrypted entry can no longer be decoded. Inertia requests the page again and your [authorization policy](/docs/authorization) runs.
+
+Use HTTPS in production. The client needs the browser’s Web Crypto API in a secure context. See [how Inertia history encryption works](https://inertiajs.com/docs/v3/security/history-encryption).
+
+## Choose which pages to protect
+
+Encryption is off by default. To enable it for every Inertia page, set the application option.
+
+```csharp
+builder.Services.AddInertia(o => o.EncryptHistory = true);
+```
+
+For an app with public pages, apply it to a protected endpoint or route group instead.
+
+```csharp
+var account = app.MapGroup("/account")
+    .RequireAuthorization()
+    .WithInertiaHistoryEncryption();
+
+account.MapGet("/profile", () => Render("Account/Profile"));
+```
+
+MVC controllers and actions can use `[InertiaEncryptHistory]`. In any handler, `http.Inertia().EncryptHistory()` enables it for that response. Passing `false` overrides a global setting. A redirect does not carry this setting to its destination. Protect the endpoint that renders the page.
+
+## Clear history when signing out
+
+Use a [CSRF-protected POST](/docs/csrf-and-antiforgery) for logout. This example uses the default cookie scheme and `Microsoft.AspNetCore.Authentication`.
+
+```csharp
+app.MapPost("/logout", async (HttpContext http) =>
+{
+    await http.SignOutAsync();
+    http.Inertia().ClearHistory();
+    return Results.LocalRedirect("/login");
+});
+```
+
+Server sign-out ends the cookie session. `ClearHistory()` sets a flag in the [redirect state store](/docs/flash-data#where-state-is-kept). It survives redirects and is consumed by the next rendered page. The client then discards its previous key. The server state cookie holds the flag. The encrypted page and key stay in the browser.
+
+## What remains after logout
+
+Clearing the key leaves unencrypted entries and browser URLs intact. It cannot revoke another device’s credentials, remove content already visible in another tab, close live connections, or clear a browser HTTP cache. Keep sensitive data out of URLs and public caches. Recheck access after session changes and follow the [live revocation guidance](/docs/live-props#limits-proxies-and-authorization-changes).
+
+## Test Back and Forward
+
+1. Sign in, visit a protected page, then follow a link to another page.
+2. Sign out. Check `clearHistory` on the first rendered response after the redirect and confirm the following visit consumes no further flag.
+3. Go Back and Forward. Verify the app rechecks access before it displays protected data.
+4. Sign in as a different user, then repeat in a second tab. Test full browser navigation separately from Inertia visits.
+
+The [testing helpers](/docs/testing) expose `EncryptHistory` and `ClearHistory`. Browser tests verify that session storage and navigation actually behave as expected.
 
 ---
 
@@ -3294,6 +3600,8 @@ var deferred = await page.LoadDeferredPropsAsync(client, "sidebar");
 `ReloadOnlyAsync` asserts that the requested prop is present. `ReloadExceptAsync` asserts that the excluded prop is missing.
 
 To send less when a reloaded prop is the same as before, or when a few rows of a list changed, see [Smaller, earlier reloads](/docs/smaller-reloads).
+
+Every partial request must pass [authorization](/docs/authorization). A prop selector controls the response shape and can be changed by the caller.
 
 ---
 
@@ -3448,6 +3756,8 @@ See [Testing](/docs/testing) for the full assertion API.
 Use deferred props for data the page can render without. If the page means nothing until the data arrives, a normal prop is simpler.
 </Callout>
 
+Check [early request compatibility](/docs/smaller-reloads#request-deferred-props-early) before enabling speculation on pages that depend on headers.
+
 ---
 
 # Merging props
@@ -3506,6 +3816,8 @@ router.reload({ only: ['posts'], reset: ['posts'] })
 ```
 
 Merge metadata is skipped for paths in the reset list. On partial reloads, it is also skipped for paths the reload did not ask for.
+
+Reset a list when the active tenant, account or filter changes. Run the new query against the [authorized records](/docs/authorization#check-the-individual-order) for that visitor. A reset changes how the browser combines results.
 
 ## Match on a stable key
 
@@ -3587,6 +3899,8 @@ o.Share("plans", Once(() => plans.All()));
 ```
 
 A shared once prop is the equivalent of Laravel's `shareOnce`. The client keeps the value across visits.
+
+A once key can survive navigation. Use it for shared reference data such as a country list. For balances, permissions and tenant-specific settings, reload the value after a change of identity or scope. Always check [authorization](/docs/authorization) on the server, including when a client says it already holds a value.
 
 ## Testing
 
@@ -3679,6 +3993,8 @@ defineProps<{ posts: { data: { id: number }[] } }>()
 
   </Tab>
 </Tabs>
+
+Apply ownership and tenant filters before ordering or paging. Repeat the check on every scroll request. When the scope changes, [reset the merge](/docs/merging-props#resetting-a-merge) so the first batch replaces the old list.
 
 ## Metadata
 
@@ -3855,7 +4171,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.5
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.6
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -3942,7 +4258,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.14.5
+dotnet add package Inertia.Net.MongoDB --version 1.14.6
 ```
 
 ```csharp
@@ -4383,7 +4699,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.14.5
+dotnet add package Inertia.Net.Live.Sse --version 1.14.6
 ```
 
 ```csharp
@@ -4495,14 +4811,19 @@ An event without values makes every open page reload the prop. Add [`.SkipUnchan
 `AddPresence()` tracks which signed-in users are subscribed to each presence channel, over SignalR or SSE and on every instance that shares the [backplane](/docs/live-props-at-scale):
 
 ```csharp
+builder.Services.AddAuthorization(o => o.AddPolicy("RoomOne", policy =>
+    policy.RequireAuthenticatedUser().RequireClaim("room", "1")));
+
 builder.Services.AddInertiaLive()
-    .AddSignalR(o => o.Authorize((context, channel, ct) => ValueTask.FromResult(channel.Name == "room.1")))
+    .AddSignalR(o => o.Authorize((context, channel, ct) => ValueTask.FromResult(
+        channel.Name == "room.1" && context.User?.Identity?.IsAuthenticated == true
+        && context.User.HasClaim("room", "1"))))
     .AddPresence();
 
 app.MapGet("/rooms/1", (IInertiaLivePresence presence) => Render("Rooms/Show", new InertiaProps
 {
     ["here"] = Prop(() => presence.Members("room.1")).Live(LiveEvent.PresenceChanged("room.1")),
-}));
+})).RequireAuthorization("RoomOne");
 ```
 
 `Members` returns user ids (the `NameIdentifier` claim), each once. Load names and avatars from your own data. When someone joins or leaves, the prop reloads.
@@ -4620,12 +4941,13 @@ app.MapPost("/logout", async (HttpContext http, IInertiaLive live) =>
 {
     var userId = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
     await http.SignOutAsync();
+    http.Inertia().ClearHistory();
     if (userId is not null) await live.DisconnectAsync(userId);   // every tab and device of this user, on every instance
     return Results.Redirect("/");
 });
 ```
 
-Clients reconnect, and each channel is authorized again. Remove the access first. A device that still has a valid cookie passes the authorizer unless your rule refuses it.
+This example disconnects every device. For [current-session logout](/docs/history-encryption#clear-history-when-signing-out), decide separately whether to close other sessions. Revoke the [permission](/docs/authorization) before disconnecting a user who has lost access. Clients reconnect, and each channel is authorized again. Remove the access first. A device that still has a valid cookie passes the authorizer unless your rule refuses it.
 
 Set a lifetime as well, in case a message between instances is lost (one hour is a reasonable bound). Both default to `null`, no limit.
 
@@ -4958,7 +5280,7 @@ The helper starts remembering values with the first Inertia response that contai
 
 This does everything `.SkipUnchanged()` does. When part of a list changed, the server also compares it with the list the browser holds and sends the new and changed rows, plus where every row goes. Added, edited, removed and moved rows all work, and rows need no ID.
 
-To compare, each app instance keeps the lists it sent lately in memory, for up to five minutes since they were last used and within `o.Props.ChangedRowsMaxBytes` (16 MiB by default). The list is sent whole when:
+To compare, each mount on each instance keeps the lists it sent lately in memory, for up to five minutes since they were last used and within `o.Props.ChangedRowsMaxBytes` (16 MiB by default). The list is sent whole when:
 
 - this instance no longer has the old list, or another instance sent it;
 - more than about half of it changed;
@@ -4985,8 +5307,14 @@ The helper hands back the object it holds. Code that edits a prop directly, such
 [Deferred props](/docs/deferred-props) are normally requested once the app has downloaded, started and mounted. This option requests them as soon as the browser reads the first lines of the HTML:
 
 ```csharp
-builder.Services.AddInertia(o => o.FetchDeferredPropsEarly = true);
+builder.Services.AddInertia(o =>
+{
+    o.FetchDeferredPropsEarly = true;
+    o.AllowEarlyFetch = (http, props) => http.Request.Path == "/reports" && props == "stats";
+});
 ```
+
+Pair this option with `setupInertiaProps({ reuseEarly: true })`. Copy the updated helper when upgrading. Enable both sides together. A server with the option enabled and a client without reuse can request each group twice. Keep early requests off for custom HTTP clients, request hooks and data selected by private or locale headers. `AllowEarlyFetch` runs before dispatch and receives the comma-separated prop names for one group. Omitting it allows all groups.
 
 The page gets a small inline script, with your [CSP nonce](/docs/vite-integration), before the first head or Vite tag. The helper hands its responses to Inertia when the app asks for the same groups. A request that failed, or an answer that isn't a normal page, is requested again as usual.
 
@@ -4994,6 +5322,14 @@ The page gets a small inline script, with your [CSP nonce](/docs/vite-integratio
 - **It helps most with a slow connection or a large bundle.** The server gets the same requests, only sooner. If the deferred query is slower than loading the JavaScript, the page still waits for the query.
 - **It only affects first visits in HTML.** Link visits already have the JavaScript running.
 - **Custom root views:** the script is written by `@inertiaHead`, `@vite` or `@viteReactRefresh`, or the matching Razor tag helpers. A root view that uses none of them doesn't get it.
+
+## Bounds and recovery
+
+Each page writer has a 16 MiB list budget by default. Allow for each independent mount, concurrent comparison buffers and the rest of the application when sizing the process. The budget includes estimated entry and key overhead. Tiny lists under 64 bytes skip retention. The browser keeps up to 64 values with an estimated 16 MiB budget. Both tag headers have a 4 KiB limit. The server sends a complete value if its tag would exceed the limit. A server cache miss returns the complete selected value immediately. A browser that cannot reconstruct a response can retry once with an ordinary GET. Writes are never replayed by this helper.
+
+Use [authorization](/docs/authorization) before loading a value. A tag tells the server which data the client holds and grants no permission. A replacement page, reset or [clear history](/docs/history-encryption) response discards remembered values.
+
+Watch `inertia.props.changed_rows` by `inertia.rows.outcome`. A value submitted to the cache can still be evicted. Compare `delta` with `full` (the comparison chose a complete value) and `unavailable` (no usable base or room for its tag). A `skipped` retention attempt is separate from the response decision. Avoid logging either fingerprint header.
 
 ---
 
@@ -5113,6 +5449,8 @@ The `Inertia.Net` package includes analyzers with these rules:
 </PropertyGroup>
 ```
 
+Use a dedicated user record with only the fields needed by the page. [Shared abilities](/docs/authorization#share-abilities-with-the-ui) can change on each visit.
+
 ---
 
 # TypeScript types
@@ -5228,6 +5566,8 @@ The same type works for `except` and `reset`. It uses page and shared JSON names
 ## Shared props
 
 Inertia.Net infers shared props from the values passed to `o.Share(...)`. Dot keys nest. A factory is typed by what it returns. For example, `o.Share("user", ctx => new UserDto(...))` gives `user: UserDto`. A factory cast to `Func<HttpContext, object?>` is `unknown`. Shares added per request (middleware, `HttpContext.Inertia().Share(...)`) are not known at startup. Type them with `o.TypeScript.SharedProps<T>()`, which replaces the inference with an explicit type. The `InertiaConfig` augmentation types `usePage().props` and `flash`.
+
+Keep the shared contract small and explicit. For example, `public sealed record Viewer(string DisplayName);` only sends a name when used in place of a full identity. Add [policy results](/docs/authorization#share-abilities-with-the-ui) for controls the user can see. For 64-bit path parameters and method-specific request bodies, see [typed routes](/docs/typed-routes#long-ids-and-query-bodies).
 
 ## Flash data
 
@@ -5426,6 +5766,20 @@ app.MapGet("/orders/{id:int}", (int id) => Render("Orders/Show", new { id }))
 
 The client shows the destination while the GET is pending. Let the page render a loading state until its page-specific data arrives. Use an ordinary link for conditional destinations. If a component transformer is configured, use explicit metadata only when you can declare the final name for that route.
 
+## Long IDs and QUERY bodies
+
+A route with `{id:long}` accepts a `number` or `bigint`. Declare typed query values with `.WithInertiaQuery("after", typeof(long))`. The URL builder formats the integer directly. Converting a large ID through `Number` can round it.
+
+```ts
+import { routes, type RouteBodiesByMethod } from '../types/routes'
+
+const id = 9223372036854775807n
+const url = routes.order.url(id, { query: { after: id } })
+type Filter = RouteBodiesByMethod['search']['query']
+```
+
+Here `search` names a QUERY endpoint with a JSON body declared using `.Accepts<Search>("application/json")`. Use `RouteQueries` for URL fields. `RouteBodiesByMethod` and `RouteResponsesByMethod` describe declared contracts per HTTP method. Existing flat exports keep the first available contract. Prefer the method maps when verbs differ. Conflicting declarations for the same method produce a warning. URL formatting does not add bigint support to JSON body serializers. See [CSRF Protection](/docs/csrf-and-antiforgery) and [testing reloads](/docs/testing#testing-optimized-reloads).
+
 ---
 
 # Server-side rendering
@@ -5473,7 +5827,7 @@ Both embedded engines need a [supported platform](/docs/embedded-ssr#choose-an-e
 This example uses React and managed Node.js. Replace `react` with `vue` or `svelte`, or swap `--ssr` for an engine flag above.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.5
+dotnet new install Inertia.Net.Templates@1.14.6
 dotnet new inertia -n MyApp --framework react --ssr
 cd MyApp
 npm install
@@ -5779,6 +6133,8 @@ o.Ssr.UseNodeProcess(n =>
 
 ### Keep secrets out of the renderer
 
+New 1.14.6 Node starters set `InheritEnvironment = false`. Existing apps retain their setting. Allow only the runtime variables your bundle needs and test startup, restart and timeouts in production mode. Treat the bundle as trusted code.
+
 By default the process gets all of the app's environment variables, connection strings included, and every npm package in the SSR bundle can read them. Turn that off and pass only what the bundle needs:
 
 ```csharp
@@ -5903,7 +6259,7 @@ The embedded build bundles dependencies into one classic script, commonly called
 The template generates the client, render entry, Vite config and .NET registration for React, Vue or Svelte. Choose one embedded engine. Replace the framework or add `--aot` for a Native AOT build.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.5
+dotnet new install Inertia.Net.Templates@1.14.6
 dotnet new inertia -n MyApp --framework vue --ssr-engine v8
 cd MyApp
 npm install
@@ -5918,7 +6274,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 1. **Generate a reference app for your framework.** Run the template in a separate folder. Select `react`, `vue` or `svelte` to match your existing app.
 
    ```sh
-   dotnet new install Inertia.Net.Templates@1.14.5
+   dotnet new install Inertia.Net.Templates@1.14.6
    dotnet new inertia -n EmbeddedReference --framework react --ssr-engine quickjs
    ```
 
@@ -5926,7 +6282,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 
 3. **Add an embedded Vite build.** Copy the `embedded-ssr` build branch from the reference `vite.config.ts` into yours. It writes one IIFE to `ssr/embedded.js` and bundles the framework and its server renderer. Keep your existing browser build, then add `vite build --mode embedded-ssr` to the end of your build script. Build-time Node.js can run Vite. The deployed embedded renderer only needs the published files and its native library.
 
-4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.14.5 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.14.5` and configure the engine inside your existing `AddInertia` call.
+4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.14.6 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.14.6` and configure the engine inside your existing `AddInertia` call.
 
    ```csharp
    builder.Services.AddInertia(o =>
@@ -6293,6 +6649,8 @@ Most apps can keep the defaults. If you see refreshes being dropped, distinguish
 
 Concurrent requests waiting for the same new render share the work on one app instance. Waiting counts against `Ssr.Timeout`. Cancelling a waiting request doesn’t cancel the request doing the render.
 
+Check [authorization](/docs/authorization) before rendering private content. Make the serialized page include every input that determines the HTML.
+
 ---
 
 # Render-behind
@@ -6458,6 +6816,8 @@ details to users, because renderer diagnostics may contain secrets. Policy skips
 use logs and metrics.
 
 In `Preferred` mode, a failure logs a warning (repeated skips are summarized) and the page renders on the client. In `Required` mode, a failure throws `InertiaSsrException` before the first byte is written, so the app's exception handler can still answer.
+
+Record failure category, elapsed time and renderer type. Keep page JSON, cookie headers and prop fingerprints out of monitoring payloads. [DevTools redaction](/docs/devtools) only affects that recorder. Compare timings under the same [benchmark conditions](/docs/ssr-benchmarks).
 
 ## Circuit breaker and queues
 
@@ -8297,6 +8657,8 @@ o.Vite.PrefetchEntriesForPage = component => component == "Orders/Index"
 
 The tags get one small inline script. The script lists the chunks the entries can import later: dynamic imports, then their static imports and CSS. Chunks that are already loaded are left out. The script is rendered once per entry set.
 
+Vite downloads JavaScript assets. The Inertia client can also prefetch page data. In the React sample the Users link uses `cacheTags={['users']}` and a successful delete invalidates `users`. Use a public tag for that browser cache. Invalidate [server-side props](/docs/props#cached-props) separately and avoid exposing private cache keys.
+
 ## Subresource integrity
 
 With a Vite plugin that writes an `integrity` member on each manifest chunk, such as `vite-plugin-manifest-sri`, set `o.Vite.Integrity = true`. Production script, stylesheet and modulepreload tags then carry `integrity="sha384-..."`. A file without a hash in the manifest gets no attribute.
@@ -8396,78 +8758,7 @@ A `VersionResolver` that returns a random value on every call makes the client r
 
 `X-Inertia-Location` holds the path base, the path and the query of the request. It has no scheme or host, so the client resolves it against the page it is on, and a reverse proxy cannot make it wrong. Other features still need forwarded headers behind a proxy. See [Deploying](/docs/deploying).
 
----
-
-# CSRF protection
-
-URL: https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery
-
-> Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.
-
-The Inertia client reads the `XSRF-TOKEN` cookie and sends its value as the `X-XSRF-TOKEN` header on every request. `UseInertiaAntiforgery()` issues that cookie and validates it, so one call protects every form.
-
-```csharp
-builder.Services.AddAntiforgery(o => o.HeaderName = InertiaHeaders.XsrfToken);   // "X-XSRF-TOKEN"
-
-app.UseAuthentication();                 // if the app signs users in: the token is bound to the signed-in user
-app.UseInertia();
-app.UseInertiaAntiforgery();
-```
-
-## What it does
-
-- **Issue.** A page load gets the request token in a cookie. A page load is a GET or HEAD request that is an Inertia request or accepts `text/html`. The cookie is script-readable and essential: `HttpOnly` off, `SameSite=Lax`, `Path=/`, `Secure` per `SecurePolicy`. Essential means a cookie-consent policy does not withhold it.
-- **Validate.** `IAntiforgery.ValidateRequestAsync` checks every unsafe request. An unsafe request is anything but GET, HEAD, OPTIONS and TRACE. The check covers JSON bodies and form bodies, and Inertia requests and other requests. A plain cross-site HTML form post is rejected, and so is a forged XHR. `UseInertiaAntiforgery()` also sets the antiforgery feature, so form-binding endpoints work without `app.UseAntiforgery()`.
-- **Reject.** A request with a missing or wrong token gets **`419`** (page expired, as in Laravel). The handler does not run.
-- **Opt out** per endpoint with `.DisableAntiforgery()`, for example for webhooks and test hooks. Opt out for whole areas with `ShouldValidate`.
-
-## .NET 11 automatic CSRF check
-
-Apps built with `WebApplication.CreateBuilder` on .NET 11 also get the framework's automatic CSRF middleware. That middleware checks `Sec-Fetch-Site` and `Origin` on unsafe requests, issues no tokens, and only records a verdict. `UseInertiaAntiforgery()` remains the token check Inertia needs. Like `app.UseAntiforgery()`, it replaces that verdict with its own. A request with a valid token passes, and a request without one still gets `419`. `.DisableAntiforgery()` opts an endpoint out of both checks. The configuration setting `DisableCsrfProtection=true` turns the automatic check off.
-
-## Options
-
-```csharp
-app.UseInertiaAntiforgery(o =>
-{
-    o.CookieName = "XSRF-TOKEN";                                  // default
-    o.SecurePolicy = CookieSecurePolicy.Always;                   // default SameAsRequest
-    o.ShouldValidate = ctx => !ctx.Request.Path.StartsWithSegments("/api");
-    o.OnRejected = (ctx, error) => Back().WithFlash("error", "The page expired, please try again.");
-});
-```
-
-`OnRejected` runs after `UseInertia()`. Returning `Back()` gives the tab a fresh token and a message instead of the client's error dialog.
-
-## Lazy refresh
-
-By default, every page load issues a fresh token, and antiforgery marks that response `Cache-Control: no-cache, no-store`. That header also keeps the page out of the browser's back/forward cache.
-
-`o.CookieRefresh = XsrfCookieRefresh.Lazy` keeps a token that still validates. Responses that keep the token get no `Set-Cookie`, and their `Cache-Control` is [`o.DefaultCacheControl`](/docs/configuration) (`no-cache, private`). A token issued before a sign-in or sign-out is replaced on the next page load.
-
-Lazy is also the faster mode, and the one we recommend. A token pair that validated is remembered for a minute (per user), so most page loads skip the check: about a third of the CPU and half the allocations of `Always` per page load. Pairs are not remembered when an `IAntiforgeryAdditionalDataProvider` is registered.
-
-<Callout type="info" title="Session changes">
-A session that expires or a sign-in that changes the user invalidates the token in an open tab. The next page load issues a new token. Returning `Back()` from `OnRejected` gives that tab a fresh token and a message.
-</Callout>
-
-## MVC and FastEndpoints
-
-`UseInertiaAntiforgery()` covers controllers too. `[AutoValidateAntiforgeryToken]` as a global filter still works, but is not needed. The middleware covers FastEndpoints as well. FastEndpoints' own `EnableAntiforgery()` is not needed for Inertia forms.
-
-## Issue only
-
-`UseInertiaAntiforgeryCookie(cookieName = "XSRF-TOKEN")` is the 1.0 API. It only writes the cookie. You then validate in two places: `app.UseAntiforgery()` checks form bodies only, and your own check covers JSON bodies (`await antiforgery.ValidateRequestAsync(context)`). Prefer `UseInertiaAntiforgery()`.
-
-## Troubleshooting 419
-
-- Was the page loaded through the middleware? The middleware sets the cookie.
-- Does the cookie reach the browser? `Secure` cookies are dropped on plain HTTP. Behind a proxy that terminates TLS, configure forwarded headers or set `CookieSecurePolicy.Always`.
-- Do all instances share the Data Protection key ring?
-- Does `UseAuthentication()` run before the antiforgery middleware?
-- Did a sign-in or sign-out change the token? Reload the page, or use `OnRejected`.
-
-See [Deploying](/docs/deploying) for proxy and multi-instance settings.
+Update copied `inertia-props.ts` files together with the app. Follow the [early request migration](/docs/smaller-reloads#request-deferred-props-early) before enabling the server option.
 
 ---
 
@@ -8485,7 +8776,7 @@ Behind a load balancer or reverse proxy that terminates TLS, Kestrel sees plain 
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    // o.KnownProxies / o.KnownNetworks: list your proxy, or headers from anyone else are ignored
+    // o.KnownProxies / o.KnownIPNetworks: list your proxy, or headers from anyone else are ignored
 });
 
 app.UseForwardedHeaders();               // first
@@ -8731,6 +9022,8 @@ The library's own context already covers `string`, `bool`, `int`, `long`, `doubl
 
 The source generator accepts members of type `InertiaProp` without any attribute.
 
+Include any viewer, ability or error records you share in the source-generated JSON context. Test the published binary with both a signed-out request and an [authorized visit](/docs/authorization).
+
 ## 2. Make validation models public
 
 The .NET 10 `AddValidation()` source generator skips internal types. Validation of those types then does nothing and reports no error. Only one `AddValidation()` call site per project is allowed.
@@ -8839,6 +9132,12 @@ Start with the visit that feels slow. Opening a URL directly requests HTML. An I
 To compare a whole app with Next.js, TanStack Start, Nuxt and Laravel, see [Framework comparison](/docs/framework-comparison).
 
 See [SSR benchmarks](/docs/ssr-benchmarks) to select a vCPU budget, worker count and cache settings for QuickJS, V8, Node.js and Bun.
+
+## Measuring changed rows in 1.14.6
+
+Run `dotnet run -c Release --project tests/Inertia.Net.Benchmarks -- --changed-rows-probe` from the repository. This measures comparison time and allocation with a reusable buffer. It reports compressed sizes separately. In a Linux x64 comparison against 1.14.5, editing one of 5,000 rows reduced comparison allocation from about 380 KB to 136 bytes with the same 114-byte delta. Prepending still uses the general index. See the [measurements and limitations](https://github.com/adzamkomladev/Inertia.Net/tree/main/docs/evidence/1.14.6).
+
+For a real page, include loader time, serialization, headers, browser reconstruction and how often the base is available. The [smaller reloads guide](/docs/smaller-reloads) explains the retention budget.
 
 ## Choose a cache layer
 
@@ -9224,6 +9523,8 @@ public static IApplicationBuilder MapDashboard(this IApplicationBuilder app, str
 
 Mounts are adapter configuration. The Inertia protocol on the wire does not change.
 
+Each mount has a separate [changed-row budget](/docs/smaller-reloads#bounds-and-recovery). Count them all when sizing an instance.
+
 ---
 
 # Redis cache
@@ -9235,7 +9536,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/redis
 `Inertia.Net.Redis` keeps [cached props](/docs/props#cached-props) (`.Cache(...)`) and SSR renders in Redis. Every app instance shares them, and a call to `IInertiaCache.RemoveByTagAsync` on one instance clears them for all instances. Inertia.Net reads a page's cached props from Redis together, not one round trip after another. The loaders of those props still run in turn unless you mark them `Parallel()`.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.14.5
+dotnet add package Inertia.Net.Redis --version 1.14.6
 ```
 
 ```csharp
@@ -9337,6 +9638,8 @@ Use PgBouncer 1.21 or later with `max_prepared_statements` set, or add `Max Auto
 `AddInertiaLocalCache()` keeps a copy of fresh entries in each app instance, so a hit needs no query; see [cached props](/docs/props#cached-props).
 
 A registered `NpgsqlDataSource` is used as it is. If only the cache uses it, consider the same two settings.
+
+Protect the connection string and restrict access to the cache schema. Use separate key spaces for [independent apps](/docs/mounts) and include the tenant and viewer in keys for private data. See [cached props](/docs/props#cached-props) for invalidation.
 
 ## Migrations
 
@@ -10034,6 +10337,8 @@ backplane.PublishFailure = new Exception("down");   // the store is unreachable
 
 The React sample runs on either store: `LIVE_BACKPLANE=redis` or `LIVE_BACKPLANE=postgres`, started twice on two ports. See [samples/README.md](https://github.com/adzamkomladev/Inertia.Net/blob/main/samples/README.md#live-props-on-several-instances).
 
+Revoke [access](/docs/authorization) before disconnecting users. Restrict backplane credentials and prefer notifications without values across trust boundaries.
+
 ---
 
 # Background jobs
@@ -10124,6 +10429,8 @@ public sealed class QueueDepthMonitor(QueueClient queue, IInertiaLive live) : Ba
 }
 ```
 
+A queued job can run after access changes. Check the current tenant and permissions when the job executes. Publish a notification for clients to reload [authorized data](/docs/live-props) if different subscribers can see different fields.
+
 ## Failures and retries
 
 If the backplane store is down, `PublishAsync` throws. The job fails, and Runwick, Hangfire and Quartz retry it. That makes delivery **at least once**: a retried job may publish an event twice. For live props that is harmless. An event without values makes clients reload the prop, and an event with values replaces the prop with the same values; either way the page ends up showing the current data.
@@ -10168,6 +10475,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `DefaultCacheControl` | `"no-cache, private"` | The `Cache-Control` of page responses that set none, so a proxy or CDN never applies a lifetime of its own to one visitor's page. A header you set wins, and pages the output cache may store are left alone. `null` sends no header. |
 | `UrlResolver` | `null` | `Func<HttpContext, string>`: the page `url`. |
 | `AnswerReloadsFromOldVersions` | `false` | Answer partial reloads from pages opened before a deploy instead of sending a `409` that the client ignores. See [Asset versioning](/docs/asset-versioning#keep-old-tabs-updating). |
+| `AllowEarlyFetch` | `null` | Optional predicate on the HTTP context and comma-separated deferred prop names, evaluated before the inline fetch. |
 | `FetchDeferredPropsEarly` | `false` | Request deferred props from an inline script on the first visit. Needs the `inertia-props.ts` client file. See [Smaller, earlier reloads](/docs/smaller-reloads#request-deferred-props-early). |
 | `OnVersionChange` | `null` | `Func<HttpContext, Task>` run after a stale version got its `409`, to log, count or change the response. |
 | `OnEmptyResponse` | `null` | `Func<HttpContext, Task>` that replaces the redirect back after an empty 200 to an Inertia request. |
@@ -10258,7 +10566,7 @@ To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr(
 | `CacheMaxEntries` / `CacheAccountForOverhead` | `null` / `false` | Cap private entries and optionally charge estimated key, entry and tag costs. Both require `CacheMaxBytes`. |
 | `ShareCacheRecovery` | `false` | Share one retry after a failed prop fill. Waiters can fail or use rescue values together. |
 | `ReuseCachedIntegerJson` | `false` | Reuse matching integer conversions for privately owned memory or local cache entries. |
-| `ChangedRowsMaxBytes` | `16777216` | Memory per app instance for the lists that `.SendChangedRows()` compares with. Must be positive. |
+| `ChangedRowsMaxBytes` | `16777216` | Budget per mount, including estimated overhead, for the lists that `.SendChangedRows()` compares with. Must be positive. |
 | `SkipUnrequestedSharedFactories` | `false` | On a partial reload, skip the shared factories whose key is not requested. |
 
 ## `o.State`: `InertiaStateOptions`
@@ -10598,6 +10906,25 @@ using var next = await page.VisitWithOncePropsAsync(client, "/another-page");
 
 Use the same cookie-enabled client. The helper sends the page's asset version and only once keys whose values are present and unexpired. Pass a `TimeProvider` to test expiry deterministically; deferred metadata without a delivered value does not count.
 
+## Testing optimized reloads
+
+```csharp
+var (first, current) = await page.ReloadHeldAsync(client, "rows");
+var (wire, restored) = await current.ReloadHeldAsync(client, "rows");
+Assert.False(wire.HasProp("rows")); // unchanged
+Assert.True(restored.HasProp("rows"));
+Assert.True(wire.PageJsonBytes < first.PageJsonBytes);
+```
+
+For an opt-in `SendChangedRows()` prop, use the restored result as the next base. Keep the wire result for size and shape assertions. For filtered reloads supply a fresh JSON body each time.
+
+```csharp
+var results = await page.ReloadQueryAsync(client,
+    () => new StringContent("""{"name":"Book"}""", System.Text.Encoding.UTF8, "application/json"), "orders");
+```
+
+Configure antiforgery on the client and repeat the [access checks](/docs/authorization#verify-the-boundary) for each policy. Check `EncryptHistory` and `ClearHistory` before testing browser navigation.
+
 ---
 
 # DevTools
@@ -10615,8 +10942,7 @@ leaves pending errors and flash messages alone. Apps hosted under a path such as
 Request URLs are absolute. Recorded URLs redact sensitive query values and omit parameterized or percent-encoded fragments.
 Plain anchors such as `#overview` are kept.
 
-Entries live in memory and disappear on restart. Source-call locations are not collected, so some “open in editor” links
-are unavailable. Keep the read API private, because recorded entries can include user data.
+Entries live in memory and disappear on restart. Render locations depend on debug symbols. Share and route action locations are unavailable. Keep the read API private, because recorded entries can include user data.
 
 1. Install the browser extension using the [Inertia.js DevTools guide](https://inertiajs.com/docs/v3/advanced/devtools#installation).
 2. Start the app and Vite from [First 10 minutes](/docs/first-10-minutes). Open `http://localhost:5180/todos`, open your browser's developer tools, and select the **Inertia** panel.
@@ -10668,7 +10994,7 @@ Each request through `UseInertia()` gets an `X-Inertia-Devtools-Id` and an entry
 - bodies
 - the page object and its props metadata, including `durationMs`: how long each prop's loader (or its cache lookup) took. A `Parallel()` loader is timed from when it got a slot.
 
-The first page carries the discovery tag that the extension reads. In props, bodies and headers, DevTools replaces a value with `[REDACTED]` when its name contains `password`, `secret`, `token`, `authorization`, `cookie` or `api_key`. Add names with `RedactedKeys`. Nothing leaves the app.
+The first page carries the discovery tag that the extension reads. In props, bodies and headers, DevTools replaces a value with `[REDACTED]` when its name contains `password`, `secret`, `token`, `authorization`, `cookie` or `api_key`. Held prop and response tag headers are redacted too. Add application-specific names with `RedactedKeys`. Nothing leaves the app.
 
 Sensitive query parameters are also redacted in recorded request/page URLs, redirects and URL headers. Actual application URLs are unchanged. Malformed JSON bodies are omitted. Only eligible Inertia text bodies with a known length up to `MaxBodyBytes` are buffered. Unknown-length nonseekable bodies are omitted as streamed, so recording does not spool bulk requests to disk. A page larger than `MaxResponseBytes` is recorded without its body and is never copied. The default for `MaxResponseBytes` is 1 MiB. The entry is marked `too-large`, with the page size in `__meta.responseBytes`. The browser still receives the whole page. Kept entries are also bounded by `MaxTotalBytes`. The default for `MaxTotalBytes` is 64 MiB, and the oldest entries are dropped first.
 
@@ -10904,6 +11230,17 @@ Compare the public URL and query order, origin, mount, page JSON, asset version 
 
 Check that the key and duration are stable and the cache store works. Dot-key props support caching. Include every user or tenant dependency in the cache key. A stale refresh needs its own scope and may be dropped when the background queue is full. See [Props](/docs/props#cached-props).
 
+## Sign-in and access
+
+| Status | Check |
+|---|---|
+| 401 | [Cookie events and the login challenge](/docs/authentication#cookie-sign-in) |
+| 403 | [Resource policy, tenant and user](/docs/authorization) |
+| 419 | [Antiforgery token and shared key ring](/docs/csrf-and-antiforgery#troubleshooting-419) |
+| 429 | [Submission and validation limits](/docs/authentication#rate-limiting) |
+
+If a protected page reappears after sign-out, [check the history flags](/docs/history-encryption).
+
 ---
 
 # Build a todo app
@@ -10951,7 +11288,7 @@ Each feature in this table shows one idea from Inertia.Net. The right column nam
 Install the templates once, then create the app. The `--auth` option adds cookie sign-in, so you do not write that yourself. For the other clients, use `--framework vue` or `--framework svelte`. Then pick the matching tab in the examples below.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.5
+dotnet new install Inertia.Net.Templates@1.14.6
 dotnet new inertia -n ForgetMeNot --framework react --auth
 cd ForgetMeNot
 bun install
@@ -11106,7 +11443,7 @@ import Layout from '../../Layout'
 import type { InertiaPages } from '../../types/inertia'
 import { routes } from '../../types/routes'
 
-export default function Login({ returnUrl }: InertiaPages['Auth/Login']) {
+export default function Login({ returnUrl, demoAccount }: InertiaPages['Auth/Login']) {
   // Precognition: each field is checked on the server when you leave it, with the same rules as the submit.
   const form = useForm({ email: '', password: '', returnUrl }).withPrecognition(routes.login.store())
 
@@ -11120,7 +11457,7 @@ export default function Login({ returnUrl }: InertiaPages['Auth/Login']) {
       <Card className="mx-auto max-w-sm">
         <CardHeader>
           <CardTitle>Welcome back</CardTitle>
-          <CardDescription>Use demo@example.com and the password "password".</CardDescription>
+          {demoAccount && (<CardDescription>Use demo@example.com and the password "password".</CardDescription>)}
         </CardHeader>
         <CardContent>
           <form onSubmit={submit}>
@@ -11190,7 +11527,7 @@ const submit = () => form.submit(routes.login.store(), { onFinish: () => form.re
     <Card class="mx-auto max-w-sm">
       <CardHeader>
         <CardTitle>Welcome back</CardTitle>
-        <CardDescription>Use demo@example.com and the password "password".</CardDescription>
+        <CardDescription v-if="props.demoAccount">Use demo@example.com and the password "password".</CardDescription>
       </CardHeader>
       <CardContent>
         <form @submit.prevent="submit">
@@ -11229,7 +11566,7 @@ const submit = () => form.submit(routes.login.store(), { onFinish: () => form.re
   import type { InertiaPages } from '../../types/inertia'
   import { routes } from '../../types/routes'
 
-  let { returnUrl }: InertiaPages['Auth/Login'] = $props()
+  let { returnUrl, demoAccount }: InertiaPages['Auth/Login'] = $props()
 
   // Precognition: each field is checked on the server when you leave it, with the same rules as the submit.
   const form = useForm({ email: '', password: '', returnUrl }).withPrecognition(routes.login.store())
@@ -11243,7 +11580,7 @@ const submit = () => form.submit(routes.login.store(), { onFinish: () => form.re
   <Card class="mx-auto max-w-sm">
     <CardHeader>
       <CardTitle>Welcome back</CardTitle>
-      <CardDescription>Use demo@example.com and the password "password".</CardDescription>
+      {#if demoAccount}<CardDescription>Use demo@example.com and the password "password".</CardDescription>{/if}
     </CardHeader>
     <CardContent>
       <form onsubmit={submit}>
@@ -11277,7 +11614,7 @@ Lists and items must survive a restart, so the app needs a database. This tutori
 
 ```sh
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite --version "10.*"
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.5
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.6
 ```
 
 <Callout type="tip" title="On .NET 11?">
@@ -11294,7 +11631,7 @@ namespace ForgetMeNot;
 public sealed class TodoList
 {
     public int Id { get; set; }
-    public required string OwnerEmail { get; set; }
+    public required string OwnerId { get; set; }
     public required string Title { get; set; }
 
     /// <summary>The secret part of the public URL. Null while the list is private.</summary>
@@ -11326,7 +11663,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 
     protected override void OnModelCreating(ModelBuilder model)
     {
-        model.Entity<TodoList>().HasIndex(l => l.OwnerEmail);
+        model.Entity<TodoList>().HasIndex(l => l.OwnerId);
         model.Entity<TodoList>().HasIndex(l => l.ShareSlug).IsUnique();
     }
 }
@@ -11334,7 +11671,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 
 A few choices are worth explaining:
 
-- **`OwnerEmail` instead of a users table.** The template's demo user already has an email in the sign-in cookie. Using that email as the owner key keeps this guide short. In a real app you would use ASP.NET Core Identity and a user id.
+- **`OwnerId`** comes from the signed-in user's `NameIdentifier` claim. Use a stable, tenant-scoped ID in the database, private channels and cache tags. Keep the email address out of those keys.
 - **`ShareSlug` is null until you share.** A random secret in the URL is the only thing that opens a public list. There is nothing to guess. When you turn sharing off, the app removes the secret.
 - **`RemindedAt` makes reminders safe to repeat.** If the app restarts halfway through, a reminder that was already sent is never sent twice.
 - **`DateTime`, not `DateTimeOffset`, for reminders.** SQLite cannot compare `DateTimeOffset` values inside a query. The app stores UTC times as plain `DateTime`, so the query `RemindAt <= now` works.
@@ -11374,7 +11711,7 @@ Production and tests need a different database than your laptop. With `GetConnec
 
 ## 4. Decide what the browser sees
 
-Never send a database entity to the browser. An entity may have columns you did not mean to share, such as `OwnerEmail`. Every change to the table would also change your page. Instead, send small **records** that hold only what a page needs.
+Never send a database entity to the browser. An entity may have columns you did not mean to share, such as `OwnerId`. Every change to the table would also change your page. Instead, send small **records** that hold only what a page needs.
 
 Create `Models.cs`:
 
@@ -11415,21 +11752,22 @@ public sealed class NewItem
 // value.</summary>
 public static class Events
 {
-    public static LiveEvent RemindersChanged(string email) => new("RemindersChanged", LiveChannel.Private($"users.{email}"));
+    public static LiveEvent RemindersChanged(string ownerId) => new("RemindersChanged", LiveChannel.Private($"users.{ownerId}"));
 }
 
 public static class UserExtensions
 {
-    /// <summary>The signed-in person's email: our key for "whose list is this?".</summary>
-    public static string Email(this ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.Email)!;
+    /// <summary>A stable account identifier, unique across tenants.</summary>
+    public static string OwnerId(this ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.NameIdentifier)
+        ?? throw new InvalidOperationException("The account has no ID.");
 }
 ```
 
 Three things here are easy to miss:
 
 - **Form classes are `public`.** The validation generator, `AddValidation()`, skips `internal` types. With a private form class, the `[Required]` rules do nothing, and you get no error.
-- **`Events.RemindersChanged(email)` is one value used twice.** The page uses it to say "refresh me when this happens", and the worker uses it to say "this happened". Because both use the same value, the page and the worker always agree.
-- **`Email()` hides one claim lookup.** Every endpoint asks the same question, "whose list is this?", so the code asks it in one place.
+- **`Events.RemindersChanged(ownerId)` is one value used twice.** The page uses it to say "refresh me when this happens", and the worker uses it to say "this happened". Because both use the same value, the page and the worker always agree.
+- **`OwnerId()` hides one claim lookup.** Every endpoint asks the same question, "whose list is this?", so the code asks it in one place.
 
 The template turned off reflection-based JSON. This keeps the app ready for Native AOT. In return, you must list every type that goes to or from the browser. Add these lines to `AppJsonContext` at the bottom of `Program.cs`:
 
@@ -11468,10 +11806,10 @@ public sealed record ListsPage(
 
     public static async Task<IResult> Handle(ClaimsPrincipal user, AppDb db, CancellationToken ct)
     {
-        var email = user.Email();
+        var ownerId = user.OwnerId();
 
         var lists = await db.Lists.AsNoTracking()
-            .Where(l => l.OwnerEmail == email)
+            .Where(l => l.OwnerId == ownerId)
             .OrderBy(l => l.Title)
             .Select(l => new ListCard(l.Id, l.Title, l.Items.Count(i => !i.IsDone), l.Items.Count, l.ShareSlug != null))
             .ToListAsync(ct);
@@ -11480,19 +11818,19 @@ public sealed record ListsPage(
             lists,
             // Slow part: sent after the page shows. Cached per person, and cleared by tag whenever their
             // data changes.
-            Defer(c => LoadStats(db, email, c))
-                .Cache($"stats:{email}", TimeSpan.FromMinutes(5), tags: [$"user:{email}"]),
+            Defer(c => LoadStats(db, ownerId, c))
+                .Cache($"stats:{ownerId}", TimeSpan.FromMinutes(5), tags: [$"user:{ownerId}"]),
             // Refreshes by itself when the reminder worker publishes this event.
-            Defer(c => LoadReminders(db, email, c)).Live(Events.RemindersChanged(email))));
+            Defer(c => LoadReminders(db, ownerId, c)).Live(Events.RemindersChanged(ownerId))));
     }
 
-    private static async Task<Stats> LoadStats(AppDb db, string email, CancellationToken ct) =>
-        new(await db.Items.CountAsync(i => i.List.OwnerEmail == email && !i.IsDone, ct),
-            await db.Items.CountAsync(i => i.List.OwnerEmail == email && i.IsDone, ct));
+    private static async Task<Stats> LoadStats(AppDb db, string ownerId, CancellationToken ct) =>
+        new(await db.Items.CountAsync(i => i.List.OwnerId == ownerId && !i.IsDone, ct),
+            await db.Items.CountAsync(i => i.List.OwnerId == ownerId && i.IsDone, ct));
 
-    private static Task<List<ReminderRow>> LoadReminders(AppDb db, string email, CancellationToken ct) =>
+    private static Task<List<ReminderRow>> LoadReminders(AppDb db, string ownerId, CancellationToken ct) =>
         db.Items.AsNoTracking()
-            .Where(i => i.List.OwnerEmail == email && i.RemindedAt != null && !i.IsDone)
+            .Where(i => i.List.OwnerId == ownerId && i.RemindedAt != null && !i.IsDone)
             .OrderByDescending(i => i.Id)
             .Take(10)
             .Select(i => new ReminderRow(i.Id, i.TodoListId, i.Title, i.RemindAt!.Value))
@@ -11504,7 +11842,7 @@ Add `[JsonSerializable(typeof(ListsPage))]` to `AppJsonContext`, then read the h
 
 1. The query reads `lists` straight from the database into `ListCard` records. `AsNoTracking()` tells EF Core that the code will not change these rows, which makes the query cheaper.
 2. `Stats` is **deferred**. The server sends the page right away, and the browser asks for the numbers a moment later. The visitor sees the page sooner, even if counting is slow.
-3. `.Cache(...)` keeps the finished stats for five minutes, so a second visit does not count again. The `tags` give you a way to clear the cached stats. Every write removes the tag `user:email`, so the numbers are never wrong for long.
+3. `.Cache(...)` keeps the finished stats for five minutes, so a second visit does not count again. The `tags` give you a way to clear the cached stats. Every write removes the tag `user:ownerId`, so the numbers are never wrong for long.
 4. `Reminders` is deferred and **live**. Step 8 explains it.
 
 Now add the routes. Create `Endpoints.cs`:
@@ -11521,7 +11859,7 @@ public static class ForgetMeNotEndpoints
     {
         // Everything in this group needs a signed-in person. The cookie handler sends everyone else to
         // /login.
-        var signedIn = app.MapGroup("").RequireAuthorization();
+        var signedIn = app.MapGroup("").RequireAuthorization().WithInertiaHistoryEncryption();
 
         // Each .WithName(...) gives the route a typed function in ClientApp/types/routes.ts.
         signedIn.MapGet("/lists", ListsPage.Handle).WithName("lists.index");
@@ -11529,11 +11867,11 @@ public static class ForgetMeNotEndpoints
         signedIn.MapPost("/lists", async (
             NewList input, ClaimsPrincipal user, AppDb db, IInertiaCache cache, CancellationToken ct) =>
         {
-            var list = new TodoList { OwnerEmail = user.Email(), Title = input.Title!.Trim() };
+            var list = new TodoList { OwnerId = user.OwnerId(), Title = input.Title!.Trim() };
             db.Lists.Add(list);
             await db.SaveChangesAsync(ct);
             // the cached stats are out of date now
-            await cache.RemoveByTagAsync($"user:{user.Email()}", ct);
+            await cache.RemoveByTagAsync($"user:{user.OwnerId()}", ct);
             return Results.Redirect($"/lists/{list.Id}");
         }).WithInertiaPrecognition().WithName("lists.store");
     }
@@ -11928,11 +12266,11 @@ public sealed record ListPage(
     public static async Task<IResult> Handle(
         int id, PageRequest request, ClaimsPrincipal user, AppDb db, LinkGenerator links, CancellationToken ct)
     {
-        var email = user.Email();
+        var ownerId = user.OwnerId();
 
         var row = await db.Lists.AsNoTracking()
             // another person's list looks like a missing one
-            .Where(l => l.Id == id && l.OwnerEmail == email)
+            .Where(l => l.Id == id && l.OwnerId == ownerId)
             .Select(l => new { l.Id, l.Title, l.ShareSlug })
             .FirstOrDefaultAsync(ct);
         if (row is null) return Results.NotFound();
@@ -11968,35 +12306,35 @@ signedIn.MapGet("/lists/{id:int}", ListPage.Handle).WithName("lists.show");
 signedIn.MapPost("/lists/{id:int}/items", async (
     int id, NewItem input, ClaimsPrincipal user, AppDb db, IInertiaCache cache, CancellationToken ct) =>
 {
-    if (!await db.Lists.AnyAsync(l => l.Id == id && l.OwnerEmail == user.Email(), ct)) return Results.NotFound();
+    if (!await db.Lists.AnyAsync(l => l.Id == id && l.OwnerId == user.OwnerId(), ct)) return Results.NotFound();
 
     db.Items.Add(new TodoItem { TodoListId = id, Title = input.Title!.Trim(), RemindAt = input.RemindAt });
     await db.SaveChangesAsync(ct);
-    await cache.RemoveByTagAsync($"user:{user.Email()}", ct);
+    await cache.RemoveByTagAsync($"user:{user.OwnerId()}", ct);
     return Back($"/lists/{id}").WithFlash("success", "Added");
 }).WithInertiaPrecognition().WithName("items.store");
 
 signedIn.MapPatch("/items/{id:int}/toggle", async (
     int id, ClaimsPrincipal user, AppDb db, IInertiaCache cache, CancellationToken ct) =>
 {
-    var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id && i.List.OwnerEmail == user.Email(), ct);
+    var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id && i.List.OwnerId == user.OwnerId(), ct);
     if (item is null) return Results.NotFound();
 
     item.IsDone = !item.IsDone;
     await db.SaveChangesAsync(ct);
-    await cache.RemoveByTagAsync($"user:{user.Email()}", ct);
+    await cache.RemoveByTagAsync($"user:{user.OwnerId()}", ct);
     return Back($"/lists/{item.TodoListId}");
 }).WithName("items.toggle");
 
 signedIn.MapDelete("/items/{id:int}", async (
     int id, ClaimsPrincipal user, AppDb db, IInertiaCache cache, CancellationToken ct) =>
 {
-    var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id && i.List.OwnerEmail == user.Email(), ct);
+    var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id && i.List.OwnerId == user.OwnerId(), ct);
     if (item is null) return Results.NotFound();
 
     db.Items.Remove(item);
     await db.SaveChangesAsync(ct);
-    await cache.RemoveByTagAsync($"user:{user.Email()}", ct);
+    await cache.RemoveByTagAsync($"user:{user.OwnerId()}", ct);
     return Back($"/lists/{item.TodoListId}").WithFlash("success", "Deleted");
 }).WithName("items.destroy");
 
@@ -12004,7 +12342,7 @@ signedIn.MapDelete("/items/{id:int}", async (
 signedIn.MapPost("/lists/{id:int}/share", async (
     int id, ClaimsPrincipal user, AppDb db, CancellationToken ct) =>
 {
-    var list = await db.Lists.FirstOrDefaultAsync(l => l.Id == id && l.OwnerEmail == user.Email(), ct);
+    var list = await db.Lists.FirstOrDefaultAsync(l => l.Id == id && l.OwnerId == user.OwnerId(), ct);
     if (list is null) return Results.NotFound();
 
     list.ShareSlug = list.ShareSlug is null ? Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant() : null;
@@ -12909,7 +13247,11 @@ Turn SSR on. In `AddInertia(...)` in `Program.cs`, add:
 // Server-side rendering: Bun runs the bundle that "vite build --ssr" writes. While Vite runs in
 // development, Vite renders instead.
 o.Ssr.BundlePath = "ssr/ssr.js";
-o.Ssr.UseNodeProcess(n => n.Executable = "bun");
+o.Ssr.UseNodeProcess(n =>
+{
+    n.Executable = "bun";
+    n.InheritEnvironment = false;
+});
 ```
 
 `UseNodeProcess` makes the app start and watch the SSR process for you. If the SSR process stops answering, the app restarts it. While the SSR process is down, the pages are rendered in the browser instead. Use `n.Executable = "node"` if you do not have Bun.
@@ -13148,9 +13490,9 @@ public sealed class ReminderWorker(IServiceScopeFactory scopes, ILogger<Reminder
         foreach (var item in due) item.RemindedAt = now;
         await db.SaveChangesAsync(ct);
 
-        foreach (var email in due.Select(i => i.List.OwnerEmail).Distinct())
+        foreach (var ownerId in due.Select(i => i.List.OwnerId).Distinct())
         {
-            await live.PublishAsync(Events.RemindersChanged(email), cancellationToken: ct);
+            await live.PublishAsync(Events.RemindersChanged(ownerId), cancellationToken: ct);
         }
 
         if (due.Count > 0) logger.LogInformation("Sent {Count} reminders", due.Count);
@@ -13163,12 +13505,12 @@ public sealed class ReminderWorker(IServiceScopeFactory scopes, ILogger<Reminder
 - **Save first, publish second.** The worker marks the reminders as sent before it tells anyone. If the app stops between the two steps, nobody gets the same reminder twice.
 - **`try`/`catch` around the work.** If one round fails, the worker logs the error and tries again next time. It does not stop.
 
-Now look at the line that connects the worker to the page. In `ListsPage`, you wrote `.Live(Events.RemindersChanged(email))`. When the worker publishes that event, the browser reloads **only** the `reminders` prop. Nothing else on the page changes.
+Now look at the line that connects the worker to the page. In `ListsPage`, you wrote `.Live(Events.RemindersChanged(ownerId))`. When the worker publishes that event, the browser reloads **only** the `reminders` prop. Nothing else on the page changes.
 
 Install the SignalR transport. It carries the "something changed" message to the browser:
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.5
+dotnet add package Inertia.Net.Live.SignalR --version 1.14.6
 bun add @microsoft/signalr
 ```
 
@@ -13180,14 +13522,15 @@ builder.Services.AddHostedService<ReminderWorker>();
 // Live props: the server can tell a signed-in browser that something changed.
 builder.Services.AddInertiaLive().AddSignalR(o =>
     o.Authorize((context, channel, ct) =>
-        ValueTask.FromResult(channel.Name == $"users.{context.User?.FindFirstValue(ClaimTypes.Email)}")));
+        ValueTask.FromResult(context.User?.Identity?.IsAuthenticated == true &&
+            context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } ownerId && channel.Name == $"users.{ownerId}")));
 
 // ...after app.MapInertiaDevTools();
 app.MapInertiaLiveHub(); // the SignalR connection, at /inertia-live
 ```
 
 <Callout type="danger" title="This Authorize rule is the security">
-Without it, nobody can join a private channel. With it, a person can join only the channel named after their own email. Without this check, anyone could listen to anyone's reminders. Keep the rule tight.
+Without it, nobody can join a private channel. With it, a person can join only the channel for their own account. Without this check, anyone could listen to anyone's reminders. Keep the rule tight.
 </Callout>
 
 Finally, turn the client side on. The template already includes `ClientApp/lib/inertia-signalr.ts`. Import it in the client entry (`app.tsx` or `app.ts`) and pass it to `createInertiaApp`:
@@ -13234,7 +13577,7 @@ dotnet new xunit -n ForgetMeNot.Tests
 cd ForgetMeNot.Tests
 dotnet add reference ../ForgetMeNot/ForgetMeNot.csproj
 dotnet add package Microsoft.AspNetCore.Mvc.Testing --version "10.*"
-dotnet add package Inertia.Net.Testing --version 1.14.5
+dotnet add package Inertia.Net.Testing --version 1.14.6
 ```
 
 The test project starts your real app in memory. For that to work, add one line at the very end of the app's `Program.cs`:
@@ -13339,7 +13682,7 @@ public sealed class ListTests : IClassFixture<WebApplicationFactory<Program>>, I
             .Component("Lists/Index")
             .HasDeferred("stats")
             .Missing("stats")
-            .HasLive("reminders", "private:users.demo@example.com", "RemindersChanged");
+            .HasLive("reminders", "private:users.demo:1", "RemindersChanged");
 
         var loaded = await page.LoadDeferredPropsAsync(_client);
         new AssertableInertia(loaded).Has("stats", stats => stats.Where("open", 1).Where("done", 0).Etc());
@@ -13432,6 +13775,7 @@ using System.Threading.RateLimiting;
 using ForgetMeNot;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -13446,7 +13790,7 @@ builder.Services.AddResponseCompression();
 builder.Services.AddDbContext<AppDb>(o =>
     o.UseSqlite(builder.Configuration.GetConnectionString("Default") ?? "Data Source=forgetmenot.db"));
 builder.Services.AddHostedService<ReminderWorker>();
-builder.Services.AddSingleton<UserStore>();
+builder.Services.AddSingleton(new UserStore(demoEnabled: builder.Environment.IsDevelopment()));
 // Cookie sign-in. UseInertiaRedirects(): an Inertia visit to a protected page is redirected to /login like a browser request
 // (303 after a POST, PUT or DELETE), not answered with 401.
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -13476,7 +13820,8 @@ builder.Services.AddRateLimiter(o =>
 // Live props: the server can push "something changed" to a signed-in browser. A person may only join their own channel.
 builder.Services.AddInertiaLive().AddSignalR(o =>
     o.Authorize((context, channel, ct) =>
-        ValueTask.FromResult(channel.Name == $"users.{context.User?.FindFirstValue(ClaimTypes.Email)}")));
+        ValueTask.FromResult(context.User?.Identity?.IsAuthenticated == true &&
+            context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } ownerId && channel.Name == $"users.{ownerId}")));
 builder.Services.AddInertia(o =>
 {
     o.Share("appName", "ForgetMeNot");
@@ -13493,7 +13838,11 @@ builder.Services.AddInertia(o =>
     o.TypeScript.AddGeneratedPages().FlashData<Flash>(); // every IInertiaPage record, listed at compile time
     // Server-side rendering: Bun runs the bundle that "vite build --ssr" writes. While Vite runs in development, Vite renders instead.
     o.Ssr.BundlePath = "ssr/ssr.js";
-    o.Ssr.UseNodeProcess(n => n.Executable = "bun");
+    o.Ssr.UseNodeProcess(n =>
+    {
+        n.Executable = "bun";
+        n.InheritEnvironment = false;
+    });
 });
 // Render the Error page for production navigation errors; Development keeps its diagnostics.
 builder.Services.AddInertiaErrorPages();
@@ -13530,7 +13879,7 @@ app.MapInertiaLiveHub(); // the SignalR hub at /inertia-live
 app.MapInertia("/", HomePage.Component, new HomePage("Welcome to ForgetMeNot, an Inertia.js app on ASP.NET Core.")).WithName("home");
 
 // The cookie handler sends signed-out visitors here with ?ReturnUrl=/the/page; the form posts it back.
-app.MapGet("/login", (string? returnUrl) => Render(new LoginPage(returnUrl))).WithName("login");
+app.MapGet("/login", (string? returnUrl, UserStore users) => Render(new LoginPage(returnUrl, users.DemoEnabled))).WithName("login");
 
 // WithInertiaPrecognition(): the form checks each field as you leave it, with the same validation as the submit.
 app.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input) =>
@@ -13541,16 +13890,17 @@ app.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input
     }
 
     var identity = new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, user.Name), new Claim(ClaimTypes.Email, user.Email)], CookieAuthenticationDefaults.AuthenticationScheme);
+        [new Claim(ClaimTypes.NameIdentifier, UserStore.DemoId), new Claim(ClaimTypes.Name, user.Name), new Claim(ClaimTypes.Email, user.Email)], CookieAuthenticationDefaults.AuthenticationScheme);
     await http.SignInAsync(new ClaimsPrincipal(identity));
 
     // Only a path on this site: an absolute or protocol-relative URL here would be an open redirect.
-    return Results.Redirect(input.ReturnUrl is ['/'] or ['/', not ('/' or '\\'), ..] ? input.ReturnUrl : "/lists");
+    return Results.LocalRedirect(RedirectHttpResult.IsLocalUrl(input.ReturnUrl) ? input.ReturnUrl! : "/lists");
 }).WithInertiaPrecognition().RequireRateLimiting("login").WithName("login.store");
 
 app.MapPost("/logout", async (HttpContext http) =>
 {
     await http.SignOutAsync();
+    http.Inertia().ClearHistory();
     return Results.Redirect("/");
 }).WithName("logout");
 
@@ -13571,7 +13921,7 @@ namespace ForgetMeNot
     /// <summary>The flash data the pages read (<c>page.flash</c>).</summary>
     public sealed record Flash(string? Success, string? Error);
 
-    public sealed record LoginPage(string? ReturnUrl) : IInertiaPage
+    public sealed record LoginPage(string? ReturnUrl, bool DemoAccount) : IInertiaPage
     {
         public static string Component => "Auth/Login";
     }
@@ -13593,19 +13943,21 @@ namespace ForgetMeNot
         public string? ReturnUrl { get; set; }
     }
 
-    /// <summary>One demo user (demo@example.com / password). Swap it for ASP.NET Core Identity or your user database.</summary>
-    public sealed class UserStore
+    public sealed class UserStore(bool demoEnabled)
     {
-        private readonly PasswordHasher<AuthUser> _hasher = new();
-        private readonly AuthUser _demo = new("Demo User", "demo@example.com");
-        private readonly string _hash;
+        // Replace this single demo account with the stable, tenant-scoped ID from your user store.
+        public const string DemoId = "demo:1";
+        private static readonly PasswordHasher<AuthUser> Hasher = new();
+        private static readonly AuthUser Demo = new("Demo User", "demo@example.com");
+        private readonly string _hash = Hasher.HashPassword(Demo, "password");
 
-        public UserStore() => _hash = _hasher.HashPassword(_demo, "password");
+        public bool DemoEnabled => demoEnabled;
 
         public AuthUser? Find(string email, string password) =>
-            string.Equals(email, _demo.Email, StringComparison.OrdinalIgnoreCase)
-            && _hasher.VerifyHashedPassword(_demo, _hash, password) != PasswordVerificationResult.Failed
-                ? _demo
+            demoEnabled
+            && string.Equals(email, Demo.Email, StringComparison.OrdinalIgnoreCase)
+            && Hasher.VerifyHashedPassword(Demo, _hash, password) != PasswordVerificationResult.Failed
+                ? Demo
                 : null;
     }
 
@@ -13643,3 +13995,7 @@ You used page records, named and typed routes, Precognition, deferred and cached
 - [Authentication](/docs/authentication): replace the demo user with ASP.NET Core Identity.
 - [Native AOT](/docs/native-aot): a much smaller and faster-starting app, once you avoid EF Core.
 - [Performance](/docs/performance): what each feature costs, measured.
+
+## Verify access after logout
+
+The demo store has one account. When you add accounts, replace `demo:1` with the stable, tenant-scoped identifier from your store. Recheck ownership or list membership on every list handler, including live reloads. Preserve anonymous access only on the intended public route. Test [authorization](/docs/authorization) with another account, submit with a stale [CSRF token](/docs/csrf-and-antiforgery), then sign out and [try Back](/docs/history-encryption).

@@ -87,6 +87,8 @@ public sealed class QueueDepthMonitor(QueueClient queue, IInertiaLive live) : Ba
 }
 ```
 
+A queued job can run after access changes. Check the current tenant and permissions when the job executes. Publish a notification for clients to reload [authorized data](/docs/live-props) if different subscribers can see different fields.
+
 ## Failures and retries
 
 If the backplane store is down, `PublishAsync` throws. The job fails, and Runwick, Hangfire and Quartz retry it. That makes delivery **at least once**: a retried job may publish an event twice. For live props that is harmless. An event without values makes clients reload the prop, and an event with values replaces the prop with the same values; either way the page ends up showing the current data.

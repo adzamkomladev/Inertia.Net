@@ -145,3 +145,5 @@ status-code responses remain unchanged. Loaded flash and validation state is con
 ## Validation, SSR and rate limits
 
 Validation redirects keep their existing behavior. The exception pipeline can handle a required SSR failure. Configure the error page so that it can render without relying on the same failed renderer. Rate-limit responses with an existing body are preserved. Configure the rejection response explicitly, including the Precognition header for validation requests. See [Precognition](/docs/precognition#rate-limiting).
+
+For a 401, check the [cookie challenge](/docs/authentication#cookie-sign-in). For a 403, check [policies and resource access](/docs/authorization). A 419 usually means the [CSRF token](/docs/csrf-and-antiforgery) has expired or is missing. For a 429, review the [login rate limiter](/docs/authentication).

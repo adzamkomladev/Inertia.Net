@@ -39,6 +39,8 @@ use logs and metrics.
 
 In `Preferred` mode, a failure logs a warning (repeated skips are summarized) and the page renders on the client. In `Required` mode, a failure throws `InertiaSsrException` before the first byte is written, so the app's exception handler can still answer.
 
+Record failure category, elapsed time and renderer type. Keep page JSON, cookie headers and prop fingerprints out of monitoring payloads. [DevTools redaction](/docs/devtools) only affects that recorder. Compare timings under the same [benchmark conditions](/docs/ssr-benchmarks).
+
 ## Circuit breaker and queues
 
 When the SSR server is down, every render would wait for a connection error. The **circuit breaker** avoids that: after repeated failures such as timeouts, it pauses requests to that renderer. If no renderer is available, `Preferred` mode falls back to browser rendering and `Required` mode fails the request. After a short pause, one render tests the renderer again:

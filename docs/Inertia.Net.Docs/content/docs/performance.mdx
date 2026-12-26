@@ -11,6 +11,12 @@ To compare a whole app with Next.js, TanStack Start, Nuxt and Laravel, see [Fram
 
 See [SSR benchmarks](/docs/ssr-benchmarks) to select a vCPU budget, worker count and cache settings for QuickJS, V8, Node.js and Bun.
 
+## Measuring changed rows in 1.14.6
+
+Run `dotnet run -c Release --project tests/Inertia.Net.Benchmarks -- --changed-rows-probe` from the repository. This measures comparison time and allocation with a reusable buffer. It reports compressed sizes separately. In a Linux x64 comparison against 1.14.5, editing one of 5,000 rows reduced comparison allocation from about 380 KB to 136 bytes with the same 114-byte delta. Prepending still uses the general index. See the [measurements and limitations](https://github.com/adzamkomladev/Inertia.Net/tree/main/docs/evidence/1.14.6).
+
+For a real page, include loader time, serialization, headers, browser reconstruction and how often the base is available. The [smaller reloads guide](/docs/smaller-reloads) explains the retention budget.
+
 ## Choose a cache layer
 
 | Where the time goes | Start with | What still runs on a hit |

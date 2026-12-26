@@ -90,7 +90,7 @@ public abstract class ProtocolConformanceTests<THost>
             Assert.Contains("definition: { methods: ['post'] as const, url: '/typed' }", routes, StringComparison.Ordinal);
             // Only the three named endpoints: FastEndpoints' class-derived names and unnamed endpoints are skipped.
             Assert.Equal(3, Regex.Count(routes, @"^const r\d+ = ", RegexOptions.Multiline));
-            Assert.Contains("export interface RouteBodies {\n  'typed.store': TypedStoreInput\n}\n\nexport interface RouteResponses {\n  'typed.data': TypedData[]\n}\n\nexport interface TypedStoreInput {\n  id: number\n  title: string | null\n}\n\nexport interface TypedData {\n  total: number\n}", routes.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+            Assert.Contains("export interface RouteBodies {\n  'typed.store': TypedStoreInput\n}\n\nexport interface RouteResponses {\n  'typed.data': TypedData[]\n}\n\nexport interface RouteBodiesByMethod {\n  'typed.store': {\n    post: TypedStoreInput\n  }\n}\n\nexport interface RouteResponsesByMethod {\n  'typed.data': {\n    get: TypedData[]\n  }\n}\n\nexport interface TypedStoreInput {\n  id: number\n  title: string | null\n}\n\nexport interface TypedData {\n  total: number\n}", routes.ReplaceLineEndings("\n"), StringComparison.Ordinal);
         }
         finally
         {

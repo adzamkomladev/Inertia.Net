@@ -98,3 +98,5 @@ Shared factories run on every render by default, partial reloads included. Set `
 ## TypeScript
 
 The generated declarations infer shared props from the values passed to `o.Share(...)`. Factories and per-request shares are typed as `unknown`. Use `o.TypeScript.SharedProps<T>()` when you want an explicit shape. See [TypeScript types](/docs/typescript).
+
+Use [authorization](/docs/authorization#share-abilities-with-the-ui) to decide access on the server. Share only UI hints and a minimal user record.

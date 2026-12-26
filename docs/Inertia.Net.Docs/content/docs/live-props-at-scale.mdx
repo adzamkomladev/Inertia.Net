@@ -379,3 +379,5 @@ backplane.PublishFailure = new Exception("down");   // the store is unreachable
 ## Try it
 
 The React sample runs on either store: `LIVE_BACKPLANE=redis` or `LIVE_BACKPLANE=postgres`, started twice on two ports. See [samples/README.md](https://github.com/adzamkomladev/Inertia.Net/blob/main/samples/README.md#live-props-on-several-instances).
+
+Revoke [access](/docs/authorization) before disconnecting users. Restrict backplane credentials and prefer notifications without values across trust boundaries.

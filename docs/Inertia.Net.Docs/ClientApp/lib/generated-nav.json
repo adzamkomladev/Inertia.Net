@@ -37,6 +37,11 @@
           "id": "next-steps",
           "text": "Next steps",
           "depth": 2
+        },
+        {
+          "id": "secure-your-app",
+          "text": "Secure your app",
+          "depth": 2
         }
       ]
     },
@@ -132,6 +137,11 @@
           "id": "next-steps",
           "text": "Next steps",
           "depth": 2
+        },
+        {
+          "id": "secure-your-app",
+          "text": "Secure your app",
+          "depth": 2
         }
       ]
     },
@@ -143,6 +153,11 @@
       "section": "Get started",
       "order": 4,
       "headings": [
+        {
+          "id": "upgrading-to-1146",
+          "text": "Upgrading to 1.14.6",
+          "depth": 2
+        },
         {
           "id": "upgrading-to-1145",
           "text": "Upgrading to 1.14.5",
@@ -257,6 +272,11 @@
           "id": "using-inertiajsvite",
           "text": "Using @inertiajs/vite",
           "depth": 2
+        },
+        {
+          "id": "secure-your-app",
+          "text": "Secure your app",
+          "depth": 2
         }
       ]
     },
@@ -364,6 +384,11 @@
       "order": 8,
       "headings": [
         {
+          "id": "whats-new-in-inertianet-1146",
+          "text": "What's new in Inertia.Net 1.14.6",
+          "depth": 2
+        },
+        {
           "id": "whats-new-in-inertianet-1145",
           "text": "What's new in Inertia.Net 1.14.5",
           "depth": 2
@@ -396,6 +421,11 @@
         {
           "id": "build-test-and-deploy",
           "text": "Build, test and deploy",
+          "depth": 2
+        },
+        {
+          "id": "secure-your-app",
+          "text": "Secure your app",
           "depth": 2
         }
       ]
@@ -786,31 +816,6 @@
       ]
     },
     {
-      "slug": "authentication",
-      "url": "/docs/authentication",
-      "title": "Authentication and rate limiting",
-      "description": "Redirect Inertia visits to the login page, send rate-limited forms back with a flash message, and start from the --auth template.",
-      "section": "Essentials",
-      "order": 8,
-      "headings": [
-        {
-          "id": "cookie-sign-in",
-          "text": "Cookie sign-in",
-          "depth": 2
-        },
-        {
-          "id": "rate-limiting",
-          "text": "Rate limiting",
-          "depth": 2
-        },
-        {
-          "id": "start-from-the-template",
-          "text": "Start from the template",
-          "depth": 2
-        }
-      ]
-    },
-    {
       "slug": "head-tags",
       "url": "/docs/head-tags",
       "title": "Head tags",
@@ -836,6 +841,151 @@
         {
           "id": "alternate-language-urls",
           "text": "Alternate-language URLs",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "authentication",
+      "url": "/docs/authentication",
+      "title": "Authentication",
+      "description": "Redirect Inertia visits to the login page, send rate-limited forms back with a flash message, and start from the --auth template.",
+      "section": "Security",
+      "order": 1,
+      "headings": [
+        {
+          "id": "cookie-sign-in",
+          "text": "Cookie sign-in",
+          "depth": 2
+        },
+        {
+          "id": "rate-limiting",
+          "text": "Rate limiting",
+          "depth": 2
+        },
+        {
+          "id": "start-from-the-template",
+          "text": "Start from the template",
+          "depth": 2
+        },
+        {
+          "id": "keep-the-session-boundary-clear",
+          "text": "Keep the session boundary clear",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "authorization",
+      "url": "/docs/authorization",
+      "title": "Authorization",
+      "description": "Protect endpoints and individual orders with ASP.NET Core policies, then share abilities with the UI.",
+      "section": "Security",
+      "order": 2,
+      "headings": [
+        {
+          "id": "require-a-policy",
+          "text": "Require a policy",
+          "depth": 2
+        },
+        {
+          "id": "check-the-individual-order",
+          "text": "Check the individual order",
+          "depth": 2
+        },
+        {
+          "id": "share-abilities-with-the-ui",
+          "text": "Share abilities with the UI",
+          "depth": 2
+        },
+        {
+          "id": "protect-every-delivery-path",
+          "text": "Protect every delivery path",
+          "depth": 2
+        },
+        {
+          "id": "verify-the-boundary",
+          "text": "Verify the boundary",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "csrf-and-antiforgery",
+      "url": "/docs/csrf-and-antiforgery",
+      "title": "CSRF Protection",
+      "description": "Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.",
+      "section": "Security",
+      "order": 3,
+      "headings": [
+        {
+          "id": "what-it-does",
+          "text": "What it does",
+          "depth": 2
+        },
+        {
+          "id": "net-11-automatic-csrf-check",
+          "text": ".NET 11 automatic CSRF check",
+          "depth": 2
+        },
+        {
+          "id": "options",
+          "text": "Options",
+          "depth": 2
+        },
+        {
+          "id": "narrow-exceptions",
+          "text": "Narrow exceptions",
+          "depth": 2
+        },
+        {
+          "id": "lazy-refresh",
+          "text": "Lazy refresh",
+          "depth": 2
+        },
+        {
+          "id": "mvc-and-fastendpoints",
+          "text": "MVC and FastEndpoints",
+          "depth": 2
+        },
+        {
+          "id": "issue-only",
+          "text": "Issue only",
+          "depth": 2
+        },
+        {
+          "id": "troubleshooting-419",
+          "text": "Troubleshooting 419",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "history-encryption",
+      "url": "/docs/history-encryption",
+      "title": "History Encryption",
+      "description": "Encrypt browser history for private pages and clear history on logout, including after a redirect.",
+      "section": "Security",
+      "order": 4,
+      "headings": [
+        {
+          "id": "choose-which-pages-to-protect",
+          "text": "Choose which pages to protect",
+          "depth": 2
+        },
+        {
+          "id": "clear-history-when-signing-out",
+          "text": "Clear history when signing out",
+          "depth": 2
+        },
+        {
+          "id": "what-remains-after-logout",
+          "text": "What remains after logout",
+          "depth": 2
+        },
+        {
+          "id": "test-back-and-forward",
+          "text": "Test Back and Forward",
           "depth": 2
         }
       ]
@@ -1267,6 +1417,11 @@
           "id": "request-deferred-props-early",
           "text": "Request deferred props early",
           "depth": 2
+        },
+        {
+          "id": "bounds-and-recovery",
+          "text": "Bounds and recovery",
+          "depth": 2
         }
       ]
     },
@@ -1376,6 +1531,11 @@
         {
           "id": "instant-visits",
           "text": "Instant visits",
+          "depth": 2
+        },
+        {
+          "id": "long-ids-and-query-bodies",
+          "text": "Long IDs and QUERY bodies",
           "depth": 2
         }
       ]
@@ -1901,51 +2061,6 @@
       ]
     },
     {
-      "slug": "csrf-and-antiforgery",
-      "url": "/docs/csrf-and-antiforgery",
-      "title": "CSRF protection",
-      "description": "Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.",
-      "section": "Production",
-      "order": 4,
-      "headings": [
-        {
-          "id": "what-it-does",
-          "text": "What it does",
-          "depth": 2
-        },
-        {
-          "id": "net-11-automatic-csrf-check",
-          "text": ".NET 11 automatic CSRF check",
-          "depth": 2
-        },
-        {
-          "id": "options",
-          "text": "Options",
-          "depth": 2
-        },
-        {
-          "id": "lazy-refresh",
-          "text": "Lazy refresh",
-          "depth": 2
-        },
-        {
-          "id": "mvc-and-fastendpoints",
-          "text": "MVC and FastEndpoints",
-          "depth": 2
-        },
-        {
-          "id": "issue-only",
-          "text": "Issue only",
-          "depth": 2
-        },
-        {
-          "id": "troubleshooting-419",
-          "text": "Troubleshooting 419",
-          "depth": 2
-        }
-      ]
-    },
-    {
       "slug": "deploying",
       "url": "/docs/deploying",
       "title": "Deploying behind a proxy",
@@ -2083,6 +2198,11 @@
       "section": "Production",
       "order": 7,
       "headings": [
+        {
+          "id": "measuring-changed-rows-in-1146",
+          "text": "Measuring changed rows in 1.14.6",
+          "depth": 2
+        },
         {
           "id": "choose-a-cache-layer",
           "text": "Choose a cache layer",
@@ -2657,6 +2777,11 @@
           "id": "test-a-visit-with-retained-once-props",
           "text": "Test a visit with retained once props",
           "depth": 2
+        },
+        {
+          "id": "testing-optimized-reloads",
+          "text": "Testing optimized reloads",
+          "depth": 2
         }
       ]
     },
@@ -2867,6 +2992,11 @@
           "id": "a-cached-prop-loader-runs-every-request",
           "text": "A cached prop loader runs every request",
           "depth": 2
+        },
+        {
+          "id": "sign-in-and-access",
+          "text": "Sign-in and access",
+          "depth": 2
         }
       ]
     },
@@ -2956,6 +3086,11 @@
         {
           "id": "where-to-go-next",
           "text": "Where to go next",
+          "depth": 2
+        },
+        {
+          "id": "verify-access-after-logout",
+          "text": "Verify access after logout",
           "depth": 2
         }
       ]

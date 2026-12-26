@@ -153,8 +153,9 @@ In a multi-instance deployment, configure Data Protection with a shared key ring
 `encryptHistory` is written only when set and is not carried across redirects. `clearHistory` and `preserveFragment` go through the state store. They apply to the next page rendered after the redirects, and are then consumed.
 
 ```csharp
-app.MapPost("/logout", (HttpContext context) =>
+app.MapPost("/logout", async (HttpContext context) =>
 {
+    await context.SignOutAsync();
     context.Inertia().ClearHistory();
     return Results.Redirect("/login");
 });

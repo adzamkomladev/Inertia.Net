@@ -4,7 +4,7 @@ Build React, Vue or Svelte pages with ASP.NET Core and [Inertia.js v3](https://i
 
 [Documentation](https://inertia-dotnet.temtem.dev/) · [First 10 minutes](https://inertia-dotnet.temtem.dev/docs/first-10-minutes) · [Samples](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples) · [Changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANGELOG.md)
 
-Current release: **Inertia.Net 1.14.5** for **Inertia.js 3.12.0**. Keep the adapter packages at the same version.
+Current release: **Inertia.Net 1.14.6** for **Inertia.js 3.12.0**. Keep the adapter packages at the same version.
 
 Before enabling optional cache policies, compare the [measured tradeoffs](https://inertia-dotnet.temtem.dev/docs/performance#measured-tradeoffs) for repeated reads, failed loads and one-off URLs.
 
@@ -13,7 +13,7 @@ Before enabling optional cache policies, compare the [measured tradeoffs](https:
 With the .NET 10 SDK and Node.js 22.12 or later, run the following commands to create a working React app.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.5
+dotnet new install Inertia.Net.Templates@1.14.6
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -27,7 +27,7 @@ Open [the Todos page](http://localhost:5180/todos). The app starts Vite for you.
 Install the core package in your .NET 10 or .NET 11 ASP.NET Core project. Minimal APIs are included. For controllers, add [Inertia.Net.Mvc](https://www.nuget.org/packages/Inertia.Net.Mvc). For FastEndpoints, add [Inertia.Net.FastEndpoints](https://www.nuget.org/packages/Inertia.Net.FastEndpoints).
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.5
+dotnet add package Inertia.Net --version 1.14.6
 ```
 
 In a Minimal API project, register the middleware and return a page from an endpoint in `Program.cs`.
@@ -131,3 +131,5 @@ cache.RewarmAfterClear = true;
 By default, configured paths warm only at startup. `AutoPrewarm` renews them even without traffic. Inspect `IInertiaSsrPrewarmDiagnostics.GetStatus()` for the last result and next attempt. With Redis or PostgreSQL, `builder.Services.AddInertiaDistributedPrewarm()` coordinates scheduled visits across replicas. Use the same `RenderRevision` for replicas of one build and change it when the renderer changes.
 
 To exercise each new managed process or embedded worker without saving HTML, set `o.Ssr.WorkerWarmupPath` to an anonymous route. To render a particular response without using the render cache, return `Render(...).WithoutSsrCache()`.
+
+Review [authorization](https://inertia-dotnet.temtem.dev/docs/authorization) before sharing data. When enabling early requests use `setupInertiaProps({ reuseEarly: true })` only with compatible clients. See [the upgrade instructions](https://inertia-dotnet.temtem.dev/docs/smaller-reloads).

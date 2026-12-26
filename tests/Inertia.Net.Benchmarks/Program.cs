@@ -2,6 +2,7 @@ using System.Text;
 using BenchmarkDotNet.Running;
 using Inertia.Net.Benchmarks;
 
+if (args is ["--changed-rows-probe"]) { ChangedRowsProbe.Run(); return; }
 if (args is ["--load-server"]) { await LoadProbe.ServerAsync(); return; }
 if (args is ["--process-memory", var processMode, var processOutput]) { await ProcessMemoryProbe.RunAsync(processMode, processOutput); return; }
 if (args is [var hot, ..] && hot.StartsWith("--hot-", StringComparison.Ordinal)) { await HotProbe.RunAsync(args); return; }

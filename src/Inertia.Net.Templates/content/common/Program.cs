@@ -84,7 +84,7 @@ builder.Services.AddInertia(o =>
     // Server-side rendering. While Vite runs in Development it renders the pages; otherwise the app starts `node ssr/ssr.js` (the
     // build script writes it) and supervises it. Without either, or when a render fails, the page renders on the client.
     o.Ssr.BundlePath = "ssr/ssr.js";
-    o.Ssr.UseNodeProcess(); // also sets Ssr.Mode to Preferred
+    o.Ssr.UseNodeProcess(node => node.InheritEnvironment = false); // also sets Ssr.Mode to Preferred
     o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1); // a render depends only on the page JSON, so identical pages share one
 #elseif (embeddedSsr)
     // Vite renders in Development. In production the embedded engine loads ssr/embedded.js.
@@ -233,7 +233,7 @@ app.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input
     }
 
     var identity = new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, user.Name), new Claim(ClaimTypes.Email, user.Email)], CookieAuthenticationDefaults.AuthenticationScheme);
+        [new Claim(ClaimTypes.NameIdentifier, UserStore.DemoId), new Claim(ClaimTypes.Name, user.Name), new Claim(ClaimTypes.Email, user.Email)], CookieAuthenticationDefaults.AuthenticationScheme);
     await http.SignInAsync(new ClaimsPrincipal(identity));
 
     // Only a path on this site: an absolute or protocol-relative URL here would be an open redirect.
@@ -243,11 +243,12 @@ app.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input
 app.MapPost("/logout", async (HttpContext http) =>
 {
     await http.SignOutAsync();
+    http.Inertia().ClearHistory();
     return Results.Redirect("/");
 }).WithName("logout");
 
 app.MapGet("/dashboard", (HttpContext http) => Render(new DashboardPage(http.User.FindFirstValue(ClaimTypes.Name)!)))
-    .RequireAuthorization().WithName("dashboard");
+    .RequireAuthorization().WithInertiaHistoryEncryption().WithName("dashboard");
 
 #endif
 app.Run();
@@ -394,6 +395,8 @@ namespace InertiaStarter
     /// </summary>
     public sealed class UserStore(bool demoEnabled)
     {
+        // Replace this single demo account with the stable, tenant-scoped ID from your user store.
+        public const string DemoId = "demo:1";
         private static readonly PasswordHasher<AuthUser> Hasher = new();
         private static readonly AuthUser Demo = new("Demo User", "demo@example.com");
         private readonly string _hash = Hasher.HashPassword(Demo, "password");

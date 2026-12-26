@@ -9,6 +9,24 @@ internal sealed partial class InertiaPageWriter
     // Each writer has fixed serializer settings and integer mode; its HTML and JSON outputs have separate decisions.
     private ConditionalWeakTable<byte[], Decision>? _htmlDecisions, _jsonDecisions;
 
+    private ConditionalWeakTable<byte[], CachedTag>? _tags;
+    internal sealed record CachedTag(int Start, int Length, string Value);
+
+    internal string? CachedFingerprint(CachedProp cached)
+    {
+        if (!(cached.Source == PropSource.Memory && Caching.Store is MemoryInertiaCacheStore { PrivateProps: true }
+            || cached.Source == PropSource.Local && Caching.Local is { OwnPropCopies: true })
+            || !MemoryMarshal.TryGetArray(cached.Json, out var slice) || slice.Array is not { } bytes) return null;
+
+        var tags = LazyInitializer.EnsureInitialized(ref _tags, static () => new());
+        if (tags.TryGetValue(bytes, out var tag))
+            return tag.Start == slice.Offset && tag.Length == slice.Count ? tag.Value : null;
+
+        var value = HeldProps.Fingerprint(cached.Json.Span);
+        tags.TryAdd(bytes, new CachedTag(slice.Offset, slice.Count, value));
+        return value;
+    }
+
     internal sealed record Decision(int Start, int Length, int Depth, bool Identical);
 
     internal ConditionalWeakTable<byte[], Decision> Decisions(bool html) =>

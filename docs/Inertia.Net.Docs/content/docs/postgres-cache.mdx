@@ -43,6 +43,8 @@ Use PgBouncer 1.21 or later with `max_prepared_statements` set, or add `Max Auto
 
 A registered `NpgsqlDataSource` is used as it is. If only the cache uses it, consider the same two settings.
 
+Protect the connection string and restrict access to the cache schema. Use separate key spaces for [independent apps](/docs/mounts) and include the tenant and viewer in keys for private data. See [cached props](/docs/props#cached-props) for invalidation.
+
 ## Migrations
 
 The store creates its table on first use. When migrations manage the schema, set `AutoCreateTable = false` and run the SQL from a migration. The SQL is safe to run more than once:

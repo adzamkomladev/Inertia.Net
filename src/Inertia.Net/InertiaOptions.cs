@@ -54,6 +54,10 @@ public sealed class InertiaOptions
     /// </summary>
     public bool FetchDeferredPropsEarly { get; set; }
 
+    /// <summary>When early requests are enabled, allows a deferred group (comma-separated prop names) to be requested
+    /// before the application starts. Return false for visits that depend on application headers or hooks.</summary>
+    public Func<HttpContext, string, bool>? AllowEarlyFetch { get; set; }
+
     /// <summary>Encrypts the browser history state of every page.</summary>
     public bool EncryptHistory { get; set; }
 
@@ -710,7 +714,7 @@ public sealed class InertiaPropsOptions
     public long? CacheMaxBytes { get; set; }
 
     /// <summary>
-    /// The most bytes of recently sent lists each app instance keeps to work out which rows of an <see cref="InertiaProp.SendChangedRows"/>
+    /// The budget in bytes, including estimated entry overhead, that each mount uses to work out which rows of an <see cref="InertiaProp.SendChangedRows"/>
     /// prop changed. Default 16 MiB; must be positive. A list that is no longer kept is sent whole.
     /// </summary>
     public long ChangedRowsMaxBytes { get; set; } = 16 * 1024 * 1024;

@@ -14,8 +14,7 @@ leaves pending errors and flash messages alone. Apps hosted under a path such as
 Request URLs are absolute. Recorded URLs redact sensitive query values and omit parameterized or percent-encoded fragments.
 Plain anchors such as `#overview` are kept.
 
-Entries live in memory and disappear on restart. Source-call locations are not collected, so some “open in editor” links
-are unavailable. Keep the read API private, because recorded entries can include user data.
+Entries live in memory and disappear on restart. Render locations depend on debug symbols. Share and route action locations are unavailable. Keep the read API private, because recorded entries can include user data.
 
 1. Install the browser extension using the [Inertia.js DevTools guide](https://inertiajs.com/docs/v3/advanced/devtools#installation).
 2. Start the app and Vite from [First 10 minutes](/docs/first-10-minutes). Open `http://localhost:5180/todos`, open your browser's developer tools, and select the **Inertia** panel.
@@ -67,7 +66,7 @@ Each request through `UseInertia()` gets an `X-Inertia-Devtools-Id` and an entry
 - bodies
 - the page object and its props metadata, including `durationMs`: how long each prop's loader (or its cache lookup) took. A `Parallel()` loader is timed from when it got a slot.
 
-The first page carries the discovery tag that the extension reads. In props, bodies and headers, DevTools replaces a value with `[REDACTED]` when its name contains `password`, `secret`, `token`, `authorization`, `cookie` or `api_key`. Add names with `RedactedKeys`. Nothing leaves the app.
+The first page carries the discovery tag that the extension reads. In props, bodies and headers, DevTools replaces a value with `[REDACTED]` when its name contains `password`, `secret`, `token`, `authorization`, `cookie` or `api_key`. Held prop and response tag headers are redacted too. Add application-specific names with `RedactedKeys`. Nothing leaves the app.
 
 Sensitive query parameters are also redacted in recorded request/page URLs, redirects and URL headers. Actual application URLs are unchanged. Malformed JSON bodies are omitted. Only eligible Inertia text bodies with a known length up to `MaxBodyBytes` are buffered. Unknown-length nonseekable bodies are omitted as streamed, so recording does not spool bulk requests to disk. A page larger than `MaxResponseBytes` is recorded without its body and is never copied. The default for `MaxResponseBytes` is 1 MiB. The entry is marked `too-large`, with the page size in `__meta.responseBytes`. The browser still receives the whole page. Kept entries are also bounded by `MaxTotalBytes`. The default for `MaxTotalBytes` is 64 MiB, and the oldest entries are dropped first.
 

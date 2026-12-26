@@ -130,6 +130,15 @@ public sealed class PropDeliveryTests : IDisposable
         Assert.Equal(2, html.Split("__inertiaEarly").Length);
         Assert.DoesNotContain("\"version\":\"</script>", html, StringComparison.Ordinal);
 
+        Assert.Contains("redirect:\"error\"", html, StringComparison.Ordinal);
+        Assert.Contains("mode:\"same-origin\"", html, StringComparison.Ordinal);
+        var filtered = new Harness(o =>
+        {
+            o.FetchDeferredPropsEarly = true;
+            o.AllowEarlyFetch = (http, group) => http.Request.Path == "/allowed" && group == "b";
+        }, contentRoot: _root.Path);
+        Assert.Contains("\"groups\":[\"b\"]", await Harness.ExecuteAsync(filtered.Context("/allowed"), Render("Home", props)), StringComparison.Ordinal);
+        Assert.DoesNotContain("__inertiaEarly", await Harness.ExecuteAsync(filtered.Context("/"), Render("Home", props)), StringComparison.Ordinal);
         Assert.DoesNotContain("__inertiaEarly", await Harness.ExecuteAsync(harness.Context("/"), Render("Home", new InertiaProps { ["d"] = 4 })), StringComparison.Ordinal);
         Assert.DoesNotContain("__inertiaEarly", await Harness.ExecuteAsync(harness.Context("/", "POST"), Render("Home", props)), StringComparison.Ordinal);
         Assert.DoesNotContain("__inertiaEarly", await Harness.ExecuteAsync(harness.Context("/").AsInertia(), Render("Home", props)), StringComparison.Ordinal);
@@ -229,6 +238,101 @@ public sealed class PropDeliveryTests : IDisposable
         Assert.Equal(40, (await ReloadAsync(Props(), first.Tags!)).Props["rows"]!.AsArray().Count);
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(95)]
+    public async Task Overflowing_tags_always_send_the_whole_prop(int nameSize)
+    {
+        var names = Enumerable.Range(0, 80).Select(i => new string('p', nameSize) + i).ToArray();
+        var props = new InertiaProps();
+        foreach (var name in names) props[name] = Prop(() => 123).SkipUnchanged();
+        var first = await ReloadAsync(props, "none", string.Join(',', names));
+        Assert.InRange(first.Tags!.Length, 1, 4096);
+        var count = first.Tags.Split(',').Length;
+        Assert.InRange(count, 1, 64);
+        var next = await ReloadAsync(props, first.Tags, string.Join(',', names));
+        Assert.Equal(80 - count, names.Count(next.Props.ContainsKey));
+        var duplicate = string.Join(',', Enumerable.Repeat(first.Tags.Split(',')[0], 70));
+        Assert.True((await ReloadAsync(props, duplicate, names[0])).Props.ContainsKey(names[0]));
+    }
+
+    [Fact]
+    public void Sent_lists_account_for_keys_and_expire()
+    {
+        var time = new FakeTimeProvider();
+        using var lists = new SentLists(1024, time);
+        lists.Keep("x", "tiny", "[1]"u8);
+        Assert.Null(lists.Get("x", "tiny"));
+        var json = JsonSerializer.SerializeToUtf8Bytes(Enumerable.Range(1, 40));
+        var key = new string('a', 500);
+        lists.Keep(key, "k", json);
+        Assert.Null(lists.Get(key, "k"));
+        lists.Keep("x", "tag", json);
+        Assert.Equal(json, lists.Get("x", "tag"));
+        time.Advance(TimeSpan.FromMinutes(6));
+        Assert.Null(lists.Get("x", "tag"));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void A_run_of_edits_and_appends_preserves_nested_values(int replaced)
+    {
+        var prefix = Enumerable.Range(0, 100).Cast<object>().ToArray();
+        var old = JsonSerializer.SerializeToUtf8Bytes(prefix.Concat(prefix.Take(replaced)));
+        object?[] changes = [null, new { note = "a\n\"b" }, new[] { 1, 2 }, false];
+        var current = JsonSerializer.SerializeToUtf8Bytes(prefix.Concat(changes));
+        var output = new ArrayBufferWriter<byte>();
+        Assert.True(SentLists.TryWriteChanges(old, current, output));
+        var expected = JsonSerializer.SerializeToNode(new { from = new[] { 0, 100, -1, 4 }, rows = changes });
+        Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(output.WrittenSpan)));
+    }
+
+    [Theory]
+    [InlineData(20, 1900)]
+    [InlineData(1000, 56 * 1024)]
+    public void Replacing_every_row_does_not_allocate_a_second_index(int count, int budget)
+    {
+        var rows = Enumerable.Range(0, count).Select(i => new { id = i, name = $"Example {i}" }).ToArray();
+        var old = JsonSerializer.SerializeToUtf8Bytes(rows);
+        var current = JsonSerializer.SerializeToUtf8Bytes(rows.Select(row => row with { name = "New name" }));
+        var output = new ArrayBufferWriter<byte>();
+        Assert.False(SentLists.TryWriteChanges(old, current, output)); // warm the comparison
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var delta = SentLists.TryWriteChanges(old, current, output);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.False(delta);
+        Assert.Equal(0, output.WrittenCount);
+        Assert.InRange(allocated, 0, budget);
+    }
+
+    [Fact]
+    public void Independent_writers_recover_after_concurrent_cache_pressure()
+    {
+        var time = new FakeTimeProvider();
+        using var shared = new SentLists(4096, time);
+        using var other = new SentLists(4096, time);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(Enumerable.Range(0, 100));
+        for (var round = 0; round < 3; round++)
+        {
+            Parallel.For(0, 200, i =>
+            {
+                var tag = $"round-{round}-{i}";
+                shared.Keep("rows", tag, bytes);
+                if (shared.Get("rows", tag) is { } stored) Assert.Equal(bytes, stored);
+                Assert.Null(other.Get("rows", tag));
+            });
+
+            var held = Enumerable.Range(0, 200).Where(i => shared.Get("rows", $"round-{round}-{i}") is not null).ToList();
+            Assert.InRange(held.Count, 0, 4096 / (bytes.Length + 320));
+            time.Advance(TimeSpan.FromMinutes(6));
+            Assert.All(held, i => Assert.Null(shared.Get("rows", $"round-{round}-{i}")));
+        }
+    }
+
     [Fact]
     public void Changes_always_rebuild_the_new_list()
     {
@@ -236,7 +340,7 @@ public sealed class PropDeliveryTests : IDisposable
         var written = 0;
         for (var round = 0; round < 2000; round++)
         {
-            var old = Enumerable.Range(0, random.Next(0, 30)).Select(_ => $"value {random.Next(12)}").ToList(); // with duplicates
+            var old = Enumerable.Range(0, random.Next(0, round % 25 == 0 ? 1500 : 30)).Select(_ => $"value {random.Next(12)}").ToList(); // with duplicates
             var next = old.ToList();
             for (var edit = random.Next(0, 5); edit > 0; edit--)
             {

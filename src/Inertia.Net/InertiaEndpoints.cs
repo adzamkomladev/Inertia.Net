@@ -79,6 +79,7 @@ public static class InertiaEndpointRouteBuilderExtensions
         scalar = Nullable.GetUnderlyingType(scalar) ?? scalar;
         var type = scalar switch
         {
+            _ when scalar == typeof(long) || scalar == typeof(ulong) => "number | bigint",
             _ when scalar == typeof(bool) => "boolean",
             _ when scalar.IsEnum => "string | number",
             _ when scalar == typeof(string) || scalar == typeof(char) || scalar == typeof(Guid) || scalar == typeof(Uri)

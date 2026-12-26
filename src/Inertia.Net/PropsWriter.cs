@@ -1011,7 +1011,7 @@ internal sealed partial class PropsWriter
         CollectMetadata(prop, cached.Scroll);
         if (prop.SkipsUnchanged && key is not null && CanHold(prop))
         {
-            WriteHeld(key, prop, cached.Json.Span);
+            WriteHeld(key, prop, cached.Json.Span, _owner.CachedFingerprint(cached));
             return;
         }
 
@@ -1155,7 +1155,9 @@ internal sealed partial class PropsWriter
     }
 
     // The built-in converters, read once: the JsonMetadataServices properties are not free.
-    private static readonly System.Text.Json.Serialization.JsonConverter StringConverter = JsonMetadataServices.StringConverter,
+    // Concurrent first access can return distinct instances of the built-in string converter.
+    private static readonly Type StringConverterType = JsonMetadataServices.StringConverter.GetType();
+    private static readonly System.Text.Json.Serialization.JsonConverter
         Int32Converter = JsonMetadataServices.Int32Converter, Int64Converter = JsonMetadataServices.Int64Converter,
         BooleanConverter = JsonMetadataServices.BooleanConverter, DoubleConverter = JsonMetadataServices.DoubleConverter,
         DecimalConverter = JsonMetadataServices.DecimalConverter, DateTimeOffsetConverter = JsonMetadataServices.DateTimeOffsetConverter,
@@ -1191,7 +1193,7 @@ internal sealed partial class PropsWriter
         var converter = info.Converter;
         if (type == typeof(string))
         {
-            if (ReferenceEquals(converter, StringConverter))
+            if (converter.GetType() == StringConverterType)
             {
                 var text = Unsafe.As<string>(value);
                 if (text.Length > 256 * 1024 && _owner.Options.SegmentLargeStrings)
@@ -1534,6 +1536,9 @@ internal sealed partial class PropsWriter
 
     // A deferred prop that is sent now if its value is cached: looked up before it is left out.
     private bool IsLookedUpFirst(InertiaProp prop) => prop is { IsSentWhenCached: true, Load: PropLoad.Deferred, Caching: not null } && !WasAlreadyLoadedByClient(prop);
+
+    /// <summary>The once keys a deferred request excludes after receiving this page.</summary>
+    public string? EarlyOnceKeys => _onceProps is { Count: > 0 } ? string.Join(',', _onceProps.Keys) : null;
 
     /// <summary>The deferred props of this render, one comma-separated list per group as the client requests them; null without any.</summary>
     public List<string>? DeferredGroups()

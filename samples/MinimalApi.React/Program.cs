@@ -131,6 +131,18 @@ app.MapGet("/users", (HttpContext http) => Render("Users/Index", new InertiaProp
 }).WithHead(h => h.Title("Users").Meta("description", "Paginated users with deferred stats")
     .Alternate("en", "/users").Alternate("fr", "/users?lang=fr"))).WithName("users.index");
 
+// QUERY keeps the current filter for partial and deferred reloads. A fresh GET starts unfiltered.
+app.MapGet("/users/search", () => Results.LocalRedirect("/users"));
+app.MapMethods("/users/search", ["QUERY"], ([Microsoft.AspNetCore.Mvc.FromBody] UserFilter filter) =>
+{
+    var matches = AppState.Users.Where(u => u.Name.Contains(filter.Name ?? "", StringComparison.OrdinalIgnoreCase)).ToList();
+    return Render("Users/Search", new InertiaProps
+    {
+        ["matches"] = matches,
+        ["stats"] = Defer(() => new Stats(matches.Count)),
+    });
+}).WithName("users.search");
+
 app.MapDelete("/users/{id:int}", (int id) =>
 {
     AppState.Users.RemoveAll(u => u.Id == id);
@@ -256,6 +268,7 @@ app.Run();
 namespace MinimalApi.React
 {
     public sealed record User(int Id, string Name);
+    public sealed record UserFilter(string? Name);
 
     public sealed record Stats(int Total);
 
@@ -303,6 +316,7 @@ namespace MinimalApi.React
     }
 
     [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+    [JsonSerializable(typeof(UserFilter))]
     [JsonSerializable(typeof(List<User>))]
     [JsonSerializable(typeof(Stats))]
     [JsonSerializable(typeof(Plans))]

@@ -370,7 +370,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.14.5
+dotnet add package Inertia.Net.Live.Sse --version 1.14.6
 ```
 
 ```csharp
@@ -482,14 +482,19 @@ An event without values makes every open page reload the prop. Add [`.SkipUnchan
 `AddPresence()` tracks which signed-in users are subscribed to each presence channel, over SignalR or SSE and on every instance that shares the [backplane](/docs/live-props-at-scale):
 
 ```csharp
+builder.Services.AddAuthorization(o => o.AddPolicy("RoomOne", policy =>
+    policy.RequireAuthenticatedUser().RequireClaim("room", "1")));
+
 builder.Services.AddInertiaLive()
-    .AddSignalR(o => o.Authorize((context, channel, ct) => ValueTask.FromResult(channel.Name == "room.1")))
+    .AddSignalR(o => o.Authorize((context, channel, ct) => ValueTask.FromResult(
+        channel.Name == "room.1" && context.User?.Identity?.IsAuthenticated == true
+        && context.User.HasClaim("room", "1"))))
     .AddPresence();
 
 app.MapGet("/rooms/1", (IInertiaLivePresence presence) => Render("Rooms/Show", new InertiaProps
 {
     ["here"] = Prop(() => presence.Members("room.1")).Live(LiveEvent.PresenceChanged("room.1")),
-}));
+})).RequireAuthorization("RoomOne");
 ```
 
 `Members` returns user ids (the `NameIdentifier` claim), each once. Load names and avatars from your own data. When someone joins or leaves, the prop reloads.
@@ -607,12 +612,13 @@ app.MapPost("/logout", async (HttpContext http, IInertiaLive live) =>
 {
     var userId = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
     await http.SignOutAsync();
+    http.Inertia().ClearHistory();
     if (userId is not null) await live.DisconnectAsync(userId);   // every tab and device of this user, on every instance
     return Results.Redirect("/");
 });
 ```
 
-Clients reconnect, and each channel is authorized again. Remove the access first. A device that still has a valid cookie passes the authorizer unless your rule refuses it.
+This example disconnects every device. For [current-session logout](/docs/history-encryption#clear-history-when-signing-out), decide separately whether to close other sessions. Revoke the [permission](/docs/authorization) before disconnecting a user who has lost access. Clients reconnect, and each channel is authorized again. Remove the access first. A device that still has a valid cookie passes the authorizer unless your rule refuses it.
 
 Set a lifetime as well, in case a message between instances is lost (one hour is a reasonable bound). Both default to `null`, no limit.
 

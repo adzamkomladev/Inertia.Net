@@ -1,15 +1,15 @@
 ---
-title: Authentication and rate limiting
+title: Authentication
 description: Redirect Inertia visits to the login page, send rate-limited forms back with a flash message, and start from the --auth template.
-section: Essentials
-order: 8
+section: Security
+order: 1
 ---
 
 Use `UseInertiaRedirects()` to redirect Inertia visits to the login page, and `InertiaRateLimiting.OnRejected()` to send rate-limited forms back with a flash message. The `dotnet new inertia --auth` template creates an app with both.
 
 ## Cookie sign-in
 
-The cookie handler answers an Inertia visit with 401, because the client sends `X-Requested-With`. Call `UseInertiaRedirects()` so that Inertia visits are redirected to the login page like browser requests. The redirect is a 303 after a `POST`, `PUT`, `PATCH` or `DELETE`. `fetch` calls and Precognition validation keep their 401. When access is denied, the 403 error page renders if `AddInertiaErrorPages()` handles 403. Otherwise the request is redirected to `AccessDeniedPath`.
+The cookie handler answers an Inertia visit with 401, because the client sends `X-Requested-With`. Call `UseInertiaRedirects()` so that Inertia visits are redirected to the login page like browser requests. The redirect is a 302 for GET and HEAD and a 303 for other Inertia methods, including QUERY. Ordinary requests and Precognition validation keep the configured cookie handlers. When access is denied, the 403 error page renders if `AddInertiaErrorPages()` handles 403. Otherwise the request is redirected to `AccessDeniedPath`.
 
 ```csharp
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -65,7 +65,7 @@ Call `UseRateLimiter()` after `UseInertia()`, so the flash message of a rejected
 `dotnet new inertia --auth` creates an app with both:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.5
+dotnet new install Inertia.Net.Templates@1.14.6
 dotnet new inertia -n MyApp --auth                # add --framework vue or svelte for another client
 ```
 
@@ -76,3 +76,15 @@ dotnet new inertia -n MyApp --auth                # add --framework vue or svelt
 - Inertia visits to a protected page are redirected to the login page (`UseInertiaRedirects()`). Signing in returns to the page that asked for it (`ReturnUrl`, local paths only).
 
 The cookie handler sends signed-out visitors to `/login?ReturnUrl=/the/page`, and the login form posts the value back. Replace the in-memory `UserStore` with ASP.NET Core Identity or your user database.
+
+## Keep the session boundary clear
+
+Issue a stable `ClaimTypes.NameIdentifier` for each account, unique across tenants. Share only the fields needed by the UI. Do not send the authentication ticket, access tokens or the full claims collection as page props.
+
+```csharp
+builder.Services.AddInertia(o => o.Share("viewerName", http => http.User.Identity?.Name));
+```
+
+After verifying credentials, accept a local return URL only. Import `Microsoft.AspNetCore.Http.HttpResults` for `RedirectHttpResult`. The starter uses `Results.LocalRedirect(RedirectHttpResult.IsLocalUrl(input.ReturnUrl) ? input.ReturnUrl! : "/dashboard")`. Keep the validation and submission rate limits separate. Behind a proxy, [configure trusted forwarded headers](/docs/deploying#forwarded-headers) before using the client IP.
+
+Use [authorization policies](/docs/authorization) on the dashboard and each write. Protect [JSON and form submissions](/docs/csrf-and-antiforgery). The 1.14.6 auth starter encrypts dashboard history and [clears the history key after sign-out](/docs/history-encryption#clear-history-when-signing-out). Revoke access separately when ending sessions on all devices.

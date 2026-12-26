@@ -149,3 +149,5 @@ Most apps can keep the defaults. If you see refreshes being dropped, distinguish
 - The background queue holds 64 pending jobs. When it’s full, the visitor still gets the stale page or the browser-rendered response. A later request can try again. Check `inertia.cache.refresh.dropped` with `inertia.cache.kind=ssr`.
 
 Concurrent requests waiting for the same new render share the work on one app instance. Waiting counts against `Ssr.Timeout`. Cancelling a waiting request doesn’t cancel the request doing the render.
+
+Check [authorization](/docs/authorization) before rendering private content. Make the serialized page include every input that determines the HTML.

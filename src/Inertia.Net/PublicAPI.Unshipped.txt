@@ -272,3 +272,5 @@ Inertia.Net.InertiaProp.SkipUnchanged() -> Inertia.Net.InertiaProp!
 Inertia.Net.InertiaPropsOptions.ChangedRowsMaxBytes.get -> long
 Inertia.Net.InertiaPropsOptions.ChangedRowsMaxBytes.set -> void
 static Inertia.Net.InertiaCacheTags.Table(string! table) -> string!
+Inertia.Net.InertiaOptions.AllowEarlyFetch.get -> System.Func<Microsoft.AspNetCore.Http.HttpContext!, string!, bool>?
+Inertia.Net.InertiaOptions.AllowEarlyFetch.set -> void

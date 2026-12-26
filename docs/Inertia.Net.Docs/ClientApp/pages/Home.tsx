@@ -58,7 +58,7 @@ const included = [
   ['SSR with QuickJS, V8, Node.js or Bun', '/docs/server-side-rendering'],
   ['Caching, prewarming and render-behind', '/docs/ssr-cache'],
   ['Vite dev server, manifests and prefetching', '/docs/vite-integration'],
-  ['CSRF, flash data and encrypted history', '/docs/csrf-and-antiforgery'],
+  ['Authentication, authorization, CSRF and history', '/docs/authentication'],
   ['Generated TypeScript types', '/docs/typescript'],
   ['Native AOT and test helpers', '/docs/native-aot'],
 ] as const
@@ -143,7 +143,7 @@ export default function Home() {
                 </Link>
               </div>
               <div className="mt-6">
-                <InstallCommand command="dotnet new install Inertia.Net.Templates@1.14.5" />
+                <InstallCommand command="dotnet new install Inertia.Net.Templates@1.14.6" />
               </div>
             </div>
             <CodePreview />

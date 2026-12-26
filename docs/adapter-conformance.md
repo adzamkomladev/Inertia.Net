@@ -87,7 +87,7 @@ No claim of byte-for-byte PHP API or assertion parity is implied.
 | Deferred callback suppression on 4xx | Not copied. ASP.NET completion callbacks run for failed responses too. A version mismatch runs before the handler. |
 | PHP macros, Blade directives, enums as names, resources/providers | C# factories, Razor helpers, typed DTOs, scoped loaders and source-generated JSON contracts. |
 | Cyclic objects | Follow System.Text.Json cycle/depth handling. Do not silently invent a client representation for a cycle. |
-| DevTools source locations | Optional, not collected. `renderSource` is null; share/action source fields are absent. |
+| DevTools source locations | `renderSource` is best effort when debug symbols are present. Share and action locations are absent. |
 | DevTools persistent repository/Octane hooks | Not applicable. Entries use bounded in-memory storage and ASP.NET request lifetimes. |
 
 ## Test map
