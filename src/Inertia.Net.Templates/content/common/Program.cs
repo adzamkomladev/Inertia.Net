@@ -37,6 +37,16 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     {
         o.LoginPath = "/login";
         o.UseInertiaRedirects();
+#if (push)
+        o.ExpireTimeSpan = DeviceStore.Lifetime;
+        o.SlidingExpiration = false;
+        o.Events.OnValidatePrincipal = context =>
+        {
+            if (context.Principal?.FindFirstValue("installation-session") is not { } owner || !DeviceStore.Active(owner))
+                context.RejectPrincipal();
+            return Task.CompletedTask;
+        };
+#endif
     });
 builder.Services.AddAuthorization();
 // At most 5 sign-in attempts a minute per client. Precognition requests (checking a field as you type) get their own allowance of 30 a
@@ -279,8 +289,8 @@ app.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input
         [new Claim(ClaimTypes.NameIdentifier, UserStore.DemoId), new Claim(ClaimTypes.Name, user.Name), new Claim(ClaimTypes.Email, user.Email)], CookieAuthenticationDefaults.AuthenticationScheme);
 #if (push)
     if (http.User.FindFirstValue("installation-session") is { } previous)
-        await http.RequestServices.GetRequiredService<IPushSubscriptionStore>().RevokeAsync(previous, null, null, http.RequestAborted);
-    identity.AddClaim(new Claim("installation-session", Guid.NewGuid().ToString()));
+        DeviceStore.EndSession(previous);
+    identity.AddClaim(new Claim("installation-session", DeviceStore.StartSession()));
 #endif
     await http.SignInAsync(new ClaimsPrincipal(identity));
 
@@ -292,7 +302,7 @@ app.MapPost("/logout", async (HttpContext http) =>
 {
 #if (push)
     if (http.User.FindFirstValue("installation-session") is { } partition)
-        await http.RequestServices.GetRequiredService<IPushSubscriptionStore>().RevokeAsync(partition, null, null, http.RequestAborted);
+        DeviceStore.EndSession(partition);
 #endif
     await http.SignOutAsync();
     http.Inertia().ClearHistory();

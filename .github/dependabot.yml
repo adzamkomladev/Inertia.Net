@@ -23,6 +23,7 @@ updates:
 
   - package-ecosystem: npm
     directories:
+      - /packages/client
       - /samples/MinimalApi.React
       - /samples/MinimalApi.React.QuickJs
       - /samples/Mvc.Vue

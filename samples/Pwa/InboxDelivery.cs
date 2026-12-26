@@ -3,7 +3,11 @@ using Inertia.Net.Pwa;
 // One delivery worker per sample database. The inbox and its jobs commit together.
 internal sealed class InboxDelivery(IServiceScopeFactory factory, IPushSubscriptionStore devices) : BackgroundService
 {
-    internal static async Task<int> EnqueueAsync(string owner, IPushSubscriptionStore store, bool delayed, CancellationToken token)
+    private const int MaxJobs = 100;
+    private const int DailyAttempts = 1000;
+    private const int MaxAttempts = 5;
+
+    internal static async Task<int?> EnqueueAsync(string owner, IPushSubscriptionStore store, bool delayed, CancellationToken token)
     {
         var id = Guid.NewGuid().ToString();
         using var db = FieldStore.Open();
@@ -12,13 +16,23 @@ internal sealed class InboxDelivery(IServiceScopeFactory factory, IPushSubscript
         sql.Transaction = tx;
         sql.Parameters.AddWithValue("$id", id);
         sql.Parameters.AddWithValue("$owner", owner);
-        sql.CommandText = "INSERT INTO inbox VALUES ($id,$owner,unixepoch())";
+        sql.CommandText = "DELETE FROM jobs WHERE expires<=unixepoch()";
         await sql.ExecuteNonQueryAsync(token);
+        sql.CommandText = """
+            INSERT INTO inbox SELECT $id,$owner,unixepoch() FROM sessions WHERE owner=$owner AND expires>unixepoch()
+              AND (SELECT COUNT(*) FROM inbox WHERE owner=$owner AND created>unixepoch()-60)<10
+              AND NOT EXISTS (SELECT 1 FROM delivery_budget WHERE day=unixepoch()/86400 AND attempts>=$daily)
+            """;
+        sql.Parameters.AddWithValue("$daily", DailyAttempts);
+        if (await sql.ExecuteNonQueryAsync(token) != 1) return null;
+        sql.CommandText = "SELECT COUNT(*) FROM jobs";
+        var queued = (long)(await sql.ExecuteScalarAsync(token))!;
         var jobs = 0;
         sql.Parameters.AddWithValue("$delay", delayed ? 30 : 0);
-        foreach (var installation in DeviceStore.Installations(owner))
+        foreach (var installation in DeviceStore.Installations(owner, FieldStore.Database))
         {
             if (await store.FindAsync(owner, installation, token) is not { Device.Enabled: true } device) continue;
+            if (queued + jobs >= MaxJobs) return null; // roll back the entire event
             sql.Parameters.AddWithValue("$device", installation.ToString());
             sql.Parameters.AddWithValue("$registration", device.Registration.ToString());
             sql.CommandText = """
@@ -39,12 +53,16 @@ internal sealed class InboxDelivery(IServiceScopeFactory factory, IPushSubscript
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             using var db = FieldStore.Open();
+            using var claim = db.BeginTransaction();
             using var sql = db.CreateCommand();
+            sql.Transaction = claim;
             sql.CommandText = """
                 SELECT id,owner,device,registration,expires,attempts,
                     (SELECT COUNT(*) FROM inbox WHERE owner=jobs.owner)
-                FROM jobs WHERE due<=unixepoch() LIMIT 1
+                FROM jobs WHERE due<=unixepoch() AND expires>unixepoch() AND attempts<$max
+                ORDER BY due LIMIT 1
                 """;
+            sql.Parameters.AddWithValue("$max", MaxAttempts);
             using var row = await sql.ExecuteReaderAsync(stoppingToken);
             if (!await row.ReadAsync(stoppingToken)) continue;
             var id = row.GetString(0);
@@ -55,6 +73,20 @@ internal sealed class InboxDelivery(IServiceScopeFactory factory, IPushSubscript
             var attempts = row.GetInt32(5);
             var unread = row.GetInt32(6);
             row.Close();
+            // Count every attempt, including retries. Reserve before network I/O so a restart cannot reset the budget.
+            sql.CommandText = """
+                INSERT INTO delivery_budget VALUES (unixepoch()/86400,1)
+                ON CONFLICT(day) DO UPDATE SET attempts=attempts+1 WHERE attempts<$daily
+                """;
+            sql.Parameters.AddWithValue("$daily", DailyAttempts);
+            if (await sql.ExecuteNonQueryAsync(stoppingToken) != 1) continue;
+            sql.Parameters.AddWithValue("$device", device);
+            sql.Parameters.AddWithValue("$id", id);
+            sql.Parameters.AddWithValue("$attempt", attempts + 1);
+            sql.CommandText = "UPDATE jobs SET attempts=$attempt,due=unixepoch()+60 WHERE id=$id AND device=$device";
+            await sql.ExecuteNonQueryAsync(stoppingToken);
+            claim.Commit();
+            sql.Transaction = null;
             var retry = 0;
             if (expires > DateTimeOffset.UtcNow && await devices.FindAsync(owner, Guid.Parse(device), stoppingToken) is { } current
                 && current.Registration.ToString() == registration)
@@ -62,15 +94,13 @@ internal sealed class InboxDelivery(IServiceScopeFactory factory, IPushSubscript
                 using var scope = factory.CreateScope();
                 var result = await scope.ServiceProvider.GetRequiredService<IInboxPushSender>()
                     .SendAsync(current, Guid.Parse(id), unread, expires, stoppingToken);
-                if (result.Transient && attempts < 4)
+                if (result.Transient && attempts + 1 < MaxAttempts)
                     retry = (int)Math.Clamp(Math.Ceiling(result.RetryAfter?.TotalSeconds ?? (5 << attempts)), 1, 3600);
             }
             sql.CommandText = retry > 0
-                ? "UPDATE jobs SET attempts=attempts+1,due=unixepoch()+$retry WHERE id=$id AND device=$device"
-                : "DELETE FROM jobs WHERE id=$id AND device=$device";
+                ? "UPDATE jobs SET due=unixepoch()+$retry WHERE id=$id AND device=$device AND attempts=$attempt"
+                : "DELETE FROM jobs WHERE id=$id AND device=$device AND attempts=$attempt";
             sql.Parameters.AddWithValue("$retry", retry);
-            sql.Parameters.AddWithValue("$device", device);
-            sql.Parameters.AddWithValue("$id", id);
             await sql.ExecuteNonQueryAsync(stoppingToken);
         }
     }

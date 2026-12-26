@@ -5,6 +5,7 @@ using Inertia.Net.Pwa;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
 
 // The sample login form only demonstrates validation. Give consenting users a separate per-login demo identity.
 internal static class FieldDemo
@@ -14,15 +15,22 @@ internal static class FieldDemo
         builder.Services.AddAuthentication().AddCookie("Field", cookie =>
         {
             cookie.Cookie.Name = "Field." + builder.Environment.ApplicationName;
-            cookie.ExpireTimeSpan = TimeSpan.FromHours(8);
+            cookie.ExpireTimeSpan = DeviceStore.Lifetime;
             cookie.SlidingExpiration = false;
+            cookie.Events.OnValidatePrincipal = context =>
+            {
+                if (context.Principal?.FindFirstValue("field") is not { } owner || !DeviceStore.Active(owner, FieldStore.Database))
+                    context.RejectPrincipal();
+                return Task.CompletedTask;
+            };
         });
         builder.Services.AddSingleton<IOfflineStore, FieldStore>();
         builder.Services.AddSingleton<IOfflineCommandStore, FieldStore>();
         var push = builder.Configuration.GetSection("Push");
         if (push["PublicKey"] != null)
         {
-            builder.Services.AddSingleton<IPushSubscriptionStore, DeviceStore>();
+            builder.Services.AddSingleton<IPushSubscriptionStore>(sp =>
+                new DeviceStore(sp.GetRequiredService<IDataProtectionProvider>(), FieldStore.Database));
             builder.Services.AddHostedService<InboxDelivery>();
         }
         builder.Services.AddInertiaPwa(o =>
@@ -56,7 +64,18 @@ internal static class FieldDemo
         app.UseWhen(c => c.IsInertiaPwaRequest(), branch => branch.Use(async (http, next) =>
         {
             var auth = await http.AuthenticateAsync("Field");
-            if (auth.Succeeded) http.User = auth.Principal!;
+            if (auth.Succeeded)
+            {
+                http.User = auth.Principal!;
+                if (HttpMethods.IsPut(http.Request.Method) && http.User.FindFirstValue("field") is { } owner &&
+                    !FieldStore.TryWrite(owner, http.Request.Path.StartsWithSegments("/pwa/subscriptions")))
+                {
+                    http.Response.Headers.RetryAfter = "60";
+                    http.Response.Headers.CacheControl = "no-store";
+                    http.Response.StatusCode = 429;
+                    return;
+                }
+            }
             await next();
         }));
         app.MapInertiaPwa();
@@ -67,6 +86,11 @@ internal static class FieldDemo
                 if (http.User.FindFirstValue("field") is not { } owner) return Results.Unauthorized();
                 if (!await csrf.IsRequestValidAsync(http)) return Results.StatusCode(419);
                 var jobs = await InboxDelivery.EnqueueAsync(owner, store, http.Request.Query["later"] == "1", http.RequestAborted);
+                if (jobs == null)
+                {
+                    http.Response.Headers.RetryAfter = "60";
+                    return Results.StatusCode(429);
+                }
                 await changed(live);
                 return jobs > 0 ? Results.Accepted() : Results.NoContent();
             });
@@ -81,7 +105,8 @@ internal static class FieldDemo
             if (!await csrf.IsRequestValidAsync(http)) return Results.StatusCode(419);
             if (!http.User.HasClaim(c => c.Type == "field"))
             {
-                var id = Guid.NewGuid().ToString();
+                var id = DeviceStore.StartSession(FieldStore.Database);
+                FieldStore.Prune();
                 await http.SignInAsync("Field", new ClaimsPrincipal(new ClaimsIdentity(
                     [new Claim(ClaimTypes.NameIdentifier, id), new Claim("field", id)], "Field")),
                     new AuthenticationProperties { IsPersistent = true });
@@ -93,8 +118,8 @@ internal static class FieldDemo
             if (!await csrf.IsRequestValidAsync(http)) return Results.StatusCode(419);
             if (http.User.FindFirstValue("field") is { } owner)
             {
-                if (http.RequestServices.GetService<IPushSubscriptionStore>() is { } devices)
-                    await devices.RevokeAsync(owner, null, null, http.RequestAborted);
+                DeviceStore.EndSession(owner, FieldStore.Database);
+                FieldStore.Prune();
                 await http.SignOutAsync("Field");
             }
             return Results.NoContent();

@@ -1,6 +1,9 @@
 // Run against the built React sample, with a disposable SQLite directory shared across two server processes.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createECDH } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as pause } from 'node:timers/promises'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -13,13 +16,20 @@ const app = fileURLToPath(new URL('../../samples/MinimalApi.React/', import.meta
 const cwd = await mkdtemp(join(tmpdir(), 'inertia-receipts-'))
 const client = await request.newContext({ maxRedirects: 0 })
 const processes = new Set()
+const key = createECDH('prime256v1')
+key.generateKeys()
 
 async function start() {
   const child = spawn('dotnet', [
     join(app, 'bin/Release/net10.0/MinimalApi.React.dll'), '--contentRoot', app, '--urls', 'http://127.0.0.1:0',
   ], {
     cwd, stdio: ['ignore', 'pipe', 'inherit'],
-    env: { ...process.env, INERTIA_SSR: '', LIVE_BACKPLANE: '', Push__PublicKey: undefined },
+    env: {
+      ...process.env, INERTIA_SSR: '', LIVE_BACKPLANE: '',
+      Push__PublicKey: key.getPublicKey().toString('base64url'),
+      Push__PrivateKey: Buffer.from(key.getPrivateKey('hex').padStart(64, '0'), 'hex').toString('base64url'),
+      Push__Subject: 'mailto:local@example.invalid',
+    },
   })
   processes.add(child)
   const timer = setTimeout(() => child.kill(), 30000)
@@ -65,6 +75,37 @@ try {
   assert.equal(await send(c, 'West'), 204)
   assert.equal(await send(c, 'Changed'), 409)
   assert.equal(await revision(c), '"2"')
+  const peer = await start()
+  // No devices are enrolled. A job whose binding is gone can consume a reservation but cannot reach a provider.
+  const db = new DatabaseSync(join(cwd, 'inspections.db'))
+  try {
+    db.exec('PRAGMA busy_timeout=5000')
+    // Seed both days so the check can run across UTC midnight.
+    db.exec('INSERT INTO delivery_budget VALUES (unixepoch()/86400,999),(unixepoch()/86400+1,999)')
+    const job = db.prepare('INSERT INTO jobs(id,owner,device,registration,expires,due) VALUES (?,?,?,?,unixepoch()+300,0)')
+    for (let i = 0; i < 2; i++) job.run(crypto.randomUUID(), session.partition, crypto.randomUUID(), crypto.randomUUID())
+    const attempts = () => db.prepare('SELECT attempts FROM delivery_budget WHERE day=unixepoch()/86400').get().attempts
+    for (let i = 0; i < 100 && attempts() < 1000; i++) await pause(100)
+    assert.equal(attempts(), 1000)
+    for (const host of [c, peer]) {
+      const limited = await client.post(host + '/pwa/inbox', { headers })
+      assert.equal(limited.status(), 429)
+      assert.ok(limited.headers()['retry-after'])
+    }
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM inbox').get().count, 0)
+    console.log('PASS the last daily reservation pauses delivery and new events across processes')
+  } finally { db.close() }
+  const old = await request.newContext({ storageState: await client.storageState(), maxRedirects: 0 })
+  try {
+    assert.equal((await old.get(peer + path, { headers })).status(), 200)
+    assert.equal((await client.post(c + '/pwa/end', { headers })).status(), 204)
+    assert.equal((await old.get(peer + '/pwa/session')).status(), 401)
+    assert.equal((await old.get(peer + path, { headers })).status(), 401)
+    assert.equal((await old.put(peer + path, {
+      headers: { ...headers, 'If-Match': tag, 'X-Operation-Id': id }, data: { schema: 1, data: { text: 'West' } },
+    })).status(), 401)
+  } finally { await old.dispose() }
+  console.log('PASS logout revokes the previous session across processes')
   console.log('PASS concurrent processes, server restart, one durable write and receipt')
 } finally {
   await stop()

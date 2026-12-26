@@ -135,3 +135,11 @@ test('first install is not an update and an actual waiting replacement can be ac
   assert.deepEqual(messages, ['inertia-activate'])
   stop()
 })
+
+test('the offline manifest limits actual downloads, including repeated paths', () => {
+  const worker = { registration: { scope }, addEventListener() {} }
+  const asset = { path: 'offline', type: 'text/html' }
+  const install = count => installWorker(worker, { assets: Array(count).fill(asset), shell: 'offline', entries: [], revision: 'v1' })
+  install(100)
+  assert.throws(() => install(101), /Invalid offline manifest/)
+})

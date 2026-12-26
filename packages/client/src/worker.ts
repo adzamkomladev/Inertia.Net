@@ -75,7 +75,7 @@ export function installWorker(target: EventTarget & { readonly registration: Ser
   const assets = new Set(options.assets.map(asset => scoped(base, asset.path)))
   const entries = new Set(options.entries.map(path => scoped(base, path)))
   const recovery = new Set(options.recover?.map(path => scoped(base, path)))
-  if (!assets.has(shell) || assets.size > 100 || !options.revision) throw new Error('Invalid offline manifest')
+  if (!assets.has(shell) || options.assets.length > 100 || !options.revision) throw new Error('Invalid offline manifest')
 
   worker.addEventListener('install', event => event.waitUntil((async () => {
     let remaining = limit
