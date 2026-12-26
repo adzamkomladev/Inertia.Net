@@ -15,6 +15,7 @@
     <InertiaSsrHttp>false</InertiaSsrHttp>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/Inertia.Net.Pwa/Inertia.Net.Pwa.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net\Inertia.Net.csproj" />
     <!-- What the package's analyzers/ folder gives a consumer: the IInertiaPage source generator (AddGeneratedPages) and analyzer. -->
     <ProjectReference Include="..\..\src\Inertia.Net.Analyzers\Inertia.Net.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />

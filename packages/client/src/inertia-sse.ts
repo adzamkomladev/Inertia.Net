@@ -105,7 +105,11 @@ export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_0
       if (source !== stream) return
       draining?.close()
       draining = null
-      const { socketId: id, refused, resumed } = JSON.parse((event as MessageEvent<string>).data) as {
+      const {
+        socketId: id,
+        refused,
+        resumed,
+      } = JSON.parse((event as MessageEvent<string>).data) as {
         socketId: string
         refused: string[]
         resumed?: boolean

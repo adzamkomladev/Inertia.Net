@@ -4,5 +4,5 @@
   "singleQuote": true,
   "printWidth": 140,
   "svelte": true,
-  "ignorePatterns": ["ClientApp/types", "app.html", "README.md"]
+  "ignorePatterns": ["ClientApp/types", "app.html", "README.md", "pwa-lib", "wwwroot", "worker.mjs"]
 }

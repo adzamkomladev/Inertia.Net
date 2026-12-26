@@ -1,6 +1,6 @@
 # InertiaStarter
 
-An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.14.6 with an Inertia.js client (`^3.12.0` in `package.json`).
+An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.0 with an Inertia.js client (`^3.12.0` in `package.json`).
 
 ## Run it
 
@@ -39,7 +39,7 @@ clients). It writes the page record `UsersIndexPage.cs` and `ClientApp/pages/Use
 The build script type-checks before it bundles. Three more scripts check the client: `lint` runs [oxlint](https://oxc.rs),
 `format` runs oxfmt (its settings are in `.oxfmtrc.json`) and `format:check` only reports.
 
-<!--#if (auth) -->
+<!--#if (withAuth) -->
 ## Sign-in
 
 The demo ID belongs to one Development account. Use a unique, stable user ID in your application and authorize each resource. The dashboard encrypts browser history. The logout handler signs out and clears the Inertia history key. See the [security guides](https://inertia-dotnet.temtem.dev/docs/authentication).
@@ -127,3 +127,18 @@ The template disables reflection-based JSON serialization. Use named DTOs and re
   `liveReload(live, liveEvents.PostCreated, { only: ['posts'], reset: ['posts'] })` from the page (`liveEvents` is in `routes.ts`).
 <!--#endif -->
 - Server-side rendering, once props, infinite scroll and the rest are in the Inertia.Net README.
+
+<!--#if (withPwa) -->
+## Installation and offline behavior
+
+Replace the icons in wwwroot/icons and set your app name and theme in Program.cs. Inspect /manifest.webmanifest on HTTPS or localhost.
+<!--#if (withWorker) -->
+The worker build writes wwwroot/sw.js separately from the Vite manifest. Run npm run build before publishing. For package managers that skip lifecycle scripts, run node worker.mjs after the client build. Keep the worker URL stable and revalidate it on update.
+<!--#endif -->
+<!--#if (pwa == "offline") -->
+Open the app online first. Disconnect and reload the home or Todos URL to see the public fallback. No personal data is saved by this starter. Follow the [offline guide](https://inertia-dotnet.temtem.dev/docs/pwa) for editable snapshots and safe retries.
+<!--#endif -->
+<!--#if (push) -->
+Set Push__Subject, Push__PublicKey and Push__PrivateKey in the host environment or secret store. Keep private keys out of the browser and SSR process. Sign in, open /pwa/alerts.html and choose Enable alerts. Preserve devices.db and the Data Protection key ring. The sample binds subscriptions to one login. Add your own authorized background job to send alerts and revoke expired sessions.
+<!--#endif -->
+<!--#endif -->

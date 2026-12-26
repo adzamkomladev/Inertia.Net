@@ -1,5 +1,5 @@
-import { signalr } from './inertia-signalr'
-import { sse } from './inertia-sse'
+import { signalr } from '@inertia-dotnet/client/signalr'
+import { sse } from '@inertia-dotnet/client/sse'
 
 // Live props over the SignalR hub mapped by app.MapInertiaLiveHub(); @microsoft/signalr loads on the first subscription.
 // A build with VITE_LIVE_TRANSPORT=sse uses the Server-Sent Events endpoint of app.MapInertiaLiveSse() instead (LIVE_TRANSPORT=sse).

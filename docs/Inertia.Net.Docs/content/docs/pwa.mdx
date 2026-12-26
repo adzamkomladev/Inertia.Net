@@ -1,0 +1,254 @@
+---
+title: Progressive web apps
+description: Install an app, save selected work offline, recover edits and send visible Web Push notifications.
+section: Production
+order: 10
+---
+
+Use **Inertia.Net.Pwa** for an installable ASP.NET Core app, saved records, queued writes or Web Push. Choose each feature independently. The [shared client](https://github.com/adzamkomladev/Inertia.Net/tree/main/packages/client) also packages the existing prop, SSE, SignalR and live reload helpers. Existing applications can keep their current setup.
+
+## Try a starter
+
+```sh
+dotnet new install Inertia.Net.Templates@1.15.0
+dotnet new inertia -n Catalogue --pwa=install
+dotnet new inertia -n Notes --pwa offline
+dotnet new inertia -n Alerts --push
+dotnet new inertia -n Field --framework vue --pwa offline --push
+cd Field
+npm install
+npm run build
+dotnet run
+```
+
+Keep the equals sign in `--pwa=install` so the SDK parses the value as an option. This adds a manifest and icons. Offline mode adds a worker and a public fallback for the home and Todos pages. The push option includes cookie authentication, a SQLite device registry and an alerts screen at `/pwa/alerts.html`. Set the three Push settings below to activate enrollment. The two options share one worker. The default starter registers none of these features.
+
+For an editable example open **Field Notes** in one of the [three framework samples](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples). Start an inspection online. Save the manual, disconnect, save a draft and queue an edit. Close the tab, open the home URL offline, then reconnect and choose **Sync now**. Only use sample data. The demo creates a temporary login for that device.
+
+## Connect an existing app
+
+```sh
+dotnet add package Inertia.Net.Pwa --version 1.15.0
+npm install @inertia-dotnet/client
+```
+
+Bun users can run `bun add @inertia-dotnet/client`. During a local rollout, install the tested tarball by path until the package is on the registry. Use the same Inertia core instance throughout the app. Import `@inertia-dotnet/client/props`, `/sse`, `/signalr` or `/live-reload` in place of the matching local helper. Only the SignalR transport needs the SignalR peer. Test both browser and SSR builds after switching.
+
+```csharp
+using Inertia.Net.Pwa;
+
+builder.Services.AddInertiaPwa(o =>
+{
+    o.Name = "Field Notes";
+    o.ShortName = "Field";
+    o.ThemeColor = "#0f172a";
+});
+```
+
+Place the following in the host pipeline. Keep any existing authentication, authorization and rate limits on API requests. Use the page branch for Inertia state and error pages. An API request during a redirect must leave validation and flash data for the next page.
+
+```csharp
+app.UseStaticFiles();
+app.UseRouting();
+// Run configured authentication and authorization here.
+app.UseWhen(c => !c.IsInertiaPwaRequest(), pages =>
+{
+    pages.UseInertiaErrorPages();
+    pages.UseInertia();
+    pages.UseInertiaAntiforgery();
+});
+app.MapInertiaPwa();
+```
+
+Set `UsePathBase` before static files for a mounted app. For the mount `/field/`, link `/field/manifest.webmanifest` in the root HTML or Razor view. Publish 192 and 512 pixel PNG files in `wwwroot/icons`. Leave a safe area around the artwork for masked icons. Set a theme-color meta tag and an apple-touch-icon link. Use `CustomizeManifest` to add public screenshots, shortcuts, a launch handler or a share target. Validate all URLs against the mount. Avoid adding secrets to the manifest.
+
+## Build a single worker
+
+Use HTTPS or localhost. Set the site's content security policy to allow the same origin for workers and manifests. Publish a stable `sw.js` on the application origin. Exclude worker scripts from immutable asset caching. Keep the existing Vite client and SSR builds and run this additional step with Node after the client build.
+
+```js
+import { buildWorker } from '@inertia-dotnet/client/vite'
+await buildWorker('ClientApp/sw.ts', 'wwwroot')
+```
+
+This worker expects a public, self-contained HTML file in `wwwroot/pwa/offline.html`. If you already have a worker, compose the desired handlers there and ensure only one handler responds to each fetch.
+
+```ts
+import { installWorker } from '@inertia-dotnet/client/pwa'
+import { installPush } from '@inertia-dotnet/client/push'
+
+declare const self: ServiceWorkerGlobalScope
+installWorker(self, {
+  revision: 'field-1',
+  shell: 'pwa/offline.html',
+  assets: [{ path: 'pwa/offline.html', type: 'text/html' }],
+  entries: ['', 'inspections'],
+  recover: ['reports'],
+})
+installPush(self, { inbox: 'inbox', icon: 'icons/192.png' })
+```
+
+Call `await registerPwa({ base: '/field/' })` from the browser using the `/pwa` entry. Omit the handlers for disabled features. For push alone, pass the existing registration directly to `createPush`. For installation alone, link the manifest and skip registration.
+
+The worker tries each allowed navigation online. A network failure opens the public shell for entries or a 503 recovery page for recover paths. HTTP errors, redirects, other documents and Inertia requests keep their normal semantics. Keep logins, callbacks, downloads, live streams and API paths out of both lists. A failed in-app visit should leave the form visible and offer a normal link to saved work.
+
+Use a new revision whenever a required asset changes. The worker fetches exact paths anonymously, rejects redirects and private responses, checks MIME types and limits public assets to 100 entries and 8 MiB. Keep previous files available while clients move to a new revision. Use `updates(registration, ready)` to offer activation after saving edits. For emergency rollback deploy a pass-through worker at the same URL. Remove only caches owned by the retired mount. Preserve pending drafts until the user can recover them.
+
+## Save documents and edit records
+
+Use `savePublic(base, 'pwa/manual.txt')` for explicitly selected public plain text. The helper stores text, revision, size and time in IndexedDB. Use `savedPublic`, `readPublic` and `removePublic` to list, view and delete copies. An interrupted refresh preserves the previous copy. Browser storage can be denied or evicted. Verify the actual save before announcing success.
+
+For private records supply a scoped `IOfflineStore`. For writes also supply `IOfflineCommandStore`. In the options callback, enable only named views and resolve a unique opaque login partition issued by the server.
+
+```csharp
+o.Partition = http => http.User.FindFirst("offline-session")?.Value;
+o.EnableOffline("inspections");
+o.EnableBackgroundSync();
+```
+
+Return an authorized projection and a strong quoted ETag. Never pass a complete Inertia response, upload, flash, auth cookie or token to storage. A saved view needs a public component that can start without fetching the current page. Obtain consent, define expiry and offer removal. An offline device cannot immediately learn that a remote session was revoked. Keep high-sensitivity data online.
+
+```ts
+import { offline, sync } from '@inertia-dotnet/client/pwa'
+
+const base = '/field/'
+const { partition } = await offline.session(base)
+const workspace = await offline.openWorkspace({
+  base, partition, view: 'inspections', registration, writable: true,
+})
+const gate = await workspace.get('gate') ?? await workspace.refresh('gate')
+const draft = await workspace.saveDraft(gate, { text: 'Gate secured' })
+await workspace.enqueue(draft, draft.draft!)
+await sync.flush(workspace)
+```
+
+The example bootstraps online. To reopen offline, keep only the opaque partition and expiry for the consenting login. Recheck the session on return and before sending. Call `sync.watch(workspace, render, showError)` for foreground recovery and dispose the returned listener. The optional worker sync callback in [Field Notes](https://github.com/adzamkomladev/Inertia.Net/blob/main/samples/Pwa/sw.js) opens the same partition and flushes it under the same lock. Always offer a manual retry.
+
+| Endpoint under the mount | Contract |
+|---|---|
+| GET pwa/session | Get a fresh antiforgery header, token, authenticated partition and optional VAPID public settings. Keep the token in memory |
+| GET pwa/views/inspections/gate | Supply X-Pwa-Partition and return only the authorized JSON projection and ETag |
+| PUT pwa/views/inspections/gate | Send schema 1 and data with X-Pwa-Partition, X-Operation-Id, If-Match and fresh antiforgery protection |
+| GET or PUT `pwa/subscriptions/{installation}` | Check the binding or save endpoint, keys, preference and key ID. The server resolves ownership |
+| DELETE `pwa/subscriptions/{installation}` | Require the matching X-Registration-Id to retire this version |
+| DELETE pwa/subscriptions | Revoke every installation belonging to the current partition |
+
+Limit each command envelope to 32 KiB and each workspace to 100 records. Save only the displayed revision. Use `list()` to show saved, pending, expired and conflicting work. A lost reply must retry the same ID. In one database transaction check the user's permission, match a prior receipt against owner, action, entity, body and revision, then apply the revision check and persist both the mutation and receipt. Preserve receipts longer than the seven-day client replay window. Use a unique constraint across instances.
+
+- A matching 204 receipt retires the command. Refresh the record and any affected held or prefetched props. A failed refresh leaves a visible pending refresh.
+- Network failures, 429 and server failures leave work pending. Honor Retry-After. The client limits automatic attempts and supports explicit retry.
+- For 401, 403 or 419, pause and verify the login. On logout, stop observers, revoke devices on the server, purge each workspace and notify other tabs before reusing the device.
+- For 409 or 412 show both versions. For 422 preserve the draft. After review, call `revise` to submit with a new operation ID, or `discard` to remove the local copy. Give users a chance to export pending work before retiring old schemas.
+
+## Send Web Push
+
+Store stable base64url VAPID credentials in server configuration under `Push:PublicKey`, `Push:PrivateKey` and `Push:Subject`. The subject is a mailto or HTTPS contact. Keep private keys out of browser configuration, SSR environment variables, telemetry and source control. Configure the sender in the same options callback.
+
+```csharp
+o.EnablePushNotifications(push =>
+{
+    push.Subject = builder.Configuration["Push:Subject"];
+    push.PublicKey = builder.Configuration["Push:PublicKey"];
+    push.PrivateKey = builder.Configuration["Push:PrivateKey"];
+    push.KeyId = "2026-12";
+});
+```
+
+Set the partition resolver and register a durable `IPushSubscriptionStore`. The [SQLite example](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/Inertia.Net.Templates/content/push/DeviceStore.cs) protects credentials with ASP.NET Core Data Protection. Persist the key ring. Bind each installation and endpoint to one owner atomically. Use a fresh registration ID on changes. Enforce per-account quotas, request rate limits and authorization. Revoke devices during logout and expiry.
+
+```ts
+import { createPush, pushPermission } from '@inertia-dotnet/client/push'
+
+const info = await offline.session(base)
+if (info.publicKey && info.keyId && pushPermission() !== 'unsupported') {
+  const alerts = createPush({ registration, partition: info.partition, publicKey: info.publicKey, keyId: info.keyId })
+  enable.onclick = () => alerts.enable().then(renderStatus).catch(showError)
+  disable.onclick = () => alerts.disable().then(renderStatus).catch(showError)
+  await alerts.reconcile()
+}
+```
+
+Call enable only on a user gesture. Offer an inbox when permission is denied. Use `preference(false)` to mute and `disable(true)` to revoke the partition. Reconcile on foreground return. After rotating credentials, keep old keys available for existing jobs and ask the user to enroll again. The supplied sender uses one active key per configuration.
+
+Commit the inbox event and one delivery job per eligible installation together. Resolve an authorized audience on the server, check quiet hours, deduplicate by event and registration, and recheck authorization immediately before dispatch. Resolve the scoped `IInboxPushSender` in a job scope. Call `SendAsync(binding, eventId, unread, expires, cancellationToken)` once per attempt. It sends a versioned inbox alert and checks the current binding. Notification text and click destinations come from the worker. Reauthorize the inbox on open.
+
+The sender accepts HTTPS endpoints on fcm.googleapis.com, updates.push.services.mozilla.com and web.push.apple.com over port 443. Other services need a reviewed provider policy. Constrain network egress too. A 201 means provider acceptance. A 404 or 410 revokes the matching version. Respect 429 Retry-After, retry transient failures within the original expiry, and investigate 400, 401, 403 and 413 before sending again. Observe attempts through the Inertia.Net.Pwa meter. Keep application-level opt-in, errors and click counters separate from confirmed reads.
+
+## Adapt the examples to production
+
+### Store receipts and devices with EF Core
+
+Use the [transactional SQLite sample](https://github.com/adzamkomladev/Inertia.Net/blob/main/samples/Pwa/FieldStore.cs) as a reference for the ordering. With EF Core, configure database constraints in your own context. This example assumes a receipt per operation, a device per installation and an outbox containing jobs for individual device registrations.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder model)
+{
+    model.Entity<Receipt>().HasKey(r => r.OperationId);
+    model.Entity<Inspection>().Property(i => i.Version).IsConcurrencyToken();
+    var devices = model.Entity<Installation>();
+    devices.HasKey(d => d.InstallationId);
+    devices.HasIndex(d => d.EndpointDigest).IsUnique();
+    devices.Property(d => d.RegistrationId).IsConcurrencyToken();
+    model.Entity<Delivery>().HasIndex(j => new { j.EventId, j.RegistrationId }).IsUnique();
+}
+```
+
+Look up the receipt inside the write transaction after authorization. A retry must match all the original fields. Use the original inspection version for the conditional update and increment it on success. Save the receipt and update together. If another transaction wins, roll back and recheck the receipt in a fresh context before returning a stale result. Calculate the endpoint digest on the absolute provider URL and protect the credentials separately. Match both owner and registration ID on removal.
+
+For group delivery, snapshot the authorized recipients when creating the event. Assign a due time, expiry and unique registration to each job. Atomically claim due jobs across instances. Recheck membership, quiet hours, user preferences and revocation when sending. Log a coarse result code and attempt count. Never put endpoint URLs, subscription material or VAPID keys in a log.
+
+### Keep the inbox current
+
+```ts
+import { onInbox } from '@inertia-dotnet/client/push'
+
+// Inside the mounted inbox, using the framework router.
+const stop = onInbox(() => router.reload({ only: ['inbox'] }))
+// Call stop() on disposal.
+```
+
+Use the refreshed unread count to call `badge.set(count)`. Clear the badge on read or logout. Treat a worker message as a refresh hint. A live or push event may arrive first. Deduplicate application toasts by your persisted event ID. The worker uses one notification tag and ignores click URLs in the payload. It focuses only an exact inbox match or opens a separate window. The standard sender uses classic worker notifications. Test any declarative notification format separately on a supported device before switching formats.
+
+### Receive content safely
+
+Use `CustomizeManifest` for platform extensions. For example, an installed app at /field/ with its own preview route could declare these members.
+
+```json
+{
+  "share_target": {
+    "action": "/field/import/preview",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": { "text": "text" }
+  },
+  "protocol_handlers": [
+    { "protocol": "web+fieldnotes", "url": "/field/import/link?target=%s" }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" }
+}
+```
+
+The preview endpoint must accept only a small bounded request, render escaped text and perform no authenticated action. Keep its response private with no-store. Only save on a separate authenticated, antiforgery-protected confirmation. For the protocol example accept only a fixed scheme, action and short opaque record ID. Resolve a local authorized route from that ID. Never redirect to the supplied string. Keep private data out of links. For files use `platform.onLaunch` and `platform.textPreview` with the same limits as manual upload. Preserve an existing draft before offering a preview.
+
+### Downloads, display and vendor features
+
+- Refresh a saved public manual on demand. Call `platform.periodic(registration, true)` only if a user asks for automatic refresh. Handle the worker's periodic event with the same validated download code. Disable with false.
+- For large public packs, feature-detect Background Fetch on the registration. Use a fixed list of same-origin resources, show progress and offer abort. Validate all results into a new revision before making it current. On failure keep the old revision and offer a regular download with retry.
+- Call `platform.index(registration, id, description)` only after a public item has been saved. Omit the description to remove the entry. Handle a browser content deletion event by deleting only the corresponding public item. Never delete drafts in response to that event.
+- Request `platform.keepAwake()` from a button and release the returned lock on hide or disposal. Handle the release event too. If a full-screen display benefits from an orientation lock, offer an explicit toggle and unlock on exit. Keep both portrait and landscape layouts usable.
+- Reserve the title bar area when using a desktop controls overlay. For [Windows widgets](https://learn.microsoft.com/en-us/microsoft-edge/progressive-web-apps-chromium/how-to/widgets), start with a public summary and a fixed in-scope link that rechecks authentication. Keep the equivalent summary in the app. Verify installation and update behavior on Windows separately.
+
+## Platform fallbacks
+
+| Capability | When unavailable or denied |
+|---|---|
+| Install prompt | Offer browser menu instructions. On iPhone and iPad explain Add to Home Screen. Check readiness inside the installed app |
+| Push | On iOS and iPadOS 16.4+ use an installed Home Screen web app and an explicit gesture. Refresh missed inbox items on return on every platform |
+| One-off and periodic sync | Drain on launch, reconnect, focus or user action. No exact background schedule is guaranteed |
+| Badges and alerts | Always show a readable inbox count. Show sync status in the page and avoid prompting on launch |
+| Share sheet | Use share.send with a public URL. Offer copy, selectable text or download. Treat cancellation as final |
+| File, protocol and share targets | Offer a paste or file input. Limit size, validate the type and scheme and preview before an authenticated write |
+| Background fetch and content index | Offer foreground download with cancel and retry, keep a visible list of saved items and check available space |
+| Wake lock, orientation and desktop controls | Keep the layout usable without a lock or window overlay. Release locks when hidden and respect safe areas |
+
+See [WebKit's Home Screen push guidance](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) and [MDN's Background Sync compatibility table](https://developer.mozilla.org/en-US/docs/Web/API/Background_Synchronization_API). Test the actual installation, closed-app alert, OS click, logout and offline launch on each supported device.

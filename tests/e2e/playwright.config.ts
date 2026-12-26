@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { createECDH } from 'node:crypto'
 import { defineConfig } from '@playwright/test'
 
 // One spec suite, three samples: SAMPLE=react|vue|svelte (see samples/README.md for the contract they all implement); SAMPLE=react-quickjs
@@ -19,12 +20,20 @@ const sampleDir = path.resolve(import.meta.dirname, '../../samples', sample.dir)
 // LIVE_BACKPLANE=redis|postgres starts the sample a second time on another port; live-scale.spec.ts publishes on one, watches the other.
 const secondURL = process.env.LIVE_BACKPLANE ? `http://localhost:${sample.port + 100}` : undefined
 if (secondURL) process.env.E2E_SECOND_URL = secondURL
+// Ephemeral enrollment keys only. Never use developer push credentials or send to an external provider.
+const vapid = createECDH('prime256v1')
+vapid.generateKeys()
 const server = (url: string) => ({
   // With INERTIA_SSR=1 the react sample starts the Node SSR server itself (o.Ssr.UseNodeProcess()).
   // Two instances must not build the same project at once: with a second one, build the sample first (dotnet build -c Release).
   command: `dotnet run --project "${sampleDir}" -c Release --no-launch-profile${secondURL ? ' --no-build' : ''} --urls ${url}`,
   url,
-  env: { ...process.env, E2E: '1' } as Record<string, string>,
+  env: {
+    ...process.env, E2E: '1',
+    Push__PublicKey: vapid.getPublicKey().toString('base64url'),
+    Push__PrivateKey: Buffer.from(vapid.getPrivateKey('hex').padStart(64, '0'), 'hex').toString('base64url'),
+    Push__Subject: 'mailto:local@example.invalid',
+  } as Record<string, string>,
   reuseExistingServer: !process.env.CI,
   timeout: 120_000,
 })
@@ -37,6 +46,8 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: { baseURL, trace: 'retain-on-failure' },
-  projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
+  projects: process.env.PWA_BROWSERS
+    ? (['chromium', 'firefox', 'webkit'] as const).map(browserName => ({ name: browserName, testMatch: '**/pwa.spec.ts', use: { browserName } }))
+    : [{ name: 'chromium', use: { browserName: 'chromium' } }],
   webServer: secondURL ? [server(baseURL), server(secondURL)] : [server(baseURL)],
 })

@@ -1,7 +1,9 @@
 import { InfiniteScroll, router, useProp } from '@inertiajs/react'
 import { useEffect, useState } from 'react'
 import Layout from '../../Layout'
-import { liveReload } from '../../lib/inertia-live-reload'
+import { onInbox } from '@inertia-dotnet/client/push'
+import { badge } from '@inertia-dotnet/client/pwa'
+import { liveReload } from '@inertia-dotnet/client/live-reload'
 import { live } from '../../lib/live'
 import { liveEvents, routes } from '../../types/routes'
 
@@ -13,6 +15,8 @@ export default function Index({ posts }: { posts: { data: { id: number; title: s
   // A live prop reads like any other; useProp also says when a live reload is in flight.
   const counter = useProp<Counter>('counter')
   const inbox = useProp<{ unread: number }>('inbox')
+  useEffect(() => { void badge.set(inbox.value?.unread ?? 0).catch(() => {}) }, [inbox.value?.unread])
+  useEffect(() => onInbox(() => router.reload({ only: ['inbox'] })), [])
   const [hold, setHold] = useState(false)
   const [held, setHeld] = useState(0)
 

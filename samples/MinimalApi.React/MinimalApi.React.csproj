@@ -7,6 +7,9 @@
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Pwa/*.cs" />
+    <Compile Include="../../src/Inertia.Net.Templates/content/push/DeviceStore.cs" />
+    <ProjectReference Include="../../src/Inertia.Net.Pwa/Inertia.Net.Pwa.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net\Inertia.Net.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net.EntityFrameworkCore\Inertia.Net.EntityFrameworkCore.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />

@@ -1,3 +1,4 @@
+using Inertia.Net.Pwa;
 using System.Globalization;
 using FastEndpoints;
 using FastEndpoints.Svelte;
@@ -51,7 +52,11 @@ builder.Services.AddInertia(o =>
     if (ssr)
     {
         // Sets Ssr.Mode to Preferred. The port must match the one baked into the SSR bundle (vite.config.ts).
-        o.Ssr.UseNodeProcess(n => n.BasePort = int.Parse(Environment.GetEnvironmentVariable("INERTIA_SSR_PORT") ?? "13714", CultureInfo.InvariantCulture));
+        o.Ssr.UseNodeProcess(n =>
+        {
+            n.InheritEnvironment = false;
+            n.BasePort = int.Parse(Environment.GetEnvironmentVariable("INERTIA_SSR_PORT") ?? "13714", CultureInfo.InvariantCulture);
+        });
     }
 });
 
@@ -85,6 +90,7 @@ builder.Services.AddInertiaErrorPages(o =>
 });
 builder.Services.AddInertiaDevTools(); // the Inertia DevTools browser extension, in Development only
 
+FieldDemo.Add(builder);
 var app = builder.Build();
 _ = app.Services.GetRequiredService<SqliteConnection>();
 using (var scope = app.Services.CreateScope())
@@ -101,17 +107,26 @@ app.UseStaticFiles(new StaticFileOptions
     // Vite puts a content hash in every file name under build/assets, so browsers can keep them for good.
     OnPrepareResponse = c =>
     {
+        if (c.Context.Request.Path == "/sw.js") c.Context.Response.Headers.CacheControl = "no-cache";
         if (c.Context.Request.Path.StartsWithSegments("/build/assets"))
         {
             c.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
         }
     },
 });
-app.UseInertiaErrorPages(); // before UseInertia(): handle errors from the whole page pipeline, rate-limit rejections included
 app.UseRouting();
-app.UseInertia();
-app.UseRateLimiter(); // after UseInertia(), which saves the flash data of a rejection
-app.UseInertiaAntiforgery(); // after UseAuthentication() in an app with sign-in
+FieldDemo.Map(app, async live =>
+{
+    AppState.IncrementUnread();
+    await live.PublishAsync(SampleEvents.InboxChanged);
+});
+app.UseWhen(c => !c.IsInertiaPwaRequest(), pages =>
+{
+    pages.UseInertiaErrorPages();
+    pages.UseInertia();
+    pages.UseRateLimiter();
+    pages.UseInertiaAntiforgery();
+});
 app.MapInertiaDevTools();
 if (sse) app.MapInertiaLiveSse(); // /inertia-live
 else app.MapInertiaLiveHub(); // /inertia-live

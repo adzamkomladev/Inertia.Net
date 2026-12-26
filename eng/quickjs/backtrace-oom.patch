@@ -1,0 +1,26 @@
+--- quickjs.c
++++ quickjs.c
+@@ -7538 +7538 @@
+-static void build_backtrace(JSContext *ctx, JSValueConst error_obj,
++static void build_backtrace(JSContext *ctx, JSValueConst error_val,
+@@ -7543 +7543 @@
+-    JSValue str;
++    JSValue str, error_obj;
+@@ -7549 +7549 @@
+-    if (!JS_IsObject(error_obj))
++    if (!JS_IsObject(error_val))
+@@ -7550,0 +7551,5 @@
++
++    /* hold a reference: the allocations below can raise an out of memory,
++       which frees the current exception, aliased by error_obj in the call
++       sites passing rt->current_exception */
++    error_obj = JS_DupValue(ctx, error_val);
+@@ -7560 +7565 @@
+-            return;
++            goto done;
+@@ -7568 +7573 @@
+-            return;
++            goto done;
+@@ -7616,0 +7622,2 @@
++ done:
++    JS_FreeValue(ctx, error_obj);

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Optional manifest, offline projections, sync and Web Push support for Inertia.Net.</Description>
+    <PackageTags>$(PackageTags) pwa offline notifications webpush</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Lib.Net.Http.WebPush" />
+    <InternalsVisibleTo Include="Inertia.Net.IntegrationTests" />
+  </ItemGroup>
+</Project>

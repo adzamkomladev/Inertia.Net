@@ -143,7 +143,7 @@ export default function Home() {
                 </Link>
               </div>
               <div className="mt-6">
-                <InstallCommand command="dotnet new install Inertia.Net.Templates@1.14.6" />
+                <InstallCommand command="dotnet new install Inertia.Net.Templates@1.15.0" />
               </div>
             </div>
             <CodePreview />

@@ -9,9 +9,9 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.14.6** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.15.0** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
-Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find a task. For v1.14.6, see the [upgrade notes](CHANGELOG.md#1146---2026-12-26) and the [SSR cache guide](https://inertia-dotnet.temtem.dev/docs/ssr-cache). The examples use Inertia.js 3.12.0.
+Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find a task. For v1.15.0, see the [upgrade notes](CHANGELOG.md#1150---release-candidate) and the [PWA guide](https://inertia-dotnet.temtem.dev/docs/pwa). The examples use Inertia.js 3.12.0.
 
 **Security guides** · [Authentication](https://inertia-dotnet.temtem.dev/docs/authentication) · [Authorization](https://inertia-dotnet.temtem.dev/docs/authorization) · [CSRF Protection](https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery) · [History Encryption](https://inertia-dotnet.temtem.dev/docs/history-encryption)
 
@@ -49,7 +49,7 @@ Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.6
+dotnet new install Inertia.Net.Templates@1.15.0
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -264,7 +264,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.14.6
+dotnet new install Inertia.Net.Templates@1.15.0
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -356,6 +356,17 @@ For a production build, run the build command from the row for your package mana
 
 Keep .NET and ASP.NET Core current on each host. NuGet audits do not cover the shared runtime. For framework-dependent apps, install the current servicing patch and restart the app. Rebuild and redeploy containers with patched base images. Republish and redeploy self-contained and Native AOT apps with a patched SDK.
 
+## Progressive web apps and the shared client
+
+Use the optional [Inertia.Net.Pwa](src/Inertia.Net.Pwa/README.md) package for a manifest, saved views, queued edits or Web Push. The shared npm package [`@inertia-dotnet/client`](packages/client/README.md) provides separate imports for props, SSE, SignalR, live reload, PWA features, push and Vite. Existing apps can upgrade without installing either package.
+
+```sh
+dotnet new inertia -n Catalogue --pwa=install
+dotnet new inertia -n FieldNotes --pwa offline --push
+```
+
+The offline starter includes a public launch page. Push adds cookie login and a SQLite registry. Set the server's VAPID credentials before enabling alerts. For editing, try [Field Notes](samples/README.md#field-notes) in React, Vue or Svelte. It saves a selected record, preserves a pending edit through a restart and asks for review if the version changed. See the [PWA guide](https://inertia-dotnet.temtem.dev/docs/pwa) for middleware isolation, deployment and device limitations.
+
 ## Sample apps
 
 [Inertia.Net-Samples](https://github.com/adzamkomladev/Inertia.Net-Samples) has five .NET 10 apps built with Inertia.Net, from basic page rendering to a cache shared across replicas. The three main ones run as live demos:
@@ -387,6 +398,7 @@ Read the docs at [inertia-dotnet.temtem.dev](https://inertia-dotnet.temtem.dev).
 | Native AOT | yes | no (MVC itself is not AOT) | yes (with the FastEndpoints source generator) |
 | Error pages (routing, authorization, exceptions) | `AddInertiaErrorPages()` | same | same |
 | Live props transport: SignalR | `Inertia.Net.Live.SignalR` | same | same |
+| Installation, offline records and Web Push | `Inertia.Net.Pwa` | same | same |
 | Live props transport: Server-Sent Events | `Inertia.Net.Live.Sse` | same | same |
 | Live props across instances: Redis backplane | `Inertia.Net.Redis` (`AddRedisBackplane()`) | same | same |
 | Live props across instances: PostgreSQL backplane | `Inertia.Net.Postgres` (`AddPostgresBackplane()`, publish on commit) | same | same |
@@ -442,6 +454,7 @@ For Minimal APIs, install only `Inertia.Net` to get started. Add the MVC or Fast
 | [`Inertia.Net.Mvc`](https://www.nuget.org/packages/Inertia.Net.Mvc) | you use MVC controllers: `ModelState` to errors filter, Razor root view and tag helpers |
 | [`Inertia.Net.FastEndpoints`](https://www.nuget.org/packages/Inertia.Net.FastEndpoints) | you use FastEndpoints: `Send` extensions, validation pre-processor, Precognition |
 | [`Inertia.Net.Live.SignalR`](https://www.nuget.org/packages/Inertia.Net.Live.SignalR) | you deliver [live props](#live-props) over SignalR: hub, channel authorization, local transport |
+| [`Inertia.Net.Pwa`](https://www.nuget.org/packages/Inertia.Net.Pwa) | your app needs installation, saved records, offline sync or Web Push |
 | [`Inertia.Net.Live.Sse`](https://www.nuget.org/packages/Inertia.Net.Live.Sse) | you deliver [live props](#server-sent-events) over Server-Sent Events, with no client library |
 | [`Inertia.Net.EntityFrameworkCore`](https://www.nuget.org/packages/Inertia.Net.EntityFrameworkCore) | you page EF Core queries with numbered or cursor pagination, publish live events on save or clear cached props when a table changes |
 | [`Inertia.Net.MongoDB`](https://www.nuget.org/packages/Inertia.Net.MongoDB) | you page MongoDB finds (`ToPageAsync`, `ToCursorPageAsync`) |
@@ -454,22 +467,23 @@ For Minimal APIs, install only `Inertia.Net` to get started. Add the MVC or Fast
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.14.6
-dotnet add package Inertia.Net.Mvc --version 1.14.6 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.14.6 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.14.6 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.14.6 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.14.6 # live props over SignalR
-dotnet add package Inertia.Net.Live.Sse --version 1.14.6 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.14.6 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.14.6 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.14.6 # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.14.6 # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.14.6      # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.14.6 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.15.0
+dotnet add package Inertia.Net.Mvc --version 1.15.0 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.15.0 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.0 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.15.0 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.15.0 # live props over SignalR
+dotnet add package Inertia.Net.Pwa --version 1.15.0 # optional PWA support
+dotnet add package Inertia.Net.Live.Sse --version 1.15.0 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.15.0 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.15.0 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.15.0 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.0 # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.15.0      # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.0 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.14.6` for all Inertia.Net packages. Inertia.Net 1.14.6 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.15.0` for all Inertia.Net packages. Inertia.Net 1.15.0 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 

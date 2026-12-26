@@ -13,7 +13,7 @@ every instance delivers every event, including events published by a worker, wit
 backplane loses messages, every stream closes and the clients reconnect and reload. See [Live props at scale](https://inertia-dotnet.temtem.dev/docs/live-props-at-scale).
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.14.6
+dotnet add package Inertia.Net.Live.Sse --version 1.15.0
 ```
 
 ## Server

@@ -1,3 +1,4 @@
+using Inertia.Net.Pwa;
 // A Native AOT Minimal API app exercising the Inertia.Net surface; tests/Inertia.Net.AotSmoke/smoke.sh drives the published binary.
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
@@ -83,8 +84,10 @@ builder.Services.AddInertiaErrorPages("admin", o => o.Component = "Admin/Error")
 // In-process SSR with QuickJS (Inertia.Net.Ssr.QuickJs) on its own mount: the Svelte fixture bundle of its tests, copied to ssr/embedded.js.
 builder.Services.AddInertia("quickjs", o => o.Ssr.UseQuickJs(q => q.Workers = 1));
 
+builder.Services.AddInertiaPwa(o => o.Name = "AOT smoke");
 var app = builder.Build();
-app.UseInertiaErrorPages();
+app.MapInertiaPwa();
+app.UseWhen(c => !c.IsInertiaPwaRequest(), pages => pages.UseInertiaErrorPages());
 var compressedCalls = 0;
 app.Map("/public-output", branch =>
 {
@@ -112,7 +115,7 @@ app.Map("/quickjs", quickJs =>
         ["features"] = new[] { new Feature("Lists", "Group todos by project, tag and due date.") },
     })));
 });
-app.UseInertia();
+app.UseWhen(c => !c.IsInertiaPwaRequest(), pages => pages.UseInertia());
 app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();

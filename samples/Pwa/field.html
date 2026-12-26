@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/192.png">
+  <title>Field Notes</title>
+  <style>
+    body { font: 1rem/1.6 system-ui; margin: auto; max-width: 42rem; padding: 2rem 1rem; background: #f3f6fa; color: #0f172a }
+    section { padding: 1.4rem; margin-block: 1rem; border-radius: 1rem; background: white; border: 1px solid #d5dfeb }
+    button, textarea { font: inherit; border-radius: .5rem; border: 1px solid #97a8bd; padding: .5rem .85rem; background: white }
+    button { cursor: pointer; margin: .25rem .25rem .25rem 0 }
+    button:disabled { cursor: default; opacity: .55 }
+    textarea { box-sizing: border-box; width: 100%; margin-block: .5rem }
+    h1,h2 { margin: 0 } h2 { font-size: 1.15rem }
+    .primary { color: white; background: #075985; border-color: #075985 }
+    @media (display-mode: window-controls-overlay) {
+      body { padding-top: calc(env(titlebar-area-height, 0px) + 1rem) }
+    }
+    details { margin-top: .75rem } summary { cursor: pointer }
+    a { color: #075985 } pre { white-space: pre-wrap; overflow-wrap: anywhere }
+  </style>
+</head>
+<body>
+  <nav><a href="/">Home</a> · <a href="/live">Inbox</a> · <button hidden id="install">Install</button></nav>
+  <h1>Field Notes</h1>
+  <div id="ready" role="status">Preparing offline files…</div>
+  <details id="instructions">
+    <summary>Install on this device</summary>
+    <p>Use your browser’s install menu. On iPhone or iPad choose Share, then Add to Home Screen.
+      Open the installed app online to prepare its own offline files and enable alerts.</p>
+  </details>
+  <button hidden id="update">Apply update</button>
+  <section>
+    <h2>West gate inspection</h2>
+    <p id="consent">Start a temporary account and save this inspection on this device for up to eight hours. Use sample text only.</p>
+    <button class="primary" id="start">Start inspection</button>
+    <div id="editor" hidden>
+      <p id="server"></p>
+      <label>Inspection notes<textarea rows="4" id="draft" maxlength="500"></textarea></label>
+      <button id="save">Save draft</button><button class="primary" id="queue">Queue edit</button>
+      <button id="sync">Sync now</button><button id="refresh">Refresh</button>
+      <button id="revise" hidden>Submit reviewed edit</button>
+      <button id="discard">Discard local copy</button><button id="end">End session</button>
+      <details>
+        <summary>Import, export and display options</summary>
+        <p><label>Preview text file <input id="import" type="file" accept=".txt,text/plain"></label></p>
+        <button id="export">Export draft</button>
+        <button hidden id="wake">Keep screen awake</button>
+      </details>
+    </div>
+    <div id="status" role="status"></div>
+  </section>
+  <section id="alerts" hidden>
+    <h2>Inbox alerts</h2>
+    <button id="enable">Enable alerts</button><button id="disable">Disable alerts</button>
+    <button id="mute">Mute</button><button id="enableSound">Unmute</button>
+    <button id="disableAll">Disable all devices</button>
+    <button id="send">Send test alert</button>
+    <button id="later">Send in 30 seconds</button>
+    <div id="delivery" role="status"></div>
+    <div id="permission" role="status"></div>
+  </section>
+  <section>
+    <h2>Inertia.Net manual</h2>
+    <button id="download">Save or refresh</button><button id="read">Read saved manual</button>
+    <button id="remove">Remove</button><button id="share">Share link</button>
+    <details>
+      <summary>Download options</summary>
+      <button id="persist">Request persistent storage</button>
+      <button id="periodic" hidden>Refresh daily when allowed</button>
+      <a href="/pwa/manual.txt" download>Download file</a>
+    </details>
+    <p id="documentStatus" role="status"></p><pre id="manual"></pre>
+  </section>
+  <script src="/pwa/editor.js" defer></script>
+</body>
+</html>

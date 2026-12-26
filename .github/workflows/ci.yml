@@ -42,6 +42,9 @@ jobs:
           node-version: 24
       - run: dotnet build Inertia.Net.slnx -c Release -warnaserror
       - run: dotnet test --solution Inertia.Net.slnx -c Release --no-build
+      - name: Test the packed JavaScript client
+        if: matrix.os == 'ubuntu-latest'
+        run: bash eng/test-client.sh
       - name: Pack
         if: matrix.os == 'ubuntu-latest'
         run: dotnet pack Inertia.Net.slnx -c Release --no-build -warnaserror -o artifacts
@@ -238,6 +241,10 @@ jobs:
         with:
           name: quickjs-native-linux-x64
           path: artifacts/native/linux-x64
+      - name: Build the local client package
+        if: matrix.sample != 'react-quickjs'
+        working-directory: packages/client
+        run: npm ci && npm run build
       - name: Build the sample frontend
         working-directory: samples/${{ matrix.dir }}
         run: |
@@ -257,6 +264,14 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
+      - name: Check offline recovery across engines and simulate a stopped-worker push
+        if: matrix.sample == 'react'
+        working-directory: tests/e2e
+        run: |
+          npx playwright install --with-deps firefox webkit
+          PWA_BROWSERS=1 npx playwright test --project=firefox --project=webkit
+          node push-worker.mjs
+          node pwa-receipts.mjs
       - name: Run the E2E suite
         working-directory: tests/e2e
         run: npx playwright test ${{ matrix.specs }}
@@ -299,6 +314,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - framework: react
+            options: --ssr --pwa offline --push --auth
+            worker: both
+          - framework: vue
+            options: --ssr --push
+            worker: push
+          - framework: vue
+            options: --ssr --pwa=install
+            worker: install
+          - framework: svelte
+            options: --ssr --pwa offline
+            worker: offline
           - framework: react
             options: --ssr --live sse --aot
           - framework: vue
@@ -371,6 +398,29 @@ jobs:
           test -f ssr/${{ (matrix.quickjs || matrix.v8) && 'embedded' || 'ssr' }}.js
           npm run lint
           npm run format:check
+      - name: Check opt-in worker contents
+        if: matrix.worker
+        working-directory: ${{ runner.temp }}/Starter
+        env:
+          MODE: ${{ matrix.worker }}
+        run: |
+          test -f wwwroot/icons/512.png
+          if [[ $MODE == install ]]; then
+            test ! -f wwwroot/sw.js
+            exit 0
+          fi
+          test -s wwwroot/sw.js
+          if grep -q '__REVISION__' wwwroot/sw.js; then exit 1; fi
+          if [[ $MODE == push ]]; then
+            if grep -Eq 'indexedDB|inertia-activate' wwwroot/sw.js; then exit 1; fi
+          else
+            grep -q 'inertia-activate' wwwroot/sw.js
+          fi
+          if [[ $MODE == offline ]]; then
+            if grep -q 'showNotification' wwwroot/sw.js; then exit 1; fi
+          else
+            grep -q 'showNotification' wwwroot/sw.js
+          fi
       - name: Node renders the same embedded bundle
         if: matrix.quickjs || matrix.v8
         working-directory: ${{ runner.temp }}/Starter

@@ -1,10 +1,13 @@
+#if (withPwa)
+using Inertia.Net.Pwa;
+#endif
 using System.ComponentModel.DataAnnotations;
-#if (auth)
+#if (withAuth)
 using System.Security.Claims;
 #endif
 using System.Text.Json;
 using System.Text.Json.Serialization;
-#if (auth)
+#if (withAuth)
 using System.Threading.RateLimiting;
 using InertiaStarter;
 using Microsoft.AspNetCore.Authentication;
@@ -24,7 +27,7 @@ builder.Services.AddValidation();
 builder.Services.AddAntiforgery(o => o.HeaderName = InertiaHeaders.XsrfToken);
 builder.Services.AddResponseCompression();
 builder.Services.AddSingleton<TodoStore>();
-#if (auth)
+#if (withAuth)
 // The demo account signs in only in Development: a published app starts with it switched off.
 builder.Services.AddSingleton(new UserStore(demoEnabled: builder.Environment.IsDevelopment()));
 // Cookie sign-in. UseInertiaRedirects(): an Inertia visit to a protected page is redirected to /login like a browser request
@@ -57,7 +60,7 @@ builder.Services.AddRateLimiter(o =>
 builder.Services.AddInertia(o =>
 {
     o.Share("appName", "InertiaStarter");
-#if (auth)
+#if (withAuth)
     // The signed-in user on every page (page.props.auth.user), typed in the generated SharedProps.
     o.Share("auth", http => new Auth(http.User.Identity?.IsAuthenticated == true
         ? new AuthUser(http.User.FindFirstValue(ClaimTypes.Name)!, http.User.FindFirstValue(ClaimTypes.Email)!)
@@ -105,6 +108,28 @@ builder.Services.AddInertiaLive().AddSse();
 builder.Services.AddInertiaLive().AddSignalR();
 #endif
 // Render the Error page for production navigation errors; Development keeps its diagnostics.
+#if (withPwa)
+#if (push)
+builder.Services.AddSingleton<IPushSubscriptionStore, DeviceStore>();
+#endif
+builder.Services.AddInertiaPwa(o =>
+{
+    o.Name = "InertiaStarter";
+#if (pwa == "offline")
+    o.EnableOffline();
+#endif
+#if (push)
+    o.Partition = http => http.User.FindFirstValue("installation-session");
+    var push = builder.Configuration.GetSection("Push");
+    if (push["PublicKey"] != null) o.EnablePushNotifications(p =>
+    {
+        p.Subject = push["Subject"];
+        p.PublicKey = push["PublicKey"];
+        p.PrivateKey = push["PrivateKey"];
+    });
+#endif
+});
+#endif
 builder.Services.AddInertiaErrorPages();
 builder.Services.AddInertiaDevTools(); // the Inertia DevTools browser extension, in Development only
 
@@ -146,21 +171,39 @@ app.UseStaticFiles(new StaticFileOptions
     // Vite puts a content hash in every file name under build/assets, so browsers can keep them for good.
     OnPrepareResponse = c =>
     {
+#if (withWorker)
+        if (c.Context.Request.Path == "/sw.js") c.Context.Response.Headers.CacheControl = "no-cache";
+#endif
         if (c.Context.Request.Path.StartsWithSegments("/build/assets"))
         {
             c.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
         }
     },
 });
+#if (withPwa)
+app.MapInertiaPwa();
+app.UseWhen(c => !c.IsInertiaPwaRequest(), pages =>
+{
+    pages.UseInertiaErrorPages();
+    pages.UseInertia();
+});
+#if (withAuth)
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
+#endif
+app.UseWhen(c => !c.IsInertiaPwaRequest(), pages => pages.UseInertiaAntiforgery());
+#else
 app.UseInertiaErrorPages(); // before UseInertia(): also handles unmatched routes and unhandled exceptions
 app.UseInertia();
-#if (auth)
+#if (withAuth)
 app.UseAuthentication(); // after UseInertiaErrorPages(): a 403 renders the Error page
 app.UseAuthorization();
 app.UseRateLimiter(); // after UseInertia(): a rejected sign-in redirects back with a flash message
 app.UseInertiaAntiforgery(); // after UseAuthentication(): the token is tied to the signed-in user
 #else
 app.UseInertiaAntiforgery(); // after UseAuthentication() once the app has sign-in
+#endif
 #endif
 app.MapInertiaDevTools();
 #if (live == "sse")
@@ -220,7 +263,7 @@ app.MapDelete("/todos/{id:int}", (TodoStore todos, int id) =>
 }).WithName("todos.destroy");
 #endif
 
-#if (auth)
+#if (withAuth)
 // The cookie handler sends signed-out visitors here with ?ReturnUrl=/the/page; the form posts it back.
 app.MapGet("/login", (string? returnUrl, UserStore users) => Render(new LoginPage(returnUrl, users.DemoEnabled))).WithName("login");
 
@@ -234,6 +277,11 @@ app.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input
 
     var identity = new ClaimsIdentity(
         [new Claim(ClaimTypes.NameIdentifier, UserStore.DemoId), new Claim(ClaimTypes.Name, user.Name), new Claim(ClaimTypes.Email, user.Email)], CookieAuthenticationDefaults.AuthenticationScheme);
+#if (push)
+    if (http.User.FindFirstValue("installation-session") is { } previous)
+        await http.RequestServices.GetRequiredService<IPushSubscriptionStore>().RevokeAsync(previous, null, null, http.RequestAborted);
+    identity.AddClaim(new Claim("installation-session", Guid.NewGuid().ToString()));
+#endif
     await http.SignInAsync(new ClaimsPrincipal(identity));
 
     // Only a path on this site: an absolute or protocol-relative URL here would be an open redirect.
@@ -242,6 +290,10 @@ app.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input
 
 app.MapPost("/logout", async (HttpContext http) =>
 {
+#if (push)
+    if (http.User.FindFirstValue("installation-session") is { } partition)
+        await http.RequestServices.GetRequiredService<IPushSubscriptionStore>().RevokeAsync(partition, null, null, http.RequestAborted);
+#endif
     await http.SignOutAsync();
     http.Inertia().ClearHistory();
     return Results.Redirect("/");
@@ -292,7 +344,7 @@ namespace InertiaStarter
 #endif
 
     /// <summary>The flash data the pages read (<c>page.flash</c>).</summary>
-#if (auth)
+#if (withAuth)
     public sealed record Flash(string? Success, string? Error);
 #else
     public sealed record Flash(string? Success);
@@ -360,7 +412,7 @@ namespace InertiaStarter
         }
     }
 
-#if (auth)
+#if (withAuth)
     /// <summary>The login page. <c>DemoAccount</c> is true when the demo user can sign in (Development only).</summary>
     public sealed record LoginPage(string? ReturnUrl, bool DemoAccount) : IInertiaPage
     {
@@ -419,7 +471,7 @@ namespace InertiaStarter
     [JsonSerializable(typeof(List<Todo>))]
     [JsonSerializable(typeof(Flash))]
     [JsonSerializable(typeof(NewTodo))]
-#if (auth)
+#if (withAuth)
     [JsonSerializable(typeof(LoginPage))]
     [JsonSerializable(typeof(DashboardPage))]
     [JsonSerializable(typeof(Auth))]
