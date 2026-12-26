@@ -1155,7 +1155,9 @@ internal sealed partial class PropsWriter
     }
 
     // The built-in converters, read once: the JsonMetadataServices properties are not free.
-    private static readonly System.Text.Json.Serialization.JsonConverter StringConverter = JsonMetadataServices.StringConverter,
+    // Concurrent first access can return distinct instances of the built-in string converter.
+    private static readonly Type StringConverterType = JsonMetadataServices.StringConverter.GetType();
+    private static readonly System.Text.Json.Serialization.JsonConverter
         Int32Converter = JsonMetadataServices.Int32Converter, Int64Converter = JsonMetadataServices.Int64Converter,
         BooleanConverter = JsonMetadataServices.BooleanConverter, DoubleConverter = JsonMetadataServices.DoubleConverter,
         DecimalConverter = JsonMetadataServices.DecimalConverter, DateTimeOffsetConverter = JsonMetadataServices.DateTimeOffsetConverter,
@@ -1191,7 +1193,7 @@ internal sealed partial class PropsWriter
         var converter = info.Converter;
         if (type == typeof(string))
         {
-            if (ReferenceEquals(converter, StringConverter))
+            if (converter.GetType() == StringConverterType)
             {
                 var text = Unsafe.As<string>(value);
                 if (text.Length > 256 * 1024 && _owner.Options.SegmentLargeStrings)
