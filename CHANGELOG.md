@@ -22,7 +22,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ### Performance
 
-- Single edits and appends can skip the row index. Recent list retention charges estimated overhead and skips tiny values. Owned cached values reuse fingerprints. Presence reads reuse a read-only snapshot until membership changes.
+- Single edits and appends can skip the row index. For more complex changes, the comparison indexes only the previous list and stops reading the new rows when a delta would be too large. Recent list retention charges estimated overhead and skips tiny values. Owned cached values reuse fingerprints. Presence reads reuse a read-only snapshot until membership changes.
 - EF Core avoids retaining long and ad hoc SQL for dependency detection.
 
 ### Upgrading

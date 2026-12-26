@@ -289,6 +289,26 @@ public sealed class PropDeliveryTests : IDisposable
         Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(output.WrittenSpan)));
     }
 
+    [Theory]
+    [InlineData(20, 1900)]
+    [InlineData(1000, 56 * 1024)]
+    public void Replacing_every_row_does_not_allocate_a_second_index(int count, int budget)
+    {
+        var rows = Enumerable.Range(0, count).Select(i => new { id = i, name = $"Example {i}" }).ToArray();
+        var old = JsonSerializer.SerializeToUtf8Bytes(rows);
+        var current = JsonSerializer.SerializeToUtf8Bytes(rows.Select(row => row with { name = "New name" }));
+        var output = new ArrayBufferWriter<byte>();
+        Assert.False(SentLists.TryWriteChanges(old, current, output)); // warm the comparison
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var delta = SentLists.TryWriteChanges(old, current, output);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.False(delta);
+        Assert.Equal(0, output.WrittenCount);
+        Assert.InRange(allocated, 0, budget);
+    }
+
     [Fact]
     public void Independent_writers_recover_after_concurrent_cache_pressure()
     {

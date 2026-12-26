@@ -80,6 +80,7 @@ internal sealed class HeldProps
 /// <summary>The JSON of lists sent lately, by prop and fingerprint, within a byte budget; least recently used first out.</summary>
 internal sealed class SentLists(long maxBytes, TimeProvider time, InertiaMetrics? metrics = null) : IDisposable
 {
+    private const int MaxIndexedRows = 65_536;
     private static readonly TimeSpan Kept = TimeSpan.FromMinutes(5);
     private readonly MemoryCache _lists = new(new MemoryCacheOptions { SizeLimit = maxBytes, Clock = new MemoryInertiaCacheStore.CacheClock(time) });
 
@@ -117,14 +118,22 @@ internal sealed class SentLists(long maxBytes, TimeProvider time, InertiaMetrics
     public static bool TryWriteChanges(ReadOnlySpan<byte> old, ReadOnlySpan<byte> current, IBufferWriter<byte> output)
     {
         if (TryWriteAlignedChanges(old, current, output)) return true;
-        if (Rows(old) is not { } oldRows || Rows(current) is not { } rows) return false;
+        // Only the base needs random access. Read the new rows as we compare them
+        // so an oversized delta can stop without parsing or indexing the rest.
+        var reader = new Utf8JsonReader(current, new JsonReaderOptions { MaxDepth = int.MaxValue });
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray || Rows(old) is not { } oldRows) return false;
         List<(int Start, int Count)> runs = [];
         List<Range> sent = [];
         Dictionary<int, int>? byHash = null;
         var expected = 0;
         var bytes = 0;
-        foreach (var row in rows)
+        var rowCount = 0;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
         {
+            if (++rowCount > MaxIndexedRows) return false;
+            var offset = (int)reader.TokenStartIndex;
+            reader.Skip();
+            var row = offset..(int)reader.BytesConsumed;
             var json = current[row];
             var from = expected;
             // Usually the row that was next in the old list; the index of all rows is only built for one that is not.
@@ -264,7 +273,7 @@ internal sealed class SentLists(long maxBytes, TimeProvider time, InertiaMetrics
             var start = (int)reader.TokenStartIndex;
             reader.Skip();
             // Bound the general index even for very dense arrays of tiny values.
-            if (rows.Count == 65_536) return null;
+            if (rows.Count == MaxIndexedRows) return null;
             rows.Add(start..(int)reader.BytesConsumed);
         }
 
