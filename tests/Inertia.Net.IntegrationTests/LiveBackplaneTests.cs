@@ -68,7 +68,7 @@ public sealed class LiveBackplaneTests
         return app;
     }
 
-    private static async Task<WebApplication> SignalRHostAsync(FakeBackplane backplane, Action<IServiceCollection>? configure = null)
+    private static async Task<SignalRTestHost> SignalRHostAsync(FakeBackplane backplane, Action<IServiceCollection>? configure = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
@@ -82,7 +82,7 @@ public sealed class LiveBackplaneTests
         try
         {
             await app.StartAsync(Ct);
-            return app;
+            return new SignalRTestHost(app);
         }
         catch
         {
@@ -329,9 +329,9 @@ public sealed class LiveBackplaneTests
 
         public TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public static async Task<HubClient> ConnectAsync(WebApplication app)
+        public static async Task<HubClient> ConnectAsync(SignalRTestHost app)
         {
-            var server = app.GetTestServer();
+            var server = app.Server;
             var connection = new HubConnectionBuilder()
                 .WithUrl(new Uri(server.BaseAddress, "/inertia-live"), o =>
                 {

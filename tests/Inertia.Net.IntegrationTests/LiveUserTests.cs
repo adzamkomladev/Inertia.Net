@@ -37,7 +37,7 @@ public sealed class LiveUserTests
         }
     }
 
-    private static async Task<WebApplication> HostAsync(FakeBackplane backplane, Action<IServiceCollection>? configure = null)
+    private static async Task<SignalRTestHost> HostAsync(FakeBackplane backplane, Action<IServiceCollection>? configure = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
@@ -60,14 +60,14 @@ public sealed class LiveUserTests
         app.MapInertiaLiveSse("/sse");
         app.MapInertiaLiveHub("/hub");
         await app.StartAsync(Ct);
-        return app;
+        return new SignalRTestHost(app);
     }
 
     // Completes when the server ends the stream; an abort surfaces as an exception.
-    private static async Task<(HttpResponseMessage Response, Task Ended)> OpenStreamAsync(WebApplication app, string token, LiveChannel channel)
+    private static async Task<(HttpResponseMessage Response, Task Ended)> OpenStreamAsync(SignalRTestHost app, string token, LiveChannel channel)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/sse?channel=" + channel.Key) { Headers = { Authorization = new("Bearer", token) } };
-        var response = await app.GetTestClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
+        var response = await app.Server.CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
         response.EnsureSuccessStatusCode();
         var reader = new StreamReader(await response.Content.ReadAsStreamAsync(Ct));
         while (await reader.ReadLineAsync(Ct) is { } line && !line.StartsWith("data: ", StringComparison.Ordinal)) { }
@@ -83,9 +83,9 @@ public sealed class LiveUserTests
         }
     }
 
-    private static async Task<(HubConnection Hub, Task Closed)> ConnectHubAsync(WebApplication app, Func<string> token)
+    private static async Task<(HubConnection Hub, Task Closed)> ConnectHubAsync(SignalRTestHost app, Func<string> token)
     {
-        var server = app.GetTestServer();
+        var server = app.Server;
         var hub = new HubConnectionBuilder().WithUrl(new Uri(server.BaseAddress, "/hub"), o =>
         {
             o.Transports = HttpTransportType.LongPolling;

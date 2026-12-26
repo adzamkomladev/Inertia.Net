@@ -160,10 +160,12 @@ public sealed class LiveSignalRTests
     [Fact]
     public async Task A_connection_is_aborted_after_its_lifetime_and_stays_open_without_one()
     {
-        await using (var unlimited = await LiveApp.StartAsync())
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        await using (var unlimited = await LiveApp.StartAsync(clock: clock))
         {
             await using var open = await unlimited.ConnectAsync();
-            await Task.Delay(700, Ct);
+            Assert.True(await open.SubscribeAsync(StatsChanged.Channel));
+            clock.Advance(TimeSpan.FromMilliseconds(700));
             Assert.Equal(HubConnectionState.Connected, open.Connection.State);
         }
 
@@ -172,7 +174,7 @@ public sealed class LiveSignalRTests
         {
             options.MaxConnectionLifetime = TimeSpan.FromMilliseconds(500);
             options.Authorize((_, channel, _) => ValueTask.FromResult(allowed && channel == OrderUpdated.Channel));
-        });
+        }, clock: clock);
         await using var client = await app.ConnectAsync();
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         client.Connection.Closed += _ =>
@@ -182,6 +184,7 @@ public sealed class LiveSignalRTests
         };
         Assert.True(await client.SubscribeAsync(OrderUpdated.Channel));
         allowed = false;
+        clock.Advance(TimeSpan.FromMilliseconds(500));
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Assert.Equal(HubConnectionState.Disconnected, client.Connection.State);
 
@@ -462,18 +465,17 @@ public sealed class LiveSignalRTests
             ValueTask.FromResult(channel == LiveChannel.Private("orders.1"));
     }
 
-    private sealed class LiveApp(WebApplication app) : IAsyncDisposable
+    private sealed class LiveApp(WebApplication app) : SignalRTestHost(app)
     {
-        public TestServer Server { get; } = app.GetTestServer();
-
         public IInertiaLive Live { get; } = app.Services.GetRequiredService<IInertiaLive>();
 
-        public static async Task<LiveApp> StartAsync(Action<InertiaLiveSignalROptions>? configure = null, LiveLogs? logs = null, bool? sharedFirst = null)
+        public static async Task<LiveApp> StartAsync(Action<InertiaLiveSignalROptions>? configure = null, LiveLogs? logs = null, bool? sharedFirst = null, TimeProvider? clock = null)
         {
             var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
             builder.WebHost.UseTestServer();
             builder.Logging.SetMinimumLevel(LogLevel.Warning);
             if (logs is not null) builder.Logging.AddProvider(logs);
+            if (clock is not null) builder.Services.AddSingleton(clock);
             builder.Services.AddInertia();
             builder.Services.AddAntiforgery(o => o.HeaderName = InertiaHeaders.XsrfToken);
             if (sharedFirst is true) builder.Services.AddScoped<ILiveChannelAuthorizer, OrdersOnly>();
@@ -508,12 +510,6 @@ public sealed class LiveSignalRTests
             var client = new LiveClient(connection);
             await connection.StartAsync(Ct);
             return client;
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await app.StopAsync();
-            await app.DisposeAsync();
         }
     }
 
