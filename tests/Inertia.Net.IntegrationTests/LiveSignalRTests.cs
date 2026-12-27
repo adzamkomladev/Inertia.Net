@@ -27,6 +27,63 @@ public sealed class LiveSignalRTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Long_polling_disconnect_cleans_up_after_the_request_scope_ends()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        builder.Services.AddInertia();
+        builder.Services.AddInertiaLive().AddSignalR(o => o.MaxConnectionLifetime = TimeSpan.FromMinutes(5));
+        var probe = new DisconnectProbe();
+        builder.Services.AddSignalR().AddHubOptions<InertiaLiveHub>(o => o.AddFilter(probe));
+        await using var app = builder.Build();
+        app.MapInertiaLiveHub();
+        await app.StartAsync(Ct);
+
+        var connections = app.Services.GetRequiredService<SignalRLiveConnections>();
+        await using (var client = new HubConnectionBuilder()
+            .WithUrl(app.Urls.Single() + "/inertia-live", o => o.Transports = HttpTransportType.LongPolling)
+            .Build())
+        {
+            await client.StartAsync(Ct);
+            Assert.True(await client.InvokeAsync<bool>("Subscribe", "public", "stats", Ct));
+            Assert.Single(connections.Members("public:stats"));
+        }
+
+        await probe.Completed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.Empty(connections.All);
+        Assert.Empty(connections.Members("public:stats"));
+        await app.StopAsync(Ct);
+    }
+
+    private sealed class DisconnectProbe : IHubFilter
+    {
+        public TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task OnDisconnectedAsync(HubLifetimeContext context, Exception? exception, Func<HubLifetimeContext, Exception?, Task> next)
+        {
+            // Model the last poll ending before disconnect dispatch while the host is still running.
+            var http = context.Context.GetHttpContext()!;
+            var original = http.RequestServices;
+            try
+            {
+                using (var scope = context.ServiceProvider.CreateScope()) http.RequestServices = scope.ServiceProvider;
+                await next(context, exception);
+                Completed.SetResult();
+            }
+            catch (Exception error)
+            {
+                Completed.SetException(error);
+                throw;
+            }
+            finally
+            {
+                http.RequestServices = original;
+            }
+        }
+    }
+
+    [Fact]
     public async Task The_sixty_fifth_subscription_is_refused_and_unsubscribe_frees_a_slot()
     {
         await using var app = await LiveApp.StartAsync();
@@ -103,10 +160,12 @@ public sealed class LiveSignalRTests
     [Fact]
     public async Task A_connection_is_aborted_after_its_lifetime_and_stays_open_without_one()
     {
-        await using (var unlimited = await LiveApp.StartAsync())
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        await using (var unlimited = await LiveApp.StartAsync(clock: clock))
         {
             await using var open = await unlimited.ConnectAsync();
-            await Task.Delay(700, Ct);
+            Assert.True(await open.SubscribeAsync(StatsChanged.Channel));
+            clock.Advance(TimeSpan.FromMilliseconds(700));
             Assert.Equal(HubConnectionState.Connected, open.Connection.State);
         }
 
@@ -115,7 +174,7 @@ public sealed class LiveSignalRTests
         {
             options.MaxConnectionLifetime = TimeSpan.FromMilliseconds(500);
             options.Authorize((_, channel, _) => ValueTask.FromResult(allowed && channel == OrderUpdated.Channel));
-        });
+        }, clock: clock);
         await using var client = await app.ConnectAsync();
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         client.Connection.Closed += _ =>
@@ -125,6 +184,7 @@ public sealed class LiveSignalRTests
         };
         Assert.True(await client.SubscribeAsync(OrderUpdated.Channel));
         allowed = false;
+        clock.Advance(TimeSpan.FromMilliseconds(500));
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Assert.Equal(HubConnectionState.Disconnected, client.Connection.State);
 
@@ -405,18 +465,17 @@ public sealed class LiveSignalRTests
             ValueTask.FromResult(channel == LiveChannel.Private("orders.1"));
     }
 
-    private sealed class LiveApp(WebApplication app) : IAsyncDisposable
+    private sealed class LiveApp(WebApplication app) : SignalRTestHost(app)
     {
-        public TestServer Server { get; } = app.GetTestServer();
-
         public IInertiaLive Live { get; } = app.Services.GetRequiredService<IInertiaLive>();
 
-        public static async Task<LiveApp> StartAsync(Action<InertiaLiveSignalROptions>? configure = null, LiveLogs? logs = null, bool? sharedFirst = null)
+        public static async Task<LiveApp> StartAsync(Action<InertiaLiveSignalROptions>? configure = null, LiveLogs? logs = null, bool? sharedFirst = null, TimeProvider? clock = null)
         {
             var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
             builder.WebHost.UseTestServer();
             builder.Logging.SetMinimumLevel(LogLevel.Warning);
             if (logs is not null) builder.Logging.AddProvider(logs);
+            if (clock is not null) builder.Services.AddSingleton(clock);
             builder.Services.AddInertia();
             builder.Services.AddAntiforgery(o => o.HeaderName = InertiaHeaders.XsrfToken);
             if (sharedFirst is true) builder.Services.AddScoped<ILiveChannelAuthorizer, OrdersOnly>();
@@ -451,12 +510,6 @@ public sealed class LiveSignalRTests
             var client = new LiveClient(connection);
             await connection.StartAsync(Ct);
             return client;
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await app.StopAsync();
-            await app.DisposeAsync();
         }
     }
 

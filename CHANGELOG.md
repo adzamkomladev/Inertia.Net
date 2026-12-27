@@ -7,7 +7,24 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
-## [1.15.0] - Release candidate
+## [1.15.1] - 2026-12-27
+
+### Fixed
+
+- SignalR releases channel membership and the lifetime timer even when the last HTTP request has ended. The presence worker stops on disposal, and in-flight backplane callbacks retain their cancellation token.
+- The client checks the pending revision again after refreshing the session. Discarded edits and retired workspaces stop before dispatch. The service worker counts repeated entries toward the 100-download installation limit.
+
+### Security
+
+- The push starter and Field Notes sample now check a server-side login with a fixed eight-hour lifetime. Logout retires the partition and its devices. The SQLite example limits each login to ten devices.
+- Field Notes shares write limits, queue capacity and delivery reservations across processes. The example allows up to 1,000 delivery attempts per UTC day including retries. Production stores and job processors choose and enforce their own limits.
+- Client CI checks npm advisories and Dependabot tracks the client. The Laravel comparison app has a refreshed lockfile and weekly audit. Its dependencies are confined to benchmark tooling.
+
+### Upgrading
+
+Update Inertia.Net packages together and install `@inertia-dotnet/client@1.15.1` if used. Rebuild the app and worker with a new asset revision. Existing starters should compare their copied worker, push store and login handlers with a freshly generated starter. Export pending sample edits before upgrading. The new login registry requires a fresh sign-in and device enrollment. Field Notes now keeps its device records in `inspections.db`. Retire its old `devices.db` after the transition. See the [PWA rollout guide](docs/Inertia.Net.Docs/content/docs/pwa.mdx) before enabling real delivery.
+
+## [1.15.0] - 2026-12-26
 
 ### Added
 
@@ -21,7 +38,7 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ### Upgrading
 
-Upgrade the NuGet references together. Existing apps need no worker or client migration. Keep one Inertia core instance and one worker per mount. Review [the deployment and storage guidance](docs/Inertia.Net.Docs/content/docs/pwa.mdx) before allowing private records or replay. See the [candidate results and outstanding checks](docs/evidence/1.15.0/README.md) before publishing.
+Upgrade the NuGet references together. Existing apps need no worker or client migration. Keep one Inertia core instance and one worker per mount. Review [the deployment and storage guidance](docs/Inertia.Net.Docs/content/docs/pwa.mdx) before allowing private records or replay. See the [original validation record](docs/evidence/1.15.0/README.md) and [published release](https://github.com/adzamkomladev/Inertia.Net/releases/tag/v1.15.0).
 
 ## [1.14.6] - 2026-12-26
 

@@ -95,6 +95,8 @@ export async function openWorkspace(options: WorkspaceOptions) {
     let status = 0
     try {
       const auth = await session(base, partition)
+      // Another tab can discard the command or retire the workspace during the session request.
+      if ((await get(row.key))?.revision !== row.revision || Date.now() - command.created > 7 * day) return
       response = await network(base, url(row.key), {
         method: 'PUT', body: JSON.stringify({ schema: 1, data: row.draft }),
         headers: { ...headers(auth), 'X-Operation-Id': command.id, 'If-Match': command.base },

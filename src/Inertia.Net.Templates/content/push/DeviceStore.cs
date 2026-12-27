@@ -7,29 +7,78 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 
 // SQLite example for a single deployment. Share the protection key ring across app instances.
-internal sealed class DeviceStore(IDataProtectionProvider keys) : IPushSubscriptionStore
+internal sealed class DeviceStore(IDataProtectionProvider keys, string database = "devices.db") : IPushSubscriptionStore
 {
     private readonly IDataProtector _protector = keys.CreateProtector("Inertia.PushDevice.v1");
 
-    private static SqliteConnection Open()
+    internal static readonly TimeSpan Lifetime = TimeSpan.FromHours(8);
+    private const int MaxDevices = 10;
+
+    internal static SqliteConnection Open(string database)
     {
-        var db = new SqliteConnection("Data Source=devices.db");
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database }.ToString());
         db.Open();
         using var schema = db.CreateCommand();
         schema.CommandText = """
+            CREATE TABLE IF NOT EXISTS sessions (owner TEXT PRIMARY KEY, expires INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS devices (
                 installation TEXT PRIMARY KEY, owner TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL,
                 registration TEXT NOT NULL, credentials TEXT NOT NULL, seen INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS devices_owner ON devices(owner);
             """;
         schema.ExecuteNonQuery();
         return db;
     }
 
+    // A login owns a fresh partition. Closing it is permanent, unlike disabling all devices.
+    internal static string StartSession(string database = "devices.db")
+    {
+        var owner = Guid.NewGuid().ToString();
+        using var db = Open(database);
+        using var tx = db.BeginTransaction();
+        using var sql = db.CreateCommand();
+        sql.Transaction = tx;
+        sql.CommandText = """
+            DELETE FROM sessions WHERE expires<=unixepoch();
+            DELETE FROM devices WHERE owner NOT IN (SELECT owner FROM sessions);
+            INSERT INTO sessions VALUES ($owner,unixepoch()+$seconds);
+            """;
+        sql.Parameters.AddWithValue("$owner", owner);
+        sql.Parameters.AddWithValue("$seconds", (long)Lifetime.TotalSeconds);
+        sql.ExecuteNonQuery();
+        tx.Commit();
+        return owner;
+    }
+
+    internal static bool Active(string owner, string database = "devices.db")
+    {
+        using var db = Open(database);
+        using var sql = db.CreateCommand();
+        sql.CommandText = "SELECT 1 FROM sessions WHERE owner=$owner AND expires>unixepoch()";
+        sql.Parameters.AddWithValue("$owner", owner);
+        return sql.ExecuteScalar() != null;
+    }
+
+    internal static void EndSession(string owner, string database = "devices.db")
+    {
+        using var db = Open(database);
+        using var tx = db.BeginTransaction();
+        using var sql = db.CreateCommand();
+        sql.Transaction = tx;
+        sql.CommandText = "DELETE FROM sessions WHERE owner=$owner; DELETE FROM devices WHERE owner=$owner";
+        sql.Parameters.AddWithValue("$owner", owner);
+        sql.ExecuteNonQuery();
+        tx.Commit();
+    }
+
     public async Task<PushBinding?> FindAsync(string partition, Guid installation, CancellationToken cancellationToken)
     {
-        using var db = Open();
+        using var db = Open(database);
         using var command = db.CreateCommand();
-        command.CommandText = "SELECT registration,credentials FROM devices WHERE installation=$id AND owner=$owner";
+        command.CommandText = """
+            SELECT registration,credentials FROM devices JOIN sessions USING(owner)
+            WHERE installation=$id AND owner=$owner AND expires>unixepoch()
+            """;
         command.Parameters.AddWithValue("$id", installation.ToString());
         command.Parameters.AddWithValue("$owner", partition);
         using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -40,18 +89,22 @@ internal sealed class DeviceStore(IDataProtectionProvider keys) : IPushSubscript
 
     public async Task<Guid?> BindAsync(string partition, Guid installation, PushDevice device, CancellationToken cancellationToken)
     {
-        using var db = Open();
+        using var db = Open(database);
         using var tx = db.BeginTransaction();
         using var command = db.CreateCommand();
         command.Transaction = tx;
         command.Parameters.AddWithValue("$id", installation.ToString());
         command.Parameters.AddWithValue("$owner", partition);
         command.Parameters.AddWithValue("$endpoint", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(device.Endpoint))));
+        // Serialize quota and ownership checks with the write, including a concurrent logout.
+        command.Parameters.AddWithValue("$limit", MaxDevices);
         command.CommandText = """
-            SELECT COUNT(*) FROM devices WHERE (installation=$id AND owner<>$owner)
-                OR (endpoint=$endpoint AND installation<>$id)
+            SELECT 1 FROM sessions WHERE owner=$owner AND expires>unixepoch()
+              AND NOT EXISTS (SELECT 1 FROM devices WHERE (installation=$id AND owner<>$owner)
+                OR (endpoint=$endpoint AND installation<>$id))
+              AND (SELECT COUNT(*) FROM devices WHERE owner=$owner AND installation<>$id) < $limit
             """;
-        if ((long)(await command.ExecuteScalarAsync(cancellationToken))! != 0) return null;
+        if (await command.ExecuteScalarAsync(cancellationToken) == null) return null;
         command.CommandText = "SELECT registration,credentials FROM devices WHERE installation=$id";
         var id = Guid.NewGuid();
         using (var reader = await command.ExecuteReaderAsync(cancellationToken))
@@ -70,7 +123,7 @@ internal sealed class DeviceStore(IDataProtectionProvider keys) : IPushSubscript
 
     public async Task RevokeAsync(string partition, Guid? installation, Guid? registration, CancellationToken cancellationToken)
     {
-        using var db = Open();
+        using var db = Open(database);
         using var command = db.CreateCommand();
         command.CommandText = """
             DELETE FROM devices WHERE owner=$owner AND
@@ -82,11 +135,12 @@ internal sealed class DeviceStore(IDataProtectionProvider keys) : IPushSubscript
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    internal static List<Guid> Installations(string owner)
+    internal static List<Guid> Installations(string owner, string database)
     {
-        using var db = Open();
+        using var db = Open(database);
         using var command = db.CreateCommand();
-        command.CommandText = "SELECT installation FROM devices WHERE owner=$owner";
+        command.CommandText = "SELECT installation FROM devices WHERE owner=$owner ORDER BY seen DESC LIMIT $limit";
+        command.Parameters.AddWithValue("$limit", MaxDevices);
         command.Parameters.AddWithValue("$owner", owner);
         using var reader = command.ExecuteReader();
         var ids = new List<Guid>();

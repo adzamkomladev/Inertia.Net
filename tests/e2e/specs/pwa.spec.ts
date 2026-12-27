@@ -1,6 +1,6 @@
 import { chromium, expect, test as base, type Page } from '@playwright/test'
 
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer, request } from 'node:http'
@@ -156,6 +156,43 @@ test('ending a session clears the previous saved inspection', async ({ page }) =
   await expect(page.locator('#draft')).toHaveValue('Check the west gate')
 })
 
+test('a paused flush checks for discard and logout before dispatch', async ({ page }) => {
+  // Load the shipped modules with no service worker so only the foreground flush can write.
+  await page.route('**/client/*.js', async route => {
+    const file = new URL(route.request().url()).pathname.split('/').pop()
+    await route.fulfill({ contentType: 'text/javascript', body: await readFile(new URL('../../../packages/client/dist/' + file, import.meta.url)) })
+  })
+  await page.goto('/pwa/start')
+  const writes = await page.evaluate(async () => {
+    const module = '/client/workspace.js'
+    const { openWorkspace } = await import(module)
+    let count = 0
+    for (const action of ['discard', 'purge']) {
+      const options = { base: '/', partition: action, view: 'inspections', writable: true }
+      const work = await openWorkspace(options)
+      const other = await openWorkspace(options)
+      let queued
+      window.fetch = async (input, init) => {
+        if (init?.method === 'PUT') { count++; return new Response(null, { status: 204 }) }
+        if (String(input).endsWith('/session')) {
+          if (action === 'purge') await other.purge()
+          else await other.discard(queued)
+          return Response.json({ partition: action, token: 'token', header: 'X-XSRF-TOKEN' })
+        }
+        return Response.json({ text: 'before' }, { headers: { ETag: '"1"' } })
+      }
+      queued = await work.enqueue(await work.refresh('gate'), { text: 'after' })
+      try { await work.flush() } catch (error) {
+        if (action !== 'purge' || !(error instanceof Error) || error.message !== 'Session retired') throw error
+      }
+      work.close()
+      other.close()
+    }
+    return count
+  })
+  expect(writes).toBe(0)
+})
+
 test('a stale window cannot replace a newer draft', async ({ context, page, link }) => {
   await start(page, link.origin)
   const other = await context.newPage()
@@ -201,6 +238,26 @@ test('a failed download cannot replace an existing manual', async ({ page, link 
   await expect(page.locator('#documentStatus')).toHaveText('Removed')
   await page.locator('#read').click()
   await expect(page.locator('#manual')).toContainText('No copy available')
+})
+
+test('the SQLite sample bounds devices and inbox events while allowing updates at capacity', async ({ page }) => {
+  await start(page)
+  const result = await page.evaluate(async () => {
+    const info = await (await fetch('/pwa/session')).json()
+    const headers = { [info.header]: info.token, 'X-Pwa-Partition': info.partition, 'Content-Type': 'application/json' }
+    const ids = Array.from({ length: 11 }, () => crypto.randomUUID())
+    const enroll = async (id: string) => (await fetch('/pwa/subscriptions/' + id, {
+      method: 'PUT', headers, body: JSON.stringify({ endpoint: 'https://web.push.apple.com/' + id,
+        p256dh: info.publicKey, auth: 'AAAAAAAAAAAAAAAAAAAAAA', keyId: info.keyId, enabled: false }),
+    })).status
+    const registrations = await Promise.all(ids.slice(0, 10).map(enroll))
+    registrations.push(await enroll(ids[10]), await enroll(ids[0]))
+    const events = []
+    for (let i = 0; i < 11; i++) events.push((await fetch('/pwa/inbox', { method: 'POST', headers })).status)
+    return { registrations, events }
+  })
+  expect(result.registrations).toEqual([...Array(10).fill(200), 409, 200])
+  expect(result.events).toEqual([...Array(10).fill(204), 429])
 })
 
 test('subscription preferences, versioned revocation and ownership in SQLite', async ({ context, page, link }) => {

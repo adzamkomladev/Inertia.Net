@@ -11,14 +11,16 @@ namespace Inertia.Net.Live.SignalR;
 /// </summary>
 public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalRExtensions.HubPolicy)] ILiveChannelAuthorizer authorizer, IOptions<InertiaLiveSignalROptions> options, ILogger<InertiaLiveHub> logger) : Hub
 {
-    private static readonly object SubscriptionsKey = new(), LifetimeKey = new();
+    private static readonly object SubscriptionsKey = new();
     internal static readonly object DisconnectsKey = new();
 
     /// <inheritdoc />
     public override Task OnConnectedAsync()
     {
         // Tracked so a backplane gap can abort this instance's connections (the hub's constructor is public API, so not injected there).
-        var connections = Connections;
+        // Disconnect can run after the last poll's request scope has been disposed. Keep only the singleton.
+        var connections = Context.GetHttpContext()?.RequestServices.GetService<SignalRLiveConnections>();
+        GetSubscriptions().Connections = connections;
         connections?.Add(Context);
         if (Context.UserIdentifier is not null && Context.GetHttpContext()?.Items[DisconnectsKey] is int disconnects && disconnects != connections?.Disconnects)
         {
@@ -30,8 +32,7 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
         if (options.Value.MaxConnectionLifetime is { } lifetime)
         {
             var clock = Context.GetHttpContext()?.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
-            var timer = clock.CreateTimer(static state => ((HubCallerContext)state!).Abort(), Context, lifetime, Timeout.InfiniteTimeSpan);
-            lock (Context.Items) Context.Items[LifetimeKey] = timer;
+            GetSubscriptions().Lifetime = clock.CreateTimer(static state => ((HubCallerContext)state!).Abort(), Context, lifetime, Timeout.InfiniteTimeSpan);
         }
 
         return Task.CompletedTask;
@@ -40,14 +41,11 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
     /// <inheritdoc />
     public override Task OnDisconnectedAsync(Exception? exception)
     {
-        Connections?.Remove(Context);
-        ITimer? timer;
-        lock (Context.Items) timer = Context.Items.TryGetValue(LifetimeKey, out var value) ? value as ITimer : null;
-        timer?.Dispose();
+        var subscriptions = GetSubscriptions();
+        subscriptions.Lifetime?.Dispose();
+        subscriptions.Connections?.Remove(Context);
         return Task.CompletedTask;
     }
-
-    private SignalRLiveConnections? Connections => Context.GetHttpContext()?.RequestServices.GetService<SignalRLiveConnections>();
 
     /// <summary>The client method every event is sent to, with the channel key and the payload.</summary>
     public const string ClientMethod = "inertia";
@@ -96,7 +94,7 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
             if (subscribed) return true;
             await Groups.AddToGroupAsync(Context.ConnectionId, key, Context.ConnectionAborted);
             subscriptions.Channels.Add(key);
-            Connections?.Join(Context, key);
+            subscriptions.Connections?.Join(Context, key);
             return true;
         }
         finally
@@ -109,7 +107,7 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
     {
         try
         {
-            Connections?.Leave(Context, key);
+            subscriptions.Connections?.Leave(Context, key);
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, key, Context.ConnectionAborted);
             subscriptions.Channels.Remove(key);
         }
@@ -161,7 +159,7 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
         try
         {
             if (!subscriptions.Channels.Contains(key)) return;
-            Connections?.Leave(Context, key);
+            subscriptions.Connections?.Leave(Context, key);
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, key, Context.ConnectionAborted);
             subscriptions.Channels.Remove(key);
         }
@@ -184,6 +182,8 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
 
     private sealed class Subscriptions
     {
+        public SignalRLiveConnections? Connections { get; set; }
+        public ITimer? Lifetime { get; set; }
         public SemaphoreSlim Gate { get; } = new(1, 1);
         public HashSet<string> Channels { get; } = new(StringComparer.Ordinal);
     }

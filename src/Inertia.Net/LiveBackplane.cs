@@ -442,7 +442,9 @@ internal sealed partial class LiveBackplaneRelay : IInertiaLiveBroadcaster, IAsy
         var stopping = new CancellationTokenSource();
         try
         {
-            _subscription = await _backplane.SubscribeAsync(data => ReceiveAsync(data, stopping.Token), Missed, cancellationToken);
+            // A backplane may already have copied a callback when the subscription is disposed.
+            var token = stopping.Token;
+            _subscription = await _backplane.SubscribeAsync(data => ReceiveAsync(data, token), Missed, cancellationToken);
             _deliveryStopping = stopping;
         }
         catch

@@ -47,9 +47,24 @@ public sealed class LivePresenceTests
     {
         for (var i = 0; i < 3; i++)
         {
-            foreach (var instance in instances) await instance.RunOnceAsync();
+            foreach (var instance in instances) await instance.RunOnceAsync(Ct);
             _time.Advance(LivePresence.Tick);
         }
+    }
+
+    [Fact]
+    public async Task Disposing_the_host_without_a_graceful_stop_ends_the_presence_loop()
+    {
+        var (provider, presence, _) = await InstanceAsync();
+        await using (provider)
+        {
+            await presence.StartAsync(Ct);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (_backplane.Published.Count == 0) await Task.Delay(10, timeout.Token);
+        }
+
+        await presence.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), Ct);
     }
 
     [Fact]
@@ -112,7 +127,7 @@ public sealed class LivePresenceTests
         Assert.Equal(["alice", "bob"], a.Members("room"));
 
         _time.Advance(LivePresence.Expiry);
-        await a.RunOnceAsync();
+        await a.RunOnceAsync(Ct);
         Assert.Equal(["alice"], a.Members("room"));
 
         await RoundsAsync(b, a); // it was only slow: its members are asked for again
@@ -135,10 +150,10 @@ public sealed class LivePresenceTests
         var users = Enumerable.Range(0, 2000).Select(i => $"user-{i:0000}").ToArray();
         foreach (var user in users) a.Join(Room, user);
         _backplane.PublishFailure = new IOException("down");
-        Assert.False(await a.RunOnceAsync());
+        Assert.False(await a.RunOnceAsync(Ct));
         Assert.Empty(b.Members("room"));
         _backplane.PublishFailure = null;
-        Assert.True(await a.RunOnceAsync());
+        Assert.True(await a.RunOnceAsync(Ct));
         Assert.Equal(users, b.Members("room"));
 
         foreach (var user in users[1..]) a.Leave(Room, user);

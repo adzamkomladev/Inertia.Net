@@ -6,6 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd packages/client
 npm ci
+npm audit --audit-level=high
 npm test
 mkdir -p "$root/artifacts"
 tarball=$(npm pack --silent --pack-destination "$root/artifacts" | tail -1)

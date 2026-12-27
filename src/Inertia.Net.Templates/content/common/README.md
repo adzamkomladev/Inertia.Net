@@ -1,6 +1,6 @@
 # InertiaStarter
 
-An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.0 with an Inertia.js client (`^3.12.0` in `package.json`).
+An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.1 with an Inertia.js client (`^3.12.0` in `package.json`).
 
 ## Run it
 
@@ -139,6 +139,6 @@ The worker build writes wwwroot/sw.js separately from the Vite manifest. Run npm
 Open the app online first. Disconnect and reload the home or Todos URL to see the public fallback. No personal data is saved by this starter. Follow the [offline guide](https://inertia-dotnet.temtem.dev/docs/pwa) for editable snapshots and safe retries.
 <!--#endif -->
 <!--#if (push) -->
-Set Push__Subject, Push__PublicKey and Push__PrivateKey in the host environment or secret store. Keep private keys out of the browser and SSR process. Sign in, open /pwa/alerts.html and choose Enable alerts. Preserve devices.db and the Data Protection key ring. The sample binds subscriptions to one login. Add your own authorized background job to send alerts and revoke expired sessions.
+Set Push__Subject, Push__PublicKey and Push__PrivateKey in the host environment or secret store. Keep private keys out of the browser and SSR process. Sign in, open /pwa/alerts.html and choose Enable alerts. Preserve devices.db and the Data Protection key ring. Each login lasts up to eight hours and allows ten devices. Sign-out retires that login. Expired bindings are rejected and cleaned up on the next login. Add your own authorized background job and enforce account, queue and daily delivery limits across workers.
 <!--#endif -->
 <!--#endif -->

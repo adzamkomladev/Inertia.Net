@@ -10,7 +10,7 @@ The same small app, built five ways, measured the same way:
 | Next.js | Next.js 16.4.6, App Router, `output: 'standalone'` | `nextjs/` |
 | TanStack Start | TanStack Start 1.169.5 on Vite 8 with the `nitro/vite` plugin (Node server) | `tanstack/` |
 | Nuxt | Nuxt 4.6.4 (Vue 3.5.45) on Nitro 2.13.6, `node-server` preset | `nuxt/` |
-| Laravel | Laravel 13 (framework 13.42.0) + inertia-laravel 3.7.0 + React, served by Laravel Octane 2.24.0 on FrankenPHP 1.13.5 (worker mode) | `laravel/` |
+| Laravel | Laravel 13 (framework 13.49.0) + inertia-laravel 3.7.0 + React, served by Laravel Octane 2.28.0 on FrankenPHP 1.13.5 (worker mode) | `laravel/` |
 
 Every app shows the same React pages, written in TypeScript (`shared/ts/*Page.tsx`, copied into each app at build time), except Nuxt, which renders Vue ports of those pages (`nuxt/app/components`) with the same markup. Each app
 reads the same Postgres tables (`shared/schema.sql`) through the ORM its community normally uses, caches the dashboard in Redis
