@@ -242,13 +242,17 @@ Build before `dotnet publish`. Ship `wwwroot/build` and its manifest with the ap
 
 ## Managed process
 
-Start with `builder.Services.AddInertia(o => o.Ssr.UseNodeProcess());`. For Bun, use `o.Ssr.UseNodeProcess(n => n.Executable = "bun")`. Prefer an absolute executable path in production. To customize it, use this expanded form inside `AddInertia` instead:
+For local development use `builder.Services.AddInertia(o => o.Ssr.UseNodeProcess(n => n.InheritEnvironment = false));`. In production bind the bundle to `127.0.0.1`, use the absolute path to Node or Bun and allow only required environment variables:
 
 ```csharp
+o.Ssr.StrictConfiguration = true;
+o.Ssr.ReduceLogDetails = true;
 o.Ssr.UseNodeProcess(n =>
 {
     n.BundlePath = "ssr/ssr.js";
-    n.Executable = "node";
+    n.Executable = "/usr/bin/node";
+    n.InheritEnvironment = false;
+    n.Environment["NODE_ENV"] = "production";
     n.Arguments.Add("--enable-source-maps");
     n.WorkingDirectory = null;                   // default: content root
     n.StartupTimeout = TimeSpan.FromSeconds(10);
@@ -262,6 +266,8 @@ o.Ssr.UseNodeProcess(n =>
 ```
 
 ### Keep secrets out of the renderer
+
+`StrictConfiguration` checks each mount at startup. It requires a restricted environment, a fully qualified executable, readiness output and network exposure disabled for managed processes. External URLs must use HTTPS outside loopback and omit credentials, queries and fragments. `ReduceLogDetails` suppresses render failure details, child stdout and stderr, and launch arguments. The supervisor still drains output and detects readiness. Review application callbacks, thrown exceptions, embedded engine logs and HTTP logging separately.
 
 New 1.14.6 Node starters set `InheritEnvironment = false`. Existing apps retain their setting. Allow only the runtime variables your bundle needs and test startup, restart and timeouts in production mode. Treat the bundle as trusted code.
 
@@ -277,7 +283,7 @@ o.Ssr.UseNodeProcess(n =>
 
 ### Startup and readiness
 
-1. The hosted service checks that each port is free, then starts one process per instance. The default working directory is the content root. `Ssr.Urls` is ignored.
+1. The hosted service checks that each port is free, then starts one process per instance. The default working directory is the content root. Combining `Ssr.Urls` and `UseNodeProcess()` fails startup validation.
 2. Each child must print `Inertia SSR server started.` to stdout and respond to `GET /health`. The message proves the child started a server, but not which port it chose. For a custom server, set `ReadyOutput` to its startup message. Setting it to `null` removes this check.
 3. If the bundle or executable is missing, or startup times out, `Preferred` logs the failure and allows client rendering. With global `Required`, startup fails. Check `Inertia.Net.Ssr` for child stdout (Information) and stderr (Warning).
 

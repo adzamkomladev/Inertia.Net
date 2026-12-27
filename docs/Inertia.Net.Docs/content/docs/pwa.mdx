@@ -10,7 +10,7 @@ Use **Inertia.Net.Pwa** for an installable ASP.NET Core app, saved records, queu
 ## Try a starter
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.2
+dotnet new install Inertia.Net.Templates@1.15.3
 dotnet new inertia -n Catalogue --pwa=install
 dotnet new inertia -n Notes --pwa offline
 dotnet new inertia -n Alerts --push
@@ -28,7 +28,7 @@ For an editable example open **Field Notes** in one of the [three framework samp
 ## Connect an existing app
 
 ```sh
-dotnet add package Inertia.Net.Pwa --version 1.15.2
+dotnet add package Inertia.Net.Pwa --version 1.15.3
 npm install @inertia-dotnet/client
 ```
 
@@ -95,6 +95,8 @@ The worker tries each allowed navigation online. A network failure opens the pub
 Use a new revision whenever a required asset changes. The worker fetches exact paths anonymously, rejects redirects and private responses, checks MIME types and limits public assets to 100 entries and 8 MiB. Keep previous files available while clients move to a new revision. Use `updates(registration, ready)` to offer activation after saving edits. For emergency rollback deploy a pass-through worker at the same URL. Remove only caches owned by the retired mount. Preserve pending drafts until the user can recover them.
 
 ## Save documents and edit records
+
+For a writable workspace, set `respectPartitionRetryAfter: true` in the page and the worker. A sync PUT refused by the built-in partition limit returns 429 with `X-Pwa-Limit: sync-partition` and `Retry-After`. The client shares that deadline across views for this mount and login, leaving unsent edits and attempt counts intact. Other 429 responses back off only the affected command. Reads, discard, logout and subscription revocation remain available.
 
 **Upgrading from 1.15.1.** Export important drafts first. Deploy the new server and store, rebuild the client and worker, then reload open tabs. On first use, the client migrates each workspace to a small index and individual records in one IndexedDB transaction. An interrupted migration leaves the old collection intact. After commit, older tabs see a retired workspace. Keep the new client available during server rollback.
 

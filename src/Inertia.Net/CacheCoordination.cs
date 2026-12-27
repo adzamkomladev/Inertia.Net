@@ -4,6 +4,21 @@ using System.Text;
 
 namespace Inertia.Net;
 
+// Optional read optimizations for the built-in stores. A missing generation uses the store's
+// ordinary atomic initializer. Only an authoritative miss or a versioned refresh can carry an observation.
+internal interface ICombinedCacheReads
+{
+    string StoreName { get; }
+    ValueTask<string?[]?> GenerationsAsync(string[] tags, CancellationToken token);
+    ValueTask<(ReadOnlyMemory<byte>? Entry, InertiaCacheObservation? Observation)> ReadRenderAsync(
+        InertiaCacheKey key, bool refresh, CancellationToken token);
+}
+
+internal interface ILimitedPropReads
+{
+    ValueTask<FencedPropRead> ReadLimitedAsync(InertiaCacheKey[] keys, int[] limits, CancellationToken token);
+}
+
 /// <summary>Optional shared-store guarantees. A successful publication acknowledges admission at the point of the write.</summary>
 public interface IInertiaCoordinatedCacheStore : IInertiaCacheStore
 {

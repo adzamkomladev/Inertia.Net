@@ -32,6 +32,7 @@ builder.Services.AddAntiforgery(o => o.HeaderName = InertiaHeaders.XsrfToken);
 builder.Services.AddInertia(o =>
 {
     o.State.RememberPreviousUrl = true;
+    o.CspNonce = DocumentNonce.Get;
     o.Share("appName", "Inertia.Net Sample");
     o.Head.TitleTemplate = "{0} - Inertia.Net Sample"; // Render(...).WithHead(h => h.Title("Users"))
     o.AnswerReloadsFromOldVersions = true; // tabs opened before a deploy keep receiving live, polled and deferred props
@@ -92,9 +93,10 @@ builder.Services.AddInertiaDevTools(); // the Inertia DevTools browser extension
 
 FieldDemo.Add(builder);
 var app = builder.Build();
-_ = app.Services.GetRequiredService<SqliteConnection>();
-using (var scope = app.Services.CreateScope())
+if (!InertiaTypeGeneration.IsActive)
 {
+    _ = app.Services.GetRequiredService<SqliteConnection>();
+    using var scope = app.Services.CreateScope();
     var database = scope.ServiceProvider.GetRequiredService<FeedDbContext>();
     database.Database.EnsureCreated();
     database.Posts.AddRange(AppState.Posts);

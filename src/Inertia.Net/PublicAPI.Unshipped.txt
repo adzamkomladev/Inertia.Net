@@ -1,4 +1,18 @@
 #nullable enable
+Inertia.Net.InertiaStateOptions.PreviousUrlPathOnly.get -> bool
+Inertia.Net.InertiaStateOptions.PreviousUrlPathOnly.set -> void
+Inertia.Net.SsrOptions.StrictConfiguration.get -> bool
+Inertia.Net.SsrOptions.StrictConfiguration.set -> void
+Inertia.Net.SsrOptions.ReduceLogDetails.get -> bool
+Inertia.Net.SsrOptions.ReduceLogDetails.set -> void
+Inertia.Net.SsrCacheOptions.CombineReads.get -> bool
+Inertia.Net.SsrCacheOptions.CombineReads.set -> void
+Inertia.Net.InertiaTypeGeneration
+static Inertia.Net.InertiaTypeGeneration.IsActive.get -> bool
+Inertia.Net.InertiaTypeScriptOptions.RouteFile(string! path, System.Func<string!, bool>! include) -> Inertia.Net.InertiaTypeScriptOptions!
+Inertia.Net.InertiaNoStoreAttribute
+Inertia.Net.InertiaNoStoreAttribute.InertiaNoStoreAttribute() -> void
+static Inertia.Net.InertiaEndpointConventionExtensions.WithInertiaNoStore<TBuilder>(this TBuilder builder) -> TBuilder
 Inertia.Net.IInertiaCacheDependencies
 Inertia.Net.IInertiaCacheDependencies.InvalidateAsync(string! tag, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyDictionary<string!, System.Exception!>!>
 Inertia.Net.IInertiaCoordinatedCacheStore

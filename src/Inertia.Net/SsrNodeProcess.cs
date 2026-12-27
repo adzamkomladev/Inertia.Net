@@ -202,7 +202,8 @@ internal sealed partial class SsrNodeProcess(
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {
-            LogStartFailed(_logger, error, "worker warmup");
+            if (options.Value.Ssr.ReduceLogDetails) LogStartupFailure(_logger, "SSR worker warmup failed.");
+            else LogStartFailed(_logger, error, "worker warmup");
             return false;
         }
     }
@@ -634,7 +635,7 @@ internal sealed partial class SsrNodeProcess(
                     if (!warned && Stopwatch.GetElapsedTime(unannounced.Value) >= TimeSpan.FromTicks(Math.Min(UnannouncedWarning.Ticks, node.StartupTimeout.Ticks / 2)))
                     {
                         warned = true;
-                        LogUnannounced(_logger, url, node.ReadyOutput!);
+                        LogUnannounced(_logger, url, options.Value.Ssr.ReduceLogDetails ? "(omitted)" : node.ReadyOutput!);
                     }
 
                     await Task.Delay(100, stopping).ConfigureAwait(false);
@@ -704,13 +705,15 @@ internal sealed partial class SsrNodeProcess(
         var process = new Process { StartInfo = startInfo };
         var announced = new StrongBox<bool>(); // per process, so a late line from an old process never vouches for a new one
         var readyOutput = options.Value.Ssr.NodeProcess?.ReadyOutput;
+        var reduced = options.Value.Ssr.ReduceLogDetails;
         try
         {
             process.Start();
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
-            LogStartFailed(_logger, ex, startInfo.FileName);
+            if (reduced) LogStartupFailure(_logger, "The managed SSR process could not start.");
+            else LogStartFailed(_logger, ex, startInfo.FileName);
             process.Dispose();
             return false;
         }
@@ -718,7 +721,7 @@ internal sealed partial class SsrNodeProcess(
         _ = PumpLinesAsync(process.StandardOutput, line =>
         {
             if (readyOutput is { Length: > 0 } && IsReadyLine(line, readyOutput)) Volatile.Write(ref announced.Value, true);
-            if (_logger.IsEnabled(LogLevel.Information))
+            if (!reduced && _logger.IsEnabled(LogLevel.Information))
             {
                 var text = SsrGateway.LogText(line)!;
                 LogOutput(_logger, text);
@@ -726,6 +729,7 @@ internal sealed partial class SsrNodeProcess(
         });
         _ = PumpLinesAsync(process.StandardError, line =>
         {
+            if (reduced) return;
             var text = SsrGateway.LogText(line)!;
             LogErrorOutput(_logger, text);
         });
@@ -738,7 +742,7 @@ internal sealed partial class SsrNodeProcess(
                 instance.Announced = announced;
                 instance.Ready = false;
                 instance.Warm = false;
-                if (_logger.IsEnabled(LogLevel.Information))
+                if (!reduced && _logger.IsEnabled(LogLevel.Information))
                 {
                     var arguments = string.Join(' ', startInfo.ArgumentList);
                     LogSpawned(_logger, process.Id, startInfo.FileName, arguments);

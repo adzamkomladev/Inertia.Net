@@ -78,7 +78,9 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 |---|---|---|
 | `Mode` | `Disabled` | `Disabled`, `Preferred` or `Required`. `Disabled` cannot be overridden per response. |
 | `OnRenderFailed` | `null` | Thread-safe `Action<SsrRenderFailed>` called once for the final failed render attempt, before fallback or a Required-mode exception. |
-| `Urls` | empty (`http://127.0.0.1:13714`) | SSR server base URLs. Not used with `UseNodeProcess()`. |
+| `Urls` | empty (`http://127.0.0.1:13714`) | SSR server base URLs. Combining these with `UseNodeProcess()` fails validation. |
+| `StrictConfiguration` | `false` | Check external URLs and managed process security settings at startup. |
+| `ReduceLogDetails` | `false` | Omit renderer failure details, child output and launch arguments. |
 | `Timeout` | `5 s` | Total deadline per render. `Timeout.InfiniteTimeSpan` disables it. |
 | `MaxResponseBytes` | `16 MiB` | Limit on actual response bytes, including errors and chunked responses. |
 | `MaxPageBytes` | `2 MiB` | Larger pages skip rendering: browser fallback in `Preferred`, error in `Required`. |
@@ -96,6 +98,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `Cache.RefreshMaxPendingBytes` | `32 MiB` | Budget for page JSON in pending and running background renders across mounts. Set on the default mount. `null` removes the byte cap. |
 | `Cache.RenderBehind` | `false` | On a `Preferred` cache miss, let the browser draw the page and prepare HTML for later visitors. Requires a positive cache duration. [Pricing example](/docs/render-behind) |
 | `Cache.RenderRevision` | `null` | Stable renderer build ID for [rolling deployments](/docs/deploying#rolling-deployments). Separates SSR and output entries. |
+| `Cache.CombineReads` | `false` | Read the Redis or PostgreSQL invalidation generation with the render. Pending read sharing takes precedence. |
 | `Cache.MaxEntries` / `Cache.AccountForOverhead` | `null` / `false` | Cap private render entries and optionally charge estimated entry, key and tag costs against `MaxBytes`. |
 | `Cache.AdmitOnRepeat` | `null` | Predicate selecting [second-visit admission](/docs/ssr-cache#one-off-urls). Default stores the first fill. |
 | `Cache.ShareRecovery` | `false` | Share one retry after a failed render fill within the original deadlines. |
@@ -133,6 +136,7 @@ To set SSR for one response, use `Render(...).WithSsr(SsrMode)` or `.WithoutSsr(
 | `RememberPreviousUrl` | `false` | Remember successful page GET URLs for `Back()` when Referer is unavailable. |
 | `RememberPartialReloads` | `false` | Also remember same-component partial reload URLs when previous-URL tracking is enabled. Non-Inertia AJAX, prefetch and Precognition requests remain excluded. |
 | `PreviousUrlCookieName` | `".Inertia.Previous"` | Plain previous-URL cookie, used with either state store. Must be non-empty and different from `CookieName`. |
+| `PreviousUrlPathOnly` | `false` | Omit query strings when reading and writing the optional previous-URL cookie. |
 | `CookieSecurePolicy` | `SameAsRequest` | When state and previous-URL cookies are `Secure`. |
 | `RememberWrittenCookies` | `false` | Skip decrypting a state cookie this process wrote in the last minute ([flash data](/docs/flash-data#encrypted-cookie-default)). |
 | `UseSession()` | off | Use `ISession` instead of the encrypted cookie. |

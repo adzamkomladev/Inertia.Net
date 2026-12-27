@@ -245,6 +245,31 @@ public sealed class PostgresBackplaneTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Cache_listener_skips_ordinary_references_and_clears_on_a_missing_invalidation()
+    {
+        var host = await HostAsync(null);
+        var source = Assert.IsAssignableFrom<ICacheInvalidationSource>(host.GetRequiredService<PostgresLiveBackplane>());
+        var delivered = System.Threading.Channels.Channel.CreateUnbounded<string>();
+        await using var listener = await source.SubscribeCacheAsync(data =>
+        {
+            if (LiveWire.TryRead(data.Span, out var item, out _, out _)) delivered.Writer.TryWrite(item.Event);
+            return ValueTask.CompletedTask;
+        }, () => delivered.Writer.TryWrite("gap"), Ct);
+        var message = Live(host).CreateMessage(StatsChanged, new Dictionary<string, string> { ["big"] = new string('x', 100_000) });
+        await host.GetRequiredService<PostgresLiveBackplane>().PublishAsync(message.Channel, LiveWire.Write(message), Ct);
+        using var payload = System.Text.Json.JsonDocument.Parse(
+            "{\"__inertia\":{\"event\":\"inertia:cache\"},\"tag\":\"" + new string('x', 100_000) + "\"}");
+        var invalidation = new LiveMessage(new LiveEvent(InertiaLocalCache.Event, message.Channel), payload.RootElement, null);
+        var reference = System.Text.Encoding.UTF8.GetString(LiveWire.Write(LiveWire.WithoutValues(invalidation), "remote", 999_999));
+        await ExecAsync($"SELECT pg_notify('{Channel}', '{reference}')");
+        await host.GetRequiredService<PostgresLiveBackplane>().PublishAsync(invalidation.Channel, LiveWire.Write(invalidation), Ct);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        Assert.Equal("gap", await delivered.Reader.ReadAsync(timeout.Token));
+        Assert.Equal(InertiaLocalCache.Event, await delivered.Reader.ReadAsync(timeout.Token));
+    }
+
+    [Fact]
     public async Task A_burst_of_small_and_stored_messages_arrives_in_publish_order_on_every_instance()
     {
         var (a, b) = (new RecordingTransport(), new RecordingTransport());

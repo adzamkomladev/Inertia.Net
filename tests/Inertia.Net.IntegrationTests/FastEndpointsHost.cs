@@ -233,7 +233,7 @@ public static class FastEndpointsRoutes
         public FormValidator() => RuleFor(x => x.Name).NotEmpty();
     }
 
-    public sealed class FormEndpoint : Endpoint<FormRequest>
+    public sealed class FormEndpoint(ConformanceCounters counters) : Endpoint<FormRequest>
     {
         public override void Configure()
         {
@@ -243,6 +243,7 @@ public static class FastEndpointsRoutes
 
         public override Task HandleAsync(FormRequest req, CancellationToken ct)
         {
+            counters.Submit();
             HttpContext.Inertia().Flash("success", $"Saved {req.Name}");
             return Send.RedirectAsync("/page");
         }

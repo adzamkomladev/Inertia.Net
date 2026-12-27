@@ -68,10 +68,13 @@ public static class AuthRoutes
 public sealed class ConformanceCounters
 {
     private int _page;
+    private int _submissions;
 
     public int Page => Volatile.Read(ref _page);
+    public int Submissions => Volatile.Read(ref _submissions);
 
     public void HitPage() => Interlocked.Increment(ref _page);
+    public void Submit() => Interlocked.Increment(ref _submissions);
 }
 
 /// <summary>Variations of the test app.</summary>

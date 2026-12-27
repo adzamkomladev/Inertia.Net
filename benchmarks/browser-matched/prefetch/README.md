@@ -36,7 +36,7 @@ node verify.mjs /tmp/prefetch-windows.jsonl | cmp - summary.jsonl
 ## Reproduce the study
 
 Run from the repository root with the [matched browser prerequisites](../README.md#reproduce),
-Node 26.15.0, Playwright 1.64.1 and its Chromium. Use an otherwise idle host.
+Node 26.15.1, Playwright 1.64.1 and its Chromium. Use an otherwise idle host.
 
 ```sh
 p=benchmarks/browser-matched/prefetch

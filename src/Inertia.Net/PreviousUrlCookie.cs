@@ -8,6 +8,8 @@ internal static class PreviousUrlCookie
     {
         if (options?.RememberPreviousUrl != true) return null;
         var value = request.Cookies[options.PreviousUrlCookieName];
+        if (options.PreviousUrlPathOnly && value is not null && value.IndexOfAny(['?', '#']) is var end && end >= 0)
+            value = value[..end];
         return IsLocalPath(value) ? value : null;
     }
 
@@ -46,7 +48,8 @@ internal static class PreviousUrlCookie
             || (!request.IsInertia && string.Equals(context.Request.Headers["X-Requested-With"], "XMLHttpRequest", StringComparison.OrdinalIgnoreCase))
             || (!options.RememberPartialReloads && string.Equals(request.PartialComponent, component, StringComparison.Ordinal))) return;
 
-        var url = context.Request.PathBase.ToUriComponent() + context.Request.Path.ToUriComponent() + context.Request.QueryString.ToUriComponent();
+        var url = context.Request.PathBase.ToUriComponent() + context.Request.Path.ToUriComponent()
+            + (options.PreviousUrlPathOnly ? "" : context.Request.QueryString.ToUriComponent());
         // Validate on write as well: unusual paths must never replace a usable back URL.
         if (!IsLocalPath(url) || EncodedLength(url) > MaxLength || string.Equals(context.Request.Cookies[options.PreviousUrlCookieName], url, StringComparison.Ordinal)) return;
         context.Response.Cookies.Append(options.PreviousUrlCookieName, url, new CookieOptions

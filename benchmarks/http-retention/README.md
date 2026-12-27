@@ -64,8 +64,9 @@ stable within a trial. Body bytes exclude HTTP headers and framing.
 
 ## Reproduce
 
-Linux x64, .NET 10.0.16 workstation GC, Node 26.15.0, `dotnet-dump`
-10.0.750501 and Python 3. Run from this directory using the repository SDK
+The original run used Linux x64, .NET 10.0.16 workstation GC, Node 26.15.0,
+`dotnet-dump` 10.0.750501 and Python 3. Use Node 26.15.1 for new runs.
+Run from this directory using the repository SDK
 and the NuGet.org packages. The published `Inertia.Net` package SHA-256s:
 
 ```

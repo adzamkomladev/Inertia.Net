@@ -46,6 +46,20 @@ public sealed class RedisCacheStoreTests
     private static InertiaCacheEntryOptions Entry(TimeSpan? ttl = null, params string[] tags) => new(ttl ?? TimeSpan.FromMinutes(1), tags);
 
     [Fact]
+    public async Task Recipe_limits_leave_larger_entries_available_to_other_readers()
+    {
+        await using var app = App();
+        var store = Store(app);
+        var limited = Assert.IsAssignableFrom<ILimitedPropReads>(store);
+        var key = Key("large");
+        var value = new byte[100_000];
+        await store.SetAsync(key, value, Entry(), Ct);
+        Assert.Null((await limited.ReadLimitedAsync([key], [128], Ct)).Values[0]);
+        Assert.Equal(value, (await limited.ReadLimitedAsync([key], [value.Length], Ct)).Values[0]!.Value.ToArray());
+        Assert.Equal(value, await store.GetAsync(key, Ct));
+    }
+
+    [Fact]
     public async Task Indexed_kind_clears_drain_batches_without_scanning_and_reject_pending_fills()
     {
         Assert.SkipWhen(Url is null, "REDIS_URL is not set");

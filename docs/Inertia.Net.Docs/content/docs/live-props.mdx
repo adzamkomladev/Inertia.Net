@@ -33,6 +33,16 @@ Live props need `@inertiajs/react`, `@inertiajs/vue3` or `@inertiajs/svelte` 3.1
   ]}
 />
 
+## Recover a scroll or merge feed
+
+```ts
+const stop = liveReload(live, liveEvents.PostCreated, {
+  only: ['posts'], reset: ['posts'], reloadOnReconnect: true, maxWait: 2000,
+})
+```
+
+`maxWait` bounds a continuous burst starting with the first event. An active visit or a hidden page postpones dispatch. `reloadOnReconnect` schedules a reset after the transport successfully rejoins a previously joined channel following a gap. A successful SSE replay uses the events themselves. Resetting can discard loaded pages, so both options are opt-in. Call `stop()` when leaving the page.
+
 ## Define each event once
 
 A `LiveEvent` is an event name on a `LiveChannel`. You use the same `LiveEvent` value to declare the prop and to publish the event, so the two sides always match.
@@ -370,7 +380,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.15.2
+dotnet add package Inertia.Net.Live.Sse --version 1.15.3
 ```
 
 ```csharp

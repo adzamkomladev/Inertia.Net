@@ -122,14 +122,19 @@ test('leaving the page leaves its channel, and coming back fetches a fresh value
 })
 
 test('events missed while disconnected are caught up on reconnect', async ({ page, request }) => {
+  const feeds = watchPostReloads(page)
   await openLive(page)
 
   await page.evaluate(() => (window as any).__inertiaLive.stop())
   await expect.poll(() => page.evaluate(() => (window as any).__inertiaLive.state)).toBe('Disconnected')
+  await request.post('/__e2e/live/posts')
   await request.post('/__e2e/live/increment')
 
   // The transport restarts the connection, joins its channels again and reports it; Inertia then reloads every live prop.
   await expect(page.getByTestId('counter')).toHaveText('1', { timeout: 15_000 })
+  await expect(page.getByTestId('live-post').first()).toHaveText('Live post 16')
+  expect(feeds).toHaveLength(1)
+  expect(feeds[0].headers()['x-inertia-reset']).toBe('posts')
   await expect.poll(() => page.evaluate(() => (window as any).__inertiaLive.state)).toBe('Connected')
 })
 

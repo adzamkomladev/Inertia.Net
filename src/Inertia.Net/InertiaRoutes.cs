@@ -47,7 +47,7 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
 
     public int Unnamed { get; private set; }
 
-    public string Generate(IEnumerable<Endpoint> endpoints)
+    public string Generate(IEnumerable<Endpoint> endpoints, Func<string, bool>? include = null)
     {
         var routes = new SortedDictionary<string, Route>(StringComparer.Ordinal);
         // Ordered so that collisions and merged methods come out the same whatever order the data sources list endpoints in.
@@ -62,6 +62,7 @@ internal sealed class RoutesGenerator(TypeScriptGenerator? types = null, IEnumer
                 continue;
             }
 
+            if (include is not null && !include(name)) continue;
             var methods = (endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? ["GET"])
                 .Select(m => m.ToLowerInvariant())
                 .Where(m => m != "head")

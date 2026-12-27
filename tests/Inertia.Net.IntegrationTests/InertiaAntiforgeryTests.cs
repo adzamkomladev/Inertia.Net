@@ -1,8 +1,12 @@
-using Inertia.Net.Testing;
 using System.Net;
+using Inertia.Net.Testing;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Inertia.Net.IntegrationTests;
@@ -32,13 +36,16 @@ public abstract class InertiaAntiforgeryConformanceTests<THost>
 {
     private static Task<ConformanceApp> StartAsync() => ConformanceApp.StartAsync<AntiforgeryProtected<THost>>();
 
-    [Fact]
-    public async Task A_mutation_without_a_token_is_rejected_before_the_handler()
+    [Theory]
+    [InlineData("POST")]
+    [InlineData("QUERY")]
+    public async Task A_mutation_without_a_token_is_rejected_before_the_handler(string method)
     {
         await using var app = await StartAsync();
-        var response = await app.CreateClient().InertiaAsync(HttpMethod.Post, "/form", new { name = "Ann" });
+        var response = await app.CreateClient().InertiaAsync(new HttpMethod(method), "/form", new { name = "Ann" });
         Assert.Equal(419, (int)response.StatusCode);
         Assert.Null(response.Headers.Location);
+        Assert.Equal(0, app.Counters.Submissions);
     }
 
     [Theory]
@@ -46,6 +53,7 @@ public abstract class InertiaAntiforgeryConformanceTests<THost>
     [InlineData("PUT")]
     [InlineData("PATCH")]
     [InlineData("DELETE")]
+    [InlineData("QUERY")]
     public async Task A_mutation_with_the_cookie_token_runs(string method)
     {
         await using var app = await StartAsync();
@@ -54,6 +62,7 @@ public abstract class InertiaAntiforgeryConformanceTests<THost>
         var response = await client.InertiaAsync(new HttpMethod(method), "/form", new { name = "Ann" }, r => r.WithXsrfToken(token));
         Assert.Contains((int)response.StatusCode, new[] { 302, 303 });
         Assert.EndsWith("/page", response.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, app.Counters.Submissions);
     }
 
     [Fact]
@@ -84,6 +93,142 @@ public sealed class FastEndpointsAntiforgeryConformanceTests : InertiaAntiforger
 /// <summary><c>UseInertiaAntiforgery()</c> options and its interplay with form binding and cookie consent.</summary>
 public sealed class InertiaAntiforgeryTests
 {
+    private sealed class CacheHost : IConformanceHost
+    {
+        public static void ConfigureServices(IServiceCollection services)
+        {
+            services.AddAuthentication("Cookies").AddCookie();
+            services.AddAuthorization();
+            services.AddAntiforgery(o => o.HeaderName = InertiaHeaders.XsrfToken);
+            services.AddOutputCache();
+        }
+
+        public static void MapRoutes(WebApplication app)
+        {
+            app.UseInertiaAntiforgery(o => o.CookieRefresh = XsrfCookieRefresh.Lazy);
+            app.UseOutputCache();
+            app.MapGet("/page", (ConformanceCounters counters, HttpContext http) =>
+            {
+                counters.HitPage();
+                return Render("Home", new InertiaProps { ["signedIn"] = http.User.Identity?.IsAuthenticated });
+            }).CacheInertiaOutput();
+            app.MapPost("/enter", async (HttpContext http) =>
+            {
+                await AuthRoutes.SignInAsync(http);
+                return Results.Redirect("/page");
+            });
+            app.MapPost("/leave", async (HttpContext http) =>
+            {
+                await http.SignOutAsync("Cookies");
+                http.Inertia().ClearHistory();
+                return Results.Redirect("/page");
+            });
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cached_pages_issue_tokens_for_the_current_identity_through_login_and_logout(bool inertia)
+    {
+        await using var app = await ConformanceApp.StartAsync<CacheHost>();
+        Task<HttpResponseMessage> Page(HttpClient client) => inertia ? client.InertiaGetAsync("/page")
+            : client.GetAsync("/page", TestContext.Current.CancellationToken);
+        using var first = app.CreateClient();
+        first.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        _ = await TokenAsync(first);
+        using var prime = await Page(first);
+        var calls = app.Counters.Page;
+        using var browser = app.CreateClient();
+        browser.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        using var hit = await Page(browser);
+        var anonymous = hit.GetXsrfToken();
+        Assert.Equal(calls, app.Counters.Page);
+        using var login = await browser.InertiaAsync(HttpMethod.Post, "/enter", configure: r => r.WithXsrfToken(anonymous));
+        Assert.Equal(HttpStatusCode.Found, login.StatusCode);
+        using var dashboard = await Page(browser);
+        var token = dashboard.GetXsrfToken();
+        Assert.NotEqual(anonymous, token);
+        Assert.True((bool?)(await dashboard.PageAsync())["props"]!["signedIn"]);
+        Assert.Equal(calls + 1, app.Counters.Page);
+        using var rejected = await browser.InertiaAsync(HttpMethod.Post, "/leave", configure: r => r.WithXsrfToken(anonymous));
+        Assert.Equal(419, (int)rejected.StatusCode);
+        using var logout = await browser.InertiaAsync(HttpMethod.Post, "/leave", configure: r => r.WithXsrfToken(token));
+        Assert.Equal(HttpStatusCode.Found, logout.StatusCode);
+        using var home = await Page(browser);
+        Assert.NotEqual(token, home.GetXsrfToken());
+        Assert.True((bool?)(await home.PageAsync())["clearHistory"]);
+        using var next = await Page(browser);
+        Assert.Null((await next.PageAsync())["clearHistory"]);
+        Assert.Equal(calls + 2, app.Counters.Page);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Https_cookies_and_redirect_state_work_across_replicas(bool proxy)
+    {
+        var keys = new EphemeralDataProtectionProvider();
+        var setup = new ConformanceSetup
+        {
+            Inertia = o =>
+            {
+                o.State.CookieSecurePolicy = CookieSecurePolicy.Always;
+                o.State.RememberPreviousUrl = true;
+                o.State.PreviousUrlPathOnly = true;
+            },
+            Services = services =>
+            {
+                services.AddSingleton<IDataProtectionProvider>(keys);
+                services.AddAntiforgery(o => o.Cookie.SecurePolicy = CookieSecurePolicy.Always);
+                services.Configure<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions>(
+                    "Cookies", o => o.Cookie.SecurePolicy = CookieSecurePolicy.Always);
+            },
+            Middleware = app =>
+            {
+                if (!proxy) return;
+                // Simulate the HTTP hop from a trusted local TLS terminator.
+                app.Use((http, next) =>
+                {
+                    http.Request.Scheme = "http";
+                    http.Connection.RemoteIpAddress = IPAddress.Loopback;
+                    http.Request.Headers["X-Forwarded-Proto"] = "https";
+                    return next(http);
+                });
+                app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedProto });
+            },
+        };
+        await using var a = await ConformanceApp.StartAsync<CacheHost>(setup);
+        await using var b = await ConformanceApp.StartAsync<CacheHost>(setup);
+        var jar = new CookieContainer();
+        var origin = new Uri("https://localhost");
+        HttpClient Client(ConformanceApp host) => new(new CookieContainerHandler(jar) { InnerHandler = host.Server.CreateHandler() })
+        {
+            BaseAddress = origin,
+        };
+        using var one = Client(a);
+        using var two = Client(b);
+        using var page = await one.InertiaGetAsync("/page?private=ignored");
+        Assert.Equal("/page", Uri.UnescapeDataString(jar.GetCookies(origin)[".Inertia.Previous"]!.Value));
+        using var login = await two.InertiaAsync(HttpMethod.Post, "/enter", configure: r => r.WithXsrfToken(page.GetXsrfToken()));
+        Assert.Equal(HttpStatusCode.Found, login.StatusCode);
+        using var signedIn = await one.InertiaGetAsync("/page");
+        Assert.True((bool?)(await signedIn.PageAsync())["props"]!["signedIn"]);
+        Assert.NotNull(jar.GetCookies(origin)[".AspNetCore.Cookies"]);
+        using var logout = await two.InertiaAsync(HttpMethod.Post, "/leave", configure: r => r.WithXsrfToken(signedIn.GetXsrfToken()));
+        Assert.Equal(HttpStatusCode.Found, logout.StatusCode);
+        Assert.Null(jar.GetCookies(origin)[".AspNetCore.Cookies"]);
+        Assert.NotNull(jar.GetCookies(origin)[".Inertia.State"]);
+        foreach (Cookie cookie in jar.GetCookies(origin))
+        {
+            Assert.True(cookie.Secure);
+            Assert.Equal(cookie.Name != "XSRF-TOKEN", cookie.HttpOnly);
+        }
+        using var home = await one.InertiaGetAsync("/page");
+        Assert.True((bool?)(await home.PageAsync())["clearHistory"]);
+        Assert.Null(jar.GetCookies(origin)[".Inertia.State"]);
+    }
+
     internal static async Task<string> TokenAsync(HttpClient client)
     {
         using var response = await client.InertiaGetAsync("/page");

@@ -129,17 +129,20 @@ internal static partial class InertiaValidationFilter
 
     // Microsoft.Extensions.Validation reports CLR member paths ("Address.Street"); the client knows the JSON names, so each
     // segment uses the page JSON contract, including aliases when generated member metadata is available.
-    internal static Dictionary<string, string[]> ToClientKeys(Dictionary<string, string[]> errors, JsonNamingPolicy? naming, JsonTypeInfo? schema = null)
+    internal static Dictionary<string, string[]> ToClientKeys(Dictionary<string, string[]> errors, JsonNamingPolicy? naming,
+        JsonTypeInfo? schema = null, HashSet<string>? fields = null)
     {
-        if (schema is null && naming is null && !errors.Keys.Any(k => k.Contains('[', StringComparison.Ordinal)))
+        if (fields is null && schema is null && naming is null && !errors.Keys.Any(k => k.Contains('[', StringComparison.Ordinal)))
         {
             return errors;
         }
 
-        var result = new Dictionary<string, string[]>(errors.Count, StringComparer.Ordinal);
+        var result = new Dictionary<string, string[]>(Math.Min(fields?.Count ?? errors.Count, errors.Count), StringComparer.Ordinal);
+        var lookup = fields is null ? default : fields.GetAlternateLookup<ReadOnlySpan<char>>();
         foreach (var (key, messages) in errors)
         {
             var path = ToClientPath(key, naming, schema);
+            if (fields is not null && !InertiaPrecognition.Matches(path, lookup)) continue;
             result[path] = result.TryGetValue(path, out var existing) ? [.. existing, .. messages] : messages;
         }
 
@@ -148,6 +151,7 @@ internal static partial class InertiaValidationFilter
 
     internal static string ToClientPath(string path, JsonNamingPolicy? naming, JsonTypeInfo? schema = null)
     {
+        if (schema is null && naming is null && !path.Contains('[')) return path;
         var result = new StringBuilder(path.Length);
         for (var i = 0; i < path.Length;)
         {
@@ -176,14 +180,31 @@ internal static partial class InertiaValidationFilter
             var converted = naming?.ConvertName(member) ?? member;
             // FastEndpoints may already have named part of a validation path through its global resolver.
             var property = schema?.Kind == JsonTypeInfoKind.Object
-                ? schema.Properties.FirstOrDefault(p => p.Name == member) ?? schema.Properties.FirstOrDefault(p => p.Name == converted)
-                    ?? schema.Properties.FirstOrDefault(p => p.AttributeProvider is MemberInfo provider
-                        && (provider.Name == member || naming?.ConvertName(provider.Name) == member))
+                ? FindProperty(schema.Properties, member, converted, naming)
                 : null;
             result.Append(property?.Name ?? converted);
-            schema = property is null ? null : GetSchema(schema!.Options, property.PropertyType);
+            schema = property is null || i == path.Length ? null : GetSchema(schema!.Options, property.PropertyType);
         }
         return result.ToString();
+    }
+
+    private static JsonPropertyInfo? FindProperty(IList<JsonPropertyInfo> properties, string member, string converted, JsonNamingPolicy? naming)
+    {
+        // Prefer an exact JSON name even when an earlier property matches the naming policy.
+        JsonPropertyInfo? match = null;
+        for (var i = 0; i < properties.Count; i++)
+        {
+            var property = properties[i];
+            if (property.Name == member) return property;
+            if (property.Name == converted) match ??= property;
+        }
+        if (match is not null) return match;
+        for (var i = 0; i < properties.Count; i++)
+        {
+            if (properties[i].AttributeProvider is MemberInfo provider
+                && (provider.Name == member || naming?.ConvertName(provider.Name) == member)) return properties[i];
+        }
+        return null;
     }
 
     internal static JsonTypeInfo? BodySchema(MethodInfo method, IServiceProvider services)

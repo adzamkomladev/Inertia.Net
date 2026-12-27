@@ -37,6 +37,8 @@ internal sealed class InertiaMetrics
     private readonly Counter<long> _propLookups;
     private readonly Counter<long> _rowEvents;
     private readonly Histogram<double> _propLookupDuration;
+    private readonly Histogram<double> _cacheStageDuration;
+    private readonly Counter<long> _batchFallbacks;
     private readonly Counter<long>[] _backplane;
     private readonly Counter<long> _stores, _rejectedBytes, _transferred, _decoded, _unused, _joins, _retries;
     private readonly UpDownCounter<long> _retained, _waiters, _refreshActive;
@@ -80,6 +82,8 @@ internal sealed class InertiaMetrics
         _rowEvents = meter.CreateCounter<long>("inertia.props.changed_rows", "{event}", "Row comparison, retention and fallback events.");
         _propLookups = meter.CreateCounter<long>("inertia.cache.prop.lookups", "{lookup}", "Prop cache key lookups by outcome.");
         _propLookupDuration = meter.CreateHistogram<double>("inertia.cache.prop.lookup.duration", "s", "Time until the prop cache store answers.");
+        _cacheStageDuration = meter.CreateHistogram<double>("inertia.cache.stage.duration", "s", "Time spent reading dependencies and serving SSR cache work.");
+        _batchFallbacks = meter.CreateCounter<long>("inertia.cache.batch.fallbacks", "{batch}", "Dependency batches that required individual reads.");
         _backplane =
         [
             meter.CreateCounter<long>("inertia.live.backplane.published", "{message}", "Live messages sent to the backplane."),
@@ -95,6 +99,26 @@ internal sealed class InertiaMetrics
     public void ObserveCircuits(Func<IEnumerable<Measurement<int>>> states) => ImmutableInterlocked.Update(ref _circuitStates, (all, add) => [.. all, add], states);
 
     public bool PageDurationEnabled => _pageDuration.Enabled;
+
+    internal readonly struct Stage(Histogram<double> duration, string stage, string store, string count) : IDisposable
+    {
+        private readonly long _start = Stopwatch.GetTimestamp();
+
+        public void Dispose()
+        {
+            if (duration is null) return;
+            duration.Record(Stopwatch.GetElapsedTime(_start).TotalSeconds, new("inertia.cache.stage", stage),
+                new("inertia.cache.store", store), new("inertia.cache.count", count));
+        }
+    }
+
+    internal Stage MeasureCache(string stage, IInertiaCacheStore store, int count = 1) =>
+        !_cacheStageDuration.Enabled ? default : new(_cacheStageDuration, stage,
+            store is ICombinedCacheReads builtIn ? builtIn.StoreName : store is MemoryInertiaCacheStore ? "memory" : "custom",
+            count switch { 1 => "1", <= 4 => "2-4", <= 16 => "5-16", _ => "17+" });
+
+    internal void BatchFallback(string store, string reason) =>
+        _batchFallbacks.Add(1, new("inertia.cache.store", store), new("inertia.cache.reason", reason));
 
     internal bool StorageEnabled => _stores.Enabled || _rejectedBytes.Enabled || RetentionEnabled;
     internal bool RetentionEnabled => _retained.Enabled || _unused.Enabled;

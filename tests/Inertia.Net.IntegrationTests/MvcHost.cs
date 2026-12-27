@@ -113,6 +113,7 @@ public sealed class ConformanceController(ConformanceCounters counters) : Contro
     [Route("/form")]
     public IActionResult Form([FromBody] FormInput input)
     {
+        counters.Submit();
         if (!ModelState.IsValid)
         {
             return ValidationProblem(ModelState); // non-Inertia requests; Inertia ones never get here
@@ -194,6 +195,13 @@ public sealed class ConformanceController(ConformanceCounters counters) : Contro
     [HttpPost("/mvc/collection")]
     public IActionResult Collection([FromBody] PrecognitionTests.CollectionInput input) => Ok();
 
+    [HttpPost("/mvc/preview"), InertiaPrecognitive]
+    public IActionResult Preview([FromBody] PrecognitionTests.CollectionInput input)
+    {
+        counters.HitPage();
+        return Ok();
+    }
+
     [HttpPost("/mvc/back")]
     public IResult BackWithErrors() => Back("/fallback").WithErrors(new Dictionary<string, string> { ["name"] = "Nope" }).WithFlash("toast", "Check the form");
 
@@ -220,6 +228,13 @@ public sealed class ConformanceController(ConformanceCounters counters) : Contro
 [ApiController]
 public sealed class ApiFormController : ControllerBase
 {
+    [HttpPost("/mvc/api-preview"), InertiaPrecognitive]
+    public IActionResult Preview(PrecognitionTests.CollectionInput input, [FromServices] ConformanceCounters counters)
+    {
+        counters.HitPage();
+        return Ok();
+    }
+
     [HttpPost("/mvc/api-form")]
     public IActionResult Post(FormInput input) => Redirect("/page");
 }

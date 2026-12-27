@@ -1,12 +1,13 @@
 using System.ComponentModel.DataAnnotations;
 using System.Threading.RateLimiting;
+using Inertia.Net.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 
 namespace Mvc.Vue;
 
 /// <summary>
-/// A validation demo; accepted submissions do not create an authentication session. Precognition (<c>WithInertiaPrecognition()</c>)
-/// validates with the Minimal API validation (<c>AddValidation()</c>), so the login form is a Minimal API endpoint next to the controllers.
+/// A validation demo; accepted submissions do not create an authentication session.
 /// </summary>
 internal static class LoginDemo
 {
@@ -46,20 +47,26 @@ internal static class LoginDemo
         });
     }
 
-    public static void MapRoutes(WebApplication app)
-    {
-        app.MapGet("/login", () => Render(new LoginPage(Volatile.Read(ref _submissions)))).WithName("login");
-        app.MapPost("/login", (LoginForm input) =>
-        {
-            Interlocked.Increment(ref _submissions);
-            return Back().WithFlash("success", "Demo form submitted");
-        }).WithInertiaPrecognition().RequireRateLimiting("login").WithName("login.store");
-    }
+    public static int Submissions => Volatile.Read(ref _submissions);
+    public static void Submit() => Interlocked.Increment(ref _submissions);
 
     public static void Reset()
     {
         Interlocked.Exchange(ref _submissions, 0);
         Interlocked.Increment(ref _generation);
+    }
+}
+
+public sealed class LoginController : ControllerBase
+{
+    [HttpGet("/login", Name = "login")]
+    public IResult Index() => Render(new LoginPage(LoginDemo.Submissions));
+
+    [HttpPost("/login", Name = "login.store"), EnableRateLimiting("login"), InertiaPrecognitive]
+    public IResult Store([FromBody] LoginForm input)
+    {
+        LoginDemo.Submit();
+        return Back().WithFlash("success", "Demo form submitted");
     }
 }
 

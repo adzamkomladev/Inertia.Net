@@ -26,6 +26,8 @@ The library starts with caching off. The SSR starter templates set `o.Ssr.Cache.
 
 ## Who should wait for the first render?
 
+For Redis and PostgreSQL, `o.Ssr.Cache.CombineReads = true` reads the invalidation generation alongside the initial lookup and reads the exact version during a refresh. This can save a remote round trip on misses and refreshes. Hits run a larger query, so compare hit and miss latency separately before enabling it. `SharePendingCacheReads` takes precedence. The default is off.
+
 | What you want | What to configure |
 |---|---|
 | The first visitor should get HTML, even if it takes longer. | Start with `WithSsrCache` alone. In `Preferred` mode the browser can still take over if the renderer fails. |

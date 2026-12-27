@@ -7,6 +7,16 @@ order: 4
 
 `Inertia.Net.Testing` has Laravel-style fluent assertions over Inertia responses and `HttpClient` helpers. It parses both JSON responses (`X-Inertia: true`) and the first-visit HTML `<script data-page>`. It also decodes `$bigint` values. A failed assertion throws `InertiaAssertionException` with a readable message, so the package works with any test framework.
 
+## Check that a reload stayed on the page
+
+```csharp
+var page = await response.GetInertiaPageAsync();
+var updated = await page.AssertReloadAsync(client, only: ["stats"], reset: ["orders"], except: ["audit"]);
+updated.Has("stats").Missing("audit");
+```
+
+Use an `HttpClient` with automatic redirects disabled to catch login redirects. The helper sends the original version, combines `only` and `reset` in the partial data header, and sends reset and except separately. It requires a successful Inertia response with the same component, URL and version. Keep using the permissive reload helpers when testing an expected page change.
+
 ## Check page files and large integers
 
 By default, `Component("Users/Index")` checks only the returned component name. To also check that the page file exists, use this fragment inside a test:

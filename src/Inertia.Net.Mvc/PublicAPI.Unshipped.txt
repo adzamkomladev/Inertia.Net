@@ -1,4 +1,6 @@
 #nullable enable
+Inertia.Net.Mvc.InertiaPrecognitiveAttribute
+Inertia.Net.Mvc.InertiaPrecognitiveAttribute.InertiaPrecognitiveAttribute() -> void
 Inertia.Net.Mvc.InertiaModelStateFilter.OnPageHandlerExecutionAsync(Microsoft.AspNetCore.Mvc.Filters.PageHandlerExecutingContext! context, Microsoft.AspNetCore.Mvc.Filters.PageHandlerExecutionDelegate! next) -> System.Threading.Tasks.Task!
 Inertia.Net.Mvc.InertiaModelStateFilter.OnPageHandlerSelectionAsync(Microsoft.AspNetCore.Mvc.Filters.PageHandlerSelectedContext! context) -> System.Threading.Tasks.Task!
 Inertia.Net.Mvc.InertiaPageModelExtensions

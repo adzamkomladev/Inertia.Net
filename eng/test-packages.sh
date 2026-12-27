@@ -3,6 +3,7 @@
 set -euo pipefail
 export INERTIA_PACKAGE_FEED="$(realpath "${1:?package directory}")"
 version=${2:?package version}
+root=$PWD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export DOTNET_CLI_HOME="$work/home" NUGET_PACKAGES="$work/packages"
@@ -11,6 +12,9 @@ cp global.json "$work/"
 cd "$work"
 
 dotnet new install "$INERTIA_PACKAGE_FEED/Inertia.Net.Templates.$version.nupkg"
+bash "$root/eng/audit-starters.sh" "$root/artifacts/starter-audits"
+dotnet new inertia -n Push11 --framework vue --tfm net11.0 --push
+dotnet build Push11 -c Release -warnaserror
 dotnet new inertia -n Starter --framework react --live sse
 cd Starter
 grep -Fq "Include=\"Inertia.Net\" Version=\"$version\"" Starter.csproj
@@ -24,13 +28,12 @@ grep -Fq "'Categories/Form'" ClientApp/types/inertia.d.ts
 
 # Exercise the packaged worker sources and the optional companion without a registry dependency.
 cd "$work"
-dotnet new inertia -n FieldNotes --framework react --pwa offline --push
 cd FieldNotes
 test -f pwa-lib/worker.ts
 test -f pwa-lib/push.ts
 test -f wwwroot/icons/512.png
 dotnet build -c Release -warnaserror
-npm install --no-fund --no-audit
+npm ci --no-fund --no-audit
 npm run build
 test -s wwwroot/sw.js
 test -s wwwroot/pwa/alerts.js

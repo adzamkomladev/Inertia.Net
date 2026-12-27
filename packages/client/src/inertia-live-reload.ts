@@ -11,21 +11,30 @@ export type LiveReloadOptions = {
   reset?: string[]
   /** Events within this many milliseconds become one reload. Default 250. */
   debounce?: number
+  /** Bound a continuous burst, in ms from the first event. A hidden tab or active visit delays dispatch. */
+  maxWait?: number
+  /** Reset once after rejoining a channel with a gap. Requires a transport that reports rejoined channels. */
+  reloadOnReconnect?: boolean
 }
 
 export function liveReload(
   live: LiveOptions,
   event: { name: string; channel: LiveChannel },
-  { only, reset, debounce = 250 }: LiveReloadOptions,
+  { only, reset, debounce = 250, maxWait, reloadOnReconnect }: LiveReloadOptions,
 ): () => void {
   const { transport } = live
   let timer: ReturnType<typeof setTimeout> | undefined
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  const visibility = (reloadOnReconnect || maxWait !== undefined) && typeof document !== 'undefined' ? document : undefined
   let visiting = 0
   let waiting = false
 
   const reload = () => {
+    clearTimeout(timer)
+    clearTimeout(deadline)
+    deadline = undefined
     // A reload during another visit could be overwritten by it, or cancel it: wait for it to finish.
-    if (visiting > 0) {
+    if (visiting > 0 || visibility?.hidden) {
       waiting = true
       return
     }
@@ -33,13 +42,19 @@ export function liveReload(
     router.reload({ only, reset, preserveErrors: true })
   }
 
+  const schedule = () => {
+    if (waiting) return
+    clearTimeout(timer)
+    timer = setTimeout(reload, debounce)
+    if (maxWait !== undefined) deadline ??= setTimeout(reload, maxWait)
+  }
+
   const handler = (payload: unknown) => {
     const envelope = (payload as LiveEnvelope | null)?.__inertia
     if (envelope?.event !== undefined && envelope.event !== event.name) return
     // This client caused the broadcast: it already has the change.
     if (envelope?.socketId && envelope.socketId === transport.socketId?.()) return
-    clearTimeout(timer)
-    timer = setTimeout(reload, debounce)
+    schedule()
   }
 
   const stopStart = router.on('start', () => void visiting++)
@@ -51,9 +66,18 @@ export function liveReload(
     'subscribeToChannel' in transport
       ? transport.subscribeToChannel(event.channel, handler)
       : transport.subscribe(event.channel, event.name, handler)
+  const resume = () => {
+    if (waiting) reload()
+  }
+  visibility?.addEventListener('visibilitychange', resume)
+  const capable = transport as { onRejoin?: (channel: LiveChannel, callback: () => void) => () => void }
+  const stopRejoin = reloadOnReconnect ? capable.onRejoin?.(event.channel, schedule) : undefined
 
   return () => {
     clearTimeout(timer)
+    clearTimeout(deadline)
+    visibility?.removeEventListener('visibilitychange', resume)
+    stopRejoin?.()
     stopStart()
     stopFinish()
     unsubscribe()

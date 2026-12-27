@@ -10,6 +10,24 @@ namespace Inertia.Net.IntegrationTests;
 /// <summary>The Inertia DevTools protocol: discovery, correlation headers, entries and the read API.</summary>
 public sealed class DevToolsTests
 {
+    [Theory]
+    [InlineData("Origin")]
+    [InlineData("Origin, X-Inertia")]
+    [InlineData("*")]
+    public async Task Inspector_preserves_existing_vary_on_commit(string vary)
+    {
+        await using var app = await StartAsync();
+        using var client = app.CreateClient();
+        using var response = await client.GetAsync("/_inertia/devtools/check-vary?value=" + Uri.EscapeDataString(vary), TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        if (vary == "*") Assert.Equal("*", Assert.Single(response.Headers.Vary));
+        else
+        {
+            Assert.Contains("Origin", response.Headers.Vary);
+            Assert.Single(response.Headers.Vary, h => h == "X-Inertia");
+        }
+    }
+
     [Fact]
     public async Task Prop_fingerprints_are_redacted_in_both_directions()
     {
@@ -539,6 +557,11 @@ public sealed class DevToolsTests
         public static void MapRoutes(WebApplication app)
         {
             app.MapInertiaDevTools();
+            app.MapGet("/_inertia/devtools/check-vary", (HttpContext http, string value) =>
+            {
+                http.Response.Headers.Vary = value;
+                return Results.Text("ok");
+            });
             app.MapGet("/classification", () => Render("Classification", new InertiaProps
             {
                 ["stats"] = Defer(() => 1, "sidebar"),

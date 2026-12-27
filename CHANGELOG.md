@@ -12,6 +12,31 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - Inertia.Net.Pwa can share push attempts, retry counts, event deadlines, fan-out, event rates and write limits through PostgreSQL or SQLite. The optional Inertia.Net.Pwa.Redis package supports Redis and Redis Cluster. The push starter stores limits in its existing SQLite file.
 - [Configure the same shared store](src/Inertia.Net.Pwa/README.md#share-limits-across-workers) in every process. Existing apps retain local defaults. The custom `IPushDailyBudget` hook continues to support a daily cap only. Account for attempts already made when switching to a new store.
 
+## [1.15.3] - 2026-12-27
+
+### Added
+
+- Mark an MVC action `[InertiaPrecognitive]` to validate previews without invoking the action. `InertiaPage.AssertReloadAsync` checks page identity and accepts `only`, `reset` and `except` together.
+- Use `InertiaTypeGeneration.IsActive` to skip startup work, `TypeScript.RouteFile` to select named endpoints and `--inertia-types --check --strict` to fail on contract warnings.
+- Use `WithInertiaNoStore()` or `[InertiaNoStore]` for sensitive pages. `State.PreviousUrlPathOnly`, `Ssr.StrictConfiguration` and `Ssr.ReduceLogDetails` are opt-in.
+- The client supports `liveReload` options `reloadOnReconnect` and `maxWait`. `respectPartitionRetryAfter` shares the built-in sync write deadline across views, tabs and workers for one login.
+
+### Changed
+
+- Reduced allocations in middleware, dotted prop expansion and validation filtering. Redis applies recipe limits before decompressing cached props. PostgreSQL cache listeners skip unrelated stored live events.
+- Redis and PostgreSQL batch output dependency reads. `Ssr.Cache.CombineReads` can save a remote read on misses and refreshes. Compare cache stage durations and fallback counts with it off and on.
+- [Allocation and store measurements](docs/evidence/1.15.3/README.md) include the probes and their scope.
+- Release checks audit six packed starter configurations, check exact NuGet package identities and compare indexed packages against the tested artifacts. The client workflow checks registry integrity, signatures and provenance.
+
+### Security
+
+- Updated benchmark and V8 preview workflows to Node.js 26.15.1. If your SSR host uses Node.js 26, [upgrade to 26.15.1 or later](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability) and restart the workers. Updating the adapter alone leaves your installed runtime unchanged.
+
+### Upgrading
+
+- Update NuGet references together. With cookie authentication, run authentication and authorization before `UseInertiaAntiforgery`, then `UseOutputCache`. The auth starter disables HTTP and SSR caching on the dashboard. Review existing sensitive pages independently.
+- Upgrade `@inertia-dotnet/client` or copy the three live helpers together. Enable sync cooldown in both the foreground workspace and worker, rebuild them and change the worker revision. Existing pending edits keep their IDs and preconditions.
+
 ## [1.15.2] - 2026-12-27
 
 ### Added

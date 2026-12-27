@@ -210,6 +210,48 @@ test('migration is atomic and a 304 preserves the draft and original write condi
     newer: true, draft: 'unsent', tag: '"1"', text: 'server' })
 })
 
+test('only scoped sync refusals suspend other writes for this login', async ({ page }) => {
+  await loadWorkspace(page)
+  const result = await page.evaluate(async () => {
+    const module = '/client/workspace.js'
+    const { openWorkspace } = await import(module)
+    const options = { base: '/', partition: 'one', writable: true, respectPartitionRetryAfter: true }
+    let partition = 'one', requests = 0
+    window.fetch = async (input, init) => {
+      if (init?.method === 'PUT') {
+        requests++
+        const headers = new Headers({ 'Retry-After': '60' })
+        if (partition === 'one') headers.set('X-Pwa-Limit', 'sync-partition')
+        return new Response(null, { status: 429, headers })
+      }
+      if (String(input).endsWith('/session')) {
+        requests++
+        return Response.json({ partition, token: 'token', header: 'X-XSRF-TOKEN' })
+      }
+      return Response.json({}, { headers: { ETag: '"1"' } })
+    }
+    const run = async (view: string) => {
+      const work = await openWorkspace({ ...options, partition, view })
+      for (const id of ['a', 'b']) await work.enqueue(await work.refresh(id), { text: 'keep' })
+      await work.flush()
+      const attempts = (await work.list()).map(row => row.pending.attempts).sort()
+      const delayed = (await work.nextRetry()) > Date.now()
+      await work.discard(await work.get('a'))
+      work.close()
+      return { attempts, requests, delayed }
+    }
+    const first = await run('notes')
+    const second = await run('tasks')
+    partition = 'two'
+    return [first, second, await run('tasks')]
+  })
+  expect(result).toEqual([
+    { attempts: [0, 1], requests: 2, delayed: true },
+    { attempts: [0, 0], requests: 2, delayed: true },
+    { attempts: [1, 1], requests: 6, delayed: true },
+  ])
+})
+
 test('a paused flush checks for discard and logout before dispatch', async ({ page }) => {
   // Load the shipped modules with no service worker so only the foreground flush can write.
   await loadWorkspace(page)

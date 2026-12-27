@@ -31,7 +31,7 @@ export default function Index({ posts }: { posts: { data: { id: number; title: s
   }, [hold])
 
   // posts is a scroll prop, which cannot be Live(): reload it when PostCreated arrives, replacing the pages already loaded.
-  useEffect(() => liveReload(live, liveEvents.PostCreated, { only: ['posts'], reset: ['posts'] }), [])
+  useEffect(() => liveReload(live, liveEvents.PostCreated, { only: ['posts'], reset: ['posts'], reloadOnReconnect: true, maxWait: 2000 }), [])
 
   return (
     <Layout>

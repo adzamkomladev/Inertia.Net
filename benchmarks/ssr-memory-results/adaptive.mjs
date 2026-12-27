@@ -5,7 +5,7 @@ import http from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const [base, pid, hz, pageSize, engine, round] = process.argv.slice(2)
-assert.equal(process.version, 'v26.15.0')
+assert.equal(process.version, 'v26.15.1')
 const burstWidth = engine === 'v8' ? 32 : 16
 const agent = new http.Agent({ keepAlive: true, maxSockets: burstWidth })
 const now = () => performance.now()
