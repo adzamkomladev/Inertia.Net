@@ -9,6 +9,7 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Npgsql" />
     <Compile Include="../../samples/Pwa/InboxDelivery.cs" />
     <Compile Include="../../samples/Pwa/FieldStore.cs" />
     <Compile Include="../../src/Inertia.Net.Templates/content/push/DeviceStore.cs" />
@@ -23,6 +24,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../../src/Inertia.Net.Pwa/Inertia.Net.Pwa.csproj" />
+    <ProjectReference Include="../../src/Inertia.Net.Pwa.Redis/Inertia.Net.Pwa.Redis.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net\Inertia.Net.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net.Mvc\Inertia.Net.Mvc.csproj" />
     <ProjectReference Include="..\..\src\Inertia.Net.FastEndpoints\Inertia.Net.FastEndpoints.csproj" />

@@ -7,16 +7,20 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 
 // SQLite example for a single deployment. Share the protection key ring across app instances.
-internal sealed class DeviceStore(IDataProtectionProvider keys, string database = "devices.db") : IPushSubscriptionRefreshStore
+internal sealed class DeviceStore(IDataProtectionProvider keys, string database = DeviceStore.DefaultDatabase) : IPushSubscriptionRefreshStore
 {
     private readonly IDataProtector _protector = keys.CreateProtector("Inertia.PushDevice.v1");
 
     internal static readonly TimeSpan Lifetime = TimeSpan.FromHours(8);
+    internal const string DefaultDatabase = "devices.db";
     private const int MaxDevices = 10;
+
+    internal static SqliteConnection CreateConnection(string database = DefaultDatabase) =>
+        new(new SqliteConnectionStringBuilder { DataSource = database }.ToString());
 
     internal static SqliteConnection Open(string database)
     {
-        var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database }.ToString());
+        var db = CreateConnection(database);
         db.Open();
         using var schema = db.CreateCommand();
         schema.CommandText = """
@@ -31,7 +35,7 @@ internal sealed class DeviceStore(IDataProtectionProvider keys, string database 
     }
 
     // A login owns a fresh partition. Closing it is permanent, unlike disabling all devices.
-    internal static string StartSession(string database = "devices.db")
+    internal static string StartSession(string database = DeviceStore.DefaultDatabase)
     {
         var owner = Guid.NewGuid().ToString();
         using var db = Open(database);
@@ -50,7 +54,7 @@ internal sealed class DeviceStore(IDataProtectionProvider keys, string database 
         return owner;
     }
 
-    internal static bool Active(string owner, string database = "devices.db")
+    internal static bool Active(string owner, string database = DeviceStore.DefaultDatabase)
     {
         using var db = Open(database);
         using var sql = db.CreateCommand();
@@ -59,7 +63,7 @@ internal sealed class DeviceStore(IDataProtectionProvider keys, string database 
         return sql.ExecuteScalar() != null;
     }
 
-    internal static void EndSession(string owner, string database = "devices.db")
+    internal static void EndSession(string owner, string database = DeviceStore.DefaultDatabase)
     {
         using var db = Open(database);
         using var tx = db.BeginTransaction();

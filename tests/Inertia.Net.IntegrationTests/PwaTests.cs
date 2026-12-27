@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using StackExchange.Redis;
 
 namespace Inertia.Net.IntegrationTests;
 
@@ -19,7 +20,7 @@ public sealed class PwaTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private static WebApplication Host(Action<InertiaPwaOptions> setup, Store? store = null)
+    private static WebApplication Host(Action<InertiaPwaOptions> setup, Store? store = null, Action<IServiceCollection>? limits = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -30,6 +31,7 @@ public sealed class PwaTests
             builder.Services.AddSingleton<IOfflineCommandStore>(store);
         }
         builder.Services.AddInertiaPwa(setup);
+        limits?.Invoke(builder.Services);
         var app = builder.Build();
         app.UsePathBase("/field");
         app.UseRouting();
@@ -214,11 +216,43 @@ public sealed class PwaTests
     }
 
     [Fact]
-    public async Task Write_limits_are_independent_per_partition_and_do_not_block_reads_or_revocation()
+    public async Task SharedBudget_store_failure_prevents_writes_and_local_limits_bound_repeated_attempts()
     {
         var store = new Store();
-        var keys = Keys();
         await using var app = Host(o =>
+        {
+            o.Partition = _ => "owner";
+            o.EnableOffline("notes");
+            o.EnableBackgroundSync();
+            o.MaxSyncWritesPerPartitionPerMinute = 1;
+        }, store, services => services.AddInertiaPwaSqliteLimits(_ => throw new IOException("Database offline")));
+        await app.StartAsync(Token);
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("User", "owner");
+        client.DefaultRequestHeaders.Add("X-Pwa-Partition", "owner");
+        client.DefaultRequestHeaders.Add("X-Operation-Id", Guid.NewGuid().ToString());
+        client.DefaultRequestHeaders.IfMatch.Add(new("\"1\""));
+        await AuthorizeAsync(client);
+        const string View = "/field/pwa/views/notes/42";
+        Task<HttpResponseMessage> Put() => client.PutAsJsonAsync(View, new { schema = 1, data = new { } }, Token);
+        await Assert.ThrowsAsync<IOException>(Put);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Put()).StatusCode);
+        Assert.Equal(0, store.Writes);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(View, Token)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("local")]
+    [InlineData("sqlite")]
+    [InlineData("postgres")]
+    [InlineData("redis")]
+    [InlineData("cluster")]
+    public async Task Write_limits_are_independent_per_partition_and_do_not_block_reads_or_revocation(string kind)
+    {
+        await using var backend = await BudgetBackend.CreateAsync(kind);
+        var store = new Store();
+        var keys = Keys();
+        WebApplication Start() => Host(o =>
         {
             o.Partition = h => h.User.Identity?.Name;
             o.EnableOffline("notes");
@@ -232,11 +266,14 @@ public sealed class PwaTests
                 p.MaxEnrollmentWritesPerPartitionPerMinute = 3;
                 p.MaxNewInstallationsPerPartitionPerDay = 1;
             });
-        }, store);
+        }, store, kind == "local" ? null : backend.Register);
+        await using var app = Start();
+        await using var replica = kind == "local" ? null : Start();
         await app.StartAsync(Token);
-        async Task<HttpClient> Client(string owner)
+        if (replica != null) await replica.StartAsync(Token);
+        async Task<HttpClient> Client(WebApplication host, string owner)
         {
-            var client = app.GetTestClient();
+            var client = host.GetTestClient();
             client.DefaultRequestHeaders.Add("User", owner);
             client.DefaultRequestHeaders.Add("X-Pwa-Partition", owner);
             client.DefaultRequestHeaders.Add("X-Operation-Id", Guid.NewGuid().ToString());
@@ -244,30 +281,32 @@ public sealed class PwaTests
             await AuthorizeAsync(client);
             return client;
         }
-        using var owner = await Client("owner");
-        using var other = await Client("other");
+        using var owner = await Client(app, "owner");
+        using var second = await Client(replica ?? app, "owner");
+        using var other = await Client(replica ?? app, "other");
         const string View = "/field/pwa/views/notes/42";
         var command = new { schema = 1, data = new { text = "sample" } };
         Assert.Equal(HttpStatusCode.NoContent, (await owner.PutAsJsonAsync(View, command, Token)).StatusCode);
-        using var blocked = await owner.PutAsJsonAsync(View, command, Token);
+        using var blocked = await second.PutAsJsonAsync(View, command, Token);
         Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
-        Assert.Equal(TimeSpan.FromMinutes(1), blocked.Headers.RetryAfter?.Delta);
+        Assert.InRange(blocked.Headers.RetryAfter!.Delta!.Value.TotalSeconds, kind == "local" ? 60 : 1, 60);
         Assert.True(blocked.Headers.CacheControl?.NoStore);
         Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync(View, Token)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await other.PutAsJsonAsync(View, command, Token)).StatusCode);
         Assert.Equal(2, store.Writes);
 
         owner.DefaultRequestHeaders.IfMatch.Clear();
+        second.DefaultRequestHeaders.IfMatch.Clear();
         other.DefaultRequestHeaders.IfMatch.Clear();
         const string Devices = "/field/pwa/subscriptions";
         var path = Devices + "/" + Guid.NewGuid();
         var device = Device();
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(path, device, Token)).StatusCode);
-        using var extra = await owner.PutAsJsonAsync(Devices + "/" + Guid.NewGuid(), Device(), Token);
+        using var extra = await second.PutAsJsonAsync(Devices + "/" + Guid.NewGuid(), Device(), Token);
         Assert.Equal(HttpStatusCode.TooManyRequests, extra.StatusCode);
-        Assert.Equal(TimeSpan.FromDays(1), extra.Headers.RetryAfter?.Delta);
+        Assert.InRange(extra.Headers.RetryAfter!.Delta!.Value.TotalSeconds, kind == "local" ? 86400 : 1, 86400);
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(path, device with { Enabled = false }, Token)).StatusCode);
-        Assert.Equal(HttpStatusCode.TooManyRequests, (await owner.PutAsJsonAsync(path, device, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await second.PutAsJsonAsync(path, device, Token)).StatusCode);
         Assert.False(store.Current!.Device.Enabled);
         Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync(path, Token)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync(Devices, Token)).StatusCode);
@@ -289,10 +328,12 @@ public sealed class PwaTests
     }
 
     private static ServiceProvider PushHost(IPushSubscriptionStore store, HttpMessageHandler provider,
-        Action<PushOptions>? configure = null, TimeProvider? clock = null, IPushDailyBudget? shared = null)
+        Action<PushOptions>? configure = null, TimeProvider? clock = null, IPushDailyBudget? shared = null,
+        Action<IServiceCollection>? limits = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(store);
+        limits?.Invoke(services);
         if (clock != null) services.AddSingleton(clock);
         if (shared != null) services.AddScoped<IPushDailyBudget>(_ => shared);
         services.AddInertiaPwa(o =>
@@ -543,6 +584,196 @@ public sealed class PwaTests
         shared.OnReserve = () => store.Current = null;
         Assert.Equal(403, (await Send(b)).Status);
         Assert.Equal(1, second.Attempts);
+    }
+
+    private sealed class BudgetBackend(string kind, ConnectionMultiplexer? redis) : IAsyncDisposable
+    {
+        private readonly string _scope = Guid.NewGuid().ToString("N");
+        private readonly string _path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+
+        internal static async Task<BudgetBackend> CreateAsync(string kind)
+        {
+            if (kind is not ("redis" or "cluster")) return new(kind, null);
+            var name = kind == "redis" ? "REDIS_URL" : "REDIS_CLUSTER_URL";
+            var url = Environment.GetEnvironmentVariable(name);
+            Assert.SkipWhen(url == null, name + " is not set");
+            // Establish the socket before racing senders, outside the synchronous DI factory.
+            return new(kind, await ConnectionMultiplexer.ConnectAsync(url));
+        }
+
+        internal void Register(IServiceCollection services)
+        {
+            if (kind == "sqlite")
+                services.AddInertiaPwaSqliteLimits(_ => new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_path};Pooling=False"), _scope);
+            else if (redis != null)
+            {
+                services.AddSingleton<IConnectionMultiplexer>(redis);
+                services.AddInertiaPwaRedisLimits(_scope);
+            }
+            else
+            {
+                var url = Environment.GetEnvironmentVariable("POSTGRES_URL");
+                Assert.SkipWhen(url == null, "POSTGRES_URL is not set");
+                services.AddInertiaPwaPostgresLimits(_ => new Npgsql.NpgsqlConnection(url), _scope);
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (redis != null) await redis.DisposeAsync();
+            if (kind == "sqlite") File.Delete(_path);
+        }
+    }
+
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("postgres")]
+    [InlineData("redis")]
+    [InlineData("cluster")]
+    public async Task SharedBudget_counts_failed_sends_across_instances_and_restarts(string kind)
+    {
+        await using var backend = await BudgetBackend.CreateAsync(kind);
+        var binding = new PushBinding("owner", Guid.NewGuid(), Guid.NewGuid(), Device());
+        var store = new Store { Current = binding };
+        ServiceProvider Start(Provider provider) => PushHost(store, provider, p => p.MaxAttemptsPerDay = 3,
+            limits: backend.Register);
+        Task<PushResult> Send(ServiceProvider host) => SendAsync(host, binding, Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(2));
+        await using (var a = Start(new Provider(503)))
+        await using (var b = Start(new Provider(503)))
+        {
+            var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var jobs = Enumerable.Range(0, 12).Select(async i =>
+            {
+                await start.Task;
+                return await Send(i % 2 == 0 ? a : b);
+            }).ToArray();
+            start.SetResult();
+            var results = await Task.WhenAll(jobs);
+            Assert.Equal(3, results.Count(r => r.Status == 503));
+            Assert.Equal(9, results.Count(r => r.Limit == PushLimit.DailyAttempts));
+        }
+        var provider = new Provider(201);
+        await using var restarted = Start(provider);
+        Assert.Equal(PushLimit.DailyAttempts, (await Send(restarted)).Limit);
+        Assert.Equal(0, provider.Attempts);
+    }
+
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("postgres")]
+    [InlineData("redis")]
+    [InlineData("cluster")]
+    public async Task SharedBudget_retries_fanout_deadline_and_event_rate_survive_restarts(string kind)
+    {
+        await using var backend = await BudgetBackend.CreateAsync(kind);
+        var binding = new PushBinding("owner", Guid.NewGuid(), Guid.NewGuid(), Device());
+        var store = new Store { Current = binding };
+        ServiceProvider Start(Provider provider) => PushHost(store, provider, p =>
+        {
+            p.MaxAttemptsPerDay = 4;
+            p.MaxAttemptsPerDelivery = 2;
+            p.MaxDevicesPerEvent = 2;
+            p.MaxEventsPerPartitionPerMinute = 1;
+        }, limits: backend.Register);
+        var id = Guid.NewGuid();
+        var later = DateTimeOffset.UtcNow.AddMinutes(4);
+        await using (var first = Start(new Provider(503)))
+            Assert.Equal(503, (await SendAsync(first, binding, id, DateTimeOffset.UtcNow.AddSeconds(45))).Status);
+
+        var provider = new Provider(201);
+        await using var second = Start(provider);
+        store.Current = binding with { Registration = Guid.NewGuid() };
+        Assert.Equal(201, (await SendAsync(second, store.Current, id, later)).Status);
+        Assert.InRange(int.Parse(provider.Ttl!), 1, 45);
+        Assert.Equal(PushLimit.DeliveryAttempts, (await SendAsync(second, store.Current, id, later)).Limit);
+        Assert.Equal(PushLimit.EventRate, (await SendAsync(second, store.Current, Guid.NewGuid(), later)).Limit);
+        store.Current = binding with { Partition = "other" };
+        Assert.Equal(201, (await SendAsync(second, store.Current, id, later)).Status);
+        var other = store.Current;
+        store.Current = binding with { Installation = Guid.NewGuid() };
+        await using var third = Start(new Provider(201));
+        Assert.Equal(PushLimit.DevicesPerEvent, (await SendAsync(third, store.Current, id, later)).Limit);
+        store.Current = other;
+        Assert.Equal(201, (await SendAsync(third, other, id, later)).Status);
+        store.Current = binding with { Partition = "new" };
+        Assert.Equal(PushLimit.DailyAttempts, (await SendAsync(third, store.Current, Guid.NewGuid(), later)).Limit);
+    }
+
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("postgres")]
+    [InlineData("redis")]
+    [InlineData("cluster")]
+    public async Task SharedBudget_rejects_an_exhausted_day_without_more_registry_lookups(string kind)
+    {
+        await using var backend = await BudgetBackend.CreateAsync(kind);
+        var binding = new PushBinding("owner", Guid.NewGuid(), Guid.NewGuid(), Device());
+        var store = new Store { Current = binding };
+        await using var a = PushHost(store, new Provider(201), p => p.MaxAttemptsPerDay = 1, limits: backend.Register);
+        await using var b = PushHost(store, new Provider(201), p => p.MaxAttemptsPerDay = 1, limits: backend.Register);
+        Task<PushResult> Send(ServiceProvider host) => SendAsync(host, binding, Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(2));
+
+        using (var transaction = new System.Transactions.TransactionScope(System.Transactions.TransactionScopeAsyncFlowOption.Enabled))
+            Assert.Equal(201, (await Send(a)).Status); // An outer rollback cannot refund a provider call.
+        Assert.Equal(PushLimit.DailyAttempts, (await Send(b)).Limit);
+        var lookups = store.Lookups;
+        Assert.Equal(PushLimit.DailyAttempts, (await Send(a)).Limit);
+        Assert.Equal(PushLimit.DailyAttempts, (await Send(b)).Limit);
+        Assert.Equal(lookups, store.Lookups);
+    }
+
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("postgres")]
+    [InlineData("redis")]
+    [InlineData("cluster")]
+    public async Task SharedBudget_contended_retries_and_fanout_use_one_event(string kind)
+    {
+        await using var backend = await BudgetBackend.CreateAsync(kind);
+        var id = Guid.NewGuid();
+        var binding = new PushBinding("owner", Guid.NewGuid(), Guid.NewGuid(), Device());
+        var first = new Store { Current = binding };
+        var second = new Store { Current = binding };
+        static void Configure(PushOptions p)
+        {
+            p.MaxAttemptsPerDelivery = 3;
+            p.MaxDevicesPerEvent = 2;
+        }
+        await using var a = PushHost(first, new Provider(503), Configure, limits: backend.Register);
+        await using var b = PushHost(second, new Provider(503), Configure, limits: backend.Register);
+        var expires = DateTimeOffset.UtcNow.AddMinutes(2);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var jobs = Enumerable.Range(0, 12).Select(async i =>
+        {
+            await start.Task;
+            return await SendAsync(i % 2 == 0 ? a : b, binding, id, expires);
+        }).ToArray();
+        start.SetResult();
+        var attempts = await Task.WhenAll(jobs);
+        Assert.Equal(3, attempts.Count(r => r.Status == 503));
+        Assert.Equal(9, attempts.Count(r => r.Limit == PushLimit.DeliveryAttempts));
+
+        first.Current = binding with { Installation = Guid.NewGuid() };
+        second.Current = binding with { Installation = Guid.NewGuid() };
+        var devices = await Task.WhenAll(SendAsync(a, first.Current, id, expires), SendAsync(b, second.Current, id, expires));
+        Assert.Single(devices, r => r.Status == 503);
+        Assert.Single(devices, r => r.Limit == PushLimit.DevicesPerEvent);
+    }
+
+    [Fact]
+    public async Task SharedBudget_requires_persistent_storage_and_cannot_be_silently_overridden()
+    {
+        var binding = new PushBinding("owner", Guid.NewGuid(), Guid.NewGuid(), Device());
+        var provider = new Provider(201);
+        var store = new Store { Current = binding };
+        await using var host = PushHost(store, provider, limits: services =>
+            services.AddInertiaPwaSqliteLimits(_ => new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:")));
+        Task<PushResult> Send(ServiceProvider source) => SendAsync(source, binding, Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(2));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Send(host));
+        await using var backend = await BudgetBackend.CreateAsync("sqlite");
+        await using var conflicting = PushHost(store, new Provider(201), shared: new SharedBudget(), limits: backend.Register);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Send(conflicting));
+        Assert.Equal(0, provider.Attempts);
     }
 
     private sealed class SharedBudget : IPushDailyBudget

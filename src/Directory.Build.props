@@ -18,7 +18,7 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion Condition="'$(MSBuildProjectName)' != 'Inertia.Net.Pwa' and '$(MSBuildProjectName)' != 'Inertia.Net.Templates' and '$(MSBuildProjectName)' != 'Inertia.Net.Analyzers'">1.14.2</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion Condition="'$(MSBuildProjectName)' != 'Inertia.Net.Pwa' and '$(MSBuildProjectName)' != 'Inertia.Net.Pwa.Redis' and '$(MSBuildProjectName)' != 'Inertia.Net.Templates' and '$(MSBuildProjectName)' != 'Inertia.Net.Analyzers'">1.14.2</PackageValidationBaselineVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Templates pack source files without a library API; the analyzers ship inside Inertia.Net and have none either. -->

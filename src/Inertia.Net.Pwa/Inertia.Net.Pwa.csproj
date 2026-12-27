@@ -8,5 +8,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Lib.Net.Http.WebPush" />
     <InternalsVisibleTo Include="Inertia.Net.IntegrationTests" />
+    <InternalsVisibleTo Include="Inertia.Net.Pwa.Redis" />
   </ItemGroup>
 </Project>

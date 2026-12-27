@@ -5,13 +5,6 @@ namespace Inertia.Net.Pwa;
 // One budget per app, shared by every scoped sender. Never hold the gate during I/O.
 internal sealed class PushBudget(PushOptions options, TimeProvider? clock = null) : IDisposable
 {
-    private sealed class DeliveryEvent(DateTimeOffset started, DateTimeOffset deadline)
-    {
-        internal DateTimeOffset Started { get; } = started;
-        internal DateTimeOffset Deadline { get; } = deadline;
-        internal Dictionary<(string Partition, Guid Installation), int> Attempts { get; } = [];
-    }
-
     internal ConcurrencyLimiter Sends { get; } = new(new ConcurrencyLimiterOptions
     {
         PermitLimit = options.MaxConcurrentSends,
@@ -37,6 +30,17 @@ internal sealed class PushBudget(PushOptions options, TimeProvider? clock = null
         }
     }
 
+    internal void MarkExhausted(DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            var reset = new DateTimeOffset(now.UtcDateTime.Date.AddDays(1));
+            if (reset < _reset) return;
+            _reset = reset;
+            _used = options.MaxAttemptsPerDay;
+        }
+    }
+
     private PushResult? DailyLimit(DateTimeOffset now) =>
         _used >= options.MaxAttemptsPerDay && now < _reset ? new(429, _reset - now) { Limit = PushLimit.DailyAttempts } : null;
 
@@ -46,29 +50,13 @@ internal sealed class PushBudget(PushOptions options, TimeProvider? clock = null
         {
             now = Clock.GetUtcNow();
             if (now >= _reset) StartDay(now);
-            _events.TryGetValue(eventId, out var delivery);
-            var deadline = delivery?.Deadline ?? now + options.MaxDeliveryLifetime;
-            if (deadline < expires) expires = deadline;
-            if (expires - now < TimeSpan.FromSeconds(1)) return new(408) { Limit = PushLimit.Expired };
-
-            var device = (binding.Partition, binding.Installation);
-            var attempts = delivery?.Attempts.GetValueOrDefault(device) ?? 0;
-            if (attempts >= options.MaxAttemptsPerDelivery) return new(429) { Limit = PushLimit.DeliveryAttempts };
-            if (attempts == 0 && delivery?.Attempts.Count >= options.MaxDevicesPerEvent)
-                return new(429) { Limit = PushLimit.DevicesPerEvent };
             if (DailyLimit(now) is { } refusal) return refusal;
-
-            // Adding a device or retrying the same event costs an attempt, but no new event.
-            if (delivery == null || attempts == 0 && !delivery.Attempts.Keys.Any(d => d.Partition == binding.Partition))
-            {
-                if (!_recent.TryGetValue(binding.Partition, out var recent)) _recent[binding.Partition] = recent = new();
-                Trim(recent, now);
-                if (recent.Count >= options.MaxEventsPerPartitionPerMinute)
-                    return new(429, recent.Peek().AddMinutes(1) - now) { Limit = PushLimit.EventRate };
-                recent.Enqueue(now);
-            }
-            if (delivery == null) _events[eventId] = delivery = new(now, expires);
-            delivery.Attempts[device] = attempts + 1;
+            var delivery = _events.GetValueOrDefault(eventId) ?? new DeliveryEvent();
+            var recent = _recent.GetValueOrDefault(binding.Partition) ?? new Queue<DateTimeOffset>();
+            if (delivery.Reserve(options, binding.Partition, binding.Installation, recent, now, ref expires) is { } blocked)
+                return blocked;
+            _events[eventId] = delivery;
+            _recent[binding.Partition] = recent;
             _used++;
             return null;
         }
@@ -83,12 +71,51 @@ internal sealed class PushBudget(PushOptions options, TimeProvider? clock = null
             if (delivery.Started <= now.AddDays(-1)) _events.Remove(id);
         foreach (var (partition, recent) in _recent)
         {
-            Trim(recent, now);
+            DeliveryEvent.Trim(recent, now);
             if (recent.Count == 0) _recent.Remove(partition);
         }
     }
+}
 
-    private static void Trim(Queue<DateTimeOffset> recent, DateTimeOffset now)
+// The same decision runs under the local lock or in a shared store transaction.
+// Retain the deadline after expiry so retrying with a later expiry cannot revive an event.
+internal sealed class DeliveryEvent
+{
+    public DateTimeOffset Started { get; set; }
+    public DateTimeOffset Deadline { get; set; }
+    public Dictionary<string, Dictionary<Guid, int>> Attempts { get; init; } = new(StringComparer.Ordinal);
+
+    internal PushResult? Reserve(PushOptions options, string partition, Guid installation, Queue<DateTimeOffset> recent,
+        DateTimeOffset now, ref DateTimeOffset expires)
+    {
+        if (Attempts.Count == 0)
+        {
+            Started = now;
+            Deadline = now + options.MaxDeliveryLifetime;
+            if (expires < Deadline) Deadline = expires;
+        }
+        if (Deadline < expires) expires = Deadline;
+        if (expires - now < TimeSpan.FromSeconds(1)) return new(408) { Limit = PushLimit.Expired };
+
+        Attempts.TryGetValue(partition, out var devices);
+        var attempts = devices?.GetValueOrDefault(installation) ?? 0;
+        if (attempts >= options.MaxAttemptsPerDelivery) return new(429) { Limit = PushLimit.DeliveryAttempts };
+        if (attempts == 0 && Attempts.Values.Sum(static group => group.Count) >= options.MaxDevicesPerEvent)
+            return new(429) { Limit = PushLimit.DevicesPerEvent };
+
+        if (devices == null)
+        {
+            Trim(recent, now);
+            if (recent.Count >= options.MaxEventsPerPartitionPerMinute)
+                return new(429, recent.Peek().AddMinutes(1) - now) { Limit = PushLimit.EventRate };
+            recent.Enqueue(now);
+            Attempts[partition] = devices = [];
+        }
+        devices[installation] = attempts + 1;
+        return null;
+    }
+
+    internal static void Trim(Queue<DateTimeOffset> recent, DateTimeOffset now)
     {
         while (recent.TryPeek(out var oldest) && oldest <= now.AddMinutes(-1)) recent.Dequeue();
     }

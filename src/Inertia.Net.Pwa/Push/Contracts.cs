@@ -85,7 +85,7 @@ public interface IPushDailyBudget
     ValueTask<bool> TryReserveAsync(DateOnly utcDay, int maxAttempts, CancellationToken cancellationToken);
 }
 
-/// <summary>Which local policy stopped a delivery before a provider request.</summary>
+/// <summary>Which policy stopped a delivery before a provider request.</summary>
 public enum PushLimit
 {
     /// <summary>No policy stopped this delivery.</summary>
@@ -107,7 +107,7 @@ public enum PushLimit
 /// <summary>Result of one attempt. Acceptance by a provider does not establish delivery.</summary>
 public sealed record PushResult(int Status, TimeSpan? RetryAfter = null)
 {
-    /// <summary>Reason for a local refusal. A provider response always has <see cref="PushLimit.None"/>.</summary>
+    /// <summary>Reason for a policy refusal. A provider response always has <see cref="PushLimit.None"/>.</summary>
     public PushLimit Limit { get; internal init; }
 
     /// <summary>Whether a job may retry within its original expiry.</summary>

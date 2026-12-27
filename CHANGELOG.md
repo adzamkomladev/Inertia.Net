@@ -7,6 +7,11 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+### Added
+
+- Inertia.Net.Pwa can share push attempts, retry counts, event deadlines, fan-out, event rates and write limits through PostgreSQL or SQLite. The optional Inertia.Net.Pwa.Redis package supports Redis and Redis Cluster. The push starter stores limits in its existing SQLite file.
+- [Configure the same shared store](src/Inertia.Net.Pwa/README.md#share-limits-across-workers) in every process. Existing apps retain local defaults. The custom `IPushDailyBudget` hook continues to support a daily cap only. Account for attempts already made when switching to a new store.
+
 ## [1.15.2] - 2026-12-27
 
 ### Added

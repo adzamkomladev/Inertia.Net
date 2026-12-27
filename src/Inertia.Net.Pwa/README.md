@@ -59,6 +59,32 @@ Set `InertiaPwaOptions.MaxSyncWritesPerPartitionPerMinute` to change the default
 
 Use stable event IDs and expiry times. Check `PushResult.Limit` for policy refusals. Retry only transient results within the original expiry, respecting `RetryAfter`. A reservation counts even when delivery fails.
 
-Limits are local to the application service provider and reset on restart. Register `IPushDailyBudget` with an atomic store to also enforce the daily allowance across replicas and restarts. A shared store error stops delivery. Keep limits on stored devices, pending jobs and per-account usage in your own transactions. Calls sent directly to a provider bypass the sender.
+### Share limits across workers
+
+The next release adds built-in stores for the daily cap, per-installation retries, fan-out, event deadline and rate, sync writes, subscription writes and new installations. Choose **one** registration for every app and worker. Use the same stable scope, limits and persistent database. No custom budget code is needed.
+
+**PostgreSQL** with an existing NpgsqlDataSource
+
+```csharp
+builder.Services.AddInertiaPwaPostgresLimits(
+    sp => sp.GetRequiredService<Npgsql.NpgsqlDataSource>().CreateConnection(), "orders-prod");
+```
+
+**SQLite** on a single machine with Microsoft.Data.Sqlite
+
+```csharp
+builder.Services.AddInertiaPwaSqliteLimits(
+    _ => new Microsoft.Data.Sqlite.SqliteConnection("Data Source=limits.db"), "orders-prod");
+```
+
+**Redis** with Inertia.Net.Pwa.Redis and a registered IConnectionMultiplexer
+
+```csharp
+builder.Services.AddInertiaPwaRedisLimits("orders-prod");
+```
+
+SQL creates the table and expiry index on first use. To use migrations, apply `InertiaPwaSqlLimits.CreateTableSql` and set `autoCreateTable: false`. Use a new closed connection per reservation. The push starter uses its persistent SQLite device file automatically. Use PostgreSQL or [persistent Redis](https://github.com/adzamkomladev/Inertia.Net/tree/main/src/Inertia.Net.Pwa.Redis) for multiple machines.
+
+The local write limiter runs first to bound requests to the shared store. Storage errors stop sends and protected writes. Active and queued sender slots remain per process. Without a shared store, limits reset on application restart. The 1.15.2 `IPushDailyBudget` extension point still supports a custom daily cap instead of the built-in stores. Enforce stored device count, pending job capacity and account limits in your own transactions. Direct provider calls bypass the sender.
 
 See the [guide](https://inertia-dotnet.temtem.dev/docs/pwa) and [shared sample](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples/Pwa) for the HTTP contract, supported providers and recovery tests.

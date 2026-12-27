@@ -360,7 +360,9 @@ Keep .NET and ASP.NET Core current on each host. NuGet audits do not cover the s
 
 Use the optional [Inertia.Net.Pwa](src/Inertia.Net.Pwa/README.md) package for a manifest, saved views, queued edits or Web Push. The shared npm package [`@inertia-dotnet/client`](packages/client/README.md) provides separate imports for props, SSE, SignalR, live reload, PWA features, push and Vite. Existing apps can upgrade without installing either package.
 
-In 1.15.2, [configurable spending limits](src/Inertia.Net.Pwa/README.md#spending-limits) apply with custom stores and queues. The sender reserves up to 1,000 attempts per UTC day per instance by default. Register `IPushDailyBudget` for a shared allowance across workers. The client preserves muted preferences during credential rotation and [migrates saved work](https://inertia-dotnet.temtem.dev/docs/pwa#save-documents-and-edit-records) on first open.
+[Configurable spending limits](src/Inertia.Net.Pwa/README.md#spending-limits) apply with custom stores and queues. The sender reserves up to 1,000 attempts per UTC day per instance by default. The client preserves muted preferences during credential rotation and [migrates saved work](https://inertia-dotnet.temtem.dev/docs/pwa#save-documents-and-edit-records) on first open.
+
+The next release adds [built-in shared limits](src/Inertia.Net.Pwa/README.md#share-limits-across-workers) for PostgreSQL, [Redis](src/Inertia.Net.Pwa.Redis/README.md) and SQLite. One registration shares daily attempts, retries, event fan-out, deadlines, event rates and write limits across workers and restarts. The push starter uses its existing SQLite file automatically.
 
 Run [`prefetchReport`](packages/client/README.md#measure-prefetch-cost) after a production build to choose lazy pages by additional asset bytes.
 
@@ -459,6 +461,7 @@ For Minimal APIs, install only `Inertia.Net` to get started. Add the MVC or Fast
 | [`Inertia.Net.FastEndpoints`](https://www.nuget.org/packages/Inertia.Net.FastEndpoints) | you use FastEndpoints: `Send` extensions, validation pre-processor, Precognition |
 | [`Inertia.Net.Live.SignalR`](https://www.nuget.org/packages/Inertia.Net.Live.SignalR) | you deliver [live props](#live-props) over SignalR: hub, channel authorization, local transport |
 | [`Inertia.Net.Pwa`](https://www.nuget.org/packages/Inertia.Net.Pwa) | your app needs installation, saved records, offline sync or Web Push |
+| [`Inertia.Net.Pwa.Redis`](src/Inertia.Net.Pwa.Redis/README.md) | you share PWA spending limits through Redis (next release) |
 | [`Inertia.Net.Live.Sse`](https://www.nuget.org/packages/Inertia.Net.Live.Sse) | you deliver [live props](#server-sent-events) over Server-Sent Events, with no client library |
 | [`Inertia.Net.EntityFrameworkCore`](https://www.nuget.org/packages/Inertia.Net.EntityFrameworkCore) | you page EF Core queries with numbered or cursor pagination, publish live events on save or clear cached props when a table changes |
 | [`Inertia.Net.MongoDB`](https://www.nuget.org/packages/Inertia.Net.MongoDB) | you page MongoDB finds (`ToPageAsync`, `ToCursorPageAsync`) |

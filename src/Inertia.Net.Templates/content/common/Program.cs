@@ -121,6 +121,7 @@ builder.Services.AddInertiaLive().AddSignalR();
 #if (withPwa)
 #if (push)
 builder.Services.AddSingleton<IPushSubscriptionStore, DeviceStore>();
+builder.Services.AddInertiaPwaSqliteLimits(_ => DeviceStore.CreateConnection());
 #endif
 builder.Services.AddInertiaPwa(o =>
 {

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Shared PWA push and write limits for Inertia.Net using Redis.</Description>
+    <PackageTags>$(PackageTags) pwa redis webpush</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Inertia.Net.Pwa/Inertia.Net.Pwa.csproj" />
+    <PackageReference Include="StackExchange.Redis" />
+  </ItemGroup>
+</Project>
