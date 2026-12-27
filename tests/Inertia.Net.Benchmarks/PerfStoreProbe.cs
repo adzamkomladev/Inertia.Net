@@ -49,35 +49,37 @@ internal static class PerfStoreProbe
         {
             var times = new[] { new double[200], new double[200] };
             for (var i = -20; i < times[0].Length; i++)
-            for (var variant = 0; variant < 2; variant++)
             {
-                var start = Stopwatch.GetTimestamp();
-                if (mode == "dependencies")
+                for (var variant = 0; variant < 2; variant++)
                 {
-                    if (variant == 0)
+                    var start = Stopwatch.GetTimestamp();
+                    if (mode == "dependencies")
                     {
-                        foreach (var group in groups) await store.GenerationAsync(group, false, default);
-                    }
-                    else if (await batch.GenerationsAsync(groups, default) is not { Length: 4 } values || values.Any(v => v is null))
-                        throw new InvalidOperationException("Dependency batch unavailable.");
-                }
-                else
-                {
-                    var key = mode == "miss" ? missing : existing;
-                    if (variant == 0)
-                    {
-                        if (mode == "refresh") await store.ObserveAsync(key, default);
-                        await store.GetAsync(key, default);
-                        if (mode == "miss") await store.ObserveAsync(key, default);
+                        if (variant == 0)
+                        {
+                            foreach (var group in groups) await store.GenerationAsync(group, false, default);
+                        }
+                        else if (await batch.GenerationsAsync(groups, default) is not { Length: 4 } values || values.Any(v => v is null))
+                            throw new InvalidOperationException("Dependency batch unavailable.");
                     }
                     else
                     {
-                        var (entry, observation) = await batch.ReadRenderAsync(key, mode == "refresh", default);
-                        if ((entry is null) != (mode == "miss") || (mode != "hit" && observation is null))
-                            throw new InvalidOperationException("Unexpected cache state.");
+                        var key = mode == "miss" ? missing : existing;
+                        if (variant == 0)
+                        {
+                            if (mode == "refresh") await store.ObserveAsync(key, default);
+                            await store.GetAsync(key, default);
+                            if (mode == "miss") await store.ObserveAsync(key, default);
+                        }
+                        else
+                        {
+                            var (entry, observation) = await batch.ReadRenderAsync(key, mode == "refresh", default);
+                            if ((entry is null) != (mode == "miss") || (mode != "hit" && observation is null))
+                                throw new InvalidOperationException("Unexpected cache state.");
+                        }
                     }
+                    if (i >= 0) times[variant][i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 }
-                if (i >= 0) times[variant][i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             }
             foreach (var series in times)
             {

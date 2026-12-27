@@ -46,7 +46,7 @@ Run on an otherwise idle Linux x64 host with CPUs 0–7 available, the repositor
 
 ```bash
 export DOTNET_ROOT=/root/.dotnet
-export PATH="$DOTNET_ROOT:/root/.local/share/vite-plus/js_runtime/node/26.15.0/bin:$PATH"
+export PATH="$DOTNET_ROOT:/root/.local/share/vite-plus/js_runtime/node/26.15.1/bin:$PATH"
 for v in 1.13.8 1.14.0; do
   dotnet build -c Release -p:AdapterVersion="$v" --artifacts-path "out/$v" -m:1 || exit 1
 done

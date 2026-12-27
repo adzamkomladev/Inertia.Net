@@ -334,7 +334,7 @@ public sealed class DeveloperExperienceTests : IDisposable
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => writer.StartAsync(TestContext.Current.CancellationToken));
             Assert.Contains("Duplicate Inertia TypeScript output", error.Message, StringComparison.Ordinal);
         }
-        Assert.False(File.Exists(Path.Combine(_root.Path, "admin/routes.ts")));
+        Assert.False(File.Exists(Path.Join(_root.Path, "admin/routes.ts")));
     }
 
     [Fact]
@@ -357,7 +357,7 @@ public sealed class DeveloperExperienceTests : IDisposable
             Environment.ExitCode = 0;
             await Writer(false).StartAsync(CancellationToken.None);
             Assert.Equal(0, Environment.ExitCode);
-            var file = Path.Combine(_root.Path, "ci.d.ts");
+            var file = Path.Join(_root.Path, "ci.d.ts");
             var written = File.GetLastWriteTimeUtc(file);
             await Writer(true).StartAsync(CancellationToken.None);
             Assert.Equal(1, Environment.ExitCode);

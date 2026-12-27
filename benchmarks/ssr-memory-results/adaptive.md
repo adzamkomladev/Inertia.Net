@@ -78,7 +78,8 @@ Including references, warmup and growth bursts, the driver checked
 
 ## Reproduce from the repository root
 
-Use Linux x64, Python 3.11+, the repository SDK, .NET 10 and Node 26.15.0.
+Use Linux x64, Python 3.11+, the repository SDK, .NET 10 and Node 26.15.1.
+Start a new trace directory when changing Node versions.
 
 ```sh
 (

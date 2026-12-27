@@ -49,7 +49,7 @@ test('recover a feed once after a gap, coalesce bursts and preserve core status 
   globalThis.EventSource = class extends EventTarget {
     static CLOSED = 2
     readyState = 0
-    constructor() { super(); stream = this }
+    constructor(url) { super(); this.url = url; stream = this }
     close() {}
   }
   t.after(() => { delete globalThis.EventSource })
@@ -60,6 +60,7 @@ test('recover a feed once after a gap, coalesce bursts and preserve core status 
   const stop = liveReload(live, { name: 'post', channel: { type: 'public', name: 'feed' } },
     { only: ['posts'], reset: ['posts'], maxWait: 400, reloadOnReconnect: true })
   await Promise.resolve()
+  assert.equal(stream.url, '/inertia-live?channel=public%3Afeed')
   const emit = (event, data) => stream.dispatchEvent(new MessageEvent(event, { data: JSON.stringify(data) }))
   const connect = (resumed, refused = []) => emit('connected', { socketId: 'me', resumed, refused })
   const change = socketId => emit('inertia', { channel: 'public:feed', payload: { __inertia: { event: 'post', socketId } } })

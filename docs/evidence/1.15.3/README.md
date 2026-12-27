@@ -52,6 +52,26 @@ dotnet "$b" --perf-store pg "$POSTGRES_URL" reads
 
 These are store calls. The initial lookup on a hit already takes one trip. Combined reads can do extra work on every hit. Compare hit-heavy and miss-heavy pages separately before enabling `Ssr.Cache.CombineReads`. It remains off by default.
 
+## HTTP latency
+
+A loopback `HttpClient` exercised Kestrel with the same 2 ms delay per store response chunk. The public endpoint used four initialized output dependencies and a warm Inertia JSON response. The HTML endpoint used Required SSR and a fixed in-process renderer response. Each miss used a unique URL. After 40 warmups per case, five alternating blocks of 100 requests per variant ran at 25 requests/s. The fixture checked HTTP success, handler calls and renderer calls.
+
+| HTTP request | 1.15.2 p50 / p95 / p99 (ms) | 1.15.3 p50 / p95 / p99 (ms) |
+|---|---:|---:|
+| Redis public output hit | 14.81 / 21.67 / 29.40 | 4.30 / 8.44 / 15.18 |
+| PostgreSQL public output hit | 21.91 / 58.51 / 82.99 | 5.52 / 15.63 / 26.07 |
+| Redis SSR miss, combined reads enabled on 1.15.3 | 7.84 / 11.11 / 14.64 | 4.52 / 9.52 / 13.91 |
+| PostgreSQL SSR miss, combined reads enabled on 1.15.3 | 17.14 / 39.67 / 54.80 | 8.93 / 22.50 / 38.63 |
+
+Hit timings varied between blocks on this shared host. To compare 100% SSR hits under similar load, three processes took turns starting requests 20 ms apart (50 requests/s total). The order rotated over 15 blocks of 100 visits per process after 200 warmups each. Each page was already rendered; no measured hit invoked the renderer.
+
+| SSR hit | 1.15.2 p50 / p95 / p99 (ms) | 1.15.3 default | 1.15.3 combined |
+|---|---:|---:|---:|
+| Redis | 6.19 / 20.57 / 32.24 | 6.22 / 20.01 / 31.90 | 6.52 / 20.23 / 32.62 |
+| PostgreSQL | 4.72 / 13.29 / 18.94 | 4.74 / 13.16 / 19.40 | 4.76 / 14.59 / 23.07 |
+
+The PostgreSQL combined query missed the target of unchanged hit latency: its p95 exceeded the baseline in 11 of 15 blocks. The default stayed close to baseline. Driver start lag at p95 ranged from 4.10 to 7.13 ms in this check. Times start at actual dispatch and include the HTTP client. Use these results to choose what to measure on your own deployment.
+
 ## PostgreSQL Live with a local cache
 
 Each instance had a local transport and `AddInertiaLocalCache()` on the same PostgreSQL 18 backplane. A publisher sent 40 numbered events, alternating 64 KiB values with small inline updates. PostgreSQL statement logs counted `SELECT body` queries for the 20 stored events.
@@ -63,6 +83,10 @@ Each instance had a local transport and `AddInertiaLocalCache()` on the same Pos
 | 8 | 320 | 160 |
 
 Each instance received the 40 events in order, including their values. A separate rolled-back publish produced no delivery. The instances were independent service providers in one process. This measures database work; browser fan-out and network throughput were outside the test.
+
+## Feed recovery
+
+The React sample in Chromium joined three channels. After stopping the connection, the test held the reconnect request for 1, 5 or 30 seconds and published one post and one counter change. On both SignalR and SSE, each trial rejoined all three channels and made two partial visits: one for `inbox,counter` and one resetting `posts`. Both updates appeared 273–388 ms after releasing the request. This measured one tab with a delayed reconnect, excluding transport backoff during a real outage.
 
 ## Offline writes
 

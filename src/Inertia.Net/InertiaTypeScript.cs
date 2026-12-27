@@ -251,8 +251,8 @@ internal sealed partial class InertiaTypeScriptWriter(
         if (services?.GetService<InertiaMounts>() is { } mounts)
         {
             var monitor = services.GetRequiredService<IOptionsMonitor<InertiaOptions>>();
-            foreach (var name in mounts.Names)
-                if (name.Length > 0) Check(monitor.Get(name).TypeScript.OutputPath);
+            foreach (var name in mounts.Names.Where(static name => name.Length > 0))
+                Check(monitor.Get(name).TypeScript.OutputPath);
         }
 
         void Check(string? path)

@@ -23,6 +23,10 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 - [Allocation and store measurements](docs/evidence/1.15.3/README.md) include the probes and their scope.
 - Release checks audit six packed starter configurations, check exact NuGet package identities and compare indexed packages against the tested artifacts. The client workflow checks registry integrity, signatures and provenance.
 
+### Security
+
+- Updated benchmark and V8 preview workflows to Node.js 26.15.1. If your SSR host uses Node.js 26, [upgrade to 26.15.1 or later](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability) and restart the workers. Updating the adapter alone leaves your installed runtime unchanged.
+
 ### Upgrading
 
 - Update NuGet references together. With cookie authentication, run authentication and authorization before `UseInertiaAntiforgery`, then `UseOutputCache`. The auth starter disables HTTP and SSR caching on the dashboard. Review existing sensitive pages independently.

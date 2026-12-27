@@ -386,11 +386,13 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
     private async ValueTask<RedisValue[]?> MultiGetAsync(RedisKey[] keys)
     {
         try { return await Database.StringGetAsync(keys); }
-        catch (RedisServerException ex) when (ex.Message.StartsWith("NOPERM", StringComparison.Ordinal)
-            || ex.Message.StartsWith("ERR unknown command", StringComparison.Ordinal)) { }
-        catch (RedisCommandException) { } // The client's CommandMap disables MGET.
-        _mgetDenied = true;
-        return null;
+        catch (Exception ex) when (ex is RedisCommandException || ex is RedisServerException
+            && (ex.Message.StartsWith("NOPERM", StringComparison.Ordinal) || ex.Message.StartsWith("ERR unknown command", StringComparison.Ordinal)))
+        {
+            // Either the client's CommandMap or the server disallows MGET. Use individual reads from now on.
+            _mgetDenied = true;
+            return null;
+        }
     }
 
     // Redis hashes only the part between the first '{' and the next '}', when it is not empty.
