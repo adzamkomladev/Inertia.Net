@@ -7,6 +7,14 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+### Added
+
+- Inertia.Net.Pwa now limits sync and subscription writes, new installation attempts and sends through `IInboxPushSender` by default, including jobs from custom queues. `PushResult.Limit` identifies refusals. `IPushDailyBudget` supports an additional shared daily allowance.
+
+### Upgrading
+
+Review the [default limits](src/Inertia.Net.Pwa/README.md#spending-limits) before deploying. Adjust `PushOptions` and `InertiaPwaOptions.MaxSyncWritesPerPartitionPerMinute` for your traffic. Keep event IDs and expiries stable across retries. Local counters reset on restart. Maintain durable limits on stored devices and queued jobs in the host.
+
 ## [1.15.1] - 2026-12-27
 
 ### Fixed

@@ -9857,9 +9857,51 @@ Commit the inbox event and one delivery job per eligible installation together. 
 
 ### Bound delivery costs
 
-The push starter allows ten installations per login, including muted devices. Updating a device already registered can still succeed at capacity. The Field Notes sample allows ten events per rolling minute per login and at most ten deliveries per event. Its database holds up to 100 queued jobs. Each worker claims one job every three seconds. Jobs expire after five minutes or five attempts. Every claim reserves part of the shared 1,000-attempt UTC daily budget before network I/O. Once it is spent, dispatch pauses and the inbox endpoint returns 429. A crash or stale binding can still cost a reservation.
+**Available in the next package release.** With 1.15.1, the package limits subscription writes. The other delivery limits in that release live in the samples.
 
-These are example limits. Choose budgets per account and tenant across logins, cap concurrent workers and queue storage, and enforce limits in your shared store. The package's built-in enrollment limit of 30 PUTs per partition per minute applies within one app instance. Track retries and queue age. Test revocation after enqueue and verify delivery on consenting devices under your production proxy and worker scope.
+The built-in sender applies one set of limits across scopes, including jobs from a custom queue and bindings from a custom store. Set only the values you need to change. These are the defaults.
+
+```csharp
+o.MaxSyncWritesPerPartitionPerMinute = 120;
+o.EnablePushNotifications(push =>
+{
+    push.Subject = builder.Configuration["Push:Subject"];
+    push.PublicKey = builder.Configuration["Push:PublicKey"];
+    push.PrivateKey = builder.Configuration["Push:PrivateKey"];
+    push.MaxAttemptsPerDay = 1000;
+    push.MaxAttemptsPerDelivery = 5;
+    push.MaxDevicesPerEvent = 10;
+    push.MaxEventsPerPartitionPerMinute = 10;
+    push.MaxDeliveryLifetime = TimeSpan.FromMinutes(5);
+    push.MaxConcurrentSends = 8;
+    push.MaxQueuedSends = 100;
+    push.MaxEnrollmentWritesPerPartitionPerMinute = 30;
+    push.MaxNewInstallationsPerPartitionPerDay = 10;
+});
+```
+
+All counts must be positive except `MaxQueuedSends`, which can be zero to refuse work as soon as every slot is busy. Delivery lifetime must be between one second and one day. Invalid values fail registration.
+
+- **Writes.** Sync and subscription PUTs have separate fixed one-minute windows per authenticated partition. The package checks these before reading the body. A valid subscription with no current binding also consumes one new-installation attempt in a fixed 24-hour window. A rejected bind can consume that attempt. Existing devices can update at the new-installation limit. Throttled PUTs return 429 with `Retry-After`. GET and DELETE remain available.
+- **Events.** Use a unique, stable event ID and keep the original expiry on every retry. The first reservation for an event in each partition counts toward its rolling minute. The device limit covers the event across partitions. A new registration for the same installation and partition keeps the same retry count. The first reservation fixes the event deadline at the earlier of the supplied expiry and the configured lifetime. The sender also limits the [provider TTL](https://www.rfc-editor.org/rfc/rfc8030.html#section-5.2) to the remaining time.
+- **Attempts.** Each eligible send reserves one attempt before provider I/O, including retries. Timeouts, failures and cancellation after reservation still count. The daily counter resets at UTC midnight. An event spanning midnight keeps its deadline and attempt history. Local event history covers the current and previous UTC day. Keep permanent deduplication in your outbox.
+- **Results.** A local refusal sets `PushResult.Limit`. Expiry returns 408. Other limits return 429. Check `Transient` before retrying and honor `RetryAfter` only within the original expiry. Terminal device and retry limits have no retry delay. A provider response has `Limit == PushLimit.None`. Monitor `inertia.pwa.push.refusals` by limit and `inertia.pwa.push.attempts` by provider status.
+
+#### Share a daily budget across workers
+
+Defaults live in one application service provider and reset on restart. For one daily allowance across replicas and restarts, register an implementation of `IPushDailyBudget` in every worker, for example `builder.Services.AddScoped<IPushDailyBudget, DatabasePushBudget>()`. Use the same cap, UTC clock and shared database. In `TryReserveAsync`, reserve against a unique UTC day row in one atomic statement. For example, with a SQLite table dedicated to the application, bind the supplied day and limit as parameters.
+
+```sql
+CREATE TABLE push_budget (day TEXT PRIMARY KEY, attempts INTEGER NOT NULL);
+
+INSERT INTO push_budget(day, attempts) VALUES ($day, 1)
+ON CONFLICT(day) DO UPDATE SET attempts = attempts + 1
+WHERE attempts < $maxAttempts;
+```
+
+Commit before returning true for one affected row. Return false for zero rows. Let storage errors propagate. The sender checks local limits first, then reserves in shared storage and rechecks the binding. A refusal or failure prevents the provider call. Reservations are never refunded. Other limits remain local.
+
+Keep hard limits on stored devices, pending jobs and per-account usage in your own transactions. The sender can limit calls waiting inside `SendAsync` but cannot inspect a private queue or count rows in an arbitrary store. Replacing the sender or calling a provider directly bypasses its checks. The push starter enforces ten stored installations per login. Field Notes caps its outbox at 100 jobs and reserves its daily allowance at claim time. Avoid charging that same database counter again through `IPushDailyBudget`. Test revocation after enqueue and verify delivery on consenting devices.
 
 The sender accepts HTTPS endpoints on fcm.googleapis.com, updates.push.services.mozilla.com and web.push.apple.com over port 443. Other services need a reviewed provider policy. Constrain network egress too. A 201 means provider acceptance. A 404 or 410 revokes the matching version. Respect 429 Retry-After, retry transient failures within the original expiry, and investigate 400, 401, 403 and 413 before sending again. Observe attempts through the Inertia.Net.Pwa meter. Keep application-level opt-in, errors and click counters separate from confirmed reads.
 

@@ -43,8 +43,9 @@ Use an absolute `Executable` path and disable environment inheritance in product
 
 - Reauthorize each private record and command at the store, including retries. Isolate logins and tenants. Revoke server
   sessions and device bindings on logout, retire local workspaces and define a retention policy for drafts on disconnected devices.
-- Limit writes, device count, queued work, concurrent workers, retries and daily send attempts across replicas. The
-  [PWA guide](https://inertia-dotnet.temtem.dev/docs/pwa) explains the sample budgets and what applications must enforce.
+- Use the built-in PWA endpoints and sender for per-instance write and delivery limits. Register an atomic
+  `IPushDailyBudget` for one daily allowance across replicas and restarts. Enforce stored device count, queue capacity
+  and account limits in shared transactions. See the [PWA guide](docs/Inertia.Net.Docs/content/docs/pwa.mdx#bound-delivery-costs).
 - Bound prop cache memory with `Props.CacheMaxBytes`. Set separate budgets for remote stores, live connections and SSR workers.
   Set `MaxConnectionLifetime` or `MaxStreamLifetime` to bound the time to reauthorization if the backplane is unavailable.
 

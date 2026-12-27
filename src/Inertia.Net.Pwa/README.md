@@ -33,4 +33,26 @@ Serve 192 and 512 pixel PNGs in wwwroot/icons. Link the mount-relative manifest.
 - Register a durable `IPushSubscriptionStore` and configure `o.EnablePushNotifications(...)` with stable VAPID credentials. Use the scoped `IInboxPushSender` from an authorized job processor. Revoke the login and its devices on logout. Limit devices, queue size and daily send attempts across workers. Protect subscription capabilities and payloads from logs and restrict egress.
 - Serve a single same-origin worker at sw.js and revalidate it on update. The [client package](https://github.com/adzamkomladev/Inertia.Net/tree/main/packages/client) includes registration, offline and push helpers.
 
+## Spending limits
+
+The built-in sender applies these defaults even with a custom subscription store and job queue. Set overrides in the existing `EnablePushNotifications` callback.
+
+| Setting on `PushOptions` | Default |
+| --- | --- |
+| `MaxAttemptsPerDay` | 1,000 across all partitions per UTC day |
+| `MaxAttemptsPerDelivery` | 5 per event and installation, including retries |
+| `MaxDevicesPerEvent` | 10 across all partitions |
+| `MaxEventsPerPartitionPerMinute` | 10 new events per rolling minute |
+| `MaxDeliveryLifetime` | 5 minutes from first reservation, capped by the original expiry |
+| `MaxConcurrentSends` | 8 active calls |
+| `MaxQueuedSends` | 100 waiting calls, set to 0 for immediate refusal |
+| `MaxEnrollmentWritesPerPartitionPerMinute` | 30 subscription PUTs per minute |
+| `MaxNewInstallationsPerPartitionPerDay` | 10 new installation attempts per fixed 24-hour window |
+
+Set `InertiaPwaOptions.MaxSyncWritesPerPartitionPerMinute` to change the default of 120 sync PUTs. Throttled writes return 429 with `Retry-After`. Reads and revocations stay available.
+
+Use stable event IDs and expiry times. Check `PushResult.Limit` for policy refusals. Retry only transient results within the original expiry, respecting `RetryAfter`. A reservation counts even when delivery fails.
+
+Limits are local to the application service provider and reset on restart. Register `IPushDailyBudget` with an atomic store to also enforce the daily allowance across replicas and restarts. A shared store error stops delivery. Keep limits on stored devices, pending jobs and per-account usage in your own transactions. Calls sent directly to a provider bypass the sender.
+
 See the [guide](https://inertia-dotnet.temtem.dev/docs/pwa) and [shared sample](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples/Pwa) for the HTTP contract, supported providers and recovery tests.

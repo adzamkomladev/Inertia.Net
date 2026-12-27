@@ -95,6 +95,18 @@ try {
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM inbox').get().count, 0)
     console.log('PASS the last daily reservation pauses delivery and new events across processes')
   } finally { db.close() }
+  // The other process still has enrollment permits. SQLite must enforce the durable cap.
+  const enroll = async (server, id) => (await client.put(server + '/pwa/subscriptions/' + id, {
+    headers, data: { endpoint: 'https://web.push.apple.com/' + id, p256dh: session.publicKey,
+      auth: 'AAAAAAAAAAAAAAAAAAAAAA', keyId: session.keyId, enabled: false },
+  })).status()
+  const devices = Array.from({ length: 10 }, () => crypto.randomUUID())
+  for (const id of devices) assert.equal(await enroll(c, id), 200)
+  assert.equal(await enroll(c, crypto.randomUUID()), 429)
+  assert.equal(await enroll(peer, crypto.randomUUID()), 409)
+  assert.equal(await enroll(peer, devices[0]), 200)
+  console.log('PASS local enrollment throttling and the shared SQLite installation cap')
+
   const old = await request.newContext({ storageState: await client.storageState(), maxRedirects: 0 })
   try {
     assert.equal((await old.get(peer + path, { headers })).status(), 200)

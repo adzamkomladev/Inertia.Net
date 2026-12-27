@@ -240,7 +240,7 @@ test('a failed download cannot replace an existing manual', async ({ page, link 
   await expect(page.locator('#manual')).toContainText('No copy available')
 })
 
-test('the SQLite sample bounds devices and inbox events while allowing updates at capacity', async ({ page }) => {
+test('the package bounds new enrollments and the sample bounds events while allowing updates at capacity', async ({ page }) => {
   await start(page)
   const result = await page.evaluate(async () => {
     const info = await (await fetch('/pwa/session')).json()
@@ -256,7 +256,7 @@ test('the SQLite sample bounds devices and inbox events while allowing updates a
     for (let i = 0; i < 11; i++) events.push((await fetch('/pwa/inbox', { method: 'POST', headers })).status)
     return { registrations, events }
   })
-  expect(result.registrations).toEqual([...Array(10).fill(200), 409, 200])
+  expect(result.registrations).toEqual([...Array(10).fill(200), 429, 200])
   expect(result.events).toEqual([...Array(10).fill(204), 429])
 })
 

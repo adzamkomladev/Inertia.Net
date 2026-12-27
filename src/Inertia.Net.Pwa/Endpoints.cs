@@ -27,12 +27,16 @@ public static class InertiaPwaExtensions
             throw new InvalidOperationException("Private PWA APIs require a partition resolver. Sync requires a registered view.");
         }
         if (options.Private) services.AddAntiforgery();
+        if (options.Sync) ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxSyncWritesPerPartitionPerMinute);
+        if (options.Sync || options.Push != null) services.AddSingleton<WriteLimits>();
         if (options.Push is { } push)
         {
             InboxSender.Validate(push);
             services.AddSingleton(push);
-            services.AddSingleton(_ => new EnrollmentLimits());
-            services.AddSingleton(_ => new PushTransport());
+            services.AddSingleton<PushBudget>();
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(push.MaxEnrollmentWritesPerPartitionPerMinute);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(push.MaxNewInstallationsPerPartitionPerDay);
+            services.AddSingleton(_ => new PushTransport(push.MaxConcurrentSends));
             services.AddScoped<IInboxPushSender, InboxSender>();
         }
         return services.AddSingleton(options);
@@ -159,6 +163,7 @@ public static class InertiaPwaExtensions
         if (!Guid.TryParseExact(request.Headers["X-Operation-Id"], "D", out var id) || id == Guid.Empty ||
             !EntityTagHeaderValue.TryParse(request.Headers.IfMatch.ToString(), out var tag) || tag.IsWeak || tag.Tag == "*") return 400;
         if (!request.HasJsonContentType()) return 415;
+        if (!services.GetRequiredService<WriteLimits>().Allow(http, partition, WriteKind.Sync)) return 429;
         var body = await BodyAsync(request, token).ConfigureAwait(false);
         if (body == null) return 413;
         if (body.Value.ValueKind != JsonValueKind.Object || !body.Value.TryGetProperty("schema", out var schema) ||
@@ -208,16 +213,15 @@ public static class InertiaPwaExtensions
             return 0;
         }
         if (!request.HasJsonContentType()) return 415;
+        var limits = http.RequestServices.GetRequiredService<WriteLimits>();
+        if (!limits.Allow(http, partition, WriteKind.Enrollment)) return 429;
         var body = await BodyAsync(request, token).ConfigureAwait(false);
         if (body == null) return 413;
-        using var lease = http.RequestServices.GetRequiredService<EnrollmentLimits>().Limiter.AttemptAcquire(partition);
-        if (!lease.IsAcquired)
-        {
-            http.Response.Headers.RetryAfter = "60";
-            return 429;
-        }
         var device = body.Value.Deserialize(PwaJson.Default.PushDevice);
         if (device == null || !InboxSender.ValidDevice(device, options)) return 422;
+        // Existing installations can still update their preferences at the new-device limit.
+        if (await store.FindAsync(partition, installation, token).ConfigureAwait(false) == null &&
+            !limits.Allow(http, partition, WriteKind.NewInstallation)) return 429;
         var id = await store.BindAsync(partition, installation, device, token).ConfigureAwait(false);
         if (id == null) return 409;
         await WriteAsync(http, new JsonObject { ["registration"] = id.Value }).ConfigureAwait(false);
@@ -225,15 +229,33 @@ public static class InertiaPwaExtensions
     }
 }
 
-internal sealed class EnrollmentLimits : IDisposable
-{
-    internal PartitionedRateLimiter<string> Limiter { get; } = PartitionedRateLimiter.Create<string, string>(partition =>
-        RateLimitPartition.GetFixedWindowLimiter(partition, _ => new FixedWindowRateLimiterOptions
-        {
-            Window = TimeSpan.FromMinutes(1), PermitLimit = 30, QueueLimit = 0
-        }));
+internal enum WriteKind { Sync, Enrollment, NewInstallation }
 
-    public void Dispose() => Limiter.Dispose();
+internal sealed class WriteLimits(InertiaPwaOptions options) : IDisposable
+{
+    private readonly PartitionedRateLimiter<(string Partition, WriteKind Kind)> _limiter =
+        PartitionedRateLimiter.Create<(string Partition, WriteKind Kind), (string, WriteKind)>(key =>
+            RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+            {
+                Window = key.Kind == WriteKind.NewInstallation ? TimeSpan.FromDays(1) : TimeSpan.FromMinutes(1),
+                PermitLimit = key.Kind switch
+                {
+                    WriteKind.Sync => options.MaxSyncWritesPerPartitionPerMinute,
+                    WriteKind.Enrollment => options.Push!.MaxEnrollmentWritesPerPartitionPerMinute,
+                    _ => options.Push!.MaxNewInstallationsPerPartitionPerDay
+                },
+                QueueLimit = 0
+            }));
+
+    internal bool Allow(HttpContext http, string partition, WriteKind kind)
+    {
+        using var lease = _limiter.AttemptAcquire((partition, kind));
+        if (lease.IsAcquired) return true;
+        http.Response.Headers.RetryAfter = kind == WriteKind.NewInstallation ? "86400" : "60";
+        return false;
+    }
+
+    public void Dispose() => _limiter.Dispose();
 }
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
