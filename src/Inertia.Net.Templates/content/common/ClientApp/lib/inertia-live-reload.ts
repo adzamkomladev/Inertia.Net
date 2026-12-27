@@ -66,7 +66,9 @@ export function liveReload(
     'subscribeToChannel' in transport
       ? transport.subscribeToChannel(event.channel, handler)
       : transport.subscribe(event.channel, event.name, handler)
-  const resume = () => { if (waiting) reload() }
+  const resume = () => {
+    if (waiting) reload()
+  }
   visibility?.addEventListener('visibilitychange', resume)
   const capable = transport as { onRejoin?: (channel: LiveChannel, callback: () => void) => () => void }
   const stopRejoin = reloadOnReconnect ? capable.onRejoin?.(event.channel, schedule) : undefined

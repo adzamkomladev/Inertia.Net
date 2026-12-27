@@ -3,6 +3,41 @@ import assert from 'node:assert/strict'
 import { router } from '@inertiajs/core'
 import { liveReload } from '../dist/inertia-live-reload.js'
 import { sse } from '../dist/inertia-sse.js'
+import { signalr } from '../dist/inertia-signalr.js'
+
+test('a late SignalR subscription cannot recover a feed or report a stale connection', async () => {
+  const callbacks = {}
+  const first = Promise.withResolvers()
+  const pending = Promise.withResolvers()
+  const connection = {
+    state: 'Connected', start: async () => {}, invoke: async () => true, on() {},
+    onreconnecting(fn) { callbacks.down = fn },
+    onreconnected(fn) { callbacks.up = fn },
+    onclose() {},
+  }
+  const { transport } = signalr({ url: 'http://localhost/live', configure: () => ({ build: () => connection }) })
+  const states = []
+  const off = transport.onStatusChange(value => { states.push(value); first.resolve() })
+  const channel = { type: 'public', name: 'feed' }
+  const unsubscribe = transport.subscribeToChannel(channel, () => {})
+  let recoveries = 0
+  const stop = transport.onRejoin(channel, () => recoveries++)
+  await first.promise
+  callbacks.down()
+  connection.invoke = () => pending.promise
+  const joining = callbacks.up()
+  callbacks.down()
+  pending.resolve(true)
+  await joining
+  assert.deepEqual(states, [true, false, false])
+  assert.equal(recoveries, 0)
+  await callbacks.up()
+  assert.deepEqual(states, [true, false, false, true])
+  assert.equal(recoveries, 1)
+  stop()
+  unsubscribe()
+  off()
+})
 
 test('recover a feed once after a gap, coalesce bursts and preserve core status listeners', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })

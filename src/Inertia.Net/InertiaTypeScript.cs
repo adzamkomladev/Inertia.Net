@@ -191,15 +191,7 @@ internal sealed partial class InertiaTypeScriptWriter(
         // Routes come from the app's endpoints, which all mounts share; the default mount writes them.
         var routes = options.Value.Mount is null ? typescript.RoutesOutputPath : null;
         var written = true;
-        if (typescript.RouteFiles.Count != 0)
-        {
-            if (options.Value.Mount is not null)
-                throw new InvalidOperationException("Configure TypeScript.RouteFile on the default Inertia mount.");
-            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var path in typescript.RouteFiles.Select(f => f.Path).Append(routes).Append(typescript.OutputPath))
-                if (!string.IsNullOrEmpty(path) && !paths.Add(Path.GetFullPath(path, environment.ContentRootPath)))
-                    throw new InvalidOperationException($"Duplicate Inertia TypeScript output: '{path}'.");
-        }
+        CheckRoutePaths(typescript);
         // A named mount without its own output path is skipped: the default mount reports a missing configuration.
         if (GenerateOnly && options.Value.Mount is null && typescript.OutputPath is not { Length: > 0 }
             && routes is not { Length: > 0 } && typescript.RouteFiles.Count == 0)
@@ -237,6 +229,37 @@ internal sealed partial class InertiaTypeScriptWriter(
         }
 
         return Task.CompletedTask;
+    }
+
+    private void CheckRoutePaths(InertiaTypeScriptOptions current)
+    {
+        // A named mount can start before the default writer. Check before either one writes.
+        var host = current;
+        if (options.Value.Mount is not null)
+        {
+            if (current.RouteFiles.Count != 0)
+                throw new InvalidOperationException("Configure TypeScript.RouteFile on the default Inertia mount.");
+            if (services is null || string.IsNullOrEmpty(current.OutputPath)) return;
+            host = services.GetRequiredService<IOptions<InertiaOptions>>().Value.TypeScript;
+        }
+        if (host.RouteFiles.Count == 0) return;
+
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in host.RouteFiles) Check(file.Path);
+        Check(host.RoutesOutputPath);
+        Check(host.OutputPath);
+        if (services?.GetService<InertiaMounts>() is { } mounts)
+        {
+            var monitor = services.GetRequiredService<IOptionsMonitor<InertiaOptions>>();
+            foreach (var name in mounts.Names)
+                if (name.Length > 0) Check(monitor.Get(name).TypeScript.OutputPath);
+        }
+
+        void Check(string? path)
+        {
+            if (!string.IsNullOrEmpty(path) && !paths.Add(Path.GetFullPath(path, environment.ContentRootPath)))
+                throw new InvalidOperationException($"Duplicate Inertia TypeScript output: '{path}'.");
+        }
     }
 
     private void Finish(bool written)

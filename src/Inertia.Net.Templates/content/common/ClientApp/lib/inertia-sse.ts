@@ -42,7 +42,7 @@ export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_0
   const setConnected = (value: boolean) => {
     if (connected === value) return
     connected = value
-    listeners.forEach(listener => listener(value))
+    listeners.forEach((listener) => listener(value))
   }
 
   const connection: SseConnection = {
@@ -124,7 +124,7 @@ export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_0
       for (const key of channels) {
         const sub = subscriptions.get(key)
         if (!sub || refused.includes(key)) continue
-        if (sub.joined && !connected && !resumed) sub.recovery?.forEach(recover => recover())
+        if (sub.joined && !connected && !resumed) sub.recovery?.forEach((recover) => recover())
         sub.joined = true
       }
       // Reported after the first connect too: Inertia refreshes live props on a reconnect only after it has seen one connect.
@@ -226,7 +226,9 @@ export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_0
     onStatusChange(callback) {
       const listener = (value: boolean) => callback(value)
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
   }
 

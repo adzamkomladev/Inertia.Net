@@ -322,6 +322,22 @@ public sealed class DeveloperExperienceTests : IDisposable
     }
 
     [Fact]
+    public async Task Scoped_routes_cannot_overwrite_another_mounts_declarations()
+    {
+        var harness = new Harness(o => o.TypeScript.RouteFile("admin/routes.ts", _ => true),
+            configureServices: services => services.AddInertia("admin", o => o.TypeScript.OutputPath = "./admin/routes.ts"),
+            contentRoot: _root.Path, environment: "Development");
+        var writers = harness.Services.GetServices<IHostedService>().OfType<InertiaTypeScriptWriter>().ToArray();
+        Assert.Equal(2, writers.Length);
+        foreach (var writer in writers)
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => writer.StartAsync(TestContext.Current.CancellationToken));
+            Assert.Contains("Duplicate Inertia TypeScript output", error.Message, StringComparison.Ordinal);
+        }
+        Assert.False(File.Exists(Path.Combine(_root.Path, "admin/routes.ts")));
+    }
+
+    [Fact]
     public async Task Strict_generation_fails_on_current_output_with_unknown_types_and_detects_collisions()
     {
         var harness = new Harness(o =>

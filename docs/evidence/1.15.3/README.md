@@ -51,3 +51,26 @@ dotnet "$b" --perf-store pg "$POSTGRES_URL" reads
 | PostgreSQL SSR refresh | 6.71 / 8.60 | 3.46 / 5.72 |
 
 These are store calls. The initial lookup on a hit already takes one trip. Combined reads can do extra work on every hit. Compare hit-heavy and miss-heavy pages separately before enabling `Ssr.Cache.CombineReads`. It remains off by default.
+
+## PostgreSQL Live with a local cache
+
+Each instance had a local transport and `AddInertiaLocalCache()` on the same PostgreSQL 18 backplane. A publisher sent 40 numbered events, alternating 64 KiB values with small inline updates. PostgreSQL statement logs counted `SELECT body` queries for the 20 stored events.
+
+| Instances | 1.15.2 queries | 1.15.3 queries |
+|---:|---:|---:|
+| 1 | 40 | 20 |
+| 2 | 80 | 40 |
+| 8 | 320 | 160 |
+
+Each instance received the 40 events in order, including their values. A separate rolled-back publish produced no delivery. The instances were independent service providers in one process. This measures database work; browser fan-out and network throughput were outside the test.
+
+## Offline writes
+
+Chromium, Firefox and WebKit ran the built workspace module against a loopback HTTP fixture with 100 queued edits and 20 remaining permits. Counts exclude the initial snapshot downloads. Each accepted write made three requests (session, write, refresh). A refused write made two.
+
+| `respectPartitionRetryAfter` | First pass requests | Successful writes | Refusals | Untouched edits |
+|---|---:|---:|---:|---:|
+| Off | 220 | 20 | 80 | 0 |
+| On | 62 | 20 | 1 | 79 |
+
+All three browsers produced the same counts. With sharing enabled, a second view, another tab and a dedicated worker made no additional sync requests during the pause. After advancing the client clock past the 60-second deadline, the original workspace retried all 80 pending edits with their original operation IDs and preconditions. Production results depend on the remaining allowance and the number of already in-flight requests.

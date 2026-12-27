@@ -28,7 +28,7 @@ export function signalr({ url = '/inertia-live', idleTimeout, configure, onConne
   let connection: HubConnection | null = null
   let starting: Promise<void> | null = null
   const listeners = new Set<(connected: boolean) => void>()
-  const status = (value: boolean) => listeners.forEach(listener => listener(value))
+  const status = (value: boolean) => listeners.forEach((listener) => listener(value))
   let restartAttempt = 0
   let generation = 0
   let restartTimer: ReturnType<typeof setTimeout> | undefined
@@ -43,7 +43,7 @@ export function signalr({ url = '/inertia-live', idleTimeout, configure, onConne
     try {
       if (!(await connection!.invoke<boolean>('Subscribe', channel.type, channel.name))) return warn(key)
       if (current !== generation || subscriptions.get(key) !== subscription) return
-      if (subscription.joined !== undefined && subscription.joined !== current) subscription.recovery?.forEach(recover => recover())
+      if (subscription.joined !== undefined && subscription.joined !== current) subscription.recovery?.forEach((recover) => recover())
       subscription.joined = current
     } catch (error) {
       warn(key, error)
@@ -51,7 +51,12 @@ export function signalr({ url = '/inertia-live', idleTimeout, configure, onConne
   }
 
   // Group memberships belong to a connection id, so every reconnect has to join every channel again.
-  const joinAll = () => Promise.all([...subscriptions].map(([key, subscription]) => join(key, subscription)))
+  const joinAll = async () => {
+    const current = generation
+    await Promise.all([...subscriptions].map(([key, subscription]) => join(key, subscription)))
+    // A disconnect while waiting for a channel invalidates the entire connection's status.
+    if (current === generation && isConnected()) status(true)
+  }
 
   const scheduleRestart = () => {
     clearTimeout(restartTimer)
@@ -73,10 +78,7 @@ export function signalr({ url = '/inertia-live', idleTimeout, configure, onConne
           generation++
           status(false)
         })
-        connection.onreconnected(async () => {
-          await joinAll()
-          status(true)
-        })
+        connection.onreconnected(joinAll)
         connection.onclose(() => {
           // Automatic reconnects gave up, or the connection was stopped: start again while any channel is in use.
           starting = null
@@ -89,9 +91,8 @@ export function signalr({ url = '/inertia-live', idleTimeout, configure, onConne
 
       await connection.start()
       restartAttempt = 0
-      await joinAll()
       // Reported after the first start too: Inertia refreshes live props on a reconnect only after it has seen one connect.
-      status(true)
+      await joinAll()
     })().catch((error) => {
       starting = null
       console.warn('Inertia could not connect to the live hub.', error)
@@ -137,7 +138,9 @@ export function signalr({ url = '/inertia-live', idleTimeout, configure, onConne
     onStatusChange(callback) {
       const listener = (value: boolean) => callback(value)
       listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+      }
     },
   }
 
