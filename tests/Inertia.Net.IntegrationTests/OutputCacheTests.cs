@@ -144,6 +144,12 @@ public sealed class OutputCacheTests
         app.UseInertia();
         app.UseOutputCache();
         app.MapGet("/plain", () => Inertia.Render("About"));
+        app.MapGet("/personal", () => Render("Account")).CacheInertiaOutput().WithInertiaNoStore();
+        app.MapGroup("/sensitive").WithInertiaNoStore().MapGet("/user", (HttpContext http) =>
+        {
+            http.Response.Headers.CacheControl = "private, no-transform";
+            return Render("User");
+        }).CacheCompressedInertiaOutput();
         app.MapGet("/own", (HttpContext c) => { c.Response.Headers.CacheControl = "public, max-age=60"; return Inertia.Render("About"); });
         app.MapGet("/cached", () => Inertia.Render("About")).CacheInertiaOutput(TimeSpan.FromMinutes(1));
         app.MapGet("/language", (HttpContext http) =>
@@ -169,6 +175,15 @@ public sealed class OutputCacheTests
         }
 
         Assert.Equal("no-cache, private", (await Visit("/plain")).CacheControl);
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Equal(("no-store", false), await Visit("/personal"));
+            var (control, hit) = await Visit("/sensitive/user");
+            Assert.False(hit);
+            Assert.Contains("no-store", control, StringComparison.Ordinal);
+            Assert.Contains("private", control, StringComparison.Ordinal);
+            Assert.Contains("no-transform", control, StringComparison.Ordinal);
+        }
         Assert.Equal("public, max-age=60", (await Visit("/own")).CacheControl);
         Assert.Equal((null, false), await Visit("/cached"));
         Assert.Equal((null, true), await Visit("/cached"));

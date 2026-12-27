@@ -70,8 +70,9 @@ public sealed class MinimalApiHost : IConformanceHost
             ["c"] = Defer(() => "c", "other"),
         }));
 
-        app.MapMethods("/form", Mutations, (HttpContext context, [FromBody] FormInput input) =>
+        app.MapMethods("/form", Mutations, (HttpContext context, [FromBody] FormInput input, ConformanceCounters counters) =>
         {
+            counters.Submit();
             context.Inertia().Flash("success", $"Saved {input.Name}");
             return Results.Redirect("/page");
         }).WithInertiaValidation();

@@ -5,6 +5,44 @@ namespace Inertia.Net.Testing.Tests;
 public class ClientTests
 {
     [Fact]
+    public async Task Strict_reload_combines_reset_and_only_and_keeps_except_separate()
+    {
+        await using var server = await FakeServer.StartAsync();
+        var page = await (await server.Client.InertiaGetAsync("/users?page=2")).GetInertiaPageAsync();
+        var result = await page.AssertReloadAsync(server.Client, only: ["stats", "title"], reset: ["users"], except: ["title"]);
+        var headers = server.Requests[^1].Headers;
+        Assert.Equal("v1", headers["X-Inertia-Version"]);
+        Assert.Equal("stats,title,users", headers["X-Inertia-Partial-Data"]);
+        Assert.Equal("users", headers["X-Inertia-Reset"]);
+        Assert.Equal("title", headers["X-Inertia-Partial-Except"]);
+        Assert.True(result.HasProp("stats"));
+        Assert.True(result.HasProp("users"));
+        Assert.False(result.HasProp("title"));
+    }
+
+    [Theory]
+    [InlineData(200, "true", "Login", "/users", "v1", "component")]
+    [InlineData(200, "true", "Users", "/login", "v1", "url")]
+    [InlineData(200, "true", "Users", "/users", "v2", "version")]
+    [InlineData(200, "false", "Users", "/users", "v1", "X-Inertia")]
+    [InlineData(302, "true", "Users", "/users", "v1", "302")]
+    [InlineData(409, "true", "Users", "/users", "v1", "409")]
+    public async Task Strict_reload_rejects_a_different_page_with_the_same_props(int status, string header, string component,
+        string url, string version, string reason)
+    {
+        await using var server = await FakeServer.StartAsync(http =>
+        {
+            http.Response.StatusCode = status;
+            http.Response.Headers["X-Inertia"] = header;
+            return http.Response.WriteAsync($$"""{"component":"{{component}}","props":{"stats":1},"url":"{{url}}","version":"{{version}}"}""");
+        });
+        using var original = ParsingTests.JsonResponse("""{"component":"Users","props":{"stats":1},"url":"/users","version":"v1"}""");
+        var page = await original.GetInertiaPageAsync();
+        var error = await Assert.ThrowsAsync<InertiaAssertionException>(() => page.AssertReloadAsync(server.Client, ["stats"]));
+        Assert.Contains(reason, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Query_reload_sends_fresh_content()
     {
         await using var server = await FakeServer.StartAsync();

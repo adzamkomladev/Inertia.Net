@@ -15,7 +15,7 @@ public sealed class InertiaAntiforgeryOptions
 
     /// <summary>
     /// When the token cookie is marked <c>Secure</c>. Default <see cref="CookieSecurePolicy.SameAsRequest"/>; use
-    /// <see cref="CookieSecurePolicy.Always"/> behind a TLS-terminating proxy that does not forward the scheme.
+    /// <see cref="CookieSecurePolicy.Always"/> for HTTPS-only deployments with trusted scheme forwarding.
     /// </summary>
     public CookieSecurePolicy SecurePolicy { get; set; } = CookieSecurePolicy.SameAsRequest;
 
@@ -48,10 +48,9 @@ public enum XsrfCookieRefresh
 
     /// <summary>
     /// Only when the request has no token cookie, or its token no longer validates (for example after sign-in or sign-out, or a new
-    /// antiforgery cookie). Antiforgery marks every response it issues a token on with <c>Cache-Control: no-cache, no-store</c>, which
-    /// also keeps such pages out of the browser's back/forward cache; responses that keep the token get
-    /// <see cref="InertiaOptions.DefaultCacheControl"/>. Each page load validates the token instead of issuing one, which costs about the
-    /// same; the gain is in the response, not in CPU.
+    /// antiforgery cookie). Issuing a token adds <c>Cache-Control: no-cache, no-store</c>. Eligible page loads can reuse
+    /// a successful validation for the same identity and token pair for one minute (up to 4,096 pairs).
+    /// Unsafe requests covered by this middleware always undergo validation.
     /// </summary>
     Lazy,
 }

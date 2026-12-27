@@ -1,10 +1,10 @@
 # Inertia.Net.Mvc
 
-MVC integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.2 on .NET 10 and .NET 11 with Inertia.js 3.12.0. Install it next to `Inertia.Net`:
+MVC integration for [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.3 on .NET 10 and .NET 11 with Inertia.js 3.12.0. Install it next to `Inertia.Net`:
 
 ```sh
-dotnet add package Inertia.Net --version 1.15.2
-dotnet add package Inertia.Net.Mvc --version 1.15.2
+dotnet add package Inertia.Net --version 1.15.3
+dotnet add package Inertia.Net.Mvc --version 1.15.3
 ```
 
 ```csharp
@@ -18,6 +18,8 @@ app.UseInertia();
 app.UseInertiaAntiforgery();   // CSRF: XSRF-TOKEN cookie, 419 for mutations without a valid token
 app.MapControllers();
 ```
+
+Mark a POST action with `[InertiaPrecognitive]` from `Inertia.Net.Mvc` to accept validation previews. Binding and validation run before the filter returns 204 or 422. Put writes in the action. Use `[InertiaNoStore]` on sensitive actions or controllers to bypass Inertia output caching.
 
 ```csharp
 public sealed class UsersController : Controller

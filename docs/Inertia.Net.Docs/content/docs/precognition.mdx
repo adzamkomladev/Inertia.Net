@@ -43,7 +43,18 @@ public sealed class LoginForm
 }
 ```
 
-Import `System.ComponentModel.DataAnnotations`. `.WithInertiaPrecognition()` replaces `.WithInertiaValidation()`. Do not use both. `.WithInertiaPrecognition()` also handles normal validation redirects. Filters added after it do not run on precognitive requests. A precognitive request is a validation request that carries `Precognition: true`. FastEndpoints enables Precognition through `c.ConfigureInertia()`. MVC does not support Precognition.
+Import `System.ComponentModel.DataAnnotations`. `.WithInertiaPrecognition()` replaces `.WithInertiaValidation()`. Do not use both. `.WithInertiaPrecognition()` also handles normal validation redirects. Filters added after it do not run on precognitive requests. A precognitive request is a validation request that carries `Precognition: true`. FastEndpoints enables Precognition through `c.ConfigureInertia()`.
+
+## MVC actions
+
+Register `AddInertiaMvc()` and import `Inertia.Net.Mvc`. Mark each action that can safely preview a form:
+
+```csharp
+[HttpPost("/login"), InertiaPrecognitive]
+public IActionResult Login([FromBody] LoginForm input) => SignInUser(input);
+```
+
+Keep authorization and antiforgery enabled. Binding and validation still run, so keep writes in the action. The filter returns 204 or 422 before the action and before the automatic invalid-model response from `[ApiController]`. Unmarked actions can execute even with a `Precognition` header. Check endpoint metadata as well as the header for rate limits. See the [Vue example](https://github.com/adzamkomladev/Inertia.Net/blob/main/samples/Mvc.Vue/LoginDemo.cs).
 
 ## Client setup
 

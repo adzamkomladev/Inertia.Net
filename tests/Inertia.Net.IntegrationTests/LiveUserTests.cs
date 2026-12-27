@@ -28,12 +28,17 @@ public sealed class LiveUserTests
     private sealed class TokenHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
+        private static readonly DateTimeOffset Expires = DateTimeOffset.UtcNow.AddHours(1);
+
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
             if (!AuthenticationHeaderValue.TryParse(Request.Headers.Authorization, out var header) || header.Parameter is not { } token) return Task.FromResult(AuthenticateResult.NoResult());
             var parts = token.Split('.');
             var identity = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, parts[0]), .. parts.Skip(1).Select(c => new Claim("channel", c))], Scheme.Name);
-            return Task.FromResult(AuthenticateResult.Success(new(new ClaimsPrincipal(identity), new() { ExpiresUtc = DateTimeOffset.UtcNow.AddHours(1) }, Scheme.Name)));
+            // Expiry belongs to the token. A delayed poll carrying the original token must be older than
+            // the refreshed sign-in, even if the poll reaches authentication after the refresh request.
+            var expires = token == "alice.orders.room" ? Expires.AddMinutes(-5) : Expires;
+            return Task.FromResult(AuthenticateResult.Success(new(new ClaimsPrincipal(identity), new() { ExpiresUtc = expires }, Scheme.Name)));
         }
     }
 

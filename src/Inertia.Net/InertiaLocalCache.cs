@@ -225,7 +225,9 @@ internal sealed class InertiaLocalCache : IHostedService, IAsyncDisposable, IDis
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         if (_backplane is not null && _subscription is null)
-            _subscription = await _backplane.SubscribeAsync(ReceiveAsync, Clear, cancellationToken);
+            _subscription = _backplane is ICacheInvalidationSource source
+                ? await source.SubscribeCacheAsync(ReceiveAsync, Clear, cancellationToken)
+                : await _backplane.SubscribeAsync(ReceiveAsync, Clear, cancellationToken);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => DisposeAsync().AsTask();

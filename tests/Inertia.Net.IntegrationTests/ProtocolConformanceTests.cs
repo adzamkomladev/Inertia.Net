@@ -81,9 +81,18 @@ public abstract class ProtocolConformanceTests<THost>
             await using var app = await StartAsync(new ConformanceSetup
             {
                 EnvironmentName = "Development",
-                Inertia = o => o.TypeScript.RoutesOutputPath = path,
+                Inertia = o =>
+                {
+                    o.TypeScript.RoutesOutputPath = path;
+                    o.TypeScript.RouteFile(path + ".subset", name => name == "typed.data");
+                },
             });
             var routes = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
+            var subset = await File.ReadAllTextAsync(path + ".subset", TestContext.Current.CancellationToken);
+            Assert.Contains("TypedData", subset, StringComparison.Ordinal);
+            Assert.DoesNotContain("TypedStoreInput", subset, StringComparison.Ordinal);
+            Assert.DoesNotContain("typed.store", subset, StringComparison.Ordinal);
+            Assert.Equal(1, Regex.Count(subset, @"^const r\d+ = ", RegexOptions.Multiline));
             Assert.Contains("definition: { methods: ['get'] as const, url: '/typed/{id}' }", routes, StringComparison.Ordinal);
             Assert.Contains("args: { id: number } | [id: number] | number", routes, StringComparison.Ordinal);
             Assert.Contains("typed: {\n    data: r", routes.ReplaceLineEndings("\n"), StringComparison.Ordinal);

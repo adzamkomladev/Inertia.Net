@@ -296,7 +296,18 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
     public ValueTask<FencedPropRead> GetFencedAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken) =>
         ReadManyAsync(keys, fenced: true, cancellationToken);
 
-    private async ValueTask<FencedPropRead> ReadManyAsync(InertiaCacheKey[] keys, bool fenced, CancellationToken cancellationToken)
+    public ValueTask<FencedPropRead> ReadLimitedAsync(InertiaCacheKey[] keys, int[] limits, CancellationToken token) =>
+        ReadManyAsync(keys, true, token, limits);
+
+    private static bool Exceeds(RedisValue item, int limit)
+    {
+        if (item.IsNull) return false;
+        var stored = ((ReadOnlyMemory<byte>)item).Span;
+        return stored.Length != 0 && (stored[0] == Raw ? stored.Length - 1 > limit :
+            stored[0] == Brotli && stored.Length >= 5 && BinaryPrimitives.ReadInt32LittleEndian(stored[1..]) > limit);
+    }
+
+    private async ValueTask<FencedPropRead> ReadManyAsync(InertiaCacheKey[] keys, bool fenced, CancellationToken cancellationToken, int[]? limits = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var database = Database;
@@ -307,12 +318,13 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
             var names = new RedisKey[keys.Length + offset];
             if (fenced) names[0] = _propFence;
             for (var i = 0; i < keys.Length; i++) names[i + offset] = Name(keys[i]);
-            try
+            if (await MultiGetAsync(names) is { } stored)
             {
-                var stored = await database.StringGetAsync(names);
                 for (var i = 0; i < keys.Length; i++)
                 {
                     var item = stored[i + offset];
+                    // This key may be valid for another reader. Never drop it for a recipe-specific limit.
+                    if (limits is not null && Exceeds(item, limits[i])) continue;
                     if (DecodeMemory(keys[i].Kind, item) is { } value) values[i] = value;
                     else if (!item.IsNull) DropUnreadable(keys[i], (byte[])item!);
                 }
@@ -320,18 +332,9 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
                 // Only a miss needs the fence: a page of hits allocates no string for it.
                 return new(values, fenced && Array.IndexOf(values, null) >= 0 ? PropGeneration(stored[0]) : null);
             }
-            catch (RedisServerException ex) when (ex.Message.StartsWith("NOPERM", StringComparison.Ordinal)
-                || ex.Message.StartsWith("ERR unknown command", StringComparison.Ordinal))
-            {
-                _mgetDenied = true;
-            }
-            catch (RedisCommandException)
-            {
-                _mgetDenied = true; // the client's CommandMap disables MGET: it never reaches the server
-            }
         }
 
-        if (keys.Length == 1)
+        if (keys.Length == 1 && limits is null)
         {
             var one = await GetAsync(keys[0], cancellationToken);
             values[0] = one is null ? (ReadOnlyMemory<byte>?)null : one;
@@ -348,6 +351,11 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
             try
             {
                 var stored = await reads[i];
+                if (limits is not null && Exceeds(stored, limits[i]))
+                {
+                    succeeded++;
+                    continue;
+                }
                 if (DecodeMemory(keys[i].Kind, stored) is { } value) values[i] = value;
                 else if (!stored.IsNull) DropUnreadable(keys[i], (byte[])stored!);
                 succeeded++;
@@ -372,6 +380,18 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
             if (HasHashTag(_options.KeyPrefix)) return (_sharesSlots = true).Value;
             if (!_connection.IsConnected) return false;
             return (_sharesSlots = !_connection.GetServers().Any(server => server.ServerType == ServerType.Cluster)).Value;
+        }
+    }
+
+    private async ValueTask<RedisValue[]?> MultiGetAsync(RedisKey[] keys)
+    {
+        try { return await Database.StringGetAsync(keys); }
+        catch (Exception ex) when (ex is RedisCommandException || ex is RedisServerException
+            && (ex.Message.StartsWith("NOPERM", StringComparison.Ordinal) || ex.Message.StartsWith("ERR unknown command", StringComparison.Ordinal)))
+        {
+            // Either the client's CommandMap or the server disallows MGET. Use individual reads from now on.
+            _mgetDenied = true;
+            return null;
         }
     }
 

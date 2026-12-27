@@ -9,6 +9,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Inertia.Net;
 
+// Backplanes with indirect payloads can omit unrelated fetches for the cache-only subscription.
+internal interface ICacheInvalidationSource
+{
+    ValueTask<IAsyncDisposable> SubscribeCacheAsync(Func<ReadOnlyMemory<byte>, ValueTask> deliver, Action missed, CancellationToken token);
+}
+
 /// <summary>
 /// Carries live messages between processes (app instances and workers), so a publish reaches every client whichever instance it is
 /// connected to. Implemented by <c>Inertia.Net.Redis</c> (<c>AddRedisBackplane()</c>) and <c>Inertia.Net.Postgres</c>

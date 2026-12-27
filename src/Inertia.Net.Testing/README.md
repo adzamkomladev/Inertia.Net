@@ -3,7 +3,7 @@
 Test helpers for [Inertia.Net](https://inertia-dotnet.temtem.dev/): Laravel-style fluent assertions over Inertia responses, for any test framework. It parses JSON responses and the first-visit HTML `<script data-page>`, and throws `InertiaAssertionException` when an assertion fails.
 
 ```sh
-dotnet add package Inertia.Net.Testing --version 1.15.2
+dotnet add package Inertia.Net.Testing --version 1.15.3
 ```
 
 ```csharp
@@ -21,6 +21,8 @@ await response.AssertInertiaAsync(page => page
 var page = await response.GetInertiaPageAsync();
 var deferred = await page.LoadDeferredPropsAsync(client, "sidebar");
 var only = await page.ReloadOnlyAsync(client, "users");
+// Disable automatic redirects on the client to catch a redirect to sign-in.
+var samePage = await page.AssertReloadAsync(client, only: ["users"], reset: ["orders"], except: ["audit"]);
 ```
 
 Optional file checks use `new AssertableInertia(page, options)`: set `InertiaTestingOptions.EnsurePagesExist = true` and add

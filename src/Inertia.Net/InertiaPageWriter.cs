@@ -220,6 +220,7 @@ internal sealed partial class InertiaPageWriter : IDisposable
         var partial = request.IsInertia && string.Equals(request.PartialComponent, component, StringComparison.Ordinal);
         var buffer = new PooledBufferWriter(hints?.Capacity(partial) ?? MinPageCapacity, deferOversized: true);
         var pooledEntries = EntryLists.Get();
+        List<PropEntry>? unpacked = null;
         var propsWriter = _propsWriters.Get();
         try
         {
@@ -236,7 +237,10 @@ internal sealed partial class InertiaPageWriter : IDisposable
                 out var sharedCount, out var hasDotKey, out var defaultShares);
             if (hasDotKey)
             {
-                entries = UnpackDotProps(entries);
+                // Keep the original list for shared-key metadata, including when unpacking fails.
+                unpacked = EntryLists.Get();
+                UnpackDotProps(entries, unpacked);
+                entries = unpacked;
             }
 
             // A component runs the planning walk until a render shows it has no Parallel() props and no cached props on a store that
@@ -335,6 +339,7 @@ internal sealed partial class InertiaPageWriter : IDisposable
         {
             _propsWriters.Return(propsWriter);
             EntryLists.Return(pooledEntries);
+            if (unpacked is not null) EntryLists.Return(unpacked);
         }
     }
 
@@ -930,9 +935,8 @@ internal sealed partial class InertiaPageWriter : IDisposable
     }
 
     // Top-level "a.b.c" keys become nested objects (Laravel unpackDotProps). Nested dictionaries are copied, never mutated.
-    private static List<PropEntry> UnpackDotProps(List<PropEntry> entries)
+    private static void UnpackDotProps(List<PropEntry> entries, List<PropEntry> result)
     {
-        var result = new List<PropEntry>(entries.Count);
         // Small pages scan the list (no dictionary per render); a later duplicate key wins either way.
         var positions = entries.Count > LinearScanLimit ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
         foreach (var entry in entries)
@@ -977,8 +981,6 @@ internal sealed partial class InertiaPageWriter : IDisposable
             result[position] = new PropEntry(root, top, typeof(object));
             Assign(top, entry.Key, dot + 1, DotValue(entry), owned);
         }
-
-        return result;
 
         static int Find(List<PropEntry> list, ReadOnlySpan<char> key)
         {

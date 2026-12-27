@@ -47,7 +47,7 @@ Node 26 and `redis-server` on PATH. Use the same Redis build throughout.
 
 ```sh
 export DOTNET_ROOT=/root/.dotnet
-export PATH="$DOTNET_ROOT:/root/.local/share/vite-plus/js_runtime/node/26.15.0/bin:$PATH"
+export PATH="$DOTNET_ROOT:/root/.local/share/vite-plus/js_runtime/node/26.15.1/bin:$PATH"
 for v in 1.13.8 1.14.0; do
     dotnet publish -c Release -p:AdapterVersion="$v" -o "out/$v" || exit 1
 done

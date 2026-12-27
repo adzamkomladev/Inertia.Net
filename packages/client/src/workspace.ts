@@ -12,6 +12,8 @@ export type SavedRecord = {
 export type WorkspaceOptions = {
   base: string; partition: string; view: string; writable?: boolean; maxAge?: number
   registration?: ServiceWorkerRegistration
+  /** Share the built-in sync write limit with other views, tabs and workers for this login. */
+  respectPartitionRetryAfter?: boolean
 }
 type Entry = Pick<SavedRecord, 'key' | 'revision' | 'saved'> & { draft: boolean; work: boolean }
 type Index = { entries: Entry[]; retired?: boolean }
@@ -32,6 +34,13 @@ export async function openWorkspace(options: WorkspaceOptions) {
   const name = JSON.stringify(['inertia', scoped(base, ''), view, partition])
   const db = await database()
   const indexKey = [name]
+  const limitKey = ['sync-partition', scoped(base, ''), partition]
+  // The built-in limiter uses a minute. Ignore stale clocks and malformed deadlines.
+  function deadline(value: unknown) {
+    const now = Date.now()
+    return typeof value === 'number' && value > now && value <= now + day ? value : 0
+  }
+  const cooldown = () => db.transaction(limitKey, false, deadline)
   // Move a legacy collection and retire its old key in one commit, even with an older tab open.
   try {
     await db.transaction(name, true, (value, store) => {
@@ -138,13 +147,18 @@ export async function openWorkspace(options: WorkspaceOptions) {
     if (row.schema !== 1 || Date.now() - command.created > 7 * day || [409, 412, 422].includes(command.status!)) return
     if ((!manual && !retryable(command)) ||
         (command.retry > Date.now() && (!manual || command.status === 429))) return
+    if (options.respectPartitionRetryAfter && await cooldown()) return
     let response: Response | undefined
     let status = 0
     try {
       const auth = await session(base, partition)
       // Another tab can discard the command or retire the workspace during the session request.
-      const current = await transaction(false, index => index.entries.find(item => item.key === row.key))
-      if (current?.revision !== row.revision || Date.now() - command.created > 7 * day) return
+      const current = await transaction(false, (index, store) => {
+        const valid = index.entries.some(item => item.key === row.key && item.revision === row.revision)
+        const limit = options.respectPartitionRetryAfter ? store.get(limitKey) : undefined
+        return { valid, limit }
+      })
+      if (!current.valid || deadline(current.limit?.result) || Date.now() - command.created > 7 * day) return
       response = await network(base, url(row.key), {
         method: 'PUT', body: JSON.stringify({ schema: 1, data: row.draft }),
         headers: { ...headers(auth), 'X-Operation-Id': command.id, 'If-Match': command.base },
@@ -159,7 +173,13 @@ export async function openWorkspace(options: WorkspaceOptions) {
       saved = await replace(row.key, row.revision, { ...row, draft: undefined, draftTag: undefined, pending: undefined, refreshPending: true })
     } else {
       const after = response?.headers.get('retry-after')
-      const delay = after ? (Number(after) * 1000 || Date.parse(after) - Date.now()) : 0
+      const delay = !after ? 0 : /^\d+$/.test(after) ? Number(after) * 1000
+        : Date.parse(after) - (Date.parse(response!.headers.get('date') ?? '') || Date.now())
+      if (options.respectPartitionRetryAfter && status === 429 && response?.headers.get('X-Pwa-Limit') === 'sync-partition'
+          && delay > 0 && delay <= day) {
+        const until = Date.now() + delay
+        await db.transaction(limitKey, true, (value, store) => store.put(Math.max(deadline(value), until), limitKey))
+      }
       command.status = status
       command.attempts++
       command.retry = Date.now() + Math.max(delay || 0, Math.min(300000, 1000 * 2 ** command.attempts) * (1 + Math.random()))
@@ -188,7 +208,8 @@ export async function openWorkspace(options: WorkspaceOptions) {
     async nextRetry() {
       const times = (await jobs()).flatMap(row => writable && row.schema === 1 && row.pending && retryable(row.pending)
         ? [row.pending.retry] : [])
-      return times.length ? Math.min(...times) : undefined
+      if (!times.length) return undefined
+      return Math.max(Math.min(...times), options.respectPartitionRetryAfter ? await cooldown() : 0)
     },
     saveDraft: (row: SavedRecord, data: Fields) => edit(row, data, false),
     enqueue: (row: SavedRecord, data: Fields) => edit(row, data, true),

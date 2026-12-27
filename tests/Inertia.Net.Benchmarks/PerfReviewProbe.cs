@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
@@ -17,6 +18,13 @@ using Microsoft.Extensions.Primitives;
 
 namespace Inertia.Net.Benchmarks;
 
+internal sealed record ValidationForm(ValidationItem[] Items);
+internal sealed record ValidationItem(string Email);
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSerializable(typeof(ValidationForm))]
+internal sealed partial class ValidationJson : JsonSerializerContext;
+
 /// <summary>
 /// Reproducers for the December 2026 performance review (docs/performance-review-main-2026-12-04.md). Each mode runs unchanged on
 /// main and on a candidate. `blocks` = 0 runs setup and warm-up only, so `perf stat` deltas between 0 and N blocks isolate the loop.
@@ -30,6 +38,7 @@ internal static class PerfReviewProbe
             case ["vite", var mode, var blocks]: Vite(mode, int.Parse(blocks)); break;
             case ["page", var sequence, var blocks]: await PageAsync(sequence, int.Parse(blocks)); break;
             case ["pagebytes"]: await PageBytesAsync(); break;
+            case ["validation", var blocks]: Validation(int.Parse(blocks)); break;
             case ["kestrel", var clients, var seconds, var pattern]: await KestrelAsync(int.Parse(clients), int.Parse(seconds), pattern); break;
             case ["vary", var shape, var blocks]: Vary(shape, int.Parse(blocks)); break;
             case ["output-vary", var blocks]: OutputVary(int.Parse(blocks)); break;
@@ -42,6 +51,22 @@ internal static class PerfReviewProbe
     }
 
     private static string Sha(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes))[..16];
+
+    private static void Validation(int blocks)
+    {
+        var schema = ValidationJson.Default.ValidationForm;
+        foreach (var count in new[] { 0, 1, 20, 100 })
+        foreach (var filtered in new[] { false, true })
+        {
+            var errors = Enumerable.Range(0, count).ToDictionary(i => $"Items[{i}].Email", _ => new[] { "invalid" });
+            var context = new DefaultHttpContext();
+            context.Request.Headers[InertiaPrecognition.Header] = "true";
+            if (filtered) context.Request.Headers[InertiaPrecognition.ValidateOnlyHeader] = "items.0.email";
+            void Build() => GC.KeepAlive(InertiaPrecognition.Result(context, errors, JsonNamingPolicy.CamelCase, schema));
+            for (var i = 0; i < 1000; i++) Build();
+            for (var i = 0; i < blocks; i++) Block($"validation/{count}/{filtered}", count >= 20 ? 2000 : 20000, Build);
+        }
+    }
 
     private static void Report(string name, int calls, long allocated, TimeSpan elapsed, TimeSpan cpu) =>
         Console.WriteLine($"{name}: {allocated / (double)calls:F1} B/call; elapsed {elapsed.TotalMicroseconds / calls:F3} us/call; cpu {cpu.TotalMicroseconds / calls:F3} us/call");

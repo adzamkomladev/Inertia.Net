@@ -319,6 +319,14 @@ public enum SsrMode : byte // a byte keeps InertiaResult and InertiaRootViewCont
 /// <summary>Server-side rendering settings. Read once at startup; changes after the app starts are ignored.</summary>
 public sealed class SsrOptions
 {
+    /// <summary>Require HTTPS for non-loopback URLs, reject URL credentials, queries and fragments,
+    /// and require a restricted environment, readiness output and an absolute executable for managed Node.</summary>
+    public bool StrictConfiguration { get; set; }
+
+    /// <summary>Suppress render failure details, child output and process arguments in adapter logs.
+    /// Application callbacks, embedded engine logs and thrown exceptions need their own policy.</summary>
+    public bool ReduceLogDetails { get; set; }
+
     /// <summary>Anonymous app-relative page rendered once per new embedded worker or managed instance. Null disables worker warmup. No HTML is cached.</summary>
     public string? WorkerWarmupPath { get; set; }
 
@@ -484,6 +492,12 @@ public sealed class SsrCircuitBreakerOptions
 /// </summary>
 public sealed class SsrCacheOptions
 {
+    /// <summary>
+    /// On Redis and PostgreSQL, read the render and its invalidation generation together. Saves a round trip
+    /// on misses and refreshes at the cost of a larger hit query. Off by default. Pending read sharing takes precedence.
+    /// </summary>
+    public bool CombineReads { get; set; }
+
     /// <summary>A stable deployment or renderer build identifier. Set once at startup to isolate renders and public output across deployments.</summary>
     public string? RenderRevision { get; set; }
 
@@ -652,6 +666,9 @@ public sealed class InertiaStateOptions
     /// <summary>Remembers successful page GET URLs in a cookie for redirects when Referer is unavailable. Default false.</summary>
     public bool RememberPreviousUrl { get; set; }
 
+    /// <summary>Omit queries when reading or storing the plain previous-URL cookie. Requires <see cref="RememberPreviousUrl"/>.</summary>
+    public bool PreviousUrlPathOnly { get; set; }
+
     /// <summary>Also update the previous URL on same-component partial reloads. Default false; requires <see cref="RememberPreviousUrl"/>.</summary>
     public bool RememberPartialReloads { get; set; }
 
@@ -660,7 +677,7 @@ public sealed class InertiaStateOptions
 
     /// <summary>
     /// When state and previous-URL cookies are marked <c>Secure</c>. Default <see cref="CookieSecurePolicy.SameAsRequest"/>; use
-    /// <see cref="CookieSecurePolicy.Always"/> behind a TLS-terminating proxy that does not forward the scheme.
+    /// <see cref="CookieSecurePolicy.Always"/> for HTTPS-only deployments with trusted scheme forwarding.
     /// </summary>
     public CookieSecurePolicy CookieSecurePolicy { get; set; } = CookieSecurePolicy.SameAsRequest;
 

@@ -35,7 +35,7 @@ mixed burst 204. Its completed 1.13.8 baseline is excluded. We restarted
 all arms at two bursts/s. The round-three 1.13.8 pairs trial missed burst
 25 and was retried at the same rate from the last complete checkpoint.
 The runner does not emit a row for an aborted trial. To check the
-anonymized accepted archive with Node 26.15.0:
+anonymized accepted archive recorded with Node 26.15.0:
 
 ```sh
 mkdir -p out
@@ -49,7 +49,7 @@ From this directory on the Linux benchmark host:
 
 ```bash
 export DOTNET_ROOT=/root/.dotnet
-export PATH="$DOTNET_ROOT:/root/.local/share/vite-plus/js_runtime/node/26.15.0/bin:$PATH"
+export PATH="$DOTNET_ROOT:/root/.local/share/vite-plus/js_runtime/node/26.15.1/bin:$PATH"
 lock=/tmp/opencode/gap114.lock
 flock "$lock" bash build.sh
 flock "$lock" taskset -c 6-7 node run.mjs run smoke out/smoke.jsonl

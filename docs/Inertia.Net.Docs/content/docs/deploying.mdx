@@ -20,12 +20,22 @@ app.UseForwardedHeaders();               // first
 app.UseInertia();
 ```
 
-When the scheme cannot be forwarded, force the cookies to be secure:
+For an HTTPS-only site, first verify `Request.IsHttps` on direct and proxied requests. Forward the scheme only from trusted proxies. The framework antiforgery cookie requires HTTPS with this policy. Use the normal request-based settings for local HTTP development.
 
 ```csharp
 builder.Services.AddInertia(o => o.State.CookieSecurePolicy = CookieSecurePolicy.Always);
+builder.Services.AddAuthentication("Cookies").AddCookie("Cookies", o =>
+    o.Cookie.SecurePolicy = CookieSecurePolicy.Always);
+builder.Services.AddAntiforgery(o =>
+{
+    o.HeaderName = InertiaHeaders.XsrfToken;
+    o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+});
+// After UseInertia, authentication, authorization and any endpoint rate limiter:
 app.UseInertiaAntiforgery(o => o.SecurePolicy = CookieSecurePolicy.Always);
 ```
+
+Keep the sign-in, state, previous-URL and framework antiforgery cookies HttpOnly. JavaScript must be able to read `XSRF-TOKEN`. Previous URL tracking is off by default. When you need it, `o.State.PreviousUrlPathOnly = true` excludes queries from the plain cookie and ignores queries in older cookies.
 
 ## Multi-instance state
 
@@ -37,7 +47,7 @@ builder.Services.AddDataProtection()
     .SetApplicationName("MyApp");
 ```
 
-If you use the session store, sessions must be shared too, for example with Redis. The default cookie store only needs shared Data Protection keys.
+Restrict the directory to the app and configure key protection at rest when choosing explicit persistence. Keep the application name identical on the replicas and distinct across applications. Test a sign-in redirect across replicas and cookie deletion on logout. If you use the session store, sessions must be shared too, for example with Redis.
 
 Live props need a backplane on several instances, or the clients of one instance miss events published on another. See [Live props at scale](/docs/live-props-at-scale).
 
@@ -69,16 +79,21 @@ Over HTTPS, the middleware compresses only when you set `o.EnableForHttps = true
 Pages that are the same for every visitor can be cached whole. `CacheInertiaOutput()` keys entries on the Inertia request headers and never stores a visit with pending flash or errors, a page that flashes, or an HTML page with a CSP nonce:
 
 ```csharp
+builder.Services.AddAntiforgery(o => o.HeaderName = InertiaHeaders.XsrfToken);
 builder.Services.AddOutputCache();
+// After routing, cookie policy, optional session and Inertia error pages:
 app.UseInertia();
-app.UseInertiaAntiforgery(o => o.CookieRefresh = XsrfCookieRefresh.Lazy); // if used: before UseOutputCache
-app.UseAuthentication(); // if used: before UseOutputCache
+app.UseAuthentication();
 app.UseAuthorization();
+// app.UseRateLimiter(); // when configured
+app.UseInertiaAntiforgery(o => o.CookieRefresh = XsrfCookieRefresh.Lazy);
 app.UseOutputCache();   // after UseInertia and authentication
 app.MapGet("/pricing", () => Render("Pricing", pricing)).CacheInertiaOutput(TimeSpan.FromMinutes(5), "pricing");
 ```
 
-The output cache only stores anonymous GET and HEAD `200` responses without `Set-Cookie`. Put `UseOutputCache()` after `UseAuthentication()` and `UseAuthorization()`: before them, a signed-in visitor can be served the cached anonymous page. The Inertia policies never look up or store a response when any identity on `HttpContext.User` is authenticated, including a second scheme next to an anonymous primary identity, or a user authenticated by middleware that runs after the cache. With `UseInertiaAntiforgery()`, use `CookieRefresh = Lazy`, or every GET sets the XSRF cookie and nothing is stored. Call it before `UseOutputCache()`: a cache hit skips the middleware that comes after it, so a first-time visitor would get no XSRF token. Entries are also keyed on the server's asset version, so the full reload after a deploy gets fresh HTML.
+The output cache only stores anonymous GET and HEAD `200` responses without `Set-Cookie`. Authentication must run first: the token depends on the current identity. The policies check all identities present at lookup. A cache hit skips later middleware. On a miss, authentication downstream can still veto storage. With `UseInertiaAntiforgery()`, `Lazy` avoids setting a cookie when the pair is still valid. Running it before lookup gives a first-time visitor a token even on a hit. Entries also vary by the server's asset version.
+
+For a sensitive endpoint or group use `.WithInertiaNoStore()` or mark an MVC action or controller `[InertiaNoStore]`. The ordinary `no-cache, private` default allows private storage with revalidation. The convention forces `no-store` for rendered HTML and JSON and bypasses both Inertia output policies. Check inherited shared props too. Minimize shared identity fields, authorize loaders, scope prop cache keys, use `WithoutSsrCache()` to avoid retaining rendered fragments and clear encrypted history on logout in each tab.
 
 A prefetch and the visit after it share one entry, so a prefetched page renders once; use `CacheInertiaOutputPerPurpose()` instead if your handler renders a prefetch differently. Stored pages carry a weak `ETag`, so a client that revalidates its copy gets a `304` without the body.
 

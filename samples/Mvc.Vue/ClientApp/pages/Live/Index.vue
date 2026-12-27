@@ -32,7 +32,7 @@ watchEffect((onCleanup) => {
 
 // posts is a scroll prop, which cannot be Live(): reload it when PostCreated arrives, replacing the pages already loaded.
 let stopReload: (() => void) | undefined
-onMounted(() => (stopReload = liveReload(live, liveEvents.PostCreated, { only: ['posts'], reset: ['posts'] })))
+onMounted(() => (stopReload = liveReload(live, liveEvents.PostCreated, { only: ['posts'], reset: ['posts'], reloadOnReconnect: true, maxWait: 2000 })))
 onUnmounted(() => stopReload?.())
 
 const addPost = () => router.post(routes.live.posts.store().url, {}, { preserveScroll: true })

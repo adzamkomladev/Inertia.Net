@@ -9,6 +9,22 @@ Inertia.Net can write TypeScript declarations for typed page props, shared props
 
 To name a page's component once, see [Page records](/docs/page-records). To generate a typed `routes.ts` for your named endpoints, see [Typed routes](/docs/typed-routes).
 
+## Check contracts in CI
+
+`dotnet run -- --inertia-types --check --strict` exits with an error for missing or stale files and generation warnings, including missing JSON metadata and ambiguous route contracts. Check mode never rewrites files. Keep registering endpoints and serializer contexts, but guard application startup work:
+
+```csharp
+if (!InertiaTypeGeneration.IsActive) await SeedDatabaseAsync();
+```
+
+To emit a separate file for a subset of named routes, configure the default mount:
+
+```csharp
+o.TypeScript.RouteFile("Admin/routes.ts", name => name.StartsWith("admin.", StringComparison.Ordinal));
+```
+
+The predicate runs before endpoint contracts are collected. Use distinct output paths. Leave `RoutesOutputPath` unset if you only need selected routes. Code generation has no effect on server authorization.
+
 ## Configure generation
 
 ```csharp

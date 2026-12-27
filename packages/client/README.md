@@ -1,6 +1,6 @@
 # @inertia-dotnet/client
 
-Independently importable ESM helpers for Inertia.Net 1.15.2, React, Vue and Svelte. Use the same `@inertiajs/core` 3.12.x instance as your framework adapter. TypeScript declarations are included.
+Independently importable ESM helpers for Inertia.Net 1.15.3, React, Vue and Svelte. Use the same `@inertiajs/core` 3.12.x instance as your framework adapter. TypeScript declarations are included.
 
 ```sh
 npm install @inertia-dotnet/client
@@ -8,7 +8,11 @@ npm install @inertia-dotnet/client
 bun add @inertia-dotnet/client
 ```
 
-For a local release candidate, run `bash eng/test-client.sh` from the repository root and install the resulting `artifacts/inertia-dotnet-client-1.15.2.tgz` by path. Templates contain local sources and can run independently of npm publication.
+For a local release candidate, run `bash eng/test-client.sh` from the repository root and install the resulting `artifacts/inertia-dotnet-client-1.15.3.tgz` by path. Templates contain local sources and can run independently of npm publication.
+
+`liveReload` accepts `maxWait` in milliseconds to bound a continuous burst and `reloadOnReconnect: true` to refresh a feed after an unreplayed gap. Use `reset` for merge and scroll props and dispose the helper on unmount. If copying sources, update the helper and both transports together.
+
+`openWorkspace({ base, partition, view, writable: true, respectPartitionRetryAfter: true })` honors the built-in sync 429 across views of the same login. Enable it in the page and the worker. Rebuild the worker with a new revision.
 
 | Import from @inertia-dotnet/client | Use |
 |---|---|

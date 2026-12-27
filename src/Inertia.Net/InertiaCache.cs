@@ -269,9 +269,14 @@ internal sealed partial class InertiaCaching
     {
         var local = settings?.AllowLocal == false ? null : Local;
         var generation = Local?.Generation ?? 0;
-        if (_reads is not null) return await SharedReadAsync(key, tags, generation, local, settings, cancellationToken);
         ReadOnlyMemory<byte>? value;
-        if (key.Kind == InertiaCacheEntryKind.Prop && Fenced is { } fenced)
+        if (settings is PropCaching.Recipe { MaxBytes: { } limit } && Store is ILimitedPropReads limited)
+        {
+            // A smaller reader's miss must never be shared with another recipe for the same key.
+            value = (await limited.ReadLimitedAsync([key], [limit], cancellationToken)).Values[0];
+        }
+        else if (_reads is not null) return await SharedReadAsync(key, tags, generation, local, settings, cancellationToken);
+        else if (key.Kind == InertiaCacheEntryKind.Prop && Fenced is { } fenced)
         {
             var read = await fenced.GetFencedAsync([key], cancellationToken);
             value = read.Values[0];
@@ -453,6 +458,7 @@ internal sealed partial class InertiaCaching
         var keys = new InertiaCacheKey[count];
         var distinct = 0;
         ulong bypassLocal = 0;
+        var bounded = false;
         for (var i = 0; i < count; i++)
         {
             var caching = props[i].Caching!;
@@ -460,6 +466,7 @@ internal sealed partial class InertiaCaching
             if (slot < 0) keys[slot = distinct++] = caching.StoreKey;
             slots[i] = slot;
             if (!caching.AllowLocal) bypassLocal |= 1UL << slot;
+            bounded |= caching is PropCaching.Recipe { MaxBytes: not null };
             stamps[i] = InvalidationStamp(caching.StoreKey, caching.Tags);
         }
 
@@ -503,7 +510,18 @@ internal sealed partial class InertiaCaching
             try
             {
                 ReadOnlyMemory<byte>?[] answers;
-                if (_reads is not null)
+                if (bounded && Store is ILimitedPropReads limited)
+                {
+                    // Decode once up to the largest limit per key. Each consumer still enforces its own limit below.
+                    var limits = new int[rest.Length];
+                    for (var i = 0; i < count; i++)
+                    {
+                        var index = positions is null ? slots[i] : Array.IndexOf(positions, slots[i]);
+                        if (index >= 0) limits[index] = Math.Max(limits[index], (props[i].Caching as PropCaching.Recipe)?.MaxBytes ?? int.MaxValue);
+                    }
+                    answers = (await limited.ReadLimitedAsync(rest, limits, cancellationToken)).Values;
+                }
+                else if (_reads is not null)
                 {
                     var ids = new ReadKey[rest.Length];
                     for (var r = 0; r < rest.Length; r++)
@@ -608,6 +626,40 @@ internal sealed partial class InertiaCaching
                 if (j < index || !other.Tags.AsSpan().SequenceEqual(caching.Tags)) return false;
             }
             return true;
+        }
+    }
+
+    internal bool SupportsCombinedReads => _reads is null && Store is ICombinedCacheReads
+        && Store is not ICacheCoordinationValidator { SupportsCoordination: false };
+
+    internal async ValueTask<(CachedRender? Render, InertiaCacheObservation? Observation)> ReadRenderAsync(
+        InertiaCacheKey key, bool refresh, CancellationToken token)
+    {
+        var stamp = InvalidationStamp(key, SsrTags);
+        var generation = Local?.Generation ?? 0;
+        if (!refresh && Local?.TryGet(key, Now()) is { } hit && CacheEntry.TryReadRender(hit, Now(), out var cached))
+            return (cached with { Stamp = stamp }, null);
+        if (BackingOff()) return (null, FailedObservation);
+        try
+        {
+            var (entry, observation) = await ((ICombinedCacheReads)Store).ReadRenderAsync(key, refresh, token);
+            token.ThrowIfCancellationRequested();
+            StoreHealthy();
+            // A refresh needs the exact version that produced its value. Initialize a missing fence and
+            // repeat the read in the original order; observing after a stale read could replace newer bytes.
+            if (refresh && observation is null)
+            {
+                var before = await ObserveAsync(key, token);
+                return (await GetRenderAsync(key, token), before);
+            }
+            if (entry is not { } bytes || !CacheEntry.TryReadRender(bytes, Now(), out var render)) return (null, observation);
+            Local?.Offer(key, SsrTags, bytes, generation, Now());
+            return (render with { Stamp = stamp }, observation);
+        }
+        catch (Exception ex) when (!IsCancellation(ex, token))
+        {
+            LogStoreFailure(ex, "read-render", key);
+            return (null, FailedObservation);
         }
     }
 

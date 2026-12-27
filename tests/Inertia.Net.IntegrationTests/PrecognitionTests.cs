@@ -43,6 +43,34 @@ public sealed class PrecognitionTests
     private static async Task<JsonObject> ErrorsAsync(HttpResponseMessage response) =>
         JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["errors"]!.AsObject();
 
+    [Theory]
+    [InlineData("/mvc/preview")]
+    [InlineData("/mvc/api-preview")]
+    public async Task Marked_controller_actions_validate_before_automatic_400_and_never_submit_previews(string path)
+    {
+        await using var app = await ConformanceApp.StartAsync<MvcHost>();
+        using var client = app.CreateClient();
+        var calls = app.App.Services.GetRequiredService<ConformanceCounters>();
+        var good = new { items = new[] { new { email = "a@b.c" } } };
+        var bad = new { items = new[] { new { email = "" } } };
+        using var valid = await PostAsync(client, path, good);
+        valid.AssertSuccessfulPrecognition();
+        using var excluded = await PostAsync(client, path, bad, "other");
+        excluded.AssertSuccessfulPrecognition();
+        using var invalid = await PostAsync(client, path, bad, "items[0].email", inertia: true);
+        await invalid.AssertPrecognitionErrorAsync("items.0.email", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.False(invalid.Headers.Contains("Set-Cookie"));
+        using var ordinary = await PostAsync(client, path, bad, precognitive: false, inertia: true);
+        Assert.Equal(HttpStatusCode.Found, ordinary.StatusCode);
+        Assert.Equal(0, calls.Page);
+        using var submitted = await PostAsync(client, path, good, precognitive: false);
+        Assert.Equal(HttpStatusCode.OK, submitted.StatusCode);
+        Assert.Contains("Precognition", submitted.Header("Vary"), StringComparison.Ordinal);
+        Assert.Equal(1, calls.Page);
+        using var unmarked = await PostAsync(client, "/mvc/collection", good);
+        Assert.Null(unmarked.Header("Precognition"));
+    }
+
     [Fact]
     public async Task Test_helpers_validate_a_real_form_without_running_its_handler()
     {

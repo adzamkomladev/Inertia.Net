@@ -17,9 +17,9 @@ public sealed class CacheDependencyTests
         await using var shared = new ServiceCollection().AddLogging().AddOutputCache().BuildServiceProvider();
         var store = shared.GetRequiredService<IOutputCacheStore>();
         var executions = 0;
-        async Task<string> VisitAsync(string? revision)
+        async Task<string> VisitAsync(string? revision, bool? noStoreFirst = null)
         {
-            var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = Path.GetTempPath() });
+            var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
             builder.WebHost.UseTestServer();
             builder.Services.AddInertia(o =>
             {
@@ -34,13 +34,22 @@ public sealed class CacheDependencyTests
             app.UseOutputCache();
             if (compressed) app.UseResponseCompression();
             var endpoint = app.MapGet("/page", () => Inertia.Render("Page", new InertiaProps { ["build"] = ++executions }));
-            if (compressed) endpoint.CacheCompressedInertiaOutput();
-            else endpoint.CacheInertiaOutput();
+            if (noStoreFirst == true) endpoint.WithInertiaNoStore();
+            if (compressed) endpoint.CacheCompressedInertiaOutput(TimeSpan.FromMinutes(10));
+            else endpoint.CacheInertiaOutput(TimeSpan.FromMinutes(10));
+            if (noStoreFirst == false) endpoint.WithInertiaNoStore();
             await app.StartAsync(token);
             using var client = app.GetTestClient();
             client.DefaultRequestHeaders.Add(InertiaHeaders.Inertia, "true");
             client.DefaultRequestHeaders.Add(InertiaHeaders.Version, "same-assets");
-            var body = await client.GetStringAsync("/page", token);
+            using var response = await client.GetAsync("/page", token);
+            response.EnsureSuccessStatusCode();
+            if (noStoreFirst is not null)
+            {
+                Assert.True(response.Headers.CacheControl?.NoStore);
+                Assert.Contains(InertiaHeaders.Inertia, response.Headers.Vary);
+            }
+            var body = await response.Content.ReadAsStringAsync(token);
             await app.StopAsync(token);
             return body;
         }
@@ -51,6 +60,11 @@ public sealed class CacheDependencyTests
         Assert.Equal(original, await VisitAsync(null));
         Assert.Equal(updated, await VisitAsync("revision-2"));
         Assert.Equal(2, executions);
+        // A deployment adding the convention must bypass the warm public entry in either registration order.
+        Assert.NotEqual(updated, await VisitAsync("revision-2", true));
+        Assert.NotEqual(updated, await VisitAsync("revision-2", false));
+        Assert.Equal(updated, await VisitAsync("revision-2"));
+        Assert.Equal(4, executions);
     }
 
     [Fact]

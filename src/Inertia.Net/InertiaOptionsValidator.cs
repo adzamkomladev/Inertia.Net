@@ -59,12 +59,16 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
         foreach (var url in ssr.Urls)
         {
             Check(Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps),
-                $"Ssr.Urls entries must be absolute http or https URLs: '{url}'.");
+                "Ssr.Urls entries must be absolute http or https URLs.");
+            if (ssr.StrictConfiguration && uri is not null)
+                Check((uri.IsLoopback || uri.Scheme == Uri.UriSchemeHttps) && uri.UserInfo.Length == 0
+                    && uri.Query.Length == 0 && uri.Fragment.Length == 0,
+                    "Ssr.Urls requires HTTPS outside loopback and no credentials, query or fragment in strict mode.");
         }
 
         foreach (var path in ssr.ExcludePaths)
         {
-            Check(path is ['/', ..], $"Ssr.ExcludePaths entries must start with '/': '{path}'.");
+            Check(path is ['/', ..], "Ssr.ExcludePaths entries must start with '/'.");
         }
 
         Check(ssr.WorkerWarmupPath is null || SsrPrewarmer.IsPath(ssr.WorkerWarmupPath), "Ssr.WorkerWarmupPath must be an app-relative path with an optional query and no fragment.");
@@ -93,6 +97,13 @@ internal sealed class InertiaOptionsValidator : IValidateOptions<InertiaOptions>
 
         if (ssr.NodeProcess is { } node)
         {
+            if (ssr.StrictConfiguration)
+            {
+                Check(Path.IsPathFullyQualified(node.Executable ?? ""), "Ssr.NodeProcess.Executable must be absolute in strict mode.");
+                Check(!node.InheritEnvironment, "Ssr.NodeProcess.InheritEnvironment must be false in strict mode.");
+                Check(!node.AllowNetworkExposure, "Ssr.NodeProcess.AllowNetworkExposure must be false in strict mode.");
+                Check(node.ReadyOutput is not null, "Ssr.NodeProcess.ReadyOutput is required in strict mode.");
+            }
             Check(ssr.Urls.Count == 0, "Ssr.Urls is not used with Ssr.UseNodeProcess(): the managed instances listen on NodeProcess.BasePort and up.");
             Check(!string.IsNullOrWhiteSpace(node.Executable), "Ssr.NodeProcess.Executable must be set.");
             Check(node.Instances is >= 1 and <= 64, "Ssr.NodeProcess.Instances must be between 1 and 64.");

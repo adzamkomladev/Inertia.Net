@@ -169,6 +169,40 @@ public sealed partial class InertiaPage
         }, cancellationToken);
     }
 
+    /// <summary>
+    /// Issues a reload using the client's combined selectors. Verifies a successful Inertia response for the
+    /// same component, URL and version. Disable automatic redirects on the client to detect intermediate redirects.
+    /// Assert the desired props on the returned page; rescued and always-included props can override the selection.
+    /// </summary>
+    public async Task<InertiaPage> AssertReloadAsync(HttpClient client, string[]? only = null, string[]? reset = null,
+        string[]? except = null, CancellationToken cancellationToken = default)
+    {
+        using var response = await client.InertiaGetAsync(Url, Version, r =>
+        {
+            if (only is { Length: > 0 } || reset is { Length: > 0 } || except is { Length: > 0 })
+                r.Headers.TryAddWithoutValidation("X-Inertia-Partial-Component", Component);
+            if (only is { Length: > 0 } || reset is { Length: > 0 })
+                r.Headers.TryAddWithoutValidation("X-Inertia-Partial-Data", string.Join(',', (only ?? []).Concat(reset ?? [])));
+            if (reset is { Length: > 0 }) r.Headers.TryAddWithoutValidation("X-Inertia-Reset", string.Join(',', reset));
+            if (except is { Length: > 0 }) r.Headers.TryAddWithoutValidation("X-Inertia-Partial-Except", string.Join(',', except));
+        }, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw new InertiaAssertionException($"Reload of [{Url}] returned HTTP {(int)response.StatusCode} {response.StatusCode}.");
+        if (!response.Headers.TryGetValues("X-Inertia", out var values) || !values.SequenceEqual(["true"], StringComparer.OrdinalIgnoreCase))
+            throw new InertiaAssertionException("Expected X-Inertia: true on reload.");
+        var page = await ParseAsync(response, cancellationToken);
+        Check("component", Component, page.Component);
+        Check("url", Url, page.Url);
+        Check("version", Version, page.Raw["version"] is JsonValue value && value.TryGetValue<string>(out var version) ? version : null);
+        return page;
+
+        static void Check(string field, string expected, string? actual)
+        {
+            if (expected != actual)
+                throw new InertiaAssertionException($"Expected reload {field} [{expected}] but received [{actual ?? "missing"}].");
+        }
+    }
+
     /// <summary>Partial reload asking only for <paramref name="only"/>; asserts that those props exist in the result.</summary>
     public async Task<InertiaPage> ReloadOnlyAsync(HttpClient client, params string[] only)
     {

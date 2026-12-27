@@ -156,9 +156,12 @@ try { text = readFileSync(checkpoint, 'utf8'); }
 catch (error) { if (action !== 'run' || error.code !== 'ENOENT') throw error; }
 assert(!text || text.endsWith('\n'), 'Truncated checkpoint; inspect final row');
 const rows = text.split('\n').slice(0, -1).map(line => JSON.parse(line));
-// A published trace has a common anonymized host label. Resume still requires the original machine.
+// Verify the published trace with its recorded runtime, even on a patched host. Resume still requires an exact match.
 if (action === 'verify' && rows[0]?.spec.host === 'linux-x64-6plus2') {
-    for (const spec of plan) spec.host = 'linux-x64-6plus2';
+    for (const spec of plan) {
+        spec.host = 'linux-x64-6plus2';
+        spec.node = 'v26.15.0';
+    }
 }
 for (const [i, row] of rows.entries()) {
     assert.deepEqual(row.spec, plan[i]);

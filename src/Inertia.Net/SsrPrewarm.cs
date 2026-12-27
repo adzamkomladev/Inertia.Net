@@ -127,7 +127,7 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
         }
         catch (Exception ex)
         {
-            LogWarmFailed(logger, ex, "(all)", null);
+            LogWarmFailed(logger, options.CurrentValue.Ssr.ReduceLogDetails ? null : ex, "(all)", null);
         }
         finally
         {
@@ -150,7 +150,7 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
             >= 400 and < 500 and not (408 or 429) => "skipped",
             _ => "failed",
         };
-        LogWarmFailed(logger, null, target.Path, status);
+        LogWarmFailed(logger, null, LogPath(target.Path), status);
     }
 
     // A managed Node process starts with the app: warming before it is ready would only cache nothing.
@@ -196,11 +196,11 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
                 {
                     // A redirect (HTTPS redirection, a login page) renders nothing either.
                     var status = await RequestAsync(pipeline, contexts, scheme, host, path, token);
-                    if (status >= 300) LogWarmFailed(logger, null, path, status);
+                    if (status >= 300) LogWarmFailed(logger, null, LogPath(path), status);
                 }
                 catch (Exception ex) when (!token.IsCancellationRequested)
                 {
-                    LogWarmFailed(logger, ex, path, null);
+                    LogWarmFailed(logger, options.CurrentValue.Ssr.ReduceLogDetails || path.Contains('?') ? null : ex, LogPath(path), null);
                 }
             }), cancellationToken);
         }
@@ -255,6 +255,8 @@ internal sealed partial class SsrPrewarmer(IServiceProvider services, IOptionsMo
             finally { contexts.Dispose(context); }
         }
     }
+
+    private static string LogPath(string path) => path.IndexOf('?') is var i && i >= 0 ? path[..i] : path;
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "SSR prewarm of {Path} failed (status {Status}).")]
     private static partial void LogWarmFailed(ILogger logger, Exception? exception, string path, int? status);

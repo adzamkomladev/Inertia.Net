@@ -58,6 +58,18 @@ public sealed class SsrResilienceTests
     private static IEnumerable<string> Warnings(Harness harness) => harness.Logs.Entries.Where(e => e.Level == LogLevel.Warning).Select(e => e.Message);
 
     [Fact]
+    public async Task Reduced_logging_omits_renderer_content_and_exception_objects()
+    {
+        var servers = new Servers((_, _) => throw new HttpRequestException(HttpRequestError.ConnectionError, "secret"));
+        var harness = Create(servers, o => o.ReduceLogDetails = true);
+        await GetAsync(harness);
+        var entry = Assert.Single(harness.Logs.Entries, e => e.Level == LogLevel.Warning);
+        Assert.Null(entry.Exception);
+        Assert.Contains("(omitted)", entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", entry.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Breaker_opens_after_consecutive_failures_and_lets_one_probe_through_after_the_break()
     {
         var clock = new FakeTimeProvider();
@@ -533,6 +545,23 @@ public sealed class SsrResilienceTests
         var harness = new Harness(o => configure(o.Ssr));
         var error = Assert.Throws<OptionsValidationException>(() => harness.Services.GetRequiredService<IOptions<InertiaOptions>>().Value);
         Assert.Contains(error.Failures, f => f.StartsWith(message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Strict_renderer_settings_reject_untrusted_configuration_without_logging_urls()
+    {
+        var harness = new Harness(o =>
+        {
+            o.Ssr.StrictConfiguration = true;
+            o.Ssr.Urls.Add("http://remote.test/render?secret");
+            o.Ssr.Urls.Add("invalid secret");
+            o.Ssr.UseNodeProcess();
+        });
+        var error = Assert.Throws<OptionsValidationException>(() => harness.Services.GetRequiredService<IOptions<InertiaOptions>>().Value);
+        Assert.DoesNotContain("secret", error.Message, StringComparison.Ordinal);
+        Assert.Contains("requires HTTPS", error.Message, StringComparison.Ordinal);
+        Assert.Contains("InheritEnvironment", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Executable", error.Message, StringComparison.Ordinal);
     }
 
     private static void InvalidUrl(SsrOptions s) => s.Urls.Add("localhost:13714");

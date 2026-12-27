@@ -1,4 +1,5 @@
 #nullable enable
+Inertia.Net.Testing.InertiaPage.AssertReloadAsync(System.Net.Http.HttpClient! client, string![]? only = null, string![]? reset = null, string![]? except = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.Testing.InertiaPage!>!
 Inertia.Net.Testing.InertiaPage.MeasureVisitAsync(System.Net.Http.HttpClient! client, System.Func<string?, int>? queries = null, System.Func<string?, int>? loaders = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Inertia.Net.Testing.InertiaVisitReport!>!
 Inertia.Net.Testing.InertiaResponseCost
 Inertia.Net.Testing.InertiaResponseCost.Group.get -> string?

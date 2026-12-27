@@ -9,9 +9,9 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.15.2** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.15.3** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
-Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find a task. For v1.15.2, see the [upgrade notes](CHANGELOG.md#1152---2026-12-27) and the [PWA guide](https://inertia-dotnet.temtem.dev/docs/pwa). The examples use Inertia.js 3.12.0.
+Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find a task. For v1.15.3, see the [upgrade notes](CHANGELOG.md#1153---2026-12-27) and the [PWA guide](https://inertia-dotnet.temtem.dev/docs/pwa). The examples use Inertia.js 3.12.0.
 
 **Security guides** · [Authentication](https://inertia-dotnet.temtem.dev/docs/authentication) · [Authorization](https://inertia-dotnet.temtem.dev/docs/authorization) · [CSRF Protection](https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery) · [History Encryption](https://inertia-dotnet.temtem.dev/docs/history-encryption)
 
@@ -49,7 +49,7 @@ Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.2
+dotnet new install Inertia.Net.Templates@1.15.3
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -264,7 +264,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.2
+dotnet new install Inertia.Net.Templates@1.15.3
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -397,7 +397,7 @@ Read the docs at [inertia-dotnet.temtem.dev](https://inertia-dotnet.temtem.dev).
 | Package | `Inertia.Net` | `Inertia.Net` + `Inertia.Net.Mvc` | `Inertia.Net` + `Inertia.Net.FastEndpoints` |
 | Render / Back / Location | `Render(...)` returns an `IResult` | same, return `IResult` from an action | `Send.InertiaAsync(...)` or return the result |
 | Validation redirect with errors | `.WithInertiaValidation()` | `ModelState` filter (global) | `c.ConfigureInertia()` pre-processor |
-| Precognition | `.WithInertiaPrecognition()` | not available | `c.ConfigureInertia()` |
+| Precognition | `.WithInertiaPrecognition()` | `[InertiaPrecognitive]` | `c.ConfigureInertia()` |
 | Razor root view | no (`app.html` template) | optional (tag helpers) | no (`app.html` template) |
 | Native AOT | yes | no (MVC itself is not AOT) | yes (with the FastEndpoints source generator) |
 | Error pages (routing, authorization, exceptions) | `AddInertiaErrorPages()` | same | same |
@@ -471,23 +471,23 @@ For Minimal APIs, install only `Inertia.Net` to get started. Add the MVC or Fast
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.15.2
-dotnet add package Inertia.Net.Mvc --version 1.15.2 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.15.2 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.2 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.15.2 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.15.2 # live props over SignalR
-dotnet add package Inertia.Net.Pwa --version 1.15.2 # optional PWA support
-dotnet add package Inertia.Net.Live.Sse --version 1.15.2 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.15.2 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.15.2 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.15.2 # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.2 # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.15.2      # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.2 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.15.3
+dotnet add package Inertia.Net.Mvc --version 1.15.3 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.15.3 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.3 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.15.3 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.15.3 # live props over SignalR
+dotnet add package Inertia.Net.Pwa --version 1.15.3 # optional PWA support
+dotnet add package Inertia.Net.Live.Sse --version 1.15.3 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.15.3 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.15.3 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.15.3 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.3 # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.15.3      # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.3 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.15.2` for all Inertia.Net packages. Inertia.Net 1.15.2 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.15.3` for all Inertia.Net packages. Inertia.Net 1.15.3 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 
@@ -1994,6 +1994,8 @@ The helper works as follows:
 
 `reset` replaces the prop instead of merging it, so the reload brings no duplicates.
 
+Set `maxWait: 2000` to bound the delay during a continuous burst. `reloadOnReconnect: true` schedules one reload after a successful rejoin with a gap. Successful SSE replay uses the events themselves. Hidden tabs and active visits postpone these reloads. A reset can discard loaded pages, so both options are opt-in.
+
 ### Other transports
 
 The page metadata and the broadcast payload do not depend on the transport, so you can use a transport other than SignalR or SSE:
@@ -2151,7 +2153,9 @@ app.MapPost("/users", (CreateUserInput input) => Results.Redirect("/users")).Wit
 // FastEndpoints: nothing to add, c.ConfigureInertia() already answers Precognition requests.
 ```
 
-`WithInertiaPrecognition()` does everything that `WithInertiaValidation()` does, so normal Inertia validation redirects keep working. It also requires `services.AddValidation()`. An endpoint filter that you add after `WithInertiaPrecognition()` does not run for a precognitive request. Precognition is not available in MVC.
+`WithInertiaPrecognition()` does everything that `WithInertiaValidation()` does, so normal Inertia validation redirects keep working. It also requires `services.AddValidation()`. An endpoint filter that you add after `WithInertiaPrecognition()` does not run for a precognitive request.
+
+For MVC, add `[InertiaPrecognitive]` from `Inertia.Net.Mvc` to the POST action. Authorization, antiforgery, model binding and validation still run. Keep writes in the action. The [Vue login sample](samples/Mvc.Vue/LoginDemo.cs) returns 204 or 422 for a preview without running the action.
 
 Rate-limit both validation and submissions. Only grant a separate bounded validation bucket when `InertiaPrecognition.IsPrecognitive(request)` is true **and** the endpoint has `InertiaPrecognitionMetadata`. The header alone does not prove that the handler will be skipped. On a 429, add `Precognition: true` for precognitive requests, so that the client recognizes the response. The request is still rejected, so show a retry or error message. See the [Precognition guide](docs/Inertia.Net.Docs/content/docs/precognition.mdx) for a complete policy.
 
@@ -2725,11 +2729,14 @@ The host supplies Node.js. Keep the executable used by the app on a [serviced No
 Call `o.Ssr.UseNodeProcess()` to let the app start, supervise and stop the Node SSR server:
 
 ```csharp
-// Expanded alternative to UseNodeProcess() with its defaults:
+// Example production policy. Use the actual absolute executable path on this host.
+o.Ssr.StrictConfiguration = true;
+o.Ssr.ReduceLogDetails = true;
 o.Ssr.UseNodeProcess(n =>
 {
     n.BundlePath = "ssr/ssr.js";                 // default: Ssr.BundlePath, else the first of ssr/ssr.{js,mjs}, bootstrap/ssr/ssr.{js,mjs}, dist/ssr.{js,mjs}
-    n.Executable = "node";                       // default, looked up on PATH; use an absolute path in production
+    n.Executable = "/usr/bin/node";
+    n.InheritEnvironment = false;
     n.Arguments.Add("--enable-source-maps");     // Node options, passed before the bundle path
     n.Environment["NODE_OPTIONS"] = "--max-old-space-size=512";
     n.WorkingDirectory = null;                   // default: the content root
@@ -2747,7 +2754,7 @@ When the app starts, a hosted service runs `node {bundle}` once per instance, wi
 
 The service logs each instance's stdout at Information level and its stderr at Warning level, under the `Inertia.Net.Ssr` category. Each line is cut to 2 KB.
 
-`Ssr.Urls` is not used. Renders go only to the instances that the app owns, and only once one instance is healthy.
+Combining `Ssr.Urls` with `UseNodeProcess()` fails startup validation. Renders go only to the instances that the app owns, and only once one instance is healthy.
 
 A missing bundle, a missing `node` or a startup timeout is logged, and pages render on the client. In `Required` mode, app startup fails with `InertiaSsrException` (`Type = "startup"`).
 
@@ -3019,13 +3026,16 @@ app.Use((ctx, next) =>
 {
     var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
     ctx.Items["csp-nonce"] = nonce;
-    ctx.Response.Headers.ContentSecurityPolicy = $"script-src 'nonce-{nonce}' 'strict-dynamic'; object-src 'none'; base-uri 'none'";
+    ctx.Response.Headers["Content-Security-Policy-Report-Only"] =
+        $"script-src 'nonce-{nonce}' 'strict-dynamic'; style-src 'self' 'nonce-{nonce}'; object-src 'none'; base-uri 'none'";
     return next(ctx);
 });
 ```
 
 The nonce must be base64 or base64url. Any other value throws an exception. The cached tags are split at the places where the nonce
 goes. A nonce therefore costs one copy of the tag bytes per request and no re-rendering.
+
+Start with report-only mode. Pass the trusted entry script's `.nonce` to `createInertiaApp({ nonce, ... })` so client-inserted styles use the same value. The [React sample](samples/MinimalApi.React/ClientApp/app.tsx) finds the entry by its module URL. Set nonces on handwritten tags individually. SSR returns HTML and its own page script verbatim. Keep nonces out of props, history and cached fragments, and check hydration, progress styles and fallback before enforcement.
 
 ---
 
@@ -3074,7 +3084,7 @@ app.UseInertiaAntiforgery(o =>
 ```
 
 **Lazy refresh.** By default, every page load issues a fresh token, and antiforgery marks that response
-`Cache-Control: no-cache, no-store`. That header also keeps the page out of the browser's back/forward cache.
+`Cache-Control: no-cache, no-store`. Browser Back navigation can still restore a document.
 `o.CookieRefresh = XsrfCookieRefresh.Lazy` keeps a token that still validates. Responses that keep the token get no `Set-Cookie`, and
 their `Cache-Control` is `o.DefaultCacheControl` (`no-cache, private`). A token issued before a sign-in or sign-out is replaced on the next page load. Lazy is also the faster mode, and the
 one we recommend: a token pair that validated is remembered for a minute (per user), so most page loads skip the check. That is about
@@ -3110,15 +3120,25 @@ app.UseForwardedHeaders();               // first
 app.UseInertia();
 ```
 
-When the scheme cannot be forwarded, force both cookies to be `Secure`:
+For an HTTPS-only site, verify `Request.IsHttps` first, including through the trusted proxy. The framework antiforgery cookie requires HTTPS with this policy. Keep request-based settings for local HTTP development.
 
 ```csharp
 builder.Services.AddInertia(o => o.State.CookieSecurePolicy = CookieSecurePolicy.Always);
+builder.Services.AddAuthentication("Cookies").AddCookie("Cookies", o =>
+    o.Cookie.SecurePolicy = CookieSecurePolicy.Always);
+builder.Services.AddAntiforgery(o =>
+{
+    o.HeaderName = InertiaHeaders.XsrfToken;
+    o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+});
+// After UseInertia, authentication, authorization and any endpoint rate limiter:
 app.UseInertiaAntiforgery(o => o.SecurePolicy = CookieSecurePolicy.Always);
 ```
 
+Keep only `XSRF-TOKEN` readable by JavaScript. Keep the framework antiforgery, authentication, state and previous-URL cookies HttpOnly.
+
 When the app runs on several instances, share the Data Protection key ring between them (`AddDataProtection().PersistKeysTo...`). The
-state cookie and the antiforgery tokens are protected with that key ring. Keep the SSR server on loopback on each instance (see
+state cookie and the antiforgery tokens are protected with that key ring. Use one application name across replicas, restrict key access and configure protection at rest when choosing explicit persistence. Keep the SSR server on loopback on each instance (see
 [Server-side rendering](#server-side-rendering)).
 
 ### Output caching
@@ -3128,24 +3148,28 @@ caching. `CacheInertiaOutput()` keys entries on the Inertia request headers, so 
 never share an entry, and it never caches a visit with pending flash or errors, a page that flashes, or an HTML page with a CSP nonce:
 
 ```csharp
+builder.Services.AddAntiforgery(o => o.HeaderName = InertiaHeaders.XsrfToken);
 builder.Services.AddOutputCache();
 // ...
 app.UseInertia();
-app.UseInertiaAntiforgery(o => o.CookieRefresh = XsrfCookieRefresh.Lazy); // if used: before UseOutputCache
-app.UseAuthentication(); // if used: before UseOutputCache
+app.UseAuthentication();
 app.UseAuthorization();
+// app.UseRateLimiter(); // when configured
+app.UseInertiaAntiforgery(o => o.CookieRefresh = XsrfCookieRefresh.Lazy);
 app.UseOutputCache();   // after UseInertia and authentication
 app.MapGet("/pricing", () => Render("Pricing", pricing)).CacheInertiaOutput(TimeSpan.FromMinutes(5), "pricing");
 ```
 
 The output cache's own rules still apply: only GET and HEAD, only anonymous requests, only `200` responses without `Set-Cookie`.
 Put `UseOutputCache()` after `UseAuthentication()` and `UseAuthorization()`: before them, a signed-in visitor can be served the cached
-anonymous page. The Inertia policies never look up or store a response when any identity on `HttpContext.User` is authenticated,
-including a second scheme next to an anonymous primary identity, or a user authenticated by middleware that runs after the cache.
+anonymous page. Inertia checks all identities already on `HttpContext.User` at lookup. A hit skips later middleware.
+On a miss, the storage check also rejects an identity authenticated during downstream processing.
 With `UseInertiaAntiforgery()`, set `CookieRefresh = Lazy` or every GET sets the XSRF cookie and nothing is stored, and call it
 before `UseOutputCache()`: a cache hit skips the middleware after it, so a first-time visitor would get no token. Entries are also
 keyed on the server's asset version, so the reload after a deploy gets fresh HTML. Evict by tag with
 `IOutputCacheStore.EvictByTagAsync("pricing", ct)`.
+
+For sensitive pages use `.WithInertiaNoStore()` on an endpoint or group, or `[InertiaNoStore]` on an MVC controller or action. This bypasses both Inertia output policies and forces `no-store` on rendered HTML and JSON. Set `WithoutSsrCache()` separately, scope prop keys to the authorized audience and clear encrypted history on logout. `o.State.PreviousUrlPathOnly = true` omits query strings from the optional previous-URL cookie.
 
 If a public page varies by a request header, send `Vary` consistently and include that header in the output key. For example,
 pair `Vary: Accept-Language` with `builder.Services.AddOutputCache(o => o.AddBasePolicy(p => p.SetVaryByHeader("Accept-Language"), excludeDefaultPolicy: true))`.
@@ -3347,7 +3371,7 @@ dotnet run -- --inertia-types   # or: npm run types
 git diff --exit-code ClientApp/types/inertia.d.ts   # fail CI when the committed file is stale
 ```
 
-With `--inertia-types`, Program.cs still runs up to `app.Run()`, so startup code such as migrations runs too. The server stops as soon as it has started.
+With `--inertia-types`, Program.cs still runs up to `app.Run()`. Guard startup work with `if (!InertiaTypeGeneration.IsActive) await SeedDatabaseAsync();` and keep endpoint registration enabled. Use `--inertia-types --check --strict` in CI to fail on stale files and generation warnings without writing. On the default mount, `o.TypeScript.RouteFile("Admin/routes.ts", name => name.StartsWith("admin.", StringComparison.Ordinal))` selects named routes before collecting their contracts.
 
 ```ts
 // ClientApp/types/inertia.d.ts (excerpt)
@@ -3856,7 +3880,7 @@ configuration too, because build-time generation cannot run an arbitrary runtime
 | Option | Default | Description |
 |---|---|---|
 | `Mode` | `Disabled` | `Disabled`, `Preferred` (fall back to client rendering on failure) or `Required` (throw `InertiaSsrException`). `Disabled` cannot be overridden per response. |
-| `Urls` | empty (`http://127.0.0.1:13714`) | SSR server base URLs (`/render`). Several URLs spread the renders. Not used with `UseNodeProcess()`. |
+| `Urls` | empty (`http://127.0.0.1:13714`) | SSR server base URLs (`/render`). Several URLs spread the renders. Combining these with `UseNodeProcess()` fails validation. |
 | `ConnectTimeout` | `5 s` | Timeout for establishing a connection, independent of the render deadline. Must be positive or `Timeout.InfiniteTimeSpan`. |
 | `Timeout` | `5 s` | Total deadline per render: the wait for a slot plus the HTTP call. `Timeout.InfiniteTimeSpan` disables it. |
 | `MaxResponseBytes` | `16 MiB` | Limit on actual response bytes, including errors and chunked responses. Oversized responses fall back, or throw with type `response-too-large`. |
@@ -3920,7 +3944,8 @@ To set the SSR mode for one response, use `Render(...).WithSsr(SsrMode)` or `.Wi
 | `CookieName` | `".Inertia.State"` (`".Inertia.State.{mount}"` for a named mount) | Cookie name (cookie store) or session key (session store). |
 | `RememberPreviousUrl` | `false` | Remember successful page GET URLs for `Back()` when Referer is unavailable. |
 | `PreviousUrlCookieName` | `".Inertia.Previous"` (`".Inertia.Previous.{mount}"` for a named mount) | Name of the plain previous-URL cookie, used with either state store. Must be non-empty and different from `CookieName`. |
-| `CookieSecurePolicy` | `SameAsRequest` | When the state and previous-URL cookies are `Secure`. Use `Always` behind a TLS-terminating proxy that does not forward the scheme. |
+| `PreviousUrlPathOnly` | `false` | Omit query strings when reading and writing the optional previous-URL cookie. |
+| `CookieSecurePolicy` | `SameAsRequest` | When the state and previous-URL cookies are `Secure`. Use `Always` on HTTPS-only sites with trusted scheme forwarding. |
 | `UseSession()` | off | Use `ISession` instead of the encrypted cookie. The session is only loaded when the request has a session cookie. |
 | `AddInertiaMvc(o => o.UseTempDataStateStore())` | off | Use MVC TempData (cookie or session provider) instead of the encrypted cookie. Inertia.Net.Mvc package. |
 

@@ -154,8 +154,13 @@
       "order": 4,
       "headings": [
         {
-          "id": "upgrading-to-1152",
-          "text": "Upgrading to 1.15.2",
+          "id": "upgrading-to-1153",
+          "text": "Upgrading to 1.15.3",
+          "depth": 2
+        },
+        {
+          "id": "upgrading-from-before-1152",
+          "text": "Upgrading from before 1.15.2",
           "depth": 2
         },
         {
@@ -388,6 +393,11 @@
       "section": "Get started",
       "order": 8,
       "headings": [
+        {
+          "id": "whats-new-in-inertianet-1153",
+          "text": "What's new in Inertia.Net 1.15.3",
+          "depth": 2
+        },
         {
           "id": "whats-new-in-inertianet-1152",
           "text": "What's new in Inertia.Net 1.15.2",
@@ -1254,6 +1264,11 @@
       "order": 7,
       "headings": [
         {
+          "id": "recover-a-scroll-or-merge-feed",
+          "text": "Recover a scroll or merge feed",
+          "depth": 2
+        },
+        {
           "id": "define-each-event-once",
           "text": "Define each event once",
           "depth": 2
@@ -1369,6 +1384,11 @@
       "order": 8,
       "headings": [
         {
+          "id": "mvc-actions",
+          "text": "MVC actions",
+          "depth": 2
+        },
+        {
           "id": "client-setup",
           "text": "Client setup",
           "depth": 2
@@ -1478,6 +1498,11 @@
       "section": "Type safety",
       "order": 2,
       "headings": [
+        {
+          "id": "check-contracts-in-ci",
+          "text": "Check contracts in CI",
+          "depth": 2
+        },
         {
           "id": "configure-generation",
           "text": "Configure generation",
@@ -2219,6 +2244,11 @@
       "order": 7,
       "headings": [
         {
+          "id": "measure-request-costs",
+          "text": "Measure request costs",
+          "depth": 2
+        },
+        {
           "id": "measuring-changed-rows-in-1146",
           "text": "Measuring changed rows in 1.14.6",
           "depth": 2
@@ -2808,6 +2838,11 @@
       "section": "Reference",
       "order": 4,
       "headings": [
+        {
+          "id": "check-that-a-reload-stayed-on-the-page",
+          "text": "Check that a reload stayed on the page",
+          "depth": 2
+        },
         {
           "id": "check-page-files-and-large-integers",
           "text": "Check page files and large integers",

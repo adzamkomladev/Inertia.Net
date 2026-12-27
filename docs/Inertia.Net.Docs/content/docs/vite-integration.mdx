@@ -160,13 +160,15 @@ app.Use((ctx, next) =>
 {
     var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
     ctx.Items["csp-nonce"] = nonce;
-    ctx.Response.Headers.ContentSecurityPolicy =
-        $"script-src 'nonce-{nonce}' 'strict-dynamic'; object-src 'none'; base-uri 'none'";
+    ctx.Response.Headers["Content-Security-Policy-Report-Only"] =
+        $"script-src 'nonce-{nonce}' 'strict-dynamic'; style-src 'self' 'nonce-{nonce}'; object-src 'none'; base-uri 'none'";
     return next(ctx);
 });
 ```
 
 The nonce must be base64 or base64url. Anything else throws. Cached tags are split where the nonce goes, so a nonce costs one copy of the tag bytes per request and no re-rendering.
+
+Start in report-only mode. Give a trusted bootstrap script a fixed ID and the same fresh nonce. In React, Vue or Svelte, pass `nonce: document.getElementById('app-bootstrap')?.nonce` to `createInertiaApp` for styles the client inserts. Add nonces to trusted handwritten tags individually. SSR supplies its page script and HTML verbatim. Keep nonces out of props, history and cached fragments. Before enforcing the policy, verify distinct document nonces, hydration, progress styles, errors, SSR cache hits and fallback in the browser.
 
 <Callout type="tip" title="Static assets">
 Use `app.UseStaticFiles()` with a long `Cache-Control` for `/build/assets`, or `app.MapStaticAssets()` when the client is built before `dotnet publish`. See [Deploying](/docs/deploying).
