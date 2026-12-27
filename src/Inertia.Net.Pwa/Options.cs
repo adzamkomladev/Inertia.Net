@@ -20,6 +20,9 @@ public sealed class InertiaPwaOptions
     /// <summary>Resolve an authenticated, opaque partition unique to tenant, user and login generation.</summary>
     public Func<HttpContext, string?>? Partition { get; set; }
 
+    /// <summary>Maximum sync PUTs admitted per partition per minute. Defaults to 120.</summary>
+    public int MaxSyncWritesPerPartitionPerMinute { get; set; } = 120;
+
     internal HashSet<string> Views { get; } = new(StringComparer.Ordinal);
     internal bool Offline { get; private set; }
     internal bool Sync { get; private set; }

@@ -1,6 +1,6 @@
 # Samples and the shared sample contract
 
-The samples reference the adapter projects in this checkout. This checkout targets **Inertia.Net 1.15.1**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
+The samples reference the adapter projects in this checkout. This checkout targets **Inertia.Net 1.15.2**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
 
 | Sample | Backend | Client | Backend port | Vite dev port |
 |---|---|---|---|---|
@@ -24,7 +24,9 @@ dotnet run -c Release
 
 Follow **Field Notes** in the layout. Start an inspection online, save the public manual, then disconnect. Save a draft and queue the change. Reopen the home URL in the same profile and reconnect. Choose **Sync now** to retry. An eight-hour login cookie keeps each demo workspace independent and survives a browser restart. Use sample text only. **End session** removes the local workspace. The server keeps the session, notes, receipts, devices and jobs in a disposable inspections.db. Export drafts before upgrading from 1.15.0, sign in again and re-enroll any devices. The sample no longer reads its former devices.db.
 
-Each demo login can bind ten devices, issue 120 sync PUTs and 30 subscription PUTs per clock minute, and create ten inbox events per rolling minute. The queue holds 100 jobs. A worker claims one job every three seconds, reserves an attempt before dispatch and rechecks the registration. Each job expires after five minutes and gets at most five attempts. All workers using the same database share a ceiling of 1,000 reservations per UTC day. A stale binding or a crash can consume a reservation. The sample returns 429 when the event or delivery budget is exhausted. Set deployment-specific limits for sign-ins, tenants and storage before exposing this demo to other users.
+Each demo login can bind ten devices, issue 120 sync PUTs and 30 subscription PUTs per clock minute, and create ten inbox events per rolling minute. The queue holds 100 jobs. Immediate alerts for the same registration can share an unclaimed job. Every event still lands in the inbox. Delayed alerts and retries remain separate. A worker claims one job every three seconds, reserves an attempt before dispatch and rechecks the registration. Each job expires after five minutes and gets at most five attempts. All workers using the same database share a ceiling of 1,000 reservations per UTC day. A stale binding or a crash can consume a reservation. The sample returns 429 when the event or delivery budget is exhausted. Set deployment-specific limits for sign-ins, tenants and storage before exposing this demo to other users.
+
+On upgrade, rebuild the worker and reload old tabs. Each offline workspace migrates on first use. Check `artifacts/prefetch.json` in each sample after `npm run build` for the additional JavaScript and CSS bytes per lazy entry.
 
 For a disposable device test, run `PWA_CONTACT=mailto:your-team@example.com bash eng/pwa-device.sh` from the repository root with a real contact. The script generates temporary keys and runs the React host on loopback. Follow the [HTTPS and device checklist](../docs/evidence/1.15.0/validation.md#test-on-devices). Choose **Send in 30 seconds**, wait for the queue confirmation and close the app to test a notification with no open window.
 
@@ -44,7 +46,7 @@ The QuickJS sample builds its browser assets and `ssr/embedded.js` with one Vite
 To generate a separate V8 app on Linux x64 (glibc 2.39+) or Windows x64 or arm64, run these commands in an empty directory:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.1
+dotnet new install Inertia.Net.Templates@1.15.2
 dotnet new inertia --ssr-engine v8 --framework react
 ```
 

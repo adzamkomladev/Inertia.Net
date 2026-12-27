@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 
 // SQLite example for a single deployment. Share the protection key ring across app instances.
-internal sealed class DeviceStore(IDataProtectionProvider keys, string database = "devices.db") : IPushSubscriptionStore
+internal sealed class DeviceStore(IDataProtectionProvider keys, string database = "devices.db") : IPushSubscriptionRefreshStore
 {
     private readonly IDataProtector _protector = keys.CreateProtector("Inertia.PushDevice.v1");
 
@@ -87,7 +87,13 @@ internal sealed class DeviceStore(IDataProtectionProvider keys, string database 
             JsonSerializer.Deserialize(_protector.Unprotect(reader.GetString(1)), DeviceJson.Default.PushDevice)!);
     }
 
-    public async Task<Guid?> BindAsync(string partition, Guid installation, PushDevice device, CancellationToken cancellationToken)
+    public Task<Guid?> BindAsync(string partition, Guid installation, PushDevice device, CancellationToken cancellationToken)
+        => SaveAsync(partition, installation, null, device, cancellationToken);
+
+    public Task<Guid?> RefreshAsync(string partition, Guid installation, Guid registration, PushDevice device, CancellationToken cancellationToken)
+        => SaveAsync(partition, installation, registration, device, cancellationToken);
+
+    private async Task<Guid?> SaveAsync(string partition, Guid installation, Guid? expected, PushDevice device, CancellationToken cancellationToken)
     {
         using var db = Open(database);
         using var tx = db.BeginTransaction();
@@ -109,9 +115,15 @@ internal sealed class DeviceStore(IDataProtectionProvider keys, string database 
         var id = Guid.NewGuid();
         using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            if (await reader.ReadAsync(cancellationToken) &&
-                JsonSerializer.Deserialize(_protector.Unprotect(reader.GetString(1)), DeviceJson.Default.PushDevice) == device)
-                id = Guid.Parse(reader.GetString(0));
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                var current = Guid.Parse(reader.GetString(0));
+                if (expected != null && current != expected) return null;
+                var stored = JsonSerializer.Deserialize(_protector.Unprotect(reader.GetString(1)), DeviceJson.Default.PushDevice)!;
+                if (expected != null) device = device with { Enabled = stored.Enabled };
+                if (stored == device) return current;
+            }
+            else if (expected != null) return null;
         }
         command.CommandText = "INSERT OR REPLACE INTO devices VALUES ($id,$owner,$endpoint,$registration,$credentials,unixepoch())";
         command.Parameters.AddWithValue("$registration", id.ToString());

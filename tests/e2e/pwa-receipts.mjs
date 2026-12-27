@@ -95,6 +95,35 @@ try {
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM inbox').get().count, 0)
     console.log('PASS the last daily reservation pauses delivery and new events across processes')
   } finally { db.close() }
+  // The other process still has enrollment permits. SQLite must enforce the durable cap.
+  const enroll = async (server, id) => (await client.put(server + '/pwa/subscriptions/' + id, {
+    headers, data: { endpoint: 'https://web.push.apple.com/' + id, p256dh: session.publicKey,
+      auth: 'AAAAAAAAAAAAAAAAAAAAAA', keyId: session.keyId, enabled: false },
+  })).status()
+  const devices = Array.from({ length: 10 }, () => crypto.randomUUID())
+  for (const id of devices) assert.equal(await enroll(c, id), 200)
+  assert.equal(await enroll(c, crypto.randomUUID()), 429)
+  assert.equal(await enroll(peer, crypto.randomUUID()), 409)
+  assert.equal(await enroll(peer, devices[0]), 200)
+  const url = '/pwa/subscriptions/' + devices[0]
+  const current = await client.get(c + url, { headers })
+  const credential = { endpoint: 'https://web.push.apple.com/' + crypto.randomUUID(), p256dh: session.publicKey,
+    auth: 'AAAAAAAAAAAAAAAAAAAAAA', keyId: session.keyId, enabled: true }
+  const rotate = (server, etag) => client.put(server + url + '/refresh', { headers: { ...headers, 'If-Match': etag }, data: credential })
+  const etag = current.headers().etag
+  assert.ok(etag)
+  assert.equal((await client.put(peer + url + '/refresh', { headers, data: credential })).status(), 412)
+  const rotated = await rotate(peer, etag)
+  assert.equal(rotated.status(), 200)
+  assert.notEqual(rotated.headers().etag, etag)
+  assert.equal((await rotate(c, etag)).status(), 412)
+  assert.equal((await (await client.get(c + url, { headers })).json()).enabled, false)
+  assert.equal((await client.delete(peer + url, { headers: { ...headers, 'X-Registration-Id': (await rotated.json()).registration } })).status(), 204)
+  assert.equal((await rotate(c, rotated.headers().etag)).status(), 412)
+  assert.equal((await client.get(c + url, { headers })).status(), 404)
+  console.log('PASS credential refresh preserves mute and cannot restore a revoked registration')
+  console.log('PASS local enrollment throttling and the shared SQLite installation cap')
+
   const old = await request.newContext({ storageState: await client.storageState(), maxRedirects: 0 })
   try {
     assert.equal((await old.get(peer + path, { headers })).status(), 200)

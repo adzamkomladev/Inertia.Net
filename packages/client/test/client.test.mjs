@@ -102,7 +102,37 @@ test('enrollment requires approval and a matching session. Disable revokes befor
   await assert.rejects(push.disable(), /403/)
   auth.partition = 'account'
   await push.disable()
-  assert.deepEqual(calls, ['PUT', 'PUT', 'PUT', 'DELETE', 'remove'])
+  assert.deepEqual(calls, ['PUT', 'PUT', 'DELETE', 'remove'])
+})
+
+test('reconciliation shares reads and a delayed refresh cannot undo a mute or revocation', async t => {
+  const auth = { header: 'X-CSRF', token: 'fresh', keyId: 'v1', publicKey: 'BAEC', partition: 'account' }
+  const sub = { options: { applicationServerKey: Uint8Array.of(4, 1, 2).buffer },
+    endpoint: 'https://web.push.apple.com/test', toJSON: () => ({ keys: { p256dh: 'public', auth: 'secret' } }) }
+  const registration = { scope, pushManager: { getSubscription: async () => sub } }
+  const push = createPush({ ...auth, registration })
+  let current = { registration: 'first', enabled: true, keyId: 'v1', canRefresh: true,
+    fingerprint: Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sub.endpoint + '\npublic\nsecret'))).toString('base64') }
+  let reads = 0, writes = 0
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.endsWith('session')) return Response.json(auth)
+    if (!init.method) {
+      reads++
+      return current ? Response.json(current, { headers: { ETag: '"' + current.registration + '"' } }) : new Response(null, { status: 404 })
+    }
+    writes++
+    assert.ok(url.endsWith('/refresh'))
+    assert.equal(init.headers['If-Match'], '"' + current.registration + '"')
+    current = writes === 1 ? { ...current, registration: 'muted', enabled: false } : undefined
+    return new Response(null, { status: 412 })
+  })
+  assert.deepEqual(await Promise.all([push.reconcile(), push.reconcile(), createPush({ ...auth, registration }).reconcile()]),
+    ['enabled', 'enabled', 'enabled'])
+  assert.deepEqual([reads, writes], [1, 0])
+  sub.endpoint += '-rotated'
+  assert.equal(await push.reconcile(), 'muted')
+  assert.equal(await push.reconcile(), 'disabled')
+  assert.equal(writes, 2)
 })
 
 test('file previews require plain text and optional platform APIs degrade on unsupported engines', async () => {

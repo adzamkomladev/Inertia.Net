@@ -7,6 +7,29 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.15.2] - 2026-12-27
+
+### Added
+
+- Inertia.Net.Pwa now limits sync and subscription writes, new installation attempts and sends through `IInboxPushSender` by default, including jobs from custom queues. `PushResult.Limit` identifies refusals. `IPushDailyBudget` supports an additional shared daily allowance.
+- The shared client exports `prefetchReport` from its Vite entry point. Sample builds list incremental JS and CSS bytes per lazy page in `artifacts/prefetch.json`.
+
+### Fixed
+
+- Matching subscription credentials no longer trigger a background write. Credential rotation uses `If-Match` and an atomic `IPushSubscriptionRefreshStore` update. The SQLite starter preserves the current preference and rejects stale or revoked registrations.
+- Field Notes combines immediate, unclaimed inbox alerts for one registration while preserving each inbox event, scheduled alerts and retries.
+
+### Performance
+
+- The offline workspace moves records to individual IndexedDB keys. Conditional view GETs can return 304. Small sync and subscription requests use a smaller initial buffer and keep the 32 KiB limit.
+- Count-capped memory caches check capacity after a batch of eviction probes, avoiding repeated counts inside the publication lock.
+
+### Upgrading
+
+Update Inertia.Net packages together and install `@inertia-dotnet/client@1.15.2`. Deploy the server and updated store first. Refresh copied starter files, rebuild the client and worker with a new asset revision, and reload open tabs. The first open migrates each offline workspace atomically. Older clients cannot reopen a migrated workspace. Export important drafts before rollout and keep the new client available during a rollback.
+
+Review the [default limits](src/Inertia.Net.Pwa/README.md#spending-limits) before deploying. Adjust `PushOptions` and `InertiaPwaOptions.MaxSyncWritesPerPartitionPerMinute` for your traffic. Keep event IDs and expiries stable across retries. Local counters reset on restart. Maintain durable limits on stored devices and queued jobs in the host.
+
 ## [1.15.1] - 2026-12-27
 
 ### Fixed

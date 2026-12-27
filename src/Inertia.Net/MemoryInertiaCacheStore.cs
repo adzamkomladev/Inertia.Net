@@ -188,11 +188,16 @@ internal sealed class MemoryInertiaCacheStore : IInertiaCacheStore, IDisposable
     {
         // Prefer entries that have never served a hit. Bound probes on a hot working set and fall back to normal LRU.
         var probes = Math.Max(64, cap / 32);
-        var target = cap - Math.Max(1, cap / 64);
+        // Count takes all dictionary stripes. Track removals locally and check capacity once after the batch.
+        var remaining = Math.Max(1, cap / 64);
         foreach (var key in owned.Keys)
         {
-            if (owned.TryGetValue(key, out var value) && value is Observed { Reused: false }) owned.Remove(key);
-            if (owned.Count <= target || --probes == 0) break;
+            if (owned.TryGetValue(key, out var value) && value is Observed { Reused: false })
+            {
+                owned.Remove(key);
+                if (--remaining == 0) break;
+            }
+            if (--probes == 0) break;
         }
         if (owned.Count >= cap) owned.Compact(Math.Min(1, Math.Max(1d / 64, 1.5 / cap)));
     }

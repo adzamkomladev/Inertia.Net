@@ -11,6 +11,8 @@ Inertia.Net.Pwa.InertiaPwaOptions.EnablePushNotifications(System.Action<Inertia.
 Inertia.Net.Pwa.InertiaPwaOptions.IconDirectory.get -> string!
 Inertia.Net.Pwa.InertiaPwaOptions.IconDirectory.set -> void
 Inertia.Net.Pwa.InertiaPwaOptions.InertiaPwaOptions() -> void
+Inertia.Net.Pwa.InertiaPwaOptions.MaxSyncWritesPerPartitionPerMinute.get -> int
+Inertia.Net.Pwa.InertiaPwaOptions.MaxSyncWritesPerPartitionPerMinute.set -> void
 Inertia.Net.Pwa.InertiaPwaOptions.Name.get -> string!
 Inertia.Net.Pwa.InertiaPwaOptions.Name.set -> void
 Inertia.Net.Pwa.InertiaPwaOptions.Partition.get -> System.Func<Microsoft.AspNetCore.Http.HttpContext!, string?>?
@@ -23,6 +25,10 @@ Inertia.Net.Pwa.IOfflineCommandStore
 Inertia.Net.Pwa.IOfflineCommandStore.ApplyAsync(Inertia.Net.Pwa.OfflineCommand! command, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.SyncResult>!
 Inertia.Net.Pwa.IOfflineStore
 Inertia.Net.Pwa.IOfflineStore.ReadAsync(string! partition, string! view, string! key, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.OfflineSnapshot?>!
+Inertia.Net.Pwa.IPushDailyBudget
+Inertia.Net.Pwa.IPushDailyBudget.TryReserveAsync(System.DateOnly utcDay, int maxAttempts, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+Inertia.Net.Pwa.IPushSubscriptionRefreshStore
+Inertia.Net.Pwa.IPushSubscriptionRefreshStore.RefreshAsync(string! partition, System.Guid installation, System.Guid registration, Inertia.Net.Pwa.PushDevice! device, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Guid?>!
 Inertia.Net.Pwa.IPushSubscriptionStore
 Inertia.Net.Pwa.IPushSubscriptionStore.BindAsync(string! partition, System.Guid installation, Inertia.Net.Pwa.PushDevice! device, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Guid?>!
 Inertia.Net.Pwa.IPushSubscriptionStore.FindAsync(string! partition, System.Guid installation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.PushBinding?>!
@@ -81,9 +87,35 @@ Inertia.Net.Pwa.PushDevice.KeyId.init -> void
 Inertia.Net.Pwa.PushDevice.P256dh.get -> string!
 Inertia.Net.Pwa.PushDevice.P256dh.init -> void
 Inertia.Net.Pwa.PushDevice.PushDevice(string! Endpoint, string! P256dh, string! Auth, string! KeyId, bool Enabled = true) -> void
+Inertia.Net.Pwa.PushLimit
+Inertia.Net.Pwa.PushLimit.DailyAttempts = 2 -> Inertia.Net.Pwa.PushLimit
+Inertia.Net.Pwa.PushLimit.DeliveryAttempts = 1 -> Inertia.Net.Pwa.PushLimit
+Inertia.Net.Pwa.PushLimit.DevicesPerEvent = 3 -> Inertia.Net.Pwa.PushLimit
+Inertia.Net.Pwa.PushLimit.EventRate = 4 -> Inertia.Net.Pwa.PushLimit
+Inertia.Net.Pwa.PushLimit.Expired = 5 -> Inertia.Net.Pwa.PushLimit
+Inertia.Net.Pwa.PushLimit.None = 0 -> Inertia.Net.Pwa.PushLimit
+Inertia.Net.Pwa.PushLimit.QueueCapacity = 6 -> Inertia.Net.Pwa.PushLimit
 Inertia.Net.Pwa.PushOptions
 Inertia.Net.Pwa.PushOptions.KeyId.get -> string!
 Inertia.Net.Pwa.PushOptions.KeyId.set -> void
+Inertia.Net.Pwa.PushOptions.MaxAttemptsPerDay.get -> int
+Inertia.Net.Pwa.PushOptions.MaxAttemptsPerDay.set -> void
+Inertia.Net.Pwa.PushOptions.MaxAttemptsPerDelivery.get -> int
+Inertia.Net.Pwa.PushOptions.MaxAttemptsPerDelivery.set -> void
+Inertia.Net.Pwa.PushOptions.MaxConcurrentSends.get -> int
+Inertia.Net.Pwa.PushOptions.MaxConcurrentSends.set -> void
+Inertia.Net.Pwa.PushOptions.MaxDeliveryLifetime.get -> System.TimeSpan
+Inertia.Net.Pwa.PushOptions.MaxDeliveryLifetime.set -> void
+Inertia.Net.Pwa.PushOptions.MaxDevicesPerEvent.get -> int
+Inertia.Net.Pwa.PushOptions.MaxDevicesPerEvent.set -> void
+Inertia.Net.Pwa.PushOptions.MaxEnrollmentWritesPerPartitionPerMinute.get -> int
+Inertia.Net.Pwa.PushOptions.MaxEnrollmentWritesPerPartitionPerMinute.set -> void
+Inertia.Net.Pwa.PushOptions.MaxEventsPerPartitionPerMinute.get -> int
+Inertia.Net.Pwa.PushOptions.MaxEventsPerPartitionPerMinute.set -> void
+Inertia.Net.Pwa.PushOptions.MaxNewInstallationsPerPartitionPerDay.get -> int
+Inertia.Net.Pwa.PushOptions.MaxNewInstallationsPerPartitionPerDay.set -> void
+Inertia.Net.Pwa.PushOptions.MaxQueuedSends.get -> int
+Inertia.Net.Pwa.PushOptions.MaxQueuedSends.set -> void
 Inertia.Net.Pwa.PushOptions.PrivateKey.get -> string?
 Inertia.Net.Pwa.PushOptions.PrivateKey.set -> void
 Inertia.Net.Pwa.PushOptions.PublicKey.get -> string?
@@ -95,6 +127,7 @@ Inertia.Net.Pwa.PushResult
 Inertia.Net.Pwa.PushResult.<Clone>$() -> Inertia.Net.Pwa.PushResult!
 Inertia.Net.Pwa.PushResult.Deconstruct(out int Status, out System.TimeSpan? RetryAfter) -> void
 Inertia.Net.Pwa.PushResult.Equals(Inertia.Net.Pwa.PushResult? other) -> bool
+Inertia.Net.Pwa.PushResult.Limit.get -> Inertia.Net.Pwa.PushLimit
 Inertia.Net.Pwa.PushResult.PushResult(int Status, System.TimeSpan? RetryAfter = null) -> void
 Inertia.Net.Pwa.PushResult.RetryAfter.get -> System.TimeSpan?
 Inertia.Net.Pwa.PushResult.RetryAfter.init -> void

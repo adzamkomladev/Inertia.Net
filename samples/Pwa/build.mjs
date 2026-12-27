@@ -3,7 +3,10 @@ import { createHash } from 'node:crypto'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 const { build } = createRequire(process.cwd() + '/package.json')('vite')
-import { buildWorker } from '../../packages/client/dist/vite.js'
+import { buildWorker, prefetchReport } from '../../packages/client/dist/vite.js'
+
+mkdirSync('artifacts', { recursive: true })
+writeFileSync('artifacts/prefetch.json', JSON.stringify(prefetchReport(), null, 2) + '\n')
 
 mkdirSync('wwwroot/pwa', { recursive: true })
 cpSync('../Pwa/field.html', 'wwwroot/pwa/field.html')

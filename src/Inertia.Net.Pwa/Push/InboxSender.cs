@@ -12,13 +12,13 @@ namespace Inertia.Net.Pwa;
 // A dedicated client avoids logging endpoint URLs through factory handlers or propagating activity headers.
 internal sealed class PushTransport(HttpMessageHandler handler) : IDisposable
 {
-    internal PushTransport() : this(new SocketsHttpHandler
+    internal PushTransport(int maxConnections) : this(new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
         UseProxy = false,
         UseCookies = false,
         ActivityHeadersPropagator = null,
-        MaxConnectionsPerServer = 8,
+        MaxConnectionsPerServer = maxConnections,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
         ConnectCallback = ConnectAsync
     }) { }
@@ -56,13 +56,30 @@ internal sealed class PushTransport(HttpMessageHandler handler) : IDisposable
     }
 }
 
-internal sealed class InboxSender(PushOptions options, IPushSubscriptionStore store, PushTransport transport) : IInboxPushSender
+internal sealed class InboxSender(PushOptions options, IPushSubscriptionStore store, PushTransport transport,
+    PushBudget budget, IPushDailyBudget? shared = null) : IInboxPushSender
 {
     private static readonly Meter Meter = new("Inertia.Net.Pwa");
     private static readonly Counter<long> Attempts = Meter.CreateCounter<long>("inertia.pwa.push.attempts");
 
+    private static readonly Counter<long> Refusals = Meter.CreateCounter<long>("inertia.pwa.push.refusals");
+
+    private static PushResult Blocked(PushResult refusal)
+    {
+        Refusals.Add(1, new KeyValuePair<string, object?>("limit", refusal.Limit.ToString()));
+        return refusal;
+    }
+
     internal static void Validate(PushOptions options)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxAttemptsPerDay);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxAttemptsPerDelivery);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxDevicesPerEvent);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxEventsPerPartitionPerMinute);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxDeliveryLifetime, TimeSpan.FromSeconds(1));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.MaxDeliveryLifetime, TimeSpan.FromDays(1));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxConcurrentSends);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MaxQueuedSends);
         if (!Uri.TryCreate(options.Subject, UriKind.Absolute, out var contact) || contact.Scheme is not ("mailto" or "https")
             || string.IsNullOrWhiteSpace(options.KeyId) || !PublicKey(options.PublicKey)
             || !Key(options.PrivateKey, 32, out var secret))
@@ -106,14 +123,34 @@ internal sealed class InboxSender(PushOptions options, IPushSubscriptionStore st
 
     public async Task<PushResult> SendAsync(PushBinding binding, Guid eventId, int unread, DateTimeOffset expires, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var slot = await budget.Sends.AcquireAsync(1, cancellationToken).ConfigureAwait(false);
+        if (!slot.IsAcquired) return Blocked(new(429, TimeSpan.FromSeconds(1)) { Limit = PushLimit.QueueCapacity });
+        if (budget.CheckDailyLimit() is { } exhausted) return Blocked(exhausted);
         var current = await store.FindAsync(binding.Partition, binding.Installation, cancellationToken).ConfigureAwait(false);
         if (current != binding || !binding.Device.Enabled) return new(403);
         var device = binding.Device;
         if (!ValidDevice(device, options) || unread < 0 || eventId == Guid.Empty) return new(400);
-        var ttl = (expires - DateTimeOffset.UtcNow).TotalSeconds;
-        if (ttl < 1) return new(408);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (budget.Reserve(binding, eventId, ref expires, out var now) is { } refusal) return Blocked(refusal);
+        if (shared != null)
+        {
+            // Reserve locally first so even an unavailable shared store has bounded traffic.
+            var day = DateOnly.FromDateTime(now.UtcDateTime);
+            var reserved = await shared.TryReserveAsync(day, options.MaxAttemptsPerDay, cancellationToken).ConfigureAwait(false);
+            if (reserved && await store.FindAsync(binding.Partition, binding.Installation, cancellationToken).ConfigureAwait(false) != binding)
+                return new(403);
+            cancellationToken.ThrowIfCancellationRequested();
+            now = budget.Clock.GetUtcNow();
+            if (day != DateOnly.FromDateTime(now.UtcDateTime))
+                return Blocked(new(429, TimeSpan.FromSeconds(1)) { Limit = PushLimit.DailyAttempts });
+            if (!reserved)
+                return Blocked(new(429, now.UtcDateTime.Date.AddDays(1) - now.UtcDateTime) { Limit = PushLimit.DailyAttempts });
+            if (expires - now < TimeSpan.FromSeconds(1)) return Blocked(new(408) { Limit = PushLimit.Expired });
+        }
+        var ttl = (int)(expires - now).TotalSeconds;
         var payload = JsonSerializer.Serialize(new InboxNotification(1, "inbox", eventId, unread), PwaJson.Default.InboxNotification);
-        var message = new PushMessage(payload) { TimeToLive = (int)Math.Min(ttl, 86400), Topic = "inbox" };
+        var message = new PushMessage(payload) { TimeToLive = ttl, Topic = "inbox" };
         var subscription = new PushSubscription { Endpoint = device.Endpoint, Keys = new Dictionary<string, string>() };
         subscription.SetKey(PushEncryptionKeyName.P256DH, device.P256dh);
         subscription.SetKey(PushEncryptionKeyName.Auth, device.Auth);
@@ -132,7 +169,7 @@ internal sealed class InboxSender(PushOptions options, IPushSubscriptionStore st
                 await store.RevokeAsync(binding.Partition, binding.Installation, binding.Registration, cancellationToken).ConfigureAwait(false);
             }
             var retry = error.Headers?.RetryAfter;
-            result = new((int)error.StatusCode, retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow);
+            result = new((int)error.StatusCode, retry?.Delta ?? retry?.Date - budget.Clock.GetUtcNow());
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { result = new(408); }
         catch (HttpRequestException) { result = new(503); }

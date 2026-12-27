@@ -1,4 +1,4 @@
-import { collection } from './store.js'
+import { database } from './store.js'
 import { ApiError, headers, network, scoped, session } from './api.js'
 
 type Fields = Record<string, unknown>
@@ -13,50 +13,97 @@ export type WorkspaceOptions = {
   base: string; partition: string; view: string; writable?: boolean; maxAge?: number
   registration?: ServiceWorkerRegistration
 }
-type Table = { records: SavedRecord[]; retired?: boolean }
+type Entry = Pick<SavedRecord, 'key' | 'revision' | 'saved'> & { draft: boolean; work: boolean }
+type Index = { entries: Entry[]; retired?: boolean }
+function entry(row: SavedRecord): Entry {
+  return { key: row.key, revision: row.revision, saved: row.saved, draft: !!row.draft, work: !!(row.pending || row.refreshPending) }
+}
 const day = 86400000
 const segment = (name: string) => {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(name)) throw new Error('Invalid offline key')
   return name
 }
 
-// A bounded set in one object-store record gives drafts, queue limits and retirement a single commit point.
+// Keep revision checks, the 100-record limit and retirement atomic without cloning unrelated snapshots.
 export async function openWorkspace(options: WorkspaceOptions) {
   const { base, view, partition, registration, writable, maxAge = day } = options
   if (!partition || !Number.isFinite(maxAge) || maxAge <= 0) throw new Error('Expected partition and maximum age')
   const url = (key: string) => 'pwa/views/' + segment(view) + '/' + segment(key)
   const name = JSON.stringify(['inertia', scoped(base, ''), view, partition])
-  const store = await collection<Table>(name, () => ({ records: [] }))
-  function transaction<T>(write: boolean, action: (table: Table) => T) {
-    return store.transaction(write, table => {
-      if (table.retired) throw new Error('Session retired')
-      return action(table)
+  const db = await database()
+  const indexKey = [name]
+  // Move a legacy collection and retire its old key in one commit, even with an older tab open.
+  try {
+    await db.transaction(name, true, (value, store) => {
+      const legacy = value as { records: SavedRecord[]; retired?: boolean; migrated?: boolean } | undefined
+      if (legacy?.migrated) return
+      const rows = legacy?.retired ? [] : legacy?.records ?? []
+      for (const row of rows) store.put(row, [name, row.key])
+      store.put({ entries: rows.map(entry), retired: legacy?.retired }, indexKey)
+      store.put({ records: [], retired: true, migrated: true }, name)
+    })
+  } catch (error) { db.close(); throw error }
+
+  function transaction<T>(write: boolean, action: (index: Index, store: IDBObjectStore) => T) {
+    return db.transaction(indexKey, write, (value, store) => {
+      const index = value as Index | undefined
+      if (!index || index.retired) throw new Error('Session retired')
+      const result = action(index, store)
+      if (write) store.put(index, indexKey)
+      return result
     })
   }
-  const expired = (row: SavedRecord) => Date.now() - row.saved > maxAge
-  const list = () => transaction(false, table => table.records.filter(r => !expired(r) || r.draft).map(r =>
-    expired(r) ? { ...r, data: {} } : r))
-  const get = async (key: string) => (await list()).find(r => r.key === key)
+  const expired = (row: { saved: number }) => Date.now() - row.saved > maxAge
+  function read(select: (item: Entry) => boolean, raw = false) {
+    return transaction(false, (index, store) => {
+      const rows: SavedRecord[] = []
+      for (const item of index.entries) {
+        if (!select(item) || (!raw && expired(item) && !item.draft)) continue
+        const request = store.get([name, item.key])
+        request.onsuccess = () => {
+          const row: SavedRecord = request.result
+          rows.push(!raw && expired(row) ? { ...row, data: {} } : row)
+        }
+      }
+      return rows
+    })
+  }
+  const list = () => read(() => true)
+  const get = async (key: string) => (await read(item => item.key === key))[0] as SavedRecord | undefined
+  const jobs = () => read(item => item.work)
 
-  // A stale tab cannot replace another tab's draft or re-create work after logout.
   function replace(key: string, expected: string | undefined, row?: SavedRecord) {
-    return transaction(true, table => {
-      const current = table.records.find(r => r.key === key)
+    return transaction(true, (index, store) => {
+      const current = index.entries.find(item => item.key === key)
       if (current?.revision !== expected) throw new Error('Changed in another tab. Keep your text and reload.')
-      table.records = table.records.filter(r => r.key !== key && (!expired(r) || r.draft))
+      index.entries = index.entries.filter(item => {
+        if (item.key !== key && (!expired(item) || item.draft)) return true
+        if (item.key !== key || !row) store.delete([name, item.key])
+        return false
+      })
       if (row) {
-        if (table.records.length >= 100) throw new Error('Workspace full')
+        if (index.entries.length >= 100) throw new Error('Workspace full')
         row.revision = crypto.randomUUID()
-        table.records.push(row)
+        store.put(row, [name, key])
+        index.entries.push(entry(row))
       }
       return row
     })
   }
 
   async function refresh(key: string) {
-    const before = await transaction(false, t => t.records.find(r => r.key === key))
-    const response = await network(base, url(key), { headers: { 'X-Pwa-Partition': partition } })
+    const [before] = await read(item => item.key === key, true)
+    return revalidate(key, before)
+  }
+
+  async function revalidate(key: string, before?: SavedRecord) {
+    const reuse = before && before.schema === 1 && !expired(before) && !before.refreshPending && before.etag
+    const response = await network(base, url(key), { headers: {
+      'X-Pwa-Partition': partition, ...(reuse ? { 'If-None-Match': reuse } : {}),
+    } })
     const etag = response.headers.get('etag')
+    if (response.status === 304 && reuse && etag === reuse)
+      return (await replace(key, before.revision, { ...before, saved: Date.now() }))!
     if (!response.ok || !etag || !response.headers.get('content-type')?.startsWith('application/json')) throw new ApiError(response.status)
     const data = await response.json()
     if (!data || typeof data !== 'object' || Array.isArray(data) || JSON.stringify(data).length > 65536) throw new Error('Invalid projection')
@@ -96,7 +143,8 @@ export async function openWorkspace(options: WorkspaceOptions) {
     try {
       const auth = await session(base, partition)
       // Another tab can discard the command or retire the workspace during the session request.
-      if ((await get(row.key))?.revision !== row.revision || Date.now() - command.created > 7 * day) return
+      const current = await transaction(false, index => index.entries.find(item => item.key === row.key))
+      if (current?.revision !== row.revision || Date.now() - command.created > 7 * day) return
       response = await network(base, url(row.key), {
         method: 'PUT', body: JSON.stringify({ schema: 1, data: row.draft }),
         headers: { ...headers(auth), 'X-Operation-Id': command.id, 'If-Match': command.base },
@@ -106,25 +154,26 @@ export async function openWorkspace(options: WorkspaceOptions) {
       if (error instanceof ApiError) status = error.status
     }
     const accepted = status === 204 && response?.headers.get('X-Operation-Id') === command.id
+    let saved: SavedRecord | undefined
     if (accepted) {
-      await replace(row.key, row.revision, { ...row, draft: undefined, draftTag: undefined, pending: undefined, refreshPending: true })
+      saved = await replace(row.key, row.revision, { ...row, draft: undefined, draftTag: undefined, pending: undefined, refreshPending: true })
     } else {
       const after = response?.headers.get('retry-after')
       const delay = after ? (Number(after) * 1000 || Date.parse(after) - Date.now()) : 0
       command.status = status
       command.attempts++
       command.retry = Date.now() + Math.max(delay || 0, Math.min(300000, 1000 * 2 ** command.attempts) * (1 + Math.random()))
-      await replace(row.key, row.revision, row)
+      saved = await replace(row.key, row.revision, row)
     }
     if (accepted || status === 412 || status === 409) {
-      try { await refresh(row.key) } catch { /* Preserve the receipt or conflict until the next refresh. */ }
+      try { await revalidate(row.key, saved) } catch { /* Preserve the receipt or conflict until the next refresh. */ }
     }
   }
 
   async function flush(manual = true) {
     if (!writable) return
     const run = async () => {
-      for (const row of await list()) {
+      for (const row of await jobs()) {
         if (row.pending) await send(row, manual)
         else if (row.refreshPending) await refresh(row.key)
       }
@@ -137,7 +186,7 @@ export async function openWorkspace(options: WorkspaceOptions) {
   return {
     list, get, refresh, flush,
     async nextRetry() {
-      const times = (await list()).flatMap(row => writable && row.schema === 1 && row.pending && retryable(row.pending)
+      const times = (await jobs()).flatMap(row => writable && row.schema === 1 && row.pending && retryable(row.pending)
         ? [row.pending.retry] : [])
       return times.length ? Math.min(...times) : undefined
     },
@@ -145,8 +194,12 @@ export async function openWorkspace(options: WorkspaceOptions) {
     enqueue: (row: SavedRecord, data: Fields) => edit(row, data, true),
     revise: (row: SavedRecord, data: Fields) => edit(row, data, true, true),
     discard: (row: SavedRecord) => replace(row.key, row.revision),
-    purge: () => transaction(true, table => { table.records = []; table.retired = true }),
-    close: store.close,
+    purge: () => transaction(true, (index, store) => {
+      for (const item of index.entries) store.delete([name, item.key])
+      index.entries = []
+      index.retired = true
+    }),
+    close: db.close,
   }
 }
 export type Workspace = Awaited<ReturnType<typeof openWorkspace>>

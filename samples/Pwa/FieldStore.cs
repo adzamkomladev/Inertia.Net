@@ -8,9 +8,9 @@ internal sealed class FieldStore : IOfflineStore, IOfflineCommandStore
     // Session, device, receipt and job decisions share one SQLite transaction boundary.
     internal const string Database = "inspections.db";
 
-    internal static SqliteConnection Open()
+    internal static SqliteConnection Open(string database = Database)
     {
-        var db = DeviceStore.Open(Database);
+        var db = DeviceStore.Open(database);
         using var command = db.CreateCommand();
         command.CommandText = """
             CREATE TABLE IF NOT EXISTS notes(owner TEXT PRIMARY KEY, version INTEGER, body TEXT);
