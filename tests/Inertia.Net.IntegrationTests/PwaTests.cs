@@ -7,6 +7,7 @@ using System.Text.Json;
 using Inertia.Net.Pwa;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -104,6 +105,13 @@ public sealed class PwaTests
         using var record = await client.GetAsync(Path, Token);
         Assert.True(record.Headers.CacheControl?.NoStore);
         Assert.Equal("\"1\"", record.Headers.ETag?.Tag);
+        client.DefaultRequestHeaders.IfNoneMatch.Add(new("\"1\"", isWeak: true));
+        using var unchanged = await client.GetAsync(Path, Token);
+        Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
+        Assert.Equal(record.Headers.ETag, unchanged.Headers.ETag);
+        Assert.True(unchanged.Headers.CacheControl?.NoStore);
+        Assert.Empty(await unchanged.Content.ReadAsByteArrayAsync(Token));
+        client.DefaultRequestHeaders.IfNoneMatch.Clear();
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/field/pwa/views/admin/42", Token)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/field/pwa/subscriptions", Token)).StatusCode);
         Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.PostAsync(Path, null, Token)).StatusCode);
@@ -119,6 +127,14 @@ public sealed class PwaTests
         client.DefaultRequestHeaders.IfMatch.Add(new("\"1\""));
         using var large = await client.PutAsJsonAsync(Path, new { schema = 1, data = new { text = new string('x', 32768) } }, Token);
         Assert.Equal(413, (int)large.StatusCode);
+        foreach (var size in new[] { 1024, 32768, 32769 })
+        {
+            using var content = new StringContent("{}".PadRight(size), System.Text.Encoding.UTF8, "application/json");
+            using var result = await client.PutAsync(Path, content, Token);
+            Assert.Equal(size > 32768 ? 413 : 422, (int)result.StatusCode);
+        }
+        using var incomplete = new StringContent("{", System.Text.Encoding.UTF8, "application/json");
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsync(Path, incomplete, Token)).StatusCode);
         Assert.Equal(422, (int)(await Put(2)).StatusCode);
         using var ok = await Put(1);
         Assert.Equal(HttpStatusCode.NoContent, ok.StatusCode);
@@ -172,6 +188,15 @@ public sealed class PwaTests
         Assert.Equal(422, (int)(await client.PutAsJsonAsync(path, device with { Auth = "" }, Token)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(path, device, Token)).StatusCode);
         var first = store.Current!;
+        using var lookup = await client.GetAsync(path, Token);
+        Assert.Equal($"\"{first.Registration}\"", lookup.Headers.ETag?.Tag);
+        var status = await lookup.Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.False(status.GetProperty("canRefresh").GetBoolean());
+        Assert.False(string.IsNullOrEmpty(status.GetProperty("fingerprint").GetString()));
+        client.DefaultRequestHeaders.IfMatch.Add(lookup.Headers.ETag!);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, (await client.PutAsJsonAsync(path + "/refresh", device with { Enabled = false }, Token)).StatusCode);
+        Assert.Equal(first, store.Current);
+        client.DefaultRequestHeaders.IfMatch.Clear();
         Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(path, device, Token)).StatusCode);
         Assert.Equal(first, store.Current);
         Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(path, device with { Enabled = false }, Token)).StatusCode);
@@ -232,6 +257,8 @@ public sealed class PwaTests
         Assert.Equal(HttpStatusCode.NoContent, (await other.PutAsJsonAsync(View, command, Token)).StatusCode);
         Assert.Equal(2, store.Writes);
 
+        owner.DefaultRequestHeaders.IfMatch.Clear();
+        other.DefaultRequestHeaders.IfMatch.Clear();
         const string Devices = "/field/pwa/subscriptions";
         var path = Devices + "/" + Guid.NewGuid();
         var device = Device();
@@ -533,6 +560,64 @@ public sealed class PwaTests
                 _days[utcDay] = count + 1;
                 return ValueTask.FromResult(true);
             }
+        }
+    }
+
+    [Fact]
+    public async Task Inbox_bursts_share_one_unclaimed_alert_but_keep_events_retries_and_delayed_jobs()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var owner = DeviceStore.StartSession(path);
+            var store = new DeviceStore(new EphemeralDataProtectionProvider(), path);
+            var installation = Guid.NewGuid();
+            var device = Device();
+            var registration = await store.BindAsync(owner, installation, device, Token);
+            Assert.NotNull(registration);
+            var sender = new Alerts();
+            await using var host = new ServiceCollection().AddSingleton<IInboxPushSender>(sender).BuildServiceProvider();
+            var worker = new InboxDelivery(host.GetRequiredService<IServiceScopeFactory>(), store);
+            using var db = FieldStore.Open(path);
+            using var sql = db.CreateCommand();
+            long Count(string table)
+            {
+                sql.CommandText = "SELECT COUNT(*) FROM " + table;
+                return (long)sql.ExecuteScalar()!;
+            }
+            Task<int?> Notify(bool delayed = false) => InboxDelivery.EnqueueAsync(owner, store, delayed, Token, path);
+            for (var i = 0; i < 5; i++) Assert.Equal(1, await Notify());
+            Assert.Equal(5, Count("inbox"));
+            Assert.Equal(1, Count("jobs"));
+            await worker.DispatchAsync(path, Token);
+            Assert.Equal([5], sender.Counts);
+            Assert.Equal(1, await Notify(true));
+            Assert.Equal(1, await Notify());
+            Assert.Equal(1, await Notify());
+            Assert.Equal(3, Count("jobs"));
+            await worker.DispatchAsync(path, Token);
+            Assert.Equal([5, 8], sender.Counts);
+            Assert.Equal(1, await Notify());
+            Assert.NotNull(await store.BindAsync(owner, installation, device with { Enabled = false }, Token));
+            await worker.DispatchAsync(path, Token);
+            Assert.Equal([5, 8], sender.Counts);
+            Assert.Equal(9, Count("inbox"));
+        }
+        finally
+        {
+            using var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path }.ToString());
+            Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
+            File.Delete(path);
+        }
+    }
+
+    private sealed class Alerts : IInboxPushSender
+    {
+        internal readonly List<int> Counts = [];
+        public Task<PushResult> SendAsync(PushBinding binding, Guid eventId, int unread, DateTimeOffset expires, CancellationToken cancellationToken)
+        {
+            Counts.Add(unread);
+            return Task.FromResult(new PushResult(Counts.Count == 1 ? 503 : 201, TimeSpan.FromMinutes(1)));
         }
     }
 

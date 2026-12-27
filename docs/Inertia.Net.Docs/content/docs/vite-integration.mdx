@@ -172,3 +172,20 @@ The nonce must be base64 or base64url. Anything else throws. Cached tags are spl
 Use `app.UseStaticFiles()` with a long `Cache-Control` for `/build/assets`, or `app.MapStaticAssets()` when the client is built before `dotnet publish`. See [Deploying](/docs/deploying).
 </Callout>
 When `Vite.PageModule` maps a page to a chunk that is absent from the production manifest, the server reuses the ordinary entry tags. Other page names with the same fallback do not take additional tag-cache slots.
+
+## Measure prefetch cost
+
+Run this in a Node build script after Vite emits its manifest.
+
+```js
+import { prefetchReport } from '@inertia-dotnet/client/vite'
+
+const pages = prefetchReport({
+  outDir: 'wwwroot/build',
+  loaded: ['ClientApp/app.tsx', 'ClientApp/pages/Home.tsx'],
+  maxBytes: 32 * 1024,
+})
+console.table(pages)
+```
+
+Each row reports one reachable dynamic entry, its additional files and uncompressed bytes. Static imports and CSS count once per row. Files already loaded by the current page are excluded. By default the report assumes all manifest entry points are loaded. Supply the actual starting keys for multi-entry apps. Review the results before setting `PrefetchEntriesForPage`. Sizes are per candidate and shared dependencies can overlap.

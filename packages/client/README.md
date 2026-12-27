@@ -1,6 +1,6 @@
 # @inertia-dotnet/client
 
-Independently importable ESM helpers for Inertia.Net 1.15.1, React, Vue and Svelte. Use the same `@inertiajs/core` 3.12.x instance as your framework adapter. TypeScript declarations are included.
+Independently importable ESM helpers for Inertia.Net 1.15.2, React, Vue and Svelte. Use the same `@inertiajs/core` 3.12.x instance as your framework adapter. TypeScript declarations are included.
 
 ```sh
 npm install @inertia-dotnet/client
@@ -8,7 +8,7 @@ npm install @inertia-dotnet/client
 bun add @inertia-dotnet/client
 ```
 
-For a local release candidate, run `bash eng/test-client.sh` from the repository root and install the resulting `artifacts/inertia-dotnet-client-1.15.1.tgz` by path. Templates contain local sources and can run independently of npm publication.
+For a local release candidate, run `bash eng/test-client.sh` from the repository root and install the resulting `artifacts/inertia-dotnet-client-1.15.2.tgz` by path. Templates contain local sources and can run independently of npm publication.
 
 | Import from @inertia-dotnet/client | Use |
 |---|---|
@@ -18,7 +18,7 @@ For a local release candidate, run `bash eng/test-client.sh` from the repository
 | /live-reload | liveReload for refreshing scroll and merge props |
 | /pwa | Install and update controls, public downloads, saved views, drafts, sync, badges, sharing and worker handlers |
 | /push | createPush and pushPermission for enrollment, installPush for the worker and onInbox for refresh hints |
-| /vite | hotFile and buildWorker for Vite 8, build time only |
+| /vite | hotFile, buildWorker and prefetchReport for Vite 8, build time only |
 
 ```ts
 import { setupInertiaProps } from '@inertia-dotnet/client/props'
@@ -47,3 +47,26 @@ work.close()
 ```
 
 Supply your own UI callbacks. Handle failed promises, stale revisions and missing storage. Public worker assets are explicit. The library never stores the current Inertia page or automatically replays forms. See [the full guide](https://inertia-dotnet.temtem.dev/docs/pwa) for worker setup, the server contract, logout, browser limitations and Web Push.
+
+## Upgrade saved work and push
+
+Install matching server and client versions. On first open, each workspace moves its records to separate keys in one IndexedDB transaction. Older tabs must reload. Export important drafts before updating, and keep the new reader available if you roll back the server. A conditional refresh keeps the draft and its original write precondition.
+
+Overlapping `reconcile()` calls for the same login, installation and VAPID key share one check. Unchanged credentials need one GET. A changed subscription needs an atomic refresh store. Handle `rotate` by offering explicit re-enrollment. Keep notification permission prompts behind a user gesture.
+
+## Measure prefetch cost
+
+Run this in a Node build script after Vite emits its manifest.
+
+```js
+import { prefetchReport } from '@inertia-dotnet/client/vite'
+
+const pages = prefetchReport({
+  outDir: 'wwwroot/build',
+  loaded: ['ClientApp/app.tsx', 'ClientApp/pages/Home.tsx'],
+  maxBytes: 32 * 1024,
+})
+console.table(pages)
+```
+
+Each row reports one reachable dynamic entry, its additional files and uncompressed bytes. Static imports and CSS count once per row. Files already loaded by the current page are excluded. By default the report assumes all manifest entry points are loaded. Supply the actual starting keys for multi-entry apps. Review the results before setting `PrefetchEntriesForPage`. Sizes are per candidate and shared dependencies can overlap.

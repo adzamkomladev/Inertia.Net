@@ -1,10 +1,19 @@
 # PWA and adapter performance priorities
 
-Research against [1.15.1 at `fdd8eab`](https://github.com/adzamkomladev/Inertia.Net/tree/fdd8eab). These are follow-up proposals. **Protect notification preferences first.** A background refresh can undo a user’s mute. Then tackle repeated work in the delivery queue and offline editor.
+Research against [1.15.1 at `fdd8eab`](https://github.com/adzamkomladev/Inertia.Net/tree/fdd8eab). The original observations and proposals below describe 1.15.1. The linked implementation now includes the changes in 1.15.2.
+
+## Results in 1.15.2
+
+- Three simultaneous checks of an unchanged subscription now share one GET and make no writes. The [client test](../packages/client/test/client.test.mjs) covers a 412 after a concurrent mute or revoke. The [two-process test](../tests/e2e/pwa-receipts.mjs) exercises actual SQLite transactions.
+- The [sample queue test](../tests/Inertia.Net.IntegrationTests/PwaTests.cs) puts five immediate events into one unclaimed job. A simulated provider sees the correct unread count. Scheduled alerts and retries keep separate jobs.
+- A repeat of the 100-edit browser probe below read 100 full records and wrote 200, down from 40,100 and 20,000. Each engine issued 401 IndexedDB gets and 400 puts including small index updates. Previously it issued 401 gets and 200 puts of the whole collection. The 300 HTTP requests stayed the same because each edit still gets fresh authorization and a changed snapshot. Unchanged projections can now use a bodyless 304.
+- A local run of the same flush took 1,698 to 433 ms in Chromium, 3,374 to 2,910 ms in Firefox and 982 to 831 ms in WebKit. These are individual runs with mocked network calls under variable machine load. Use the record counts for comparison. The timings do not predict production performance.
+- Sync and subscription PUTs with a known small body allocate a probe buffer one byte longer than that body. An unknown length starts with 1,025 bytes. The 32 KiB limit also applies to chunked bodies.
+- The [cache probe](../benchmarks/capacity-matched/README.md#isolating-the-entry-cap-in-1152) now separates overhead and entry count. Sample builds emit [prefetch size reports](../packages/client/README.md#measure-prefetch-cost) without expanding the prefetch list.
 
 ## What the new spending limits cost
 
-The [pending package changes](../src/Inertia.Net.Pwa/README.md#spending-limits) add a [subscription lookup](../src/Inertia.Net.Pwa/Endpoints.cs) to each valid enrollment PUT. This distinguishes a new installation from a preference update at capacity. Eliminating unnecessary refresh PUTs therefore saves a lookup as well as a bind.
+The [package limits](../src/Inertia.Net.Pwa/README.md#spending-limits) add a [subscription lookup](../src/Inertia.Net.Pwa/Endpoints.cs) to each valid enrollment PUT. This distinguishes a new installation from a preference update at capacity. Eliminating unnecessary refresh PUTs therefore saves a lookup as well as a bind.
 
 The [sender](../src/Inertia.Net.Pwa/Push/InboxSender.cs) checks exhausted local daily capacity before querying the device registry. In the [concurrent job test](../tests/Inertia.Net.IntegrationTests/PwaTests.cs), a cap of seven admitted seven of 40 jobs to the simulated provider. A shared daily budget adds an atomic reservation and, after success, another binding lookup to catch revocation during that reservation. Measure both operations when sizing a shared database. The attempt count alone cannot predict a currency amount.
 

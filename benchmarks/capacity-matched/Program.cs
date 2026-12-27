@@ -8,7 +8,8 @@ if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
 const int workers = 6, keysPerWorker = 4096, budget = 2 << 20, cap = 1536;
 const int batches = 20, batchSize = 100;
 var shift = args[0] == "shift";
-var cost = args[1] == "cost";
+var cost = args[1] is "cost" or "overhead";
+var capped = args[1] is "cost" or "count";
 var seconds = int.Parse(args[2]);
 var idleSeconds = seconds == 30 ? 5 : 1;
 var length = shift ? 1024 : 512;
@@ -23,7 +24,7 @@ Console.WriteLine(JsonSerializer.Serialize(new
     runtime = Environment.Version.ToString(), pid = Environment.ProcessId,
     processors = Environment.ProcessorCount, affinity = (long)process.ProcessorAffinity,
     adapter = typeof(IInertiaCacheStore).Assembly.GetName().Version!.ToString(),
-    shift, cost, seconds, idleSeconds, length, budget, result, releasedHeap
+    shift, cost, capped, seconds, idleSeconds, length, budget, result, releasedHeap
 }));
 
 // Return only scalars so the second heap sample excludes the store and DI graph.
@@ -34,11 +35,11 @@ object Run(int duration, bool measure)
     builder.Services.AddInertia(o =>
     {
         o.Props.CacheMaxBytes = budget;
-        if (cost)
+        if (cost || capped)
         {
 #if K6
-            o.Props.CacheMaxEntries = cap;
-            o.Props.CacheAccountForOverhead = true;
+            if (capped) o.Props.CacheMaxEntries = cap;
+            o.Props.CacheAccountForOverhead = cost;
 #else
             throw new InvalidOperationException();
 #endif
@@ -121,7 +122,7 @@ object Run(int duration, bool measure)
     }
     var charge = length + (cost ? 320 + 2 * Key(0).Value.Length + 160
         + 2 * 96 + 2 * (InertiaCacheTags.Props.Length + "group:00".Length) : 0);
-    if (entries == 0 || entries * charge > budget || cost && entries > cap)
+    if (entries == 0 || entries * charge > budget || capped && entries > cap)
         throw new InvalidOperationException("Invalid idle capacity");
     return new
     {

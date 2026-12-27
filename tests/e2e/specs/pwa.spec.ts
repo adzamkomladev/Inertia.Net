@@ -156,13 +156,63 @@ test('ending a session clears the previous saved inspection', async ({ page }) =
   await expect(page.locator('#draft')).toHaveValue('Check the west gate')
 })
 
-test('a paused flush checks for discard and logout before dispatch', async ({ page }) => {
-  // Load the shipped modules with no service worker so only the foreground flush can write.
+async function loadWorkspace(page: Page) {
   await page.route('**/client/*.js', async route => {
     const file = new URL(route.request().url()).pathname.split('/').pop()
     await route.fulfill({ contentType: 'text/javascript', body: await readFile(new URL('../../../packages/client/dist/' + file, import.meta.url)) })
   })
   await page.goto('/pwa/start')
+}
+
+test('migration is atomic and a 304 preserves the draft and original write condition', async ({ page }) => {
+  await loadWorkspace(page)
+  const result = await page.evaluate(async () => {
+    const module = '/client/workspace.js'
+    const { openWorkspace } = await import(module)
+    const options = { base: '/', partition: 'upgrade', view: 'notes', writable: true }
+    const name = JSON.stringify(['inertia', location.origin + '/', options.view, options.partition])
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open('inertia-net-offline', 1)
+      open.onupgradeneeded = () => open.result.createObjectStore('work')
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => resolve(open.result)
+    })
+    const row = { key: 'a', schema: 1, revision: 'original', saved: Date.now() - 1000, data: { text: 'server' },
+      etag: '"2"', draft: { text: 'unsent' }, draftTag: '"1"' }
+    db.transaction('work', 'readwrite').objectStore('work').put({ records: [row] }, name)
+    const read = (key: IDBValidKey) => new Promise<any>(resolve => {
+      const req = db.transaction('work').objectStore('work').get(key)
+      req.onsuccess = () => resolve(req.result)
+    })
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function () { throw new Error('interrupted') }
+    let aborted = false
+    try { (await openWorkspace(options)).close() } catch { aborted = true }
+    finally { IDBObjectStore.prototype.put = put }
+    const original = await read(name)
+    const work = await openWorkspace(options)
+    let match
+    window.fetch = async (_, init) => {
+      match = new Headers(init?.headers).get('If-None-Match')
+      return new Response(null, { status: 304, headers: { ETag: '"2"' } })
+    }
+    const updated = await work.refresh('a')
+    const legacy = await read(name)
+    const saved = await read([name, 'a'])
+    await work.purge()
+    work.close()
+    const removed = await read([name, 'a'])
+    db.close()
+    return { aborted, original: original.records.length, match, retired: legacy.retired, removed: !removed,
+      newer: updated.saved > row.saved, draft: saved.draft.text, tag: saved.draftTag, text: saved.data.text }
+  })
+  expect(result).toEqual({ aborted: true, original: 1, match: '"2"', retired: true, removed: true,
+    newer: true, draft: 'unsent', tag: '"1"', text: 'server' })
+})
+
+test('a paused flush checks for discard and logout before dispatch', async ({ page }) => {
+  // Load the shipped modules with no service worker so only the foreground flush can write.
+  await loadWorkspace(page)
   const writes = await page.evaluate(async () => {
     const module = '/client/workspace.js'
     const { openWorkspace } = await import(module)

@@ -4,7 +4,7 @@
     <IsPackable>true</IsPackable>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <Version>1.15.1</Version>
+    <Version>1.15.2</Version>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <Authors>Inertia.Net contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -29,7 +29,7 @@
   <Target Name="PrepareCoreReadme" BeforeTargets="_GetPackageFiles" Condition="'$(MSBuildProjectName)' == 'Inertia.Net'">
     <PropertyGroup>
       <_CoreReadme>$(BaseIntermediateOutputPath)$(Configuration)/package/README.md</_CoreReadme>
-      <_CoreText>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/README.md').Replace('1.14.6', '$(Version)').TrimEnd())</_CoreText>
+      <_CoreText>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/README.md').Replace('1.15.2', '$(Version)').TrimEnd())</_CoreText>
     </PropertyGroup>
     <WriteLinesToFile File="$(_CoreReadme)" Lines="$([MSBuild]::Escape($(_CoreText)))" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <ItemGroup>

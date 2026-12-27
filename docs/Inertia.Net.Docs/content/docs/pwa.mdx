@@ -10,7 +10,7 @@ Use **Inertia.Net.Pwa** for an installable ASP.NET Core app, saved records, queu
 ## Try a starter
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.1
+dotnet new install Inertia.Net.Templates@1.15.2
 dotnet new inertia -n Catalogue --pwa=install
 dotnet new inertia -n Notes --pwa offline
 dotnet new inertia -n Alerts --push
@@ -28,7 +28,7 @@ For an editable example open **Field Notes** in one of the [three framework samp
 ## Connect an existing app
 
 ```sh
-dotnet add package Inertia.Net.Pwa --version 1.15.1
+dotnet add package Inertia.Net.Pwa --version 1.15.2
 npm install @inertia-dotnet/client
 ```
 
@@ -95,6 +95,10 @@ The worker tries each allowed navigation online. A network failure opens the pub
 Use a new revision whenever a required asset changes. The worker fetches exact paths anonymously, rejects redirects and private responses, checks MIME types and limits public assets to 100 entries and 8 MiB. Keep previous files available while clients move to a new revision. Use `updates(registration, ready)` to offer activation after saving edits. For emergency rollback deploy a pass-through worker at the same URL. Remove only caches owned by the retired mount. Preserve pending drafts until the user can recover them.
 
 ## Save documents and edit records
+
+**Upgrading from 1.15.1.** Export important drafts first. Deploy the new server and store, rebuild the client and worker, then reload open tabs. On first use, the client migrates each workspace to a small index and individual records in one IndexedDB transaction. An interrupted migration leaves the old collection intact. After commit, older tabs see a retired workspace. Keep the new client available during server rollback.
+
+When a usable snapshot exists, refresh sends its ETag in `If-None-Match`. The server still authorizes the read. A matching 304 updates the saved time without transferring the projection. Refreshing a snapshot preserves a draft and its original write condition. Rebase only after the user reviews a conflict.
 
 Use `savePublic(base, 'pwa/manual.txt')` for explicitly selected public plain text. The helper stores text, revision, size and time in IndexedDB. Use `savedPublic`, `readPublic` and `removePublic` to list, view and delete copies. An interrupted refresh preserves the previous copy. Browser storage can be denied or evicted. Verify the actual save before announcing success.
 
@@ -176,9 +180,15 @@ Call enable only on a user gesture. Offer an inbox when permission is denied. Us
 
 Commit the inbox event and one delivery job per eligible installation together. Resolve an authorized audience on the server, check quiet hours, deduplicate by event and registration, and recheck authorization immediately before dispatch. Resolve the scoped `IInboxPushSender` in a job scope. Call `SendAsync(binding, eventId, unread, expires, cancellationToken)` once per attempt. It sends a versioned inbox alert and checks the current binding. Notification text and click destinations come from the worker. Reauthorize the inbox on open.
 
+### Refresh a subscription safely
+
+Concurrent checks for the same installation, login and key in one page share a request. The server returns a credential fingerprint and the registration ETag on the authorized GET. Unchanged subscriptions need no session request or PUT. For rotated credentials the client sends a conditional PUT to `/pwa/subscriptions/{installation}/refresh`.
+
+Implement `IPushSubscriptionRefreshStore` on your registered store. In one transaction check the login, owner and expected registration, preserve the current enabled setting and replace only the credentials. Never insert a missing binding. Return null for a stale registration so the endpoint returns 412 and the client rereads the preference. A store implementing only `IPushSubscriptionStore` can still enroll, mute and revoke. On a credential mismatch the client returns `rotate` for explicit re-enrollment. Update copied starter stores as well as package references.
+
 ### Bound delivery costs
 
-**Available in the next package release.** With 1.15.1, the package limits subscription writes. The other delivery limits in that release live in the samples.
+**New in 1.15.2.** Check these defaults before upgrading an app with its own job processor.
 
 The built-in sender applies one set of limits across scopes, including jobs from a custom queue and bindings from a custom store. Set only the values you need to change. These are the defaults.
 
@@ -222,7 +232,7 @@ WHERE attempts < $maxAttempts;
 
 Commit before returning true for one affected row. Return false for zero rows. Let storage errors propagate. The sender checks local limits first, then reserves in shared storage and rechecks the binding. A refusal or failure prevents the provider call. Reservations are never refunded. Other limits remain local.
 
-Keep hard limits on stored devices, pending jobs and per-account usage in your own transactions. The sender can limit calls waiting inside `SendAsync` but cannot inspect a private queue or count rows in an arbitrary store. Replacing the sender or calling a provider directly bypasses its checks. The push starter enforces ten stored installations per login. Field Notes caps its outbox at 100 jobs and reserves its daily allowance at claim time. Avoid charging that same database counter again through `IPushDailyBudget`. Test revocation after enqueue and verify delivery on consenting devices.
+Keep hard limits on stored devices, pending jobs and per-account usage in your own transactions. The sender can limit calls waiting inside `SendAsync` but cannot inspect a private queue or count rows in an arbitrary store. Replacing the sender or calling a provider directly bypasses its checks. The push starter enforces ten stored installations per login. Field Notes keeps every inbox event and combines unclaimed immediate alerts for the same registration. It leaves scheduled jobs and retries alone, caps its outbox at 100 jobs and reserves its daily allowance at claim time. Avoid charging that same database counter again through `IPushDailyBudget`. Test revocation after enqueue and verify delivery on consenting devices.
 
 The sender accepts HTTPS endpoints on fcm.googleapis.com, updates.push.services.mozilla.com and web.push.apple.com over port 443. Other services need a reviewed provider policy. Constrain network egress too. A 201 means provider acceptance. A 404 or 410 revokes the matching version. Respect 429 Retry-After, retry transient failures within the original expiry, and investigate 400, 401, 403 and 413 before sending again. Observe attempts through the Inertia.Net.Pwa meter. Keep application-level opt-in, errors and click counters separate from confirmed reads.
 

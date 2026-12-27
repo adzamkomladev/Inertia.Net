@@ -8,6 +8,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <Compile Include="../../samples/Pwa/InboxDelivery.cs" />
+    <Compile Include="../../samples/Pwa/FieldStore.cs" />
+    <Compile Include="../../src/Inertia.Net.Templates/content/push/DeviceStore.cs" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />

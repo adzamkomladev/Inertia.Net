@@ -154,8 +154,8 @@
       "order": 4,
       "headings": [
         {
-          "id": "upgrading-to-1151",
-          "text": "Upgrading to 1.15.1",
+          "id": "upgrading-to-1152",
+          "text": "Upgrading to 1.15.2",
           "depth": 2
         },
         {
@@ -388,6 +388,11 @@
       "section": "Get started",
       "order": 8,
       "headings": [
+        {
+          "id": "whats-new-in-inertianet-1152",
+          "text": "What's new in Inertia.Net 1.15.2",
+          "depth": 2
+        },
         {
           "id": "whats-new-in-inertianet-1151",
           "text": "What's new in Inertia.Net 1.15.1",
@@ -2037,6 +2042,11 @@
           "id": "content-security-policy",
           "text": "Content Security Policy",
           "depth": 2
+        },
+        {
+          "id": "measure-prefetch-cost",
+          "text": "Measure prefetch cost",
+          "depth": 2
         }
       ]
     },
@@ -2427,6 +2437,11 @@
           "id": "send-web-push",
           "text": "Send Web Push",
           "depth": 2
+        },
+        {
+          "id": "refresh-a-subscription-safely",
+          "text": "Refresh a subscription safely",
+          "depth": 3
         },
         {
           "id": "bound-delivery-costs",

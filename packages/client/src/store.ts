@@ -1,5 +1,5 @@
-// Read and update one bounded collection inside a single IndexedDB transaction.
-export async function collection<Row>(name: string, initial: () => Row) {
+// Queue all reads and writes synchronously inside the transaction. Resolve only after commit.
+export async function database() {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open('inertia-net-offline', 1)
     req.onupgradeneeded = () => req.result.createObjectStore('work')
@@ -8,22 +8,33 @@ export async function collection<Row>(name: string, initial: () => Row) {
   })
   db.onversionchange = () => db.close()
 
-  function transaction<T>(write: boolean, action: (table: Row) => T): Promise<T> {
+  function transaction<T>(key: IDBValidKey, write: boolean, action: (value: unknown, store: IDBObjectStore) => T): Promise<T> {
     return new Promise((resolve, reject) => {
       const tx = db.transaction('work', write ? 'readwrite' : 'readonly')
       const store = tx.objectStore('work')
-      const request = store.get(name)
+      const request = store.get(key)
       let result: T
       tx.oncomplete = () => resolve(result)
       tx.onabort = () => reject(tx.error ?? new Error('Storage unavailable'))
       request.onsuccess = () => {
-        try {
-          const table: Row = request.result ?? initial()
-          result = action(table)
-          if (write) store.put(table, name)
-        } catch (error) { reject(error); tx.abort() }
+        try { result = action(request.result, store) }
+        catch (error) { reject(error); tx.abort() }
       }
     })
   }
   return { transaction, close: () => db.close() }
+}
+
+// Small public document collections still fit in a single record.
+export async function collection<Row>(name: string, initial: () => Row) {
+  const db = await database()
+  function transaction<T>(write: boolean, action: (table: Row) => T) {
+    return db.transaction(name, write, (value, store) => {
+      const table = value === undefined ? initial() : value as Row
+      const result = action(table)
+      if (write) store.put(table, name)
+      return result
+    })
+  }
+  return { transaction, close: db.close }
 }

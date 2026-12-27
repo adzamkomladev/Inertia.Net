@@ -3,7 +3,7 @@
 Add installation, offline views and Web Push to an ASP.NET Core app on .NET 10 or 11. The companion is optional. Its only package dependency is Lib.Net.Http.WebPush. No sender runs until you configure push.
 
 ```sh
-dotnet add package Inertia.Net.Pwa --version 1.15.1
+dotnet add package Inertia.Net.Pwa --version 1.15.2
 ```
 
 ## Installable app
@@ -32,6 +32,12 @@ Serve 192 and 512 pixel PNGs in wwwroot/icons. Link the mount-relative manifest.
 - Enable writes with `o.EnableBackgroundSync()` and `IOfflineCommandStore`. Match receipts before checking the revision and persist each operation and receipt atomically. Keep receipts beyond the seven-day retry window. Reauthorize at commit.
 - Register a durable `IPushSubscriptionStore` and configure `o.EnablePushNotifications(...)` with stable VAPID credentials. Use the scoped `IInboxPushSender` from an authorized job processor. Revoke the login and its devices on logout. Limit devices, queue size and daily send attempts across workers. Protect subscription capabilities and payloads from logs and restrict egress.
 - Serve a single same-origin worker at sw.js and revalidate it on update. The [client package](https://github.com/adzamkomladev/Inertia.Net/tree/main/packages/client) includes registration, offline and push helpers.
+
+## Updating an existing app
+
+Update the server first, then rebuild the client and worker. Subscription GETs return a credential fingerprint and a strong registration ETag. Implement `IPushSubscriptionRefreshStore` to support conditional PUTs to `/pwa/subscriptions/{installation}/refresh`. Validate the expected registration and preserve the stored preference inside the same transaction. Return null if the binding is gone or changed. The [starter implementation](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/Inertia.Net.Templates/content/push/DeviceStore.cs) does this with SQLite. With a basic store, a credential mismatch requires explicit re-enrollment.
+
+Saved views support `If-None-Match` after authorization. Supply strong ETags that change with every visible revision. A 304 preserves the local draft and its original precondition.
 
 ## Spending limits
 

@@ -65,6 +65,16 @@ public interface IPushSubscriptionStore
     Task RevokeAsync(string partition, Guid? installation, Guid? registration, CancellationToken cancellationToken);
 }
 
+/// <summary>Optional atomic credential refresh for an existing installation.</summary>
+public interface IPushSubscriptionRefreshStore : IPushSubscriptionStore
+{
+    /// <summary>
+    /// Check the owner and registration in the write transaction, preserve the current enabled preference
+    /// and return the new registration ID. Return null on a mismatch. Never create a missing installation.
+    /// </summary>
+    Task<Guid?> RefreshAsync(string partition, Guid installation, Guid registration, PushDevice device, CancellationToken cancellationToken);
+}
+
 /// <summary>Optional additional daily limit shared by workers and application instances.</summary>
 public interface IPushDailyBudget
 {

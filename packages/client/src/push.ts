@@ -1,7 +1,12 @@
 import { ApiError, headers, network, scoped, session } from './api.js'
 
 type PushConfig = { registration: ServiceWorkerRegistration; partition: string; publicKey: string; keyId: string }
-type Registration = { registration: string; keyId: string; enabled: boolean }
+type Registration = {
+  registration: string; keyId: string; enabled: boolean
+  fingerprint?: string; canRefresh?: boolean
+}
+type State = 'disabled' | 'rotate' | 'enabled' | 'muted'
+const checks = new Map<string, Promise<State>>()
 
 export function pushPermission() {
   if (!globalThis.isSecureContext || !navigator.serviceWorker || !('PushManager' in globalThis) || !('Notification' in globalThis))
@@ -30,11 +35,12 @@ export function createPush({ registration, partition, publicKey, keyId }: PushCo
     if (!result.ok) throw new ApiError(result.status)
     return result.json()
   }
-  async function bind(sub: PushSubscription, enabled: boolean) {
+  async function bind(sub: PushSubscription, enabled: boolean, expected?: string) {
     const info = await session(base, partition)
     if (info.publicKey !== publicKey || info.keyId !== keyId) throw new Error('Refresh the application key')
-    const result = await network(base, path, {
-      method: 'PUT', headers: headers(info), body: JSON.stringify({ endpoint: sub.endpoint, ...sub.toJSON().keys, keyId, enabled }),
+    const result = await network(base, expected ? path + '/refresh' : path, {
+      method: 'PUT', headers: { ...headers(info), ...(expected ? { 'If-Match': '"' + expected + '"' } : {}) },
+      body: JSON.stringify({ endpoint: sub.endpoint, ...sub.toJSON().keys, keyId, enabled }),
     })
     if (!result.ok) throw new ApiError(result.status)
     const id = (await result.json()).registration
@@ -49,6 +55,29 @@ export function createPush({ registration, partition, publicKey, keyId }: PushCo
     })
     if (!result.ok) throw new ApiError(result.status)
   }
+  async function reconcile(): Promise<State> {
+    const current = await binding()
+    if (!current) return 'disabled'
+    const sub = await registration.pushManager.getSubscription()
+    if (pushPermission() !== 'granted' || !sub) { await revoke(current); return 'disabled' }
+    if (!compatible(sub) || current.keyId !== keyId) return 'rotate'
+    if (current.fingerprint) {
+      const keys = sub.toJSON().keys
+      const bytes = new TextEncoder().encode([sub.endpoint, keys?.p256dh, keys?.auth].join('\n'))
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+      if (btoa(String.fromCharCode(...digest)) !== current.fingerprint) {
+        if (!current.canRefresh) return 'rotate'
+        try { await bind(sub, current.enabled, current.registration) }
+        catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 412) throw error
+          const latest = await binding()
+          return !latest ? 'disabled' : latest.enabled ? 'enabled' : 'muted'
+        }
+      }
+    }
+    return current.enabled ? 'enabled' : 'muted'
+  }
+  const checkKey = JSON.stringify([base, partition, installation, keyId, publicKey])
   return {
     binding,
     async enable() {
@@ -64,14 +93,12 @@ export function createPush({ registration, partition, publicKey, keyId }: PushCo
       sub ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: expected })
       return bind(sub, true)
     },
-    async reconcile() {
-      const current = await binding()
-      if (!current) return 'disabled'
-      const sub = await registration.pushManager.getSubscription()
-      if (pushPermission() !== 'granted' || !sub) { await revoke(current); return 'disabled' }
-      if (!compatible(sub) || current.keyId !== keyId) return 'rotate'
-      await bind(sub, current.enabled)
-      return current.enabled ? 'enabled' : 'muted'
+    reconcile() {
+      const active = checks.get(checkKey)
+      if (active) return active
+      const check = reconcile().finally(() => checks.delete(checkKey))
+      checks.set(checkKey, check)
+      return check
     },
     async preference(enabled: boolean) {
       const sub = await registration.pushManager.getSubscription()

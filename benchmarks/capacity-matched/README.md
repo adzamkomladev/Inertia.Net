@@ -106,3 +106,16 @@ overrun. Inspect late counts even below those cutoffs.
   and GC pause deltas cover load only.
 * Report per-arm medians and ranges with sample counts. Review individual
   trials, rerun noisy series and avoid declaring wins across overlapping ranges.
+
+## Isolating the entry cap in 1.15.2
+
+Build the current checkout from the repository root with `dotnet build benchmarks/capacity-matched -c Release -p:AdapterVersion=local -o artifacts/capacity`. Run `dotnet artifacts/capacity/Capacity.dll hot count 5`. The second argument accepts `default`, `overhead`, `count` or `cost` (both switches). Use `shift` in place of `hot` for the moving working set.
+
+The count-capped path used to read the cache count on every eviction probe. The change counts successful probes locally and checks actual capacity after the batch. Three alternating runs per build on Linux x64 and .NET 10.0.16 used six workers, a five-second window and 60,000 operations per run. Each run recorded 47,232 hits. The table shows aggregate managed contention in seconds across threads. Independent workloads ran on this machine, so these short probes are directional and do not replace the longer trials above.
+
+| Limits | Original runs | Revised runs | Median before | Median after |
+|---|---|---|---:|---:|
+| Count | 5.314, 11.012, 16.200 | 2.602, 3.224, 3.063 | 11.012 | 3.063 |
+| Count and overhead | 7.439, 11.043, 6.873 | 4.635, 3.910, 4.409 | 7.439 | 4.409 |
+
+The initial single-switch probe found 0.111 seconds of wait in the default hot case and 0.043 with only overhead enabled. That comparison motivated changing the count-capped path. Cache reads, tag invalidation and accounting still use their existing synchronization.

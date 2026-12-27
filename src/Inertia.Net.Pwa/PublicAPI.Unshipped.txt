@@ -27,6 +27,8 @@ Inertia.Net.Pwa.IOfflineStore
 Inertia.Net.Pwa.IOfflineStore.ReadAsync(string! partition, string! view, string! key, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.OfflineSnapshot?>!
 Inertia.Net.Pwa.IPushDailyBudget
 Inertia.Net.Pwa.IPushDailyBudget.TryReserveAsync(System.DateOnly utcDay, int maxAttempts, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
+Inertia.Net.Pwa.IPushSubscriptionRefreshStore
+Inertia.Net.Pwa.IPushSubscriptionRefreshStore.RefreshAsync(string! partition, System.Guid installation, System.Guid registration, Inertia.Net.Pwa.PushDevice! device, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Guid?>!
 Inertia.Net.Pwa.IPushSubscriptionStore
 Inertia.Net.Pwa.IPushSubscriptionStore.BindAsync(string! partition, System.Guid installation, Inertia.Net.Pwa.PushDevice! device, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Guid?>!
 Inertia.Net.Pwa.IPushSubscriptionStore.FindAsync(string! partition, System.Guid installation, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.PushBinding?>!

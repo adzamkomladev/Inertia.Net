@@ -2,10 +2,11 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
     <AdapterVersion Condition="'$(AdapterVersion)' == ''">1.14.0</AdapterVersion>
-    <DefineConstants Condition="'$(AdapterVersion)' == '1.14.0'">$(DefineConstants);K6</DefineConstants>
+    <DefineConstants Condition="'$(AdapterVersion)' == '1.14.0' or '$(AdapterVersion)' == 'local'">$(DefineConstants);K6</DefineConstants>
     <DefaultItemExcludes>$(DefaultItemExcludes);out/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Inertia.Net" Version="[$(AdapterVersion)]" />
+    <ProjectReference Condition="'$(AdapterVersion)' == 'local'" Include="../../src/Inertia.Net/Inertia.Net.csproj" />
+    <PackageReference Condition="'$(AdapterVersion)' != 'local'" Include="Inertia.Net" Version="[$(AdapterVersion)]" />
   </ItemGroup>
 </Project>
