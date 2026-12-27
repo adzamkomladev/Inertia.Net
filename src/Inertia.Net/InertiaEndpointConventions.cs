@@ -3,6 +3,11 @@ using Microsoft.AspNetCore.Http;
 
 namespace Inertia.Net;
 
+/// <summary>Forces <c>Cache-Control: no-store</c> on rendered pages and bypasses Inertia output caching.
+/// Configure history, prop caching and SSR retention independently.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, Inherited = true)]
+public sealed class InertiaNoStoreAttribute : Attribute;
+
 /// <summary>
 /// Encrypts the browser history of the Inertia pages of an endpoint, route group or MVC controller, like
 /// <c>httpContext.Inertia().EncryptHistory()</c> in every handler. A handler's own call wins.
@@ -38,6 +43,13 @@ internal sealed record InertiaLazyEndpointShare(Func<HttpContext, object?> Facto
 /// <summary>Inertia settings for an endpoint or a route group, such as an admin area.</summary>
 public static class InertiaEndpointConventionExtensions
 {
+    /// <summary>Disables HTTP storage and Inertia output caching for these pages, including grouped endpoints.</summary>
+    public static TBuilder WithInertiaNoStore<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.WithMetadata(new InertiaNoStoreAttribute());
+    }
+
     /// <summary>
     /// Shares <paramref name="value"/> under <paramref name="key"/> with the Inertia pages of these endpoints, after the app-wide
     /// shares. A share the handler makes itself (<c>httpContext.Inertia().Share</c>) wins, and <c>FlushShared()</c> drops it.

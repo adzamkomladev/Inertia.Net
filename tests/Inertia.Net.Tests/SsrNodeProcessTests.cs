@@ -265,11 +265,13 @@ public sealed class SsrNodeProcessTests
         }
     }
 
-    [Fact]
-    public async Task Starts_renders_logs_output_and_stops_without_leaving_the_process()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Starts_renders_respects_logging_policy_and_stops_without_leaving_the_process(bool reduced)
     {
         Assert.SkipUnless(NodeAvailable, "node is not on PATH");
-        var (harness, ssr, _) = Create();
+        var (harness, ssr, _) = Create(configure: o => o.Ssr.ReduceLogDetails = reduced);
         int pid;
         try
         {
@@ -279,8 +281,11 @@ public sealed class SsrNodeProcessTests
             var html = await RenderAsync(harness);
             Assert.Contains("<title>fixture</title>", html, StringComparison.Ordinal);
             Assert.Contains("<div data-server-rendered=\"true\" id=\"app\">Home</div>", html, StringComparison.Ordinal);
-            await WaitUntilAsync(() => Task.FromResult(harness.Logs.Entries.Any(e => e is { Level: LogLevel.Warning, Message: "fixture stderr" })));
-            Assert.Contains(harness.Logs.Entries, e => e is { Level: LogLevel.Information, Message: "fixture started" });
+            if (!reduced)
+            {
+                await WaitUntilAsync(() => Task.FromResult(harness.Logs.Entries.Any(e => e is { Level: LogLevel.Warning, Message: "fixture stderr" })));
+                Assert.Contains(harness.Logs.Entries, e => e is { Level: LogLevel.Information, Message: "fixture started" });
+            }
         }
         finally
         {
@@ -288,6 +293,8 @@ public sealed class SsrNodeProcessTests
         }
 
         Assert.False(IsAlive(pid));
+        if (reduced) Assert.DoesNotContain(harness.Logs.Entries, e => e.Message.Contains("fixture", StringComparison.Ordinal)
+            || e.Message.Contains("ssr.mjs", StringComparison.Ordinal));
         Assert.Contains(harness.Logs.Entries, e => e.Message == "The Node SSR process stopped.");
     }
 

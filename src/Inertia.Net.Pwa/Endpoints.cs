@@ -168,7 +168,11 @@ public static class InertiaPwaExtensions
         if (!Guid.TryParseExact(request.Headers["X-Operation-Id"], "D", out var id) || id == Guid.Empty ||
             !EntityTagHeaderValue.TryParse(request.Headers.IfMatch.ToString(), out var tag) || tag.IsWeak || tag.Tag == "*") return 400;
         if (!request.HasJsonContentType()) return 415;
-        if (!services.GetRequiredService<WriteLimits>().Allow(http, partition, WriteKind.Sync)) return 429;
+        if (!services.GetRequiredService<WriteLimits>().Allow(http, partition, WriteKind.Sync))
+        {
+            http.Response.Headers["X-Pwa-Limit"] = "sync-partition";
+            return 429;
+        }
         var body = await BodyAsync(request, token).ConfigureAwait(false);
         if (body == null) return 413;
         if (body.Value.ValueKind != JsonValueKind.Object || !body.Value.TryGetProperty("schema", out var schema) ||

@@ -14,7 +14,7 @@ namespace Inertia.Net.Postgres;
 /// (<see cref="PublishAsync(LiveMessage, DbConnection, DbTransaction?, CancellationToken)"/>): the event then goes out only if the
 /// transaction commits.
 /// </summary>
-public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyncDisposable
+public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyncDisposable, ICacheInvalidationSource
 {
     /// <summary>The largest message sent inline: PostgreSQL rejects <c>NOTIFY</c> payloads of 8,000 bytes or more.</summary>
     public const int NotifyLimit = 7900;
@@ -240,11 +240,17 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
     }
 
     /// <inheritdoc />
-    public async ValueTask<IAsyncDisposable> SubscribeAsync(Func<ReadOnlyMemory<byte>, ValueTask> deliver, Action missed, CancellationToken cancellationToken = default)
+    public ValueTask<IAsyncDisposable> SubscribeAsync(Func<ReadOnlyMemory<byte>, ValueTask> deliver, Action missed, CancellationToken cancellationToken = default) =>
+        SubscribeAsync(deliver, missed, null, cancellationToken);
+
+    ValueTask<IAsyncDisposable> ICacheInvalidationSource.SubscribeCacheAsync(Func<ReadOnlyMemory<byte>, ValueTask> deliver, Action missed, CancellationToken token) =>
+        SubscribeAsync(deliver, missed, InertiaLocalCache.Event, token);
+
+    private async ValueTask<IAsyncDisposable> SubscribeAsync(Func<ReadOnlyMemory<byte>, ValueTask> deliver, Action missed, string? requiredEvent, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(deliver);
         ArgumentNullException.ThrowIfNull(missed);
-        var listener = new Listener(this, deliver, missed);
+        var listener = new Listener(this, deliver, missed, requiredEvent);
         try
         {
             await listener.StartAsync(cancellationToken);
@@ -267,10 +273,15 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
     }
 
     // The message a notification carries, and the row of its stored body (read with FetchAsync), if any.
-    private static byte[] Decode(string payload, out long? reference)
+    private static byte[]? Decode(string payload, string? requiredEvent, out long? reference)
     {
         var data = Encoding.UTF8.GetBytes(payload);
-        reference = payload.Contains("\"ref\"", StringComparison.Ordinal) && LiveWire.TryRead(data, out _, out _, out var id) ? id : null;
+        reference = null;
+        if (payload.Contains("\"ref\"", StringComparison.Ordinal))
+        {
+            if (LiveWire.TryRead(data, out _, out _, out var id, out _, requiredEvent)) reference = id;
+            else if (requiredEvent is not null) return null;
+        }
         return data;
     }
 
@@ -292,7 +303,7 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
         return data;
     }
 
-    private sealed class Listener(PostgresLiveBackplane backplane, Func<ReadOnlyMemory<byte>, ValueTask> deliver, Action missed) : IAsyncDisposable
+    private sealed class Listener(PostgresLiveBackplane backplane, Func<ReadOnlyMemory<byte>, ValueTask> deliver, Action missed, string? requiredEvent) : IAsyncDisposable
     {
         private readonly CancellationTokenSource _stopping = new();
         // The listen loop only queues notifications, so it keeps up with the server; one reader keeps them in order. A null item is a
@@ -391,7 +402,8 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
                             continue;
                         }
 
-                        var data = Decode(payload, out var reference);
+                        var data = Decode(payload, requiredEvent, out var reference);
+                        if (data is null) continue;
                         if (reference is { } id)
                         {
                             pending.Enqueue(new(data, backplane.FetchAsync(data, id, stopping)));
@@ -414,7 +426,11 @@ public sealed partial class PostgresLiveBackplane : IInertiaLiveBackplane, IAsyn
                         if (next.Fetch is { } fetch)
                         {
                             fetches--;
-                            await deliver(await fetch);
+                            var body = await fetch;
+                            // An ordinary subscriber can reload a missing body. A cache subscriber
+                            // cannot tell which entries to evict, so treat the gap as a full clear.
+                            if (requiredEvent is not null && ReferenceEquals(body, next.Data)) missed();
+                            else await deliver(body);
                         }
                         else if (next.Data is { } data) await deliver(data);
                         else missed();

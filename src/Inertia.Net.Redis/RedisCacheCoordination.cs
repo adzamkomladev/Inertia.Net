@@ -2,8 +2,10 @@ using StackExchange.Redis;
 
 namespace Inertia.Net;
 
-internal sealed partial class RedisInertiaCacheStore : ICacheCoordinationValidator
+internal sealed partial class RedisInertiaCacheStore : ICacheCoordinationValidator, ICombinedCacheReads, ILimitedPropReads
 {
+    public string StoreName => "redis";
+
     // Random epochs, not counters: eviction, flush and restore of an empty database cannot recreate an owner's fence.
     private RedisKey Fence(InertiaCacheEntryKind kind) => kind == InertiaCacheEntryKind.Ssr ? _ssrFence : _propFence;
 
@@ -61,10 +63,54 @@ internal sealed partial class RedisInertiaCacheStore : ICacheCoordinationValidat
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, RedisKey> _groups = new(StringComparer.Ordinal);
 
+    private RedisKey GroupKey(string group) => _groups.GetOrAdd(group, static (tag, prefix) => Utf8(prefix + "output:" + tag), Prefix);
+
+    public async ValueTask<string?[]?> GenerationsAsync(string[] tags, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (_mgetDenied || !SharesSlots) return null;
+        var keys = new RedisKey[tags.Length];
+        for (var i = 0; i < keys.Length; i++) keys[i] = GroupKey(tags[i]);
+        var values = await MultiGetAsync(keys);
+        if (values is null) return null;
+        return Array.ConvertAll(values, static v => (string?)v);
+    }
+
+    private const string RefreshRender = Epoch + """
+        local value = redis.call('GET', KEYS[2])
+        if not value then return {epoch} end
+        return {epoch, redis.sha1hex(value), value}
+        """;
+
+    public async ValueTask<(ReadOnlyMemory<byte>? Entry, InertiaCacheObservation? Observation)> ReadRenderAsync(
+        InertiaCacheKey key, bool refresh, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var name = Name(key);
+        if (refresh)
+        {
+            var rows = (RedisResult[])(await Database.ScriptEvaluateAsync(RefreshRender, [_ssrFence, name], [Guid.NewGuid().ToString("N")]))!;
+            var epoch = (string)rows[0]!;
+            if (rows.Length == 1) return (null, new(key, epoch, null, 0));
+            var entry = DecodeMemory(key.Kind, (byte[])rows[2]!);
+            return (entry, new(key, epoch, (string)rows[1]!, entry is { } bytes ? InertiaCacheObservation.Deadline(bytes.Span) : 0));
+        }
+        if (!_mgetDenied && SharesSlots && await MultiGetAsync([_ssrFence, name]) is { } values)
+        {
+            if (values[1].IsNull)
+                return (null, values[0].IsNull ? null : new(key, (string)values[0]!, null, 0));
+            var entry = DecodeMemory(key.Kind, values[1]);
+            if (entry is null) DropUnreadable(key, (byte[])values[1]!);
+            return (entry, null);
+        }
+        var single = await GetAsync(key, token);
+        return (single is null ? (ReadOnlyMemory<byte>?)null : single, null);
+    }
+
     public async ValueTask<string> GenerationAsync(string group, bool advance, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var name = _groups.GetOrAdd(group, static (group, prefix) => Utf8(prefix + "output:" + group), Prefix);
+        var name = GroupKey(group);
         if (!advance && await Database.StringGetAsync(name) is { IsNull: false } current) return (string)current!;
         return (string)(await Database.ScriptEvaluateAsync(advance ? AdvanceGeneration : ReadGeneration, [name], [Guid.NewGuid().ToString("N")]))!;
     }

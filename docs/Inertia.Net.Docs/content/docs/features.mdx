@@ -5,9 +5,15 @@ section: Get started
 order: 8
 ---
 
-**Inertia.Net 1.15.2** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
+**Inertia.Net 1.15.3** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
 
 Starting a new app? Follow the [first 10 minutes](/docs/first-10-minutes). Adding Inertia to an existing app? Choose the [server packages](/docs/installation), follow the [quick start](/docs/quick-start) and connect [your client](/docs/client-setup).
+
+## What's new in Inertia.Net 1.15.3
+
+- [Validate MVC forms](/docs/precognition) without running a marked action and [assert the identity of a reloaded page](/docs/testing).
+- [Exclude sensitive pages from output caching](/docs/deploying#output-caching) and [restrict renderer settings](/docs/ssr-node#keep-secrets-out-of-the-renderer).
+- [Generate selected routes](/docs/typescript), [refresh a feed after a gap](/docs/live-props) and [share sync retry deadlines](/docs/pwa#save-documents-and-edit-records).
 
 ## What's new in Inertia.Net 1.15.2
 
@@ -70,7 +76,7 @@ Starting a new app? Follow the [first 10 minutes](/docs/first-10-minutes). Addin
 ## Handle a visit or a form
 
 - **Pages:** [Render a page, set response options or change the root view](/docs/pages-and-responses). Use [head tags](/docs/head-tags) for titles, canonical links and social previews. [Asset versioning](/docs/asset-versioning) refreshes a tab after a deployment.
-- **Writes:** [Validate and return errors](/docs/validation-and-errors) for forms, uploads and `useHttp`. [Precognition](/docs/precognition) validates before submission on Minimal APIs and FastEndpoints. MVC uses its model-state filter for submitted forms.
+- **Writes:** [Validate and return errors](/docs/validation-and-errors) for forms, uploads and `useHttp`. [Precognition](/docs/precognition) validates before submission on Minimal APIs, marked MVC actions and FastEndpoints.
 - **Navigation:** [Redirect back or to another site, preserve a fragment or protect browser history](/docs/redirects-and-history). Send a one-visit confirmation with [flash data](/docs/flash-data).
 - **Access and failures:** configure [cookie sign-in and rate limiting](/docs/authentication), [CSRF protection](/docs/csrf-and-antiforgery) and [error pages](/docs/error-pages). Use the [backend feature matrix](/docs/introduction#feature-matrix) to check differences between adapters.
 

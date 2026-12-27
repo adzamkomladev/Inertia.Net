@@ -13,6 +13,13 @@ using Microsoft.Extensions.Options;
 
 namespace Inertia.Net;
 
+/// <summary>Lets application startup skip database initialization and background work during type generation.</summary>
+public static class InertiaTypeGeneration
+{
+    /// <summary>True when the process received <c>--inertia-types</c>. Keep endpoint and metadata registration enabled.</summary>
+    public static bool IsActive => InertiaTypeScriptWriter.IsGenerateOnly;
+}
+
 /// <summary>
 /// TypeScript declarations for the client (<see cref="InertiaOptions.TypeScript"/>): one interface per registered page, the shared props and
 /// flash data, and the <c>InertiaConfig</c> augmentation of <c>@inertiajs/core</c>. Types follow the app's JSON contracts (the HTTP JSON
@@ -48,6 +55,20 @@ public sealed class InertiaTypeScriptOptions
     /// <see cref="OutputPath"/>. Unnamed endpoints are skipped. Null (the default) writes nothing.
     /// </summary>
     public string? RoutesOutputPath { get; set; }
+
+    internal List<(string Path, Func<string, bool> Include)> RouteFiles { get; } = [];
+
+    /// <summary>
+    /// Writes an additional routes file containing only matching endpoint names and their contracts.
+    /// Configure on the default mount. This controls generated code only; endpoints still require authorization.
+    /// </summary>
+    public InertiaTypeScriptOptions RouteFile(string path, Func<string, bool> include)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(include);
+        RouteFiles.Add((path, include));
+        return this;
+    }
 
     /// <summary>Declares that <paramref name="component"/> renders with props of type <typeparamref name="TProps"/>, listed in <c>InertiaPages</c>.</summary>
     /// <typeparam name="TProps">The typed props object passed to <c>Render</c>; register it in the app's JSON context under Native AOT.</typeparam>
@@ -157,6 +178,7 @@ internal sealed partial class InertiaTypeScriptWriter(
 
     internal bool GenerateOnly { get; init; } = IsGenerateOnly;
     internal bool CheckOnly { get; init; } = IsGenerateOnly && Environment.GetCommandLineArgs().Contains("--check", StringComparer.Ordinal);
+    internal bool Strict { get; init; } = IsGenerateOnly && Environment.GetCommandLineArgs().Contains("--strict", StringComparer.Ordinal);
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -169,8 +191,18 @@ internal sealed partial class InertiaTypeScriptWriter(
         // Routes come from the app's endpoints, which all mounts share; the default mount writes them.
         var routes = options.Value.Mount is null ? typescript.RoutesOutputPath : null;
         var written = true;
+        if (typescript.RouteFiles.Count != 0)
+        {
+            if (options.Value.Mount is not null)
+                throw new InvalidOperationException("Configure TypeScript.RouteFile on the default Inertia mount.");
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in typescript.RouteFiles.Select(f => f.Path).Append(routes).Append(typescript.OutputPath))
+                if (!string.IsNullOrEmpty(path) && !paths.Add(Path.GetFullPath(path, environment.ContentRootPath)))
+                    throw new InvalidOperationException($"Duplicate Inertia TypeScript output: '{path}'.");
+        }
         // A named mount without its own output path is skipped: the default mount reports a missing configuration.
-        if (GenerateOnly && options.Value.Mount is null && typescript.OutputPath is not { Length: > 0 } && routes is not { Length: > 0 })
+        if (GenerateOnly && options.Value.Mount is null && typescript.OutputPath is not { Length: > 0 }
+            && routes is not { Length: > 0 } && typescript.RouteFiles.Count == 0)
         {
             LogNoOutputPath(logger);
             written = false;
@@ -220,14 +252,22 @@ internal sealed partial class InertiaTypeScriptWriter(
         }
     }
 
-    private bool WriteRoutes(string? routes) => routes is not { Length: > 0 } || WriteFile(routes, warnings =>
+    private bool WriteRoutes(string? routes)
+    {
+        var written = routes is not { Length: > 0 } || WriteRouteFile(routes, null);
+        foreach (var (path, include) in options.Value.TypeScript.RouteFiles)
+            written &= WriteRouteFile(path, include);
+        return written;
+    }
+
+    private bool WriteRouteFile(string routes, Func<string, bool>? include) => WriteFile(routes, warnings =>
     {
         var automaticComponents = options.Value.ComponentTransformer is null
             && !(services?.GetService<InertiaMounts>()?.Names.Any(name => name.Length > 0
                 && services.GetRequiredService<IOptionsMonitor<InertiaOptions>>().Get(name).ComponentTransformer is not null) ?? false);
         var generator = new RoutesGenerator(new TypeScriptGenerator(pageWriter.SerializerOptions, options.Value, RoutesGenerator.ReservedNames),
             services?.GetServices<IRouteBodySource>() ?? [], options.Value.TypeScript.LiveEventList, automaticComponents);
-        var content = generator.Generate(services?.GetService<EndpointDataSource>()?.Endpoints ?? []);
+        var content = generator.Generate(services?.GetService<EndpointDataSource>()?.Endpoints ?? [], include);
         warnings.AddRange(generator.Warnings);
         if (generator.Unnamed > 0)
         {
@@ -248,6 +288,7 @@ internal sealed partial class InertiaTypeScriptWriter(
             {
                 LogWarning(logger, warning);
             }
+            if (Strict && warnings.Count != 0) return false;
 
             // Unchanged content is not rewritten, so the Vite dev server does not reload for nothing.
             if (!File.Exists(path) || File.ReadAllText(path) != content)

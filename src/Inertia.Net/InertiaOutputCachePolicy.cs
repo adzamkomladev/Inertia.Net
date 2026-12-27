@@ -178,6 +178,12 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
     public ValueTask CacheRequestAsync(OutputCacheContext context, CancellationToken cancellation)
     {
         var writer = InertiaMountServices.PageWriter(context.HttpContext);
+        if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<InertiaNoStoreAttribute>() is not null)
+        {
+            context.AllowCacheLookup = context.AllowCacheStorage = false;
+            writer?.Metrics.RecordOutputCacheBypass("lookup", "no-store", writer.Options.Mount);
+            return ValueTask.CompletedTask;
+        }
         // Only the in-process prewarmer sets this feature. A client can send the header too.
         if (context.HttpContext.Features.Get<InertiaPrewarmFeature>() is not null)
         {
@@ -281,7 +287,8 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
         var unkeyedEncoding = !negotiated && headers.ContainsKey(HeaderNames.ContentEncoding)
             && http.Features.Get<IHttpsCompressionFeature>() is null;
         // Authentication can run after the lookup when UseOutputCache() comes first: check again before storing.
-        var reason = IsAuthenticated(http) ? "authenticated"
+        var reason = http.GetEndpoint()?.Metadata.GetMetadata<InertiaNoStoreAttribute>() is not null ? "no-store"
+            : IsAuthenticated(http) ? "authenticated"
             : feature is { HasState: true } ? "response-state"
             : encrypted ? "history-encryption"
             : htmlWithNonce ? "csp-nonce"

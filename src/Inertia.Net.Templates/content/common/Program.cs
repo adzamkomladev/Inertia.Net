@@ -309,8 +309,8 @@ app.MapPost("/logout", async (HttpContext http) =>
     return Results.Redirect("/");
 }).WithName("logout");
 
-app.MapGet("/dashboard", (HttpContext http) => Render(new DashboardPage(http.User.FindFirstValue(ClaimTypes.Name)!)))
-    .RequireAuthorization().WithInertiaHistoryEncryption().WithName("dashboard");
+app.MapGet("/dashboard", (HttpContext http) => Render(new DashboardPage(http.User.FindFirstValue(ClaimTypes.Name)!)).WithoutSsrCache())
+    .RequireAuthorization().WithInertiaHistoryEncryption().WithInertiaNoStore().WithName("dashboard");
 
 #endif
 app.Run();

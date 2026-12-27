@@ -6,6 +6,20 @@ namespace Inertia.Net.Tests;
 
 public class PreviousUrlTests
 {
+    [Fact]
+    public async Task Path_only_omits_queries_from_new_and_existing_cookies()
+    {
+        var options = new InertiaStateOptions { RememberPreviousUrl = true, PreviousUrlPathOnly = true };
+        var harness = new Harness(o => o.State.RememberPreviousUrl = o.State.PreviousUrlPathOnly = true);
+        var context = harness.Context("/users");
+        context.Request.QueryString = new("?secret=one");
+        context.Request.Headers.Cookie = ".Inertia.Previous=%2Fusers%3Fsecret%3Dtwo";
+        Assert.Equal("/users", PreviousUrlCookie.Read(context.Request, options));
+        await Harness.ExecuteAsync(context, Inertia.Render("Users"));
+        Assert.Contains("%2Fusers", context.Response.Headers.SetCookie.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("secret", context.Response.Headers.SetCookie.ToString(), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

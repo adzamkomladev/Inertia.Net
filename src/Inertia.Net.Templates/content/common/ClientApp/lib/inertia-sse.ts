@@ -16,7 +16,7 @@ export type SseOptions = Omit<LiveOptions, 'transport'> & {
 }
 
 // Inertia and liveReload() may both listen on a channel: it is joined once, and every handler gets its events.
-type Subscription = { channel: LiveChannel; handlers: Set<(payload: unknown) => void> }
+type Subscription = { channel: LiveChannel; handlers: Set<(payload: unknown) => void>; joined?: boolean; recovery?: Set<() => void> }
 
 const channelKey = (channel: LiveChannel) => `${channel.type}:${channel.name}`
 
@@ -30,7 +30,7 @@ export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_0
   // A connected stream dropped and EventSource is reconnecting with Last-Event-ID: Inertia hears of the gap only if the server
   // cannot replay what was missed.
   let interrupted = false
-  let status: ((connected: boolean) => void) | null = null
+  const listeners = new Set<(connected: boolean) => void>()
   let pending = false
   let restartAttempt = 0
   let restartTimer: ReturnType<typeof setTimeout> | undefined
@@ -42,7 +42,7 @@ export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_0
   const setConnected = (value: boolean) => {
     if (connected === value) return
     connected = value
-    status?.(value)
+    listeners.forEach(listener => listener(value))
   }
 
   const connection: SseConnection = {
@@ -121,6 +121,12 @@ export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_0
       // A resumed stream replays the events it missed; any other reconnect reports the gap, and Inertia reloads every live prop.
       if (interrupted && !resumed) setConnected(false)
       interrupted = false
+      for (const key of channels) {
+        const sub = subscriptions.get(key)
+        if (!sub || refused.includes(key)) continue
+        if (sub.joined && !connected && !resumed) sub.recovery?.forEach(recover => recover())
+        sub.joined = true
+      }
       // Reported after the first connect too: Inertia refreshes live props on a reconnect only after it has seen one connect.
       setConnected(true)
     })
@@ -192,7 +198,12 @@ export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_0
     })
   }
 
-  const transport: LiveChannelTransport = {
+  const transport: LiveChannelTransport & { onRejoin(channel: LiveChannel, callback: () => void): () => void } = {
+    onRejoin(channel, callback) {
+      const sub = subscriptions.get(channelKey(channel))
+      if (sub) (sub.recovery ??= new Set()).add(callback)
+      return () => sub?.recovery?.delete(callback)
+    },
     subscribeToChannel(channel, handler) {
       const key = channelKey(channel)
       const isNew = !subscriptions.has(key)
@@ -213,10 +224,9 @@ export function sse({ url = '/inertia-live', onConnection, closeWhenHidden = 5_0
     // Read at call time: the socket id changes on every reconnect.
     socketId: () => socketId,
     onStatusChange(callback) {
-      status = callback
-      return () => {
-        if (status === callback) status = null
-      }
+      const listener = (value: boolean) => callback(value)
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
     },
   }
 

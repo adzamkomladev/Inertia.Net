@@ -54,7 +54,7 @@ internal sealed class CacheDependency(string tag, string[] paths)
 }
 
 internal sealed class CacheDependencies(IEnumerable<CacheDependency> groups, IInertiaCache cache, InertiaCaching caching,
-    IOutputCacheStore output, InertiaRefreshQueue queue, IServiceProvider services) : IInertiaCacheDependencies
+    IOutputCacheStore output, InertiaRefreshQueue queue, IServiceProvider services, InertiaMetrics metrics) : IInertiaCacheDependencies
 {
     private readonly Dictionary<string, CacheDependency> _groups = groups.ToDictionary(g => g.Tag, StringComparer.Ordinal);
 
@@ -70,13 +70,41 @@ internal sealed class CacheDependencies(IEnumerable<CacheDependency> groups, IIn
 
     internal async ValueTask VaryAsync(OutputCacheContext context, IReadOnlyList<CacheDependencyTag> tags, CancellationToken token)
     {
-        for (var i = 0; i < tags.Count; i++)
+        using var stage = metrics.MeasureCache("dependencies", caching.Store, tags.Count);
+        string[]? names = null;
+        string?[]? generations = null;
+        if (tags.Count > 1 && caching.Store is ICombinedCacheReads batch)
         {
-            var group = Group(tags[i].Tag);
+            names = tags.Select(t => Group(t.Tag).Tag).Distinct(StringComparer.Ordinal).ToArray();
+            try
+            {
+                if (names.Length > 1)
+                {
+                    generations = await batch.GenerationsAsync(names, token);
+                    if (generations is null) metrics.BatchFallback(batch.StoreName, "unsupported");
+                    else if (Array.IndexOf(generations, null) >= 0)
+                    {
+                        metrics.BatchFallback(batch.StoreName, "initialize");
+                        for (var i = 0; i < names.Length; i++)
+                            if (generations[i] is null) await GenerationAsync(Group(names[i]), false, token);
+                        generations = await batch.GenerationsAsync(names, token);
+                    }
+                }
+            }
+            catch (Exception) when (!token.IsCancellationRequested)
+            {
+                metrics.BatchFallback(batch.StoreName, "error");
+                context.AllowCacheLookup = context.AllowCacheStorage = false;
+                return;
+            }
+        }
+        for (var i = 0; i < (names?.Length ?? tags.Count); i++)
+        {
+            var group = Group(names?[i] ?? tags[i].Tag);
             context.Tags.Add(group.Tag);
             try
             {
-                var generation = await GenerationAsync(group, false, token);
+                var generation = generations?[i] ?? await GenerationAsync(group, false, token);
                 // The output lookup already read the shared fence. Repair a dropped backplane notification before
                 // the handler can use an old prop to populate the new output generation.
                 if (caching.Store is IInertiaCoordinatedCacheStore && caching.Local is { } local &&

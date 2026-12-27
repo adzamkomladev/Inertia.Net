@@ -19,7 +19,7 @@ installWorker(self, {
   },
   async sync() {
     const { partition } = await offline.session('/')
-    const work = await offline.openWorkspace({ base: '/', partition, view: 'inspections', writable: true })
+    const work = await offline.openWorkspace({ base: '/', partition, view: 'inspections', writable: true, respectPartitionRetryAfter: true })
     try {
       await work.flush(false)
       if ((await work.list()).some(row => row.pending && ![401, 403, 409, 412, 419, 422].includes(row.pending.status))) {

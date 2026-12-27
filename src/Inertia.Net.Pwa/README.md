@@ -3,7 +3,7 @@
 Add installation, offline views and Web Push to an ASP.NET Core app on .NET 10 or 11. The companion is optional. Its only package dependency is Lib.Net.Http.WebPush. No sender runs until you configure push.
 
 ```sh
-dotnet add package Inertia.Net.Pwa --version 1.15.2
+dotnet add package Inertia.Net.Pwa --version 1.15.3
 ```
 
 ## Installable app
@@ -55,7 +55,7 @@ The built-in sender applies these defaults even with a custom subscription store
 | `MaxEnrollmentWritesPerPartitionPerMinute` | 30 subscription PUTs per minute |
 | `MaxNewInstallationsPerPartitionPerDay` | 10 new installation attempts per fixed 24-hour window |
 
-Set `InertiaPwaOptions.MaxSyncWritesPerPartitionPerMinute` to change the default of 120 sync PUTs. Throttled writes return 429 with `Retry-After`. Reads and revocations stay available.
+Set `InertiaPwaOptions.MaxSyncWritesPerPartitionPerMinute` to change the default of 120 sync PUTs. The built-in sync limit returns 429 with `Retry-After` and `X-Pwa-Limit: sync-partition`. Enable `respectPartitionRetryAfter` in every writable workspace, including the worker, to pause writes across views for that login. Reads and revocations stay available.
 
 Use stable event IDs and expiry times. Check `PushResult.Limit` for policy refusals. Retry only transient results within the original expiry, respecting `RetryAfter`. A reservation counts even when delivery fails.
 

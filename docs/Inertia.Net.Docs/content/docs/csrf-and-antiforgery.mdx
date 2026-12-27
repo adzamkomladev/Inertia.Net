@@ -52,7 +52,7 @@ A custom `ShouldValidate` replaces this middleware’s metadata decision. A URL 
 
 ## Lazy refresh
 
-By default, every page load issues a fresh token, and antiforgery marks that response `Cache-Control: no-cache, no-store`. That header also keeps the page out of the browser's back/forward cache.
+By default, every page load issues a fresh token, and antiforgery marks that response `Cache-Control: no-cache, no-store`. Browser Back navigation can still restore a document. Authorize every request and clear encrypted history on logout.
 
 `o.CookieRefresh = XsrfCookieRefresh.Lazy` keeps a token that still validates. Responses that keep the token get no `Set-Cookie`, and their `Cache-Control` is [`o.DefaultCacheControl`](/docs/configuration) (`no-cache, private`). A token issued before a sign-in or sign-out is replaced on the next page load.
 

@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.AspNetCore.Mvc.Controllers;
 
 namespace Inertia.Net.Mvc;
 
@@ -48,10 +48,10 @@ public sealed class InertiaModelStateFilter : IAsyncActionFilter, IAsyncPageFilt
     }
 
     /// <summary>The redirect back of an Inertia form, the 422 of a <c>useHttp</c> request, or null for any other request.</summary>
-    internal static IActionResult? Respond(ActionContext context, System.Reflection.MethodInfo? handler = null)
+    internal static IActionResult? Respond(ActionContext context, System.Reflection.MethodInfo? handler = null, bool preview = false)
     {
         var httpContext = context.HttpContext;
-        if (!InertiaValidationFilter.IsInertiaMutation(httpContext) && !InertiaValidationFilter.IsHttpRequest(httpContext)) return null;
+        if (!preview && !InertiaValidationFilter.IsInertiaMutation(httpContext) && !InertiaValidationFilter.IsHttpRequest(httpContext)) return null;
         var modelState = context.ModelState;
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
         // A form over the body size limit fails model binding with only a generic model-level message: the form read that failed with the
@@ -60,6 +60,7 @@ public sealed class InertiaModelStateFilter : IAsyncActionFilter, IAsyncPageFilt
             && modelState.TryGetValue(string.Empty, out var root) && root.Errors.Count > 0 && FormTooLarge(httpContext))
         {
             errors[tooLargeKey] = [options.RequestTooLargeMessage];
+            if (preview) return new ResultAdapter(InertiaPrecognition.Rejected(errors));
             return InertiaValidationFilter.Respond(httpContext, errors, naming: null, schema: null) is { } tooLarge ? new ResultAdapter(tooLarge) : null;
         }
 
@@ -75,6 +76,13 @@ public sealed class InertiaModelStateFilter : IAsyncActionFilter, IAsyncPageFilt
         var naming = InertiaValidationFilter.NamingPolicy(httpContext.RequestServices);
         var method = handler ?? (context.ActionDescriptor as ControllerActionDescriptor)?.MethodInfo;
         var schema = method is null ? null : BodySchema(method, httpContext.RequestServices);
+        if (preview)
+        {
+            // A failed JSON bind is not evidence that the requested field passed validation.
+            if (errors.Keys.Any(static k => k is "" or "$" || k.StartsWith("$.", StringComparison.Ordinal)))
+                return new ResultAdapter(InertiaPrecognition.Rejected(InertiaValidationFilter.ToClientKeys(errors, naming, schema)));
+            return new ResultAdapter(InertiaPrecognition.Result(httpContext, errors, naming, schema));
+        }
         return InertiaValidationFilter.Respond(httpContext, errors, naming, schema) is { } result ? new ResultAdapter(result) : null;
     }
 

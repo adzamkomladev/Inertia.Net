@@ -277,6 +277,17 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
     private static void SetCacheControl(HttpContext httpContext, InertiaOptions options)
     {
         var headers = httpContext.Response.Headers;
+        if (httpContext.GetEndpoint()?.Metadata.GetMetadata<InertiaNoStoreAttribute>() is not null)
+        {
+            if (Microsoft.Net.Http.Headers.CacheControlHeaderValue.TryParse(headers.CacheControl.ToString(), out var policy))
+            {
+                policy.Public = false;
+                policy.NoStore = true;
+                headers.CacheControl = policy.ToString();
+            }
+            else headers.CacheControl = "no-store";
+            return;
+        }
         if (options.DefaultCacheControl is not { } value || headers.CacheControl.Count > 0) return;
         // A storable page is public by the app's own choice; the policy never stores one for a signed-in user.
         if (httpContext.Features.Get<IOutputCacheFeature>()?.Context.AllowCacheStorage == true

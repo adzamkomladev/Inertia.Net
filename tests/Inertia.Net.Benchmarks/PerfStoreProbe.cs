@@ -20,6 +20,7 @@ internal static class PerfStoreProbe
         var connection = args[2];
         var what = args.Length > 3 ? args[3] : "all";
         if (what is "all" or "page") await PagesAsync(kind, connection);
+        if (what == "reads") await ReadsAsync(kind, connection);
         if (what is "all" or "tags") await TagsAsync(kind, connection);
         if (what is "all" or "codec" && kind == "redis") Codec();
     }
@@ -29,6 +30,62 @@ internal static class PerfStoreProbe
         if (kind == "redis") s.AddInertiaRedisCache(o => { o.Configuration = connection; o.KeyPrefix = prefix; });
         else s.AddInertiaPostgresCache(o => { o.ConnectionString = connection; o.TableName = "inertia_cache_probe"; });
     });
+
+    // Isolate remote waits, with an optional delay proxy in the connection string. A read pair is
+    // interleaved to reduce sensitivity to changes in server load. Includes neither rendering nor publication.
+    private static async Task ReadsAsync(string kind, string connection)
+    {
+        var prefix = $"reads{Environment.ProcessId}:";
+        var provider = Services(kind, connection, prefix);
+        var store = (IInertiaCoordinatedCacheStore)provider.GetRequiredService<IInertiaCacheStore>();
+        var batch = (ICombinedCacheReads)store;
+        var groups = Enumerable.Range(0, 4).Select(i => prefix + i).ToArray();
+        foreach (var group in groups) await store.GenerationAsync(group, false, default);
+        var missing = new InertiaCacheKey(InertiaCacheEntryKind.Ssr, prefix + "missing");
+        var existing = new InertiaCacheKey(InertiaCacheEntryKind.Ssr, prefix + "existing");
+        await store.ObserveAsync(missing, default);
+        await store.SetAsync(existing, new byte[16384], new(TimeSpan.FromMinutes(5), [InertiaCacheTags.Ssr]), default);
+        foreach (var mode in new[] { "dependencies", "miss", "hit", "refresh" })
+        {
+            var times = new[] { new double[200], new double[200] };
+            for (var i = -20; i < times[0].Length; i++)
+            for (var variant = 0; variant < 2; variant++)
+            {
+                var start = Stopwatch.GetTimestamp();
+                if (mode == "dependencies")
+                {
+                    if (variant == 0)
+                    {
+                        foreach (var group in groups) await store.GenerationAsync(group, false, default);
+                    }
+                    else if (await batch.GenerationsAsync(groups, default) is not { Length: 4 } values || values.Any(v => v is null))
+                        throw new InvalidOperationException("Dependency batch unavailable.");
+                }
+                else
+                {
+                    var key = mode == "miss" ? missing : existing;
+                    if (variant == 0)
+                    {
+                        if (mode == "refresh") await store.ObserveAsync(key, default);
+                        await store.GetAsync(key, default);
+                        if (mode == "miss") await store.ObserveAsync(key, default);
+                    }
+                    else
+                    {
+                        var (entry, observation) = await batch.ReadRenderAsync(key, mode == "refresh", default);
+                        if ((entry is null) != (mode == "miss") || (mode != "hit" && observation is null))
+                            throw new InvalidOperationException("Unexpected cache state.");
+                    }
+                }
+                if (i >= 0) times[variant][i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+            foreach (var series in times)
+            {
+                Array.Sort(series);
+                Console.WriteLine($"{kind} {mode} {(series == times[0] ? "original" : "combined")}: p50={series[99]:F3} p95={series[189]:F3} p99={series[197]:F3} ms");
+            }
+        }
+    }
 
     private static async Task PagesAsync(string kind, string connection)
     {

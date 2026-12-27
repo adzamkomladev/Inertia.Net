@@ -55,11 +55,11 @@ internal sealed class InertiaMiddleware
         // Inspector reads are not page visits: they must never consume pending form errors or flash.
         if (request.Path.StartsWithSegments(InertiaDevToolsExtensions.PathPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            response.OnStarting(() =>
+            response.OnStarting(static state =>
             {
-                InertiaHeaders.AppendVary(response.Headers);
+                InertiaHeaders.AppendVary(((HttpResponse)state).Headers);
                 return Task.CompletedTask;
-            });
+            }, response);
             await _next(httpContext);
             return;
         }

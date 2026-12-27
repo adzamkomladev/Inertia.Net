@@ -1,0 +1,60 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { router } from '@inertiajs/core'
+import { liveReload } from '../dist/inertia-live-reload.js'
+import { sse } from '../dist/inertia-sse.js'
+
+test('recover a feed once after a gap, coalesce bursts and preserve core status listeners', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const calls = []
+  const events = {}
+  t.mock.method(router, 'reload', options => calls.push(options))
+  t.mock.method(router, 'on', (key, callback) => { events[key] = callback; return () => delete events[key] })
+  let stream
+  globalThis.EventSource = class extends EventTarget {
+    static CLOSED = 2
+    readyState = 0
+    constructor() { super(); stream = this }
+    close() {}
+  }
+  t.after(() => { delete globalThis.EventSource })
+  const live = sse()
+  const states = []
+  live.transport.onStatusChange(v => states.push(v))
+  const stopStatus = live.transport.onStatusChange(() => {})
+  const stop = liveReload(live, { name: 'post', channel: { type: 'public', name: 'feed' } },
+    { only: ['posts'], reset: ['posts'], maxWait: 400, reloadOnReconnect: true })
+  await Promise.resolve()
+  const emit = (event, data) => stream.dispatchEvent(new MessageEvent(event, { data: JSON.stringify(data) }))
+  const connect = (resumed, refused = []) => emit('connected', { socketId: 'me', resumed, refused })
+  const change = socketId => emit('inertia', { channel: 'public:feed', payload: { __inertia: { event: 'post', socketId } } })
+  connect(false)
+  stopStatus()
+  stream.onerror()
+  connect(true)
+  change('me')
+  stream.onerror()
+  connect(false, ['public:feed'])
+  t.mock.timers.tick(500)
+  assert.equal(calls.length, 0)
+  stream.onerror()
+  connect(false)
+  t.mock.timers.tick(250)
+  assert.deepEqual(states, [true, false, true, false, true])
+  assert.deepEqual(calls, [{ only: ['posts'], reset: ['posts'], preserveErrors: true }])
+  change()
+  t.mock.timers.tick(200)
+  change()
+  t.mock.timers.tick(200)
+  assert.equal(calls.length, 2)
+  events.start()
+  change()
+  t.mock.timers.tick(500)
+  assert.equal(calls.length, 2)
+  events.finish()
+  assert.equal(calls.length, 3)
+  change()
+  stop()
+  t.mock.timers.tick(500)
+  assert.equal(calls.length, 3)
+})

@@ -99,14 +99,7 @@ public static class InertiaPrecognition
             return new ValidationErrorsResult(null, precognitive: true);
         }
 
-        errors = InertiaValidationFilter.ToClientKeys(errors, naming, schema);
-        if (RequestedFields(httpContext.Request) is { } fields)
-        {
-            var lookup = fields.GetAlternateLookup<ReadOnlySpan<char>>();
-            errors = errors
-                .Where(e => Matches(e.Key, lookup))
-                .ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal);
-        }
+        errors = InertiaValidationFilter.ToClientKeys(errors, naming, schema, RequestedFields(httpContext.Request));
 
         return new ValidationErrorsResult(errors.Count == 0 ? null : errors, precognitive: true);
     }
@@ -119,7 +112,7 @@ public static class InertiaPrecognition
 
     // A field matches itself and, when it names an object or array, everything below it: the key, or a prefix of it ending before a
     // '.' or '['. One lookup per prefix, so a long header costs no more per error than a short one.
-    private static bool Matches(string key, HashSet<string>.AlternateLookup<ReadOnlySpan<char>> fields)
+    internal static bool Matches(string key, HashSet<string>.AlternateLookup<ReadOnlySpan<char>> fields)
     {
         if (fields.Contains(key)) return true;
         for (var i = 0; i < key.Length; i++)

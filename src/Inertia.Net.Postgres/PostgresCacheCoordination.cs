@@ -4,8 +4,10 @@ using Npgsql;
 
 namespace Inertia.Net;
 
-internal sealed partial class PostgresInertiaCacheStore
+internal sealed partial class PostgresInertiaCacheStore : ICombinedCacheReads
 {
+    public string StoreName => "postgres";
+
     // Keep metadata outside the legacy entry prefixes. Old and new clients can use the same schema during rollout.
     private static string Fence(InertiaCacheEntryKind kind) => kind == InertiaCacheEntryKind.Ssr ? "epoch:ssr" : "epoch:prop";
 
@@ -56,6 +58,42 @@ internal sealed partial class PostgresInertiaCacheStore
 
     public ValueTask<string> GenerationAsync(string group, bool advance, CancellationToken cancellationToken) =>
         EpochAsync("output:" + group, advance, cancellationToken);
+
+    public async ValueTask<string?[]?> GenerationsAsync(string[] tags, CancellationToken token)
+    {
+        await EnsureTableAsync(token);
+        await using var command = _source.CreateCommand(_getMany);
+        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = Array.ConvertAll(tags, static t => "output:" + t) });
+        await using var reader = await command.ExecuteReaderAsync(token);
+        var result = new string?[tags.Length];
+        while (await reader.ReadAsync(token))
+            result[reader.GetInt32(0) - 1] = Convert.ToHexString(reader.GetFieldValue<byte[]>(1));
+        return result;
+    }
+
+    private string? _renderSql;
+
+    public async ValueTask<(ReadOnlyMemory<byte>? Entry, InertiaCacheObservation? Observation)> ReadRenderAsync(
+        InertiaCacheKey key, bool refresh, CancellationToken token)
+    {
+        await EnsureTableAsync(token);
+        await using var command = _source.CreateCommand(_renderSql ??= $"""
+            SELECT fence.value, entry.value, CASE WHEN $2 THEN encode(sha256(entry.value), 'hex') END
+            FROM (SELECT 1) AS one
+            LEFT JOIN {_table} AS fence ON fence.key = 'epoch:ssr'
+            LEFT JOIN {_table} AS entry ON entry.key = $1 AND entry.expires_at > now()
+            """);
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = key.ToString() });
+        command.Parameters.Add(new NpgsqlParameter<bool> { TypedValue = refresh });
+        await using var reader = await command.ExecuteReaderAsync(token);
+        await reader.ReadAsync(token);
+        var bytes = reader.IsDBNull(1) ? null : reader.GetFieldValue<byte[]>(1);
+        if (bytes is not null) _metrics?.Transfer(key.Kind, "postgres", bytes.Length, bytes.Length);
+        var observation = reader.IsDBNull(0) || (bytes is not null && !refresh) ? null
+            : new InertiaCacheObservation(key, Convert.ToHexString(reader.GetFieldValue<byte[]>(0)),
+                bytes is null ? null : reader.GetString(2), InertiaCacheObservation.Deadline(bytes));
+        return (bytes is null ? (ReadOnlyMemory<byte>?)null : bytes, observation);
+    }
 
     private async ValueTask<string> EpochAsync(string name, bool advance, CancellationToken cancellationToken)
     {

@@ -24,7 +24,7 @@ Suppose your public pages should try SSR, your dashboard doesn’t need it and y
 ```csharp
 builder.Services.AddInertia(o =>
 {
-    o.Ssr.UseNodeProcess(); // Enables Preferred mode by default.
+    o.Ssr.UseNodeProcess(n => n.InheritEnvironment = false); // Enables Preferred mode by default.
     o.Ssr.ExcludePaths.Add("/admin");
     o.Ssr.ExcludePaths.Add("/admin/*");
 });

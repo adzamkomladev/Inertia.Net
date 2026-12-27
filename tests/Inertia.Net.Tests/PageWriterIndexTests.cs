@@ -424,6 +424,22 @@ public sealed class PageWriterIndexTests
         Assert.Equal("""{"errors":{},"a":1}""", (await harness.PageAsync(clean))["props"]!.ToJsonString());
     }
 
+    [Theory]
+    [InlineData(16)]
+    [InlineData(17)]
+    public async Task Dotted_entries_are_released_after_a_failed_or_cancelled_render(int count)
+    {
+        var harness = new Harness();
+        var props = new InertiaProps(count);
+        for (var i = 0; i < count - 1; i++) props[$"user{i}.name"] = "private";
+        props["last.value"] = Inertia.Prop(new Func<int>(() => throw new InvalidOperationException("loader")));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => harness.PageAsync(props));
+        props["last.value"] = Inertia.Prop(new Func<int>(() => throw new OperationCanceledException()));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => harness.PageAsync(props));
+        var clean = await harness.PageAsync(new InertiaProps { ["last.value"] = 42 });
+        Assert.Equal("""{"errors":{},"last":{"value":42}}""", clean["props"]!.ToJsonString());
+    }
+
     [Fact]
     public async Task Repeated_dotted_prefixes_keep_empty_segments_and_ordinal_names()
     {

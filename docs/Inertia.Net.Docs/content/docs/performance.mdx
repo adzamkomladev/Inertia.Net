@@ -11,6 +11,14 @@ To compare a whole app with Next.js, TanStack Start, Nuxt and Laravel, see [Fram
 
 See [SSR benchmarks](/docs/ssr-benchmarks) to select a vCPU budget, worker count and cache settings for QuickJS, V8, Node.js and Bun.
 
+## Measure request costs
+
+Put a source-generated `[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]` context first when its settings match your HTTP JSON contracts. For predictable shapes use `new InertiaProps(20)` for twenty props and keep that container request-local. Nest fixed fields directly when you do not need dotted overlays on lazy or shared parents. For partial visits, measure skipped loader calls and response bytes.
+
+Run `dotnet run -c Release --project tests/Inertia.Net.Benchmarks -- --perf-review validation 5` to measure the cost of constructing validation results at 0, 1, 20 and 100 errors. It excludes binding, validation and writing the response.
+
+`inertia.cache.stage.duration` measures output dependency reads, initial SSR lookups, fill observations and refresh work in seconds. Group by `inertia.cache.stage`, `inertia.cache.store` and `inertia.cache.count`. `inertia.cache.batch.fallbacks` distinguishes initialization, unsupported batches and errors. Redis and PostgreSQL batch initialized output dependencies; a missing generation is initialized then read again. Use `--perf-store redis` or `--perf-store pg` with a disposable store connection and the `reads` mode to compare individual and combined reads.
+
 ## Measuring changed rows in 1.14.6
 
 Run `dotnet run -c Release --project tests/Inertia.Net.Benchmarks -- --changed-rows-probe` from the repository. This measures comparison time and allocation with a reusable buffer. It reports compressed sizes separately. In a Linux x64 comparison against 1.14.5, editing one of 5,000 rows reduced comparison allocation from about 380 KB to 136 bytes with the same 114-byte delta. Prepending still uses the general index. See the [measurements and limitations](https://github.com/adzamkomladev/Inertia.Net/tree/main/docs/evidence/1.14.6).

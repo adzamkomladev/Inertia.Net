@@ -252,6 +252,7 @@ public sealed class PwaTests
         using var blocked = await owner.PutAsJsonAsync(View, command, Token);
         Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
         Assert.Equal(TimeSpan.FromMinutes(1), blocked.Headers.RetryAfter?.Delta);
+        Assert.Equal("sync-partition", Assert.Single(blocked.Headers.GetValues("X-Pwa-Limit")));
         Assert.True(blocked.Headers.CacheControl?.NoStore);
         Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync(View, Token)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await other.PutAsJsonAsync(View, command, Token)).StatusCode);
@@ -266,6 +267,7 @@ public sealed class PwaTests
         using var extra = await owner.PutAsJsonAsync(Devices + "/" + Guid.NewGuid(), Device(), Token);
         Assert.Equal(HttpStatusCode.TooManyRequests, extra.StatusCode);
         Assert.Equal(TimeSpan.FromDays(1), extra.Headers.RetryAfter?.Delta);
+        Assert.False(extra.Headers.Contains("X-Pwa-Limit"));
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(path, device with { Enabled = false }, Token)).StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, (await owner.PutAsJsonAsync(path, device, Token)).StatusCode);
         Assert.False(store.Current!.Device.Enabled);

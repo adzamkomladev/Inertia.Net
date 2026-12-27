@@ -322,6 +322,37 @@ public sealed class DeveloperExperienceTests : IDisposable
     }
 
     [Fact]
+    public async Task Strict_generation_fails_on_current_output_with_unknown_types_and_detects_collisions()
+    {
+        var harness = new Harness(o =>
+        {
+            o.TypeScript.OutputPath = "ci.d.ts";
+            o.TypeScript.Page<Unregistered>("Missing");
+        }, contentRoot: _root.Path, configureServices: services =>
+            services.PostConfigure<Microsoft.AspNetCore.Http.Json.JsonOptions>(o => o.SerializerOptions.TypeInfoResolver = TypeScriptJsonContext.Default));
+        var options = harness.Services.GetRequiredService<IOptions<InertiaOptions>>();
+        InertiaTypeScriptWriter Writer(bool check) => new(
+            options, harness.Services.GetRequiredService<IHostEnvironment>(),
+            harness.Services.GetRequiredService<InertiaPageWriter>(),
+            harness.Services.GetRequiredService<ILogger<InertiaTypeScriptWriter>>()) { GenerateOnly = true, CheckOnly = check, Strict = check };
+        var savedExitCode = Environment.ExitCode;
+        try
+        {
+            Environment.ExitCode = 0;
+            await Writer(false).StartAsync(CancellationToken.None);
+            Assert.Equal(0, Environment.ExitCode);
+            var file = Path.Combine(_root.Path, "ci.d.ts");
+            var written = File.GetLastWriteTimeUtc(file);
+            await Writer(true).StartAsync(CancellationToken.None);
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Equal(written, File.GetLastWriteTimeUtc(file));
+            options.Value.TypeScript.RouteFile("./ci.d.ts", _ => true);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Writer(true).StartAsync(CancellationToken.None));
+        }
+        finally { Environment.ExitCode = savedExitCode; }
+    }
+
+    [Fact]
     public async Task Checking_types_reports_missing_and_stale_outputs_without_writing()
     {
         var path = Path.Combine(_root.Path, "ClientApp/types/ci.d.ts");

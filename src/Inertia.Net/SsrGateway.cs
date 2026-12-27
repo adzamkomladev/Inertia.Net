@@ -253,7 +253,15 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             return await PrewarmAsync(mode, context, key, duration, staleFor, attempt);
         }
         var sequence = _caching.WriteSequence; // read before the lookup: see FillRenderAsync
-        if (await _caching.GetRenderAsync(key, http.RequestAborted) is { } hit)
+        InertiaCacheObservation? miss = null;
+        CachedRender? lookup;
+        using (_metrics.MeasureCache("ssr-lookup", _caching.Store))
+        {
+            if (_ssr.Cache.CombineReads && _caching.SupportsCombinedReads)
+                (lookup, miss) = await _caching.ReadRenderAsync(key, false, http.RequestAborted);
+            else lookup = await _caching.GetRenderAsync(key, http.RequestAborted);
+        }
+        if (lookup is { } hit)
         {
             if (DevToolsRecorder.Recording && http.Features.Get<DevToolsCapture>() is { } capture)
                 capture.RenderOutcome = hit.IsStale ? "stale" : "fresh";
@@ -278,11 +286,11 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             return null;
         }
 
-        return await FillRenderAsync(mode, context, key, duration, staleFor, sequence);
+        return await FillRenderAsync(mode, context, key, duration, staleFor, sequence, miss);
     }
 
     private async ValueTask<SsrRender?> FillRenderAsync(SsrMode mode, InertiaRootViewContext context, InertiaCacheKey key, TimeSpan duration, TimeSpan staleFor,
-        long sequence)
+        long sequence, InertiaCacheObservation? miss)
     {
         var http = context.HttpContext;
         var started = Stopwatch.GetTimestamp();
@@ -319,7 +327,11 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
                 if (retry) await InertiaCaching.BackoffAsync(deadline.Token);
                 // The miss was read just before the claim: only a store by this instance since then (a fill that ended in between) needs
                 // a second read, as for props. Another instance storing in that window costs one extra render, not a stale page.
-                if ((retry || _caching.WrittenSince(key, sequence)) && await _caching.GetRenderAsync(key, deadline.Token) is { } hit) return Cached(hit);
+                if (retry || _caching.WrittenSince(key, sequence))
+                {
+                    miss = null;
+                    if (await _caching.GetRenderAsync(key, deadline.Token) is { } hit) return Cached(hit);
+                }
                 if (retry) _metrics.Retry("ssr");
                 return await RenderAndStoreAsync(completion);
             }
@@ -350,7 +362,12 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         {
             deadline.Token.ThrowIfCancellationRequested();
             var stamp = _caching.InvalidationStamp(key, InertiaCaching.SsrTags);
-            var observed = await _caching.ObserveAsync(key, deadline.Token);
+            var observed = !retry && fill is not null ? miss : null;
+            if (observed is null)
+            {
+                using var stage = _metrics.MeasureCache("ssr-observe", _caching.Store);
+                observed = await _caching.ObserveAsync(key, deadline.Token);
+            }
             var remaining = _ssr.Timeout;
             if (remaining != Timeout.InfiniteTimeSpan)
             {
@@ -484,6 +501,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         CancellationToken cancellationToken)
     {
         using var work = SsrWorkerWork.Background();
+        using var stage = _metrics.MeasureCache("ssr-refresh", _caching.Store);
         // Render-behind fills the key as a request would: a request that misses meanwhile (Required, prewarm) waits for this render, and
         // one already filling it is left to store its own.
         TaskCompletionSource<byte[]?>? fill = null;
@@ -492,8 +510,15 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         {
             // As for props: a render stored fresh since this response read it stale needs no second render. Render-behind: a render
             // stored since the miss (a Required request, another instance) needs none either; a removal since then is caught by the stamp.
-            var observed = await _caching.ObserveAsync(key, cancellationToken);
-            var stored = await _caching.GetRenderAsync(key, cancellationToken);
+            InertiaCacheObservation? observed;
+            CachedRender? stored;
+            if (_ssr.Cache.CombineReads && _caching.SupportsCombinedReads)
+                (stored, observed) = await _caching.ReadRenderAsync(key, true, cancellationToken);
+            else
+            {
+                observed = await _caching.ObserveAsync(key, cancellationToken);
+                stored = await _caching.GetRenderAsync(key, cancellationToken);
+            }
             if (behind
                     ? stored is not null || stamp != _caching.InvalidationStamp(key, InertiaCaching.SsrTags)
                     : stored is not { IsStale: true, Stamp: var current } || current != stamp)
@@ -544,7 +569,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             }
             catch (Exception exception)
             {
-                LogFailure(_logger, exception, "notification", "The SSR failure callback failed.", null, null, null);
+                LogFailure(_logger, _ssr.ReduceLogDetails ? null : exception, "notification", "The SSR failure callback failed.", null, null, null);
             }
         }
         if (attempt.Failure == SsrFailure.Overloaded)
@@ -1204,7 +1229,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         _metrics.RecordOutcome(mode == SsrMode.Required ? "error" : "fallback", failure.Name(), _mount);
         if (log && ShouldLogSkip(failure, out var suppressed))
         {
-            LogSkipped(_logger, failure.Name(), LogText(message)!, suppressed);
+            LogSkipped(_logger, failure.Name(), _ssr.ReduceLogDetails ? "(omitted)" : LogText(message)!, suppressed);
         }
 
         return mode == SsrMode.Required ? throw new InertiaSsrException(PublicFailureMessage(failure), failure.Name()) : null;
@@ -1220,9 +1245,12 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
     private static string PublicFailureMessage(SsrFailure failure) => $"Inertia SSR failed ({failure.Name()}). See application logs for details.";
 
-    private void LogAttempt(Attempt attempt) =>
-        LogFailure(_logger, attempt.Inner, LogText(attempt.Type)!, LogText(attempt.Message)!, LogText(attempt.Hint),
+    private void LogAttempt(Attempt attempt)
+    {
+        if (_ssr.ReduceLogDetails) LogFailure(_logger, null, "render", "(omitted)", null, null, null);
+        else LogFailure(_logger, attempt.Inner, LogText(attempt.Type)!, LogText(attempt.Message)!, LogText(attempt.Hint),
             LogText(attempt.Details?.BrowserApi?.ToString()), LogText(attempt.Details?.SourceLocation?.ToString()));
+    }
 
     // SSR error text comes from the renderer and can be large (stack traces, serialized props): logs keep the first 2 KB.
     internal static string? Truncate(string? text) => text is { Length: > MaxLoggedChars } ? string.Concat(text.AsSpan(0, MaxLoggedChars), "…") : text;

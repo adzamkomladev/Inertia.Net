@@ -16,7 +16,7 @@ export type SignalROptions = Omit<LiveOptions, 'transport'> & {
 }
 
 // Inertia and liveReload() may both listen on a channel: it is joined once, and every handler gets its events.
-type Subscription = { channel: LiveChannel; handlers: Set<(payload: unknown) => void> }
+type Subscription = { channel: LiveChannel; handlers: Set<(payload: unknown) => void>; joined?: number; recovery?: Set<() => void> }
 
 const channelKey = (channel: LiveChannel) => `${channel.type}:${channel.name}`
 
@@ -27,17 +27,24 @@ export function signalr({ url = '/inertia-live', idleTimeout, configure, onConne
   const subscriptions = new Map<string, Subscription>()
   let connection: HubConnection | null = null
   let starting: Promise<void> | null = null
-  let status: ((connected: boolean) => void) | null = null
+  const listeners = new Set<(connected: boolean) => void>()
+  const status = (value: boolean) => listeners.forEach(listener => listener(value))
   let restartAttempt = 0
+  let generation = 0
   let restartTimer: ReturnType<typeof setTimeout> | undefined
   let idleTimer: ReturnType<typeof setTimeout> | undefined
 
   const isConnected = () => connection?.state === 'Connected'
 
   // Never throws: a refused or failed subscription is a warning, as with the built-in transports.
-  const join = async (key: string, { channel }: Subscription) => {
+  const join = async (key: string, subscription: Subscription) => {
+    const { channel } = subscription
+    const current = generation
     try {
-      if (!(await connection!.invoke<boolean>('Subscribe', channel.type, channel.name))) warn(key)
+      if (!(await connection!.invoke<boolean>('Subscribe', channel.type, channel.name))) return warn(key)
+      if (current !== generation || subscriptions.get(key) !== subscription) return
+      if (subscription.joined !== undefined && subscription.joined !== current) subscription.recovery?.forEach(recover => recover())
+      subscription.joined = current
     } catch (error) {
       warn(key, error)
     }
@@ -62,15 +69,19 @@ export function signalr({ url = '/inertia-live', idleTimeout, configure, onConne
         const builder = new signalR.HubConnectionBuilder().withUrl(url).withAutomaticReconnect().configureLogging(signalR.LogLevel.Warning)
         connection = (configure ? configure(builder) : builder).build()
         connection.on('inertia', (key: string, payload: unknown) => subscriptions.get(key)?.handlers.forEach((handler) => handler(payload)))
-        connection.onreconnecting(() => status?.(false))
+        connection.onreconnecting(() => {
+          generation++
+          status(false)
+        })
         connection.onreconnected(async () => {
           await joinAll()
-          status?.(true)
+          status(true)
         })
         connection.onclose(() => {
           // Automatic reconnects gave up, or the connection was stopped: start again while any channel is in use.
           starting = null
-          status?.(false)
+          generation++
+          status(false)
           scheduleRestart()
         })
         onConnection?.(connection)
@@ -80,14 +91,19 @@ export function signalr({ url = '/inertia-live', idleTimeout, configure, onConne
       restartAttempt = 0
       await joinAll()
       // Reported after the first start too: Inertia refreshes live props on a reconnect only after it has seen one connect.
-      status?.(true)
+      status(true)
     })().catch((error) => {
       starting = null
       console.warn('Inertia could not connect to the live hub.', error)
       scheduleRestart()
     }))
 
-  const transport: LiveChannelTransport = {
+  const transport: LiveChannelTransport & { onRejoin(channel: LiveChannel, callback: () => void): () => void } = {
+    onRejoin(channel, callback) {
+      const sub = subscriptions.get(channelKey(channel))
+      if (sub) (sub.recovery ??= new Set()).add(callback)
+      return () => sub?.recovery?.delete(callback)
+    },
     subscribeToChannel(channel, handler) {
       const key = channelKey(channel)
       const isNew = !subscriptions.has(key)
@@ -119,10 +135,9 @@ export function signalr({ url = '/inertia-live', idleTimeout, configure, onConne
     // Read at call time: the connection id changes on every reconnect.
     socketId: () => connection?.connectionId ?? null,
     onStatusChange(callback) {
-      status = callback
-      return () => {
-        if (status === callback) status = null
-      }
+      const listener = (value: boolean) => callback(value)
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
     },
   }
 
