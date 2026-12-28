@@ -10,10 +10,10 @@ async function measure(page, count, delay) {
     return route.fulfill({ contentType: 'text/javascript', body: readFileSync('packages/client/dist' + path) })
   })
   await page.goto('http://localhost:38977/')
-  return page.evaluate(async ({ count, delay }) => {
+  return page.evaluate(async ({ count, delay, returnSnapshot }) => {
     const { openWorkspace } = await import('/workspace.js')
     const work = await openWorkspace({
-      base: '/', view: 'notes', partition: 'test', writable: true, respectPartitionRetryAfter: true,
+      base: '/', view: 'notes', partition: 'test', writable: true, respectPartitionRetryAfter: true, returnSnapshot,
     })
     let sessions = 0, writes = 0, reads = 0, indexWrites = 0, entries = 0, timed = false
     const receipts = new Set()
@@ -28,6 +28,10 @@ async function measure(page, count, delay) {
         if (!id || init.headers['If-Match'] !== '"1"' || init.headers['X-Token'] !== 'fresh') throw Error('Bad command')
         writes++
         receipts.add(id)
+        if (init.headers.Prefer === 'return=representation') {
+          return Response.json({ schema: 1, revision: '"2"', data: { text: 'x'.repeat(4096) } },
+            { headers: { 'X-Operation-Id': id, 'Preference-Applied': 'return=representation' } })
+        }
         return new Response(null, { status: 204, headers: { 'X-Operation-Id': id } })
       }
       if (timed) reads++
@@ -51,7 +55,7 @@ async function measure(page, count, delay) {
         rows.some(x => x.pending || x.refreshPending || x.etag !== '"2"')) throw Error('Incomplete flush')
     work.close()
     return [sessions, writes, reads, indexWrites, entries, elapsed]
-  }, { count, delay })
+  }, { count, delay, returnSnapshot: process.env.SYNC_SNAPSHOT === '1' })
 }
 
 async function run() {

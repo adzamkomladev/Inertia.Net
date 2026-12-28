@@ -286,6 +286,7 @@ jobs:
 
   # The documentation app is an Inertia.Net app; build its client so MDX and the search index cannot break.
   docs:
+    needs: quickjs-native
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -305,6 +306,26 @@ jobs:
           bun audit --audit-level=high
           bun run build
           git diff --exit-code -- ClientApp/lib/generated-nav.json ClientApp/lib/generated-search.json wwwroot/llms.txt wwwroot/llms-full.txt
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: quickjs-native-linux-x64
+          path: artifacts/native/linux-x64
+      - name: Check SSR, article downloads and navigation across browser engines
+        run: |
+          dotnet build docs/Inertia.Net.Docs -c Release -warnaserror
+          (cd tests/e2e && npm ci && npx playwright install --with-deps chromium firefox webkit)
+          (cd docs/Inertia.Net.Docs && exec ./bin/Release/net10.0/Inertia.Net.Docs --urls http://127.0.0.1:5186) &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:5186/health
+          node tests/e2e/docs.mjs
 
   # dotnet new inertia options (--ssr, --live, --aot): create the app, regenerate its types, build the server and the client.
   template-options:

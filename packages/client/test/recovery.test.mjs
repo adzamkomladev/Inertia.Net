@@ -94,3 +94,25 @@ test('recover a feed once after a gap, coalesce bursts and preserve core status 
   t.mock.timers.tick(500)
   assert.equal(calls.length, 3)
 })
+
+test('live reload spreads isolated events without moving the maximum wait', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(Math, 'random', () => 0.5)
+  let calls = 0, emit
+  t.mock.method(router, 'reload', () => calls++)
+  t.mock.method(router, 'on', () => () => {})
+  const live = { transport: { subscribeToChannel(_, callback) { emit = callback; return () => {} } } }
+  const stop = liveReload(live, { name: 'post', channel: { type: 'public', name: 'feed' } },
+    { only: ['posts'], debounce: 100, jitter: 200, maxWait: 300 })
+  emit({})
+  t.mock.timers.tick(199)
+  assert.equal(calls, 0)
+  t.mock.timers.tick(1)
+  assert.equal(calls, 1)
+  emit({})
+  t.mock.timers.tick(150)
+  emit({})
+  t.mock.timers.tick(150)
+  assert.equal(calls, 2)
+  stop()
+})

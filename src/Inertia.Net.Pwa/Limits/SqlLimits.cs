@@ -40,9 +40,49 @@ public static class InertiaPwaSqlLimits
     }
 }
 
-internal sealed class SqlLimits(string scope, Func<DbConnection> connect, bool autoCreate, bool postgres = false) : SharedLimits(scope)
+internal sealed class SqlLimits(string scope, Func<DbConnection> connect, bool autoCreate, bool postgres = false) : SharedLimits(scope, postgres ? "postgres" : "sqlite")
 {
     private volatile bool _ready = !autoCreate;
+
+    // A write touches just one partition. PostgreSQL serializes its conditional upsert on the primary key.
+    // Always exclude the current key from the bounded sweep so the CTE cannot also delete the updated row.
+    protected override async ValueTask<TimeSpan> WriteAsync(string key, int limit, TimeSpan window, CancellationToken token)
+    {
+        if (!postgres) return await base.WriteAsync(key, limit, window, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        using var suppressed = new TransactionScope(TransactionScopeOption.Suppress, TransactionScopeAsyncFlowOption.Enabled);
+        await using var db = connect();
+        await db.OpenAsync(token).ConfigureAwait(false);
+        if (!_ready) await InitializeAsync(db, token).ConfigureAwait(false);
+        await using var cmd = db.CreateCommand();
+        Add(cmd, "key", key);
+        Add(cmd, "maximum", limit);
+        Add(cmd, "windowMs", (long)window.TotalMilliseconds);
+        cmd.CommandText = """
+            WITH clock AS (SELECT floor(extract(epoch FROM statement_timestamp())*1000)::bigint AS ms),
+            sweep AS (
+              DELETE FROM inertia_pwa_limits WHERE id IN
+                (SELECT id FROM inertia_pwa_limits WHERE expires <= (SELECT ms FROM clock) AND id <> @key
+                 ORDER BY expires,id LIMIT 4 FOR UPDATE SKIP LOCKED)
+            )
+            INSERT INTO inertia_pwa_limits AS w (id,payload,expires)
+            VALUES (@key, '1', (SELECT ms FROM clock) + @windowMs)
+            ON CONFLICT(id) DO UPDATE SET
+              payload = CASE WHEN w.expires <= (SELECT ms FROM clock) THEN '1' ELSE (w.payload::integer + 1)::text END,
+              expires = CASE WHEN w.expires <= (SELECT ms FROM clock) THEN excluded.expires ELSE w.expires END
+            WHERE w.expires <= (SELECT ms FROM clock) OR w.payload::integer < @maximum
+            """;
+        if (await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) == 1) return TimeSpan.Zero;
+        // A separate statement sees the winner of a concurrent insert, even if it committed during the upsert.
+        cmd.Parameters.Clear();
+        Add(cmd, "key", key);
+        cmd.CommandText = """
+            SELECT expires - floor(extract(epoch FROM statement_timestamp())*1000)::bigint
+            FROM inertia_pwa_limits WHERE id=@key
+            """;
+        return TimeSpan.FromMilliseconds(Math.Clamp(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is long retry ?
+            retry : 1, 1, (long)window.TotalMilliseconds));
+    }
 
     protected override async ValueTask<T> UpdateAsync<T>(string[] keys, Func<LimitBatch, T> decide, CancellationToken token)
     {
@@ -94,30 +134,39 @@ internal sealed class SqlLimits(string scope, Func<DbConnection> connect, bool a
         var result = decide(batch);
         if (batch.Changes.Count != 0)
         {
-            cmd.Parameters.Clear();
-            cmd.CommandText = postgres ? """
-                DELETE FROM inertia_pwa_limits WHERE id IN
-                    (SELECT id FROM inertia_pwa_limits WHERE expires<=@now ORDER BY expires,id LIMIT 4 FOR UPDATE SKIP LOCKED)
-                """ : """
-                DELETE FROM inertia_pwa_limits WHERE id IN
-                    (SELECT id FROM inertia_pwa_limits WHERE expires<=@now ORDER BY expires,id LIMIT 4)
+            const string sweep = """
+                WITH sweep AS (
+                  DELETE FROM inertia_pwa_limits WHERE id IN
+                    (SELECT id FROM inertia_pwa_limits WHERE expires<=@now AND id NOT IN (@first,@second,@third)
+                     ORDER BY expires,id LIMIT 4 FOR UPDATE SKIP LOCKED)
+                )
                 """;
             Add(cmd, "now", now);
-            await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-
+            if (!postgres)
+            {
+                cmd.CommandText = """
+                    DELETE FROM inertia_pwa_limits WHERE id IN
+                        (SELECT id FROM inertia_pwa_limits WHERE expires<=@now ORDER BY expires,id LIMIT 4)
+                    """;
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                cmd.Parameters.Clear();
+            }
+            // Only the day, event and (for new owners) rate rows change. Send them as a single command.
+            var rowsChanged = 0;
             foreach (var (index, change) in batch.Changes)
             {
-                cmd.Parameters.Clear();
-                cmd.CommandText = """
-                    INSERT INTO inertia_pwa_limits (id,payload,expires) VALUES (@id,@data,@expires)
-                    ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, expires=excluded.expires
-                    """;
-                Add(cmd, "id", keys[index]);
-                Add(cmd, "data", change.Data);
-                Add(cmd, "expires", change.Expires);
-                if (await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) != 1)
-                    throw new InvalidOperationException("Failed to persist a PWA limit reservation.");
+                Add(cmd, "id" + rowsChanged, keys[index]);
+                Add(cmd, "data" + rowsChanged, change.Data);
+                Add(cmd, "expires" + rowsChanged, change.Expires);
+                rowsChanged++;
             }
+            cmd.CommandText = (postgres ? sweep : "") + """
+                 INSERT INTO inertia_pwa_limits (id,payload,expires) VALUES (@id0,@data0,@expires0)
+                """ + (rowsChanged >= 2 ? ",(@id1,@data1,@expires1)" : "") +
+                (rowsChanged == 3 ? ",(@id2,@data2,@expires2)" : "") +
+                " ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, expires=excluded.expires";
+            if (await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) != rowsChanged)
+                throw new InvalidOperationException("Failed to persist a PWA limit reservation.");
         }
         await tx.CommitAsync(token).ConfigureAwait(false);
         return result;

@@ -154,6 +154,11 @@
       "order": 4,
       "headings": [
         {
+          "id": "upgrading-to-1154",
+          "text": "Upgrading to 1.15.4",
+          "depth": 2
+        },
+        {
           "id": "upgrading-to-1153",
           "text": "Upgrading to 1.15.3",
           "depth": 2
@@ -393,6 +398,11 @@
       "section": "Get started",
       "order": 8,
       "headings": [
+        {
+          "id": "whats-new-in-inertianet-1154",
+          "text": "What's new in Inertia.Net 1.15.4",
+          "depth": 2
+        },
         {
           "id": "whats-new-in-inertianet-1153",
           "text": "What's new in Inertia.Net 1.15.3",
@@ -766,6 +776,11 @@
         {
           "id": "history-flags",
           "text": "History flags",
+          "depth": 2
+        },
+        {
+          "id": "background-endpoints",
+          "text": "Background endpoints",
           "depth": 2
         }
       ]
@@ -1157,6 +1172,11 @@
           "id": "testing",
           "text": "Testing",
           "depth": 2
+        },
+        {
+          "id": "after-an-edit",
+          "text": "After an edit",
+          "depth": 2
         }
       ]
     },
@@ -1251,6 +1271,11 @@
         {
           "id": "avoid-extra-database-work",
           "text": "Avoid extra database work",
+          "depth": 2
+        },
+        {
+          "id": "retry-a-failed-load",
+          "text": "Retry a failed load",
           "depth": 2
         }
       ]
@@ -1371,6 +1396,11 @@
         {
           "id": "limits-proxies-and-authorization-changes",
           "text": "Limits, proxies and authorization changes",
+          "depth": 2
+        },
+        {
+          "id": "spread-isolated-events",
+          "text": "Spread isolated events",
           "depth": 2
         }
       ]
@@ -2512,6 +2542,16 @@
           "id": "platform-fallbacks",
           "text": "Platform fallbacks",
           "depth": 2
+        },
+        {
+          "id": "monitor-daily-usage",
+          "text": "Monitor daily usage",
+          "depth": 2
+        },
+        {
+          "id": "return-a-snapshot-during-sync",
+          "text": "Return a snapshot during sync",
+          "depth": 2
         }
       ]
     },
@@ -2961,6 +3001,11 @@
         {
           "id": "find-the-props-that-make-a-page-large",
           "text": "Find the props that make a page large",
+          "depth": 2
+        },
+        {
+          "id": "limit-recorded-paths",
+          "text": "Limit recorded paths",
           "depth": 2
         }
       ]

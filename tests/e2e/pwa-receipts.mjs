@@ -76,6 +76,21 @@ try {
   assert.equal(await send(c, 'Changed'), 409)
   assert.equal(await revision(c), '"2"')
   const peer = await start()
+  // The old client committed without a snapshot. A newer client retries its receipt after an intervening edit.
+  assert.equal((await client.put(peer + path, {
+    headers: { ...headers, 'If-Match': '"2"', 'X-Operation-Id': crypto.randomUUID() },
+    data: { schema: 1, data: { text: 'East' } },
+  })).status(), 204)
+  const replay = await client.put(c + path, {
+    headers: { ...headers, 'If-Match': tag, 'X-Operation-Id': id, Prefer: 'return=representation' },
+    data: { schema: 1, data: { text: 'West' } },
+  })
+  assert.equal(replay.status(), 200)
+  assert.equal(replay.headers()['x-operation-id'], id)
+  assert.equal(replay.headers().etag, undefined)
+  assert.deepEqual(await replay.json(), { schema: 1, revision: '"3"', data: { text: 'East' } })
+  assert.equal(await revision(peer), '"3"')
+  console.log('PASS a replay after restart returns the current authorized snapshot without reapplying the edit')
   // No devices are enrolled. A job whose binding is gone can consume a reservation but cannot reach a provider.
   const db = new DatabaseSync(join(cwd, 'inspections.db'))
   try {
@@ -135,7 +150,7 @@ try {
     })).status(), 401)
   } finally { await old.dispose() }
   console.log('PASS logout revokes the previous session across processes')
-  console.log('PASS concurrent processes, server restart, one durable write and receipt')
+  console.log('PASS concurrent processes, server restart, one durable write per receipt')
 } finally {
   await stop()
   await client.dispose()

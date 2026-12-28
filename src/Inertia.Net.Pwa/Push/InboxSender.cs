@@ -62,7 +62,7 @@ internal sealed class InboxSender(PushOptions options, IPushSubscriptionStore st
     private readonly SharedLimits? _limits = limits == null || ReferenceEquals(shared, limits) ? limits :
         throw new InvalidOperationException("Configure only one shared PWA limit store or IPushDailyBudget.");
 
-    private static readonly Meter Meter = new("Inertia.Net.Pwa");
+    private static readonly Meter Meter = LimitMetrics.Meter;
     private static readonly Counter<long> Attempts = Meter.CreateCounter<long>("inertia.pwa.push.attempts");
 
     private static readonly Counter<long> Refusals = Meter.CreateCounter<long>("inertia.pwa.push.refusals");

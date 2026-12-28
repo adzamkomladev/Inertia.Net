@@ -9,9 +9,11 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.15.3** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.15.4** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
-Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find a task. For v1.15.3, see the [upgrade notes](CHANGELOG.md#1153---2026-12-27) and the [PWA guide](https://inertia-dotnet.temtem.dev/docs/pwa). The examples use Inertia.js 3.12.0.
+Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find a task. For v1.15.4, see the [upgrade notes](CHANGELOG.md#1154---2026-12-28) and the [PWA guide](https://inertia-dotnet.temtem.dev/docs/pwa). The examples use Inertia.js 3.12.0.
+
+**New in 1.15.4** · [Share and monitor push and write limits](src/Inertia.Net.Pwa/README.md#share-limits-across-workers), [return a snapshot during offline sync](packages/client/README.md#offline-sync-and-live-feeds), and [keep background requests away from pending flash](https://inertia-dotnet.temtem.dev/docs/flash-data#background-endpoints). DevTools can cap recorded paths and all three [sample feeds](samples/README.md) include retry controls.
 
 **Security guides** · [Authentication](https://inertia-dotnet.temtem.dev/docs/authentication) · [Authorization](https://inertia-dotnet.temtem.dev/docs/authorization) · [CSRF Protection](https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery) · [History Encryption](https://inertia-dotnet.temtem.dev/docs/history-encryption)
 
@@ -49,7 +51,7 @@ Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.3
+dotnet new install Inertia.Net.Templates@1.15.4
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -264,7 +266,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.3
+dotnet new install Inertia.Net.Templates@1.15.4
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -362,7 +364,7 @@ Use the optional [Inertia.Net.Pwa](src/Inertia.Net.Pwa/README.md) package for a 
 
 [Configurable spending limits](src/Inertia.Net.Pwa/README.md#spending-limits) apply with custom stores and queues. The sender reserves up to 1,000 attempts per UTC day per instance by default. The client preserves muted preferences during credential rotation and [migrates saved work](https://inertia-dotnet.temtem.dev/docs/pwa#save-documents-and-edit-records) on first open.
 
-The next release adds [built-in shared limits](src/Inertia.Net.Pwa/README.md#share-limits-across-workers) for PostgreSQL, [Redis](src/Inertia.Net.Pwa.Redis/README.md) and SQLite. One registration shares daily attempts, retries, event fan-out, deadlines, event rates and write limits across workers and restarts. The push starter uses its existing SQLite file automatically.
+Version 1.15.4 includes [built-in shared limits](src/Inertia.Net.Pwa/README.md#share-limits-across-workers) for PostgreSQL, [Redis](src/Inertia.Net.Pwa.Redis/README.md) and SQLite. One registration shares daily attempts, retries, event fan-out, deadlines, event rates and write limits across workers and restarts. The push starter uses its existing SQLite file automatically.
 
 Run [`prefetchReport`](packages/client/README.md#measure-prefetch-cost) after a production build to choose lazy pages by additional asset bytes.
 
@@ -461,7 +463,7 @@ For Minimal APIs, install only `Inertia.Net` to get started. Add the MVC or Fast
 | [`Inertia.Net.FastEndpoints`](https://www.nuget.org/packages/Inertia.Net.FastEndpoints) | you use FastEndpoints: `Send` extensions, validation pre-processor, Precognition |
 | [`Inertia.Net.Live.SignalR`](https://www.nuget.org/packages/Inertia.Net.Live.SignalR) | you deliver [live props](#live-props) over SignalR: hub, channel authorization, local transport |
 | [`Inertia.Net.Pwa`](https://www.nuget.org/packages/Inertia.Net.Pwa) | your app needs installation, saved records, offline sync or Web Push |
-| [`Inertia.Net.Pwa.Redis`](src/Inertia.Net.Pwa.Redis/README.md) | you share PWA spending limits through Redis (next release) |
+| [`Inertia.Net.Pwa.Redis`](src/Inertia.Net.Pwa.Redis/README.md) | you share PWA spending limits through Redis |
 | [`Inertia.Net.Live.Sse`](https://www.nuget.org/packages/Inertia.Net.Live.Sse) | you deliver [live props](#server-sent-events) over Server-Sent Events, with no client library |
 | [`Inertia.Net.EntityFrameworkCore`](https://www.nuget.org/packages/Inertia.Net.EntityFrameworkCore) | you page EF Core queries with numbered or cursor pagination, publish live events on save or clear cached props when a table changes |
 | [`Inertia.Net.MongoDB`](https://www.nuget.org/packages/Inertia.Net.MongoDB) | you page MongoDB finds (`ToPageAsync`, `ToCursorPageAsync`) |
@@ -474,23 +476,24 @@ For Minimal APIs, install only `Inertia.Net` to get started. Add the MVC or Fast
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.15.3
-dotnet add package Inertia.Net.Mvc --version 1.15.3 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.15.3 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.3 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.15.3 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.15.3 # live props over SignalR
-dotnet add package Inertia.Net.Pwa --version 1.15.3 # optional PWA support
-dotnet add package Inertia.Net.Live.Sse --version 1.15.3 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.15.3 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.15.3 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.15.3 # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.3 # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.15.3      # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.3 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.15.4
+dotnet add package Inertia.Net.Mvc --version 1.15.4 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.15.4 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.4 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.15.4 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.15.4 # live props over SignalR
+dotnet add package Inertia.Net.Pwa --version 1.15.4 # optional PWA support
+dotnet add package Inertia.Net.Pwa.Redis --version 1.15.4 # shared Redis spending limits
+dotnet add package Inertia.Net.Live.Sse --version 1.15.4 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.15.4 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.15.4 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.15.4 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.4 # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.15.4      # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.4 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.15.3` for all Inertia.Net packages. Inertia.Net 1.15.3 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.15.4` for all Inertia.Net packages. Inertia.Net 1.15.4 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 

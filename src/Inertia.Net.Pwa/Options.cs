@@ -23,6 +23,12 @@ public sealed class InertiaPwaOptions
     /// <summary>Maximum sync PUTs admitted per partition per minute. Defaults to 120.</summary>
     public int MaxSyncWritesPerPartitionPerMinute { get; set; } = 120;
 
+    /// <summary>Allow a sync client requesting return=representation to receive the authorized view after a write.</summary>
+    public bool ReturnSyncSnapshot { get; set; }
+
+    /// <summary>When set, refuse to start unless IPwaBudgetMonitor.PolicyId matches this deployment value.</summary>
+    public string? ExpectedLimitPolicy { get; set; }
+
     internal HashSet<string> Views { get; } = new(StringComparer.Ordinal);
     internal bool Offline { get; private set; }
     internal bool Sync { get; private set; }

@@ -619,6 +619,26 @@ public abstract class ProtocolConformanceTests<THost>
     }
 
     [Fact]
+    public async Task Background_endpoints_neither_consume_nor_replace_pending_state()
+    {
+        await using var app = await StartAsync();
+        var client = app.CreateClient();
+        using var save = await client.InertiaAsync(HttpMethod.Post, "/form", new { name = "Ann" });
+        using var counter = await client.GetAsync("/background", TestContext.Current.CancellationToken);
+        Assert.Contains(InertiaHeaders.Inertia, counter.Headers.Vary);
+        Assert.Equal("12", await counter.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        using var redirect = await client.InertiaGetAsync("/background/redirect");
+        Assert.Equal(HttpStatusCode.Found, redirect.StatusCode);
+        var page = await (await client.InertiaGetAsync("/page")).PageAsync();
+        JsonAssert.Equal("""{"success":"Saved Ann"}""", page["flash"]);
+        JsonAssert.Missing(await (await client.InertiaGetAsync("/page")).PageAsync(), "flash");
+        using var invalid = await client.InertiaAsync(HttpMethod.Post, "/form", new { name = "" },
+            r => r.Headers.Referrer = new Uri($"{Base}/page"));
+        using var read = await client.GetAsync("/background", TestContext.Current.CancellationToken);
+        Assert.Single((await (await client.InertiaGetAsync("/page")).PageAsync())["props"]!["errors"]!.AsObject());
+    }
+
+    [Fact]
     public async Task A_prefetch_between_the_redirect_and_the_visit_leaves_flash_and_errors_for_the_visit()
     {
         await using var app = await StartAsync();

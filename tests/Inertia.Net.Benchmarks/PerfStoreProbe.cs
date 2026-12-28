@@ -45,7 +45,7 @@ internal static class PerfStoreProbe
         var existing = new InertiaCacheKey(InertiaCacheEntryKind.Ssr, prefix + "existing");
         await store.ObserveAsync(missing, default);
         await store.SetAsync(existing, new byte[16384], new(TimeSpan.FromMinutes(5), [InertiaCacheTags.Ssr]), default);
-        foreach (var mode in new[] { "dependencies", "miss", "hit", "refresh" })
+        foreach (var mode in new[] { "dependencies", "miss", "hit", "refresh", "hit50", "hit90", "hit99" })
         {
             var times = new[] { new double[200], new double[200] };
             for (var i = -20; i < times[0].Length; i++)
@@ -64,17 +64,25 @@ internal static class PerfStoreProbe
                     }
                     else
                     {
-                        var key = mode == "miss" ? missing : existing;
+                        var miss = mode switch
+                        {
+                            "miss" => true,
+                            "hit50" => i % 2 == 0,
+                            "hit90" => i % 10 == 0,
+                            "hit99" => i % 100 == 0,
+                            _ => false
+                        };
+                        var key = miss ? missing : existing;
                         if (variant == 0)
                         {
                             if (mode == "refresh") await store.ObserveAsync(key, default);
                             await store.GetAsync(key, default);
-                            if (mode == "miss") await store.ObserveAsync(key, default);
+                            if (miss) await store.ObserveAsync(key, default);
                         }
                         else
                         {
                             var (entry, observation) = await batch.ReadRenderAsync(key, mode == "refresh", default);
-                            if ((entry is null) != (mode == "miss") || (mode != "hit" && observation is null))
+                            if ((entry is null) != miss || ((miss || mode == "refresh") && observation is null))
                                 throw new InvalidOperationException("Unexpected cache state.");
                         }
                     }

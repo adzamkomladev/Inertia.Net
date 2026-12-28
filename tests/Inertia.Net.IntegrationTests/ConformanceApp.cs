@@ -164,6 +164,12 @@ public sealed class ConformanceApp : IAsyncDisposable
             app.UseAuthorization();
         }
 
+        app.MapGet("/background", () => TypedResults.Ok(12)).WithoutInertiaState();
+        app.MapGet("/background/redirect", (HttpContext http) =>
+        {
+            http.Inertia().Flash("success", "Replacement");
+            return Results.Redirect("/page");
+        }).WithoutInertiaState();
         THost.MapRoutes(app);
         await app.StartAsync(TestContext.Current.CancellationToken);
         return new ConformanceApp(app);

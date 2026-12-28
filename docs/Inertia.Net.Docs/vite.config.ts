@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import nav from './ClientApp/lib/generated-nav.json' with { type: 'json' }
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import inertia from '@inertiajs/vite'
@@ -69,6 +70,10 @@ export default defineConfig(({ command, mode }) => {
     }
   }
 
+  const sections = new Map(nav.pages.map(page => [
+    path.resolve(import.meta.dirname, 'content/docs', page.slug + '.mdx').replaceAll('\\', '/'),
+    'docs-' + page.section.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-$/, ''),
+  ]))
   return {
     base: command === 'build' ? '/build/' : '/',
     publicDir: false,
@@ -79,9 +84,15 @@ export default defineConfig(({ command, mode }) => {
       outDir: 'wwwroot/build',
       emptyOutDir: true,
       manifest: true,
-      // The docs bundle intentionally includes every MDX page so Inertia navigation is instant.
       chunkSizeWarningLimit: 1400,
-      rolldownOptions: { input: 'ClientApp/app.tsx' },
+      rolldownOptions: {
+        input: 'ClientApp/app.tsx',
+        output: {
+          codeSplitting: {
+            groups: [{ debugName: 'documentation sections', name: id => sections.get(id) ?? null, test: /\.mdx$/, includeDependenciesRecursively: false }],
+          },
+        },
+      },
     },
   }
 })

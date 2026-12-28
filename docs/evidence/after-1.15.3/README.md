@@ -6,6 +6,8 @@
 
 The [default daily cap](../../../src/Inertia.Net.Pwa/README.md#spending-limits) of 1,000 attempts would average just one attempt every 86.4 seconds if spread evenly. For a small app, the interactive sync path and reliable redirects may be worth more than improving burst throughput. For queued notifications, size the work around actual peak arrivals, queue age and expiry.
 
+To reproduce the baseline, check out [the study revision](https://github.com/adzamkomladev/Inertia.Net/commit/d02f6a6) in a separate directory. Version 1.15.4 includes the section split and changes the reservation paths. On the new client, run the offline probe with `SYNC_SNAPSHOT=1` to compare the optional response with the default.
+
 ## Recommended order
 
 Effort is a relative estimate. Small means a contained change or example, medium involves multiple components or provider code, large requires a durable or versioned contract. The measurements below are local. Production workload mix, business cost per request, and the number of users affected are unknown.

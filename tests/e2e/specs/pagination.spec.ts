@@ -37,6 +37,28 @@ test('numbered pager visits page two then one with only users and preserves stat
   expect(await page.evaluate(() => (window as any).__paginationMarker)).toBe('alive')
 })
 
+test('a failed feed load retries the same cursor and resumes without duplicates', async ({ page }) => {
+  const cursors: string[] = []
+  await page.route('**/feed/cursor?**', route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor')
+    if (cursor) cursors.push(cursor)
+    return cursors.length === 1 ? route.abort('failed') : route.continue()
+  })
+  await page.goto('/feed/cursor')
+  await expect(page.getByTestId('post')).toHaveCount(10)
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+  const retry = page.getByRole('button', { name: 'Retry next posts' })
+  await expect(retry).toBeVisible()
+  await retry.click()
+  await expect(page.getByTestId('post')).toHaveCount(20)
+  await expect(retry).toBeHidden()
+  expect(cursors).toHaveLength(2)
+  expect(cursors[1]).toBe(cursors[0])
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+  await expect(page.getByTestId('post')).toHaveCount(30)
+  expect(new Set(await page.getByTestId('post').allTextContents()).size).toBe(30)
+})
+
 test('a numbered page can be opened directly', async ({ page }) => {
   await page.goto('/users?page=3')
   await expect(page.getByTestId('user-row')).toHaveCount(2)

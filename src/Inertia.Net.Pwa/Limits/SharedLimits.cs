@@ -12,6 +12,7 @@ internal sealed class LimitBatch(long milliseconds, string?[] values)
 {
     internal DateTimeOffset Now { get; } = DateTimeOffset.FromUnixTimeMilliseconds(milliseconds);
     internal string?[] Values => values;
+    internal int DailyLimit { get; set; }
     internal Dictionary<int, (string Data, long Expires)> Changes { get; } = [];
 
     internal void Set(int index, string data, DateTimeOffset expires) =>
@@ -20,10 +21,11 @@ internal sealed class LimitBatch(long milliseconds, string?[] values)
 
 internal sealed record WriteWindow(int Used, DateTimeOffset Reset);
 
-internal abstract class SharedLimits(string scope) : IPushDailyBudget
+internal abstract class SharedLimits(string scope, string provider) : IPushDailyBudget
 {
     // One Redis Cluster slot per application. Keep raw partitions out of keys and payloads.
     private readonly string _prefix = "inertia:pwa:{" + Hash(scope) + "}:v1:";
+    internal string Identity { get; } = provider + "|" + Hash(scope);
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     internal static IServiceCollection Register(IServiceCollection services, string scope, Func<IServiceProvider, SharedLimits> create)
@@ -38,15 +40,33 @@ internal abstract class SharedLimits(string scope) : IPushDailyBudget
 
     protected abstract ValueTask<T> UpdateAsync<T>(string[] keys, Func<LimitBatch, T> decide, CancellationToken token);
 
+    internal ValueTask<PushBudgetSnapshot> SnapshotAsync(int limit, CancellationToken token) =>
+        UpdateAsync<PushBudgetSnapshot>([_prefix + "day"], batch => new(
+            batch.Values[0] is { } data ? int.Parse(data, NumberStyles.None, CultureInfo.InvariantCulture) : 0,
+            limit, batch.Now), token);
+
     public ValueTask<bool> TryReserveAsync(DateOnly utcDay, int maxAttempts, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAttempts);
         return UpdateAsync([_prefix + "day"], batch => ReserveDay(batch, utcDay, maxAttempts, out _), cancellationToken);
     }
 
-    internal ValueTask<TimeSpan> ReserveWriteAsync(string partition, WriteKind kind, int limit, TimeSpan window,
-        CancellationToken token) =>
-        UpdateAsync([_prefix + "write:" + kind + ":" + Hash(partition)], batch =>
+    internal async ValueTask<TimeSpan> ReserveWriteAsync(string partition, WriteKind kind, int limit, TimeSpan window,
+        CancellationToken token)
+    {
+        var measurement = new LimitMetrics.Measurement(provider, kind.ToString());
+        try
+        {
+            var delay = await WriteAsync(_prefix + "write:" + kind + ":" + Hash(partition), limit, window, token).ConfigureAwait(false);
+            measurement.Outcome = delay > TimeSpan.Zero ? "denied" : "allowed";
+            return delay;
+        }
+        catch (OperationCanceledException) { measurement.Outcome = "cancelled"; throw; }
+        finally { measurement.Dispose(); }
+    }
+
+    protected virtual ValueTask<TimeSpan> WriteAsync(string key, int limit, TimeSpan window, CancellationToken token) =>
+        UpdateAsync([key], batch =>
         {
             var json = PwaJson.Default.WriteWindow;
             var counter = batch.Values[0] is { } data ? JsonSerializer.Deserialize(data, json)! : new WriteWindow(0, batch.Now + window);
@@ -57,7 +77,21 @@ internal abstract class SharedLimits(string scope) : IPushDailyBudget
 
     internal readonly record struct Reservation(PushResult? Refusal, DateTimeOffset Expires, bool Exhausted = false);
 
-    internal ValueTask<Reservation> ReserveDeliveryAsync(PushOptions options, PushBinding binding, Guid eventId,
+    internal async ValueTask<Reservation> ReserveDeliveryAsync(PushOptions options, PushBinding binding, Guid eventId,
+        DateTimeOffset expires, DateOnly day, CancellationToken token)
+    {
+        var measurement = new LimitMetrics.Measurement(provider, "delivery");
+        try
+        {
+            var result = await ReserveAsync(options, binding, eventId, expires, day, token).ConfigureAwait(false);
+            measurement.Outcome = result.Refusal == null ? "allowed" : "denied";
+            return result;
+        }
+        catch (OperationCanceledException) { measurement.Outcome = "cancelled"; throw; }
+        finally { measurement.Dispose(); }
+    }
+
+    private ValueTask<Reservation> ReserveAsync(PushOptions options, PushBinding binding, Guid eventId,
         DateTimeOffset expires, DateOnly day, CancellationToken token)
     {
         var owner = Hash(binding.Partition);
@@ -89,6 +123,7 @@ internal abstract class SharedLimits(string scope) : IPushDailyBudget
         var count = batch.Values[0] is { } data ? int.Parse(data, NumberStyles.None, CultureInfo.InvariantCulture) : 0;
         exhausted = count >= maxAttempts - 1;
         if (count >= maxAttempts) return false;
+        batch.DailyLimit = maxAttempts;
         batch.Set(0, (count + 1).ToString(CultureInfo.InvariantCulture), batch.Now.UtcDateTime.Date.AddDays(1));
         return true;
     }

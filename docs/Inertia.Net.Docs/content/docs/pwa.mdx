@@ -10,7 +10,7 @@ Use **Inertia.Net.Pwa** for an installable ASP.NET Core app, saved records, queu
 ## Try a starter
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.3
+dotnet new install Inertia.Net.Templates@1.15.4
 dotnet new inertia -n Catalogue --pwa=install
 dotnet new inertia -n Notes --pwa offline
 dotnet new inertia -n Alerts --push
@@ -28,7 +28,7 @@ For an editable example open **Field Notes** in one of the [three framework samp
 ## Connect an existing app
 
 ```sh
-dotnet add package Inertia.Net.Pwa --version 1.15.3
+dotnet add package Inertia.Net.Pwa --version 1.15.4
 npm install @inertia-dotnet/client
 ```
 
@@ -222,7 +222,7 @@ All counts must be positive except `MaxQueuedSends`, which can be zero to refuse
 
 ### Share limits across workers
 
-**Available in the next release.** Version 1.15.2 supports a custom `IPushDailyBudget` for the daily allowance. With the built-in stores below you can share all spending limits without writing that implementation.
+**New in 1.15.4.** Version 1.15.2 supports a custom `IPushDailyBudget` for the daily allowance. With the built-in stores below you can share all spending limits without writing that implementation.
 
 Choose one registration in every web host and delivery worker. Use `using Inertia.Net.Pwa;` and the same database, scope and limit values everywhere. Registration works before or after `AddInertiaPwa`. A stable scope such as `"orders-prod"` separates applications using the same store. Changing the scope or database starts a fresh allowance. Keep server clocks synchronized to UTC.
 
@@ -342,3 +342,31 @@ The preview endpoint must accept only a small bounded request, render escaped te
 | Wake lock, orientation and desktop controls | Keep the layout usable without a lock or window overlay. Release locks when hidden and respect safe areas |
 
 See [WebKit's Home Screen push guidance](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) and [MDN's Background Sync compatibility table](https://developer.mozilla.org/en-US/docs/Web/API/Background_Synchronization_API). Test the actual installation, closed-app alert, OS click, logout and offline launch on each supported device.
+
+## Monitor daily usage
+
+Resolve `IPwaBudgetMonitor` in a trusted service. The package does not expose a public status route. Reading the counter never reserves a permit. The initial SQL read can provision the schema when automatic creation is enabled.
+
+```csharp
+var monitor = app.Services.GetRequiredService<IPwaBudgetMonitor>();
+var usage = await monitor.ReadAsync(cancellationToken);
+if (usage is not null)
+{
+    var remaining = Math.Max(0, usage.Limit - usage.Used);
+    logger.LogInformation("Push permits remaining {Remaining} until {Reset}", remaining, usage.ResetsAt);
+}
+```
+
+`ObservedAt` comes from the store clock, or the process clock in local mode. The snapshot reports reservations, including provider failures. Treat it as informational. Concurrent workers can spend permits immediately after a read. A disabled sender or custom `IPushDailyBudget` returns null. A failed store read throws. Never treat missing data as a full allowance.
+
+To detect configuration differences, record `monitor.PolicyId` from a known-good configuration. Deploy that value independently to every worker and set `o.ExpectedLimitPolicy = builder.Configuration["Pwa:ExpectedLimitPolicy"]` inside `AddInertiaPwa`. A mismatch stops the host at startup. The ID covers the built-in provider, application scope and spending settings. It excludes credentials, connection details, local concurrency and queue lengths. Verify the database destination separately. Changing a cap does not clear recorded usage. Drain older workers before changing the expected ID and policy together.
+
+Subscribe to the `Inertia.Net.Pwa` meter. `inertia.pwa.limits.decisions` counts completed shared write and delivery checks. `inertia.pwa.limits.duration` measures seconds. Both use bounded `provider`, `operation` and `outcome` tags. Outcomes are `allowed`, `denied`, `cancelled` or `error`. `inertia.pwa.limits.retries` counts Redis comparisons that need another attempt. The earlier `inertia.pwa.push.attempts` and `inertia.pwa.push.refusals` counters still describe sender results. A locally rejected request never reaches the shared store.
+
+## Return a snapshot during sync
+
+To avoid the follow-up GET after a successful edit, set `o.ReturnSyncSnapshot = true` in `AddInertiaPwa` and `returnSnapshot: true` in every writable `openWorkspace` call, including the worker. Keep the same `respectPartitionRetryAfter` setting in all contexts.
+
+The client requests `Prefer: return=representation`. After the command store accepts the operation or recognizes a receipt, the server reads the current authorized projection again through `IOfflineStore`. A 200 response includes `X-Operation-Id` and a JSON object with `schema`, `revision` and `data`. The revision is a strong tag for the saved view. The server omits the HTTP ETag on a transformed PUT. Keep projections small and return only fields the current login may read.
+
+The client commits a valid snapshot and matching receipt in one IndexedDB transaction. It retains the original operation ID after an ambiguous acknowledgement. A 204 or unusable snapshot with a matching receipt triggers the original refresh flow. A failed refresh remains pending. Older clients and servers continue using 204 plus GET. Conflict, session, CSRF, revision and retry checks remain in effect.

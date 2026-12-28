@@ -11,6 +11,8 @@ export type LiveReloadOptions = {
   reset?: string[]
   /** Events within this many milliseconds become one reload. Default 250. */
   debounce?: number
+  /** Random extra debounce per subscription in ms, below this bound. Does not extend maxWait. Default 0. */
+  jitter?: number
   /** Bound a continuous burst, in ms from the first event. A hidden tab or active visit delays dispatch. */
   maxWait?: number
   /** Reset once after rejoining a channel with a gap. Requires a transport that reports rejoined channels. */
@@ -20,9 +22,11 @@ export type LiveReloadOptions = {
 export function liveReload(
   live: LiveOptions,
   event: { name: string; channel: LiveChannel },
-  { only, reset, debounce = 250, maxWait, reloadOnReconnect }: LiveReloadOptions,
+  { only, reset, debounce = 250, jitter = 0, maxWait, reloadOnReconnect }: LiveReloadOptions,
 ): () => void {
   const { transport } = live
+  // Pick once so later events in a burst can only push the timer back.
+  const delay = jitter > 0 && Number.isFinite(jitter) ? debounce + Math.floor(Math.random() * jitter) : debounce
   let timer: ReturnType<typeof setTimeout> | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
   const visibility = (reloadOnReconnect || maxWait !== undefined) && typeof document !== 'undefined' ? document : undefined
@@ -45,7 +49,7 @@ export function liveReload(
   const schedule = () => {
     if (waiting) return
     clearTimeout(timer)
-    timer = setTimeout(reload, debounce)
+    timer = setTimeout(reload, delay)
     if (maxWait !== undefined) deadline ??= setTimeout(reload, maxWait)
   }
 

@@ -30,6 +30,15 @@ internal sealed class PushBudget(PushOptions options, TimeProvider? clock = null
         }
     }
 
+    internal PushBudgetSnapshot Snapshot()
+    {
+        lock (_gate)
+        {
+            var now = Clock.GetUtcNow();
+            return new(now >= _reset ? 0 : _used, options.MaxAttemptsPerDay, now);
+        }
+    }
+
     internal void MarkExhausted(DateTimeOffset now)
     {
         lock (_gate)

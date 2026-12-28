@@ -147,6 +147,42 @@ public sealed class PwaTests
         Assert.Equal(1, store.Writes);
     }
 
+    [Theory]
+    [InlineData(true, true, 200)]
+    [InlineData(false, true, 204)]
+    [InlineData(true, false, 204)]
+    public async Task Sync_projection_is_negotiated_and_read_from_the_authorized_store(bool enabled, bool prefer, int expected)
+    {
+        var store = new Store();
+        await using var app = Host(o =>
+        {
+            o.Partition = h => h.User.Identity?.Name;
+            o.EnableOffline("notes");
+            o.EnableBackgroundSync();
+            o.ReturnSyncSnapshot = enabled;
+        }, store);
+        await app.StartAsync(Token);
+        var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("User", "owner");
+        client.DefaultRequestHeaders.Add("X-Pwa-Partition", "owner");
+        await AuthorizeAsync(client);
+        var id = Guid.NewGuid().ToString();
+        client.DefaultRequestHeaders.Add("X-Operation-Id", id);
+        client.DefaultRequestHeaders.IfMatch.Add(new("\"1\""));
+        if (prefer) client.DefaultRequestHeaders.Add("Prefer", "return=representation");
+        using var result = await client.PutAsJsonAsync("/field/pwa/views/notes/42",
+            new { schema = 1, data = new { text = "draft" } }, Token);
+        Assert.Equal(expected, (int)result.StatusCode);
+        Assert.True(result.Headers.CacheControl?.NoStore);
+        Assert.Null(result.Headers.ETag);
+        Assert.Equal(id, result.Headers.GetValues("X-Operation-Id").Single());
+        if (expected == 204) return;
+        var snapshot = await result.Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.Equal(1, snapshot.GetProperty("schema").GetInt32());
+        Assert.Equal("\"1\"", snapshot.GetProperty("revision").GetString());
+        Assert.Equal("42", snapshot.GetProperty("data").GetProperty("text").GetString());
+    }
+
     private static async Task AuthorizeAsync(HttpClient client)
     {
         using var response = await client.GetAsync("/field/pwa/session", Token);
@@ -286,9 +322,10 @@ public sealed class PwaTests
         using var other = await Client(replica ?? app, "other");
         const string View = "/field/pwa/views/notes/42";
         var command = new { schema = 1, data = new { text = "sample" } };
-        Assert.Equal(HttpStatusCode.NoContent, (await owner.PutAsJsonAsync(View, command, Token)).StatusCode);
-        using var blocked = await second.PutAsJsonAsync(View, command, Token);
-        Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        // Race the last write through two independent HTTP pipelines. Either worker can win.
+        var results = await Task.WhenAll(owner.PutAsJsonAsync(View, command, Token), second.PutAsJsonAsync(View, command, Token));
+        using var accepted = Assert.Single(results, r => r.StatusCode == HttpStatusCode.NoContent);
+        using var blocked = Assert.Single(results, r => r.StatusCode == HttpStatusCode.TooManyRequests);
         Assert.InRange(blocked.Headers.RetryAfter!.Delta!.Value.TotalSeconds, kind == "local" ? 60 : 1, 60);
         Assert.Equal("sync-partition", Assert.Single(blocked.Headers.GetValues("X-Pwa-Limit")));
         Assert.True(blocked.Headers.CacheControl?.NoStore);
@@ -586,6 +623,86 @@ public sealed class PwaTests
         shared.OnReserve = () => store.Current = null;
         Assert.Equal(403, (await Send(b)).Status);
         Assert.Equal(1, second.Attempts);
+    }
+
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("postgres")]
+    [InlineData("redis")]
+    [InlineData("cluster")]
+    public async Task Budget_monitor_reads_do_not_consume_permits_and_policy_excludes_local_capacity(string kind)
+    {
+        await using var backend = await BudgetBackend.CreateAsync(kind);
+        var store = new Store();
+        await using var a = PushHost(store, new Provider(201), p => p.MaxAttemptsPerDay = 2, limits: backend.Register);
+        await using var b = PushHost(store, new Provider(201), p => { p.MaxAttemptsPerDay = 2; p.MaxQueuedSends = 0; }, limits: backend.Register);
+        await using var c = PushHost(store, new Provider(201), p => p.MaxAttemptsPerDay = 3, limits: backend.Register);
+        var monitor = b.GetRequiredService<IPwaBudgetMonitor>();
+        Assert.Equal(a.GetRequiredService<IPwaBudgetMonitor>().PolicyId, monitor.PolicyId);
+        Assert.NotEqual(c.GetRequiredService<IPwaBudgetMonitor>().PolicyId, monitor.PolicyId);
+        Assert.Equal(0, (await monitor.ReadAsync(Token))!.Used);
+        var budget = a.GetRequiredService<IPushDailyBudget>();
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        Assert.True(await budget.TryReserveAsync(today, 2, Token));
+        var state = await monitor.ReadAsync(Token);
+        Assert.NotNull(state);
+        Assert.Equal(1, state.Used);
+        Assert.Equal(2, state.Limit);
+        Assert.Equal(state.ObservedAt.UtcDateTime.Date.AddDays(1), state.ResetsAt.UtcDateTime);
+        Assert.True(await budget.TryReserveAsync(today, 2, Token));
+        Assert.False(await budget.TryReserveAsync(today, 2, Token));
+        Assert.Equal(2, (await monitor.ReadAsync(Token))!.Used);
+    }
+
+    [Fact]
+    public async Task Mismatched_policy_stops_startup_before_receiving_requests()
+    {
+        await using var app = Host(o => o.ExpectedLimitPolicy = "different");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.StartAsync(Token));
+    }
+
+    [Fact]
+    public async Task Store_failures_stop_delivery_and_are_counted_without_partition_labels()
+    {
+        var metrics = new System.Collections.Concurrent.ConcurrentQueue<(string Name, string[] Labels)>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, source) =>
+        {
+            if (instrument.Meter.Name == "Inertia.Net.Pwa" && instrument.Name.StartsWith("inertia.pwa.limits.", StringComparison.Ordinal))
+                source.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((i, _, tags, _) =>
+            metrics.Enqueue((i.Name, tags.ToArray().Select(p => $"{p.Key}={p.Value}").ToArray())));
+        listener.SetMeasurementEventCallback<double>((i, _, tags, _) =>
+            metrics.Enqueue((i.Name, tags.ToArray().Select(p => $"{p.Key}={p.Value}").ToArray())));
+        listener.Start();
+        var binding = new PushBinding("private-account", Guid.NewGuid(), Guid.NewGuid(), Device());
+        var provider = new Provider(201);
+        await using var host = PushHost(new Store { Current = binding }, provider,
+            limits: s => s.AddInertiaPwaSqliteLimits(_ => throw new IOException("Storage unavailable")));
+        await Assert.ThrowsAsync<IOException>(() => SendAsync(host, binding, Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(2)));
+        Assert.Equal(0, provider.Attempts);
+        await Assert.ThrowsAsync<IOException>(() => host.GetRequiredService<IPwaBudgetMonitor>().ReadAsync(Token).AsTask());
+        foreach (var name in new[] { "decisions", "duration" })
+            Assert.Contains(metrics, x => x.Name == "inertia.pwa.limits." + name &&
+                x.Labels.SequenceEqual(["provider=sqlite", "operation=delivery", "outcome=error"]));
+    }
+
+    [Fact]
+    public async Task Local_snapshot_tracks_usage_and_rollover_while_custom_usage_is_unknown()
+    {
+        var clock = new FakeTimeProvider();
+        var binding = new PushBinding("owner", Guid.NewGuid(), Guid.NewGuid(), Device());
+        var store = new Store { Current = binding };
+        await using var host = PushHost(store, new Provider(201), clock: clock);
+        var monitor = host.GetRequiredService<IPwaBudgetMonitor>();
+        Assert.Equal(0, (await monitor.ReadAsync(Token))!.Used);
+        Assert.Equal(201, (await SendAsync(host, binding, Guid.NewGuid(), clock.GetUtcNow().AddMinutes(2))).Status);
+        Assert.Equal(1, (await monitor.ReadAsync(Token))!.Used);
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal(0, (await monitor.ReadAsync(Token))!.Used);
+        await using var custom = PushHost(store, new Provider(201), shared: new SharedBudget());
+        Assert.Null(await custom.GetRequiredService<IPwaBudgetMonitor>().ReadAsync(Token));
     }
 
     private sealed class BudgetBackend(string kind, ConnectionMultiplexer? redis) : IAsyncDisposable
@@ -909,7 +1026,7 @@ public sealed class PwaTests
             => Task.FromResult<OfflineSnapshot?>(new(JsonSerializer.SerializeToElement(new { text = key }), "\"1\""));
         public Task<SyncResult> ApplyAsync(OfflineCommand command, CancellationToken cancellationToken)
         {
-            Writes++;
+            Interlocked.Increment(ref Writes);
             return Task.FromResult(SyncResult.Accepted);
         }
         public Task<Guid?> BindAsync(string partition, Guid installation, PushDevice device, CancellationToken cancellationToken)

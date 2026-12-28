@@ -1,11 +1,11 @@
 # Inertia.Net.Templates
 
-`dotnet new` templates for ASP.NET Core apps with [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.3 and [Inertia.js](https://inertiajs.com) 3.12.0. The starter references NuGet packages at `1.15.3` and requests `^3.12.0` for the chosen client adapter.
+`dotnet new` templates for ASP.NET Core apps with [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.4 and [Inertia.js](https://inertiajs.com) 3.12.0. The starter references NuGet packages at `1.15.4` and requests `^3.12.0` for the chosen client adapter.
 
 Add `--pwa=install` for install metadata or `--pwa offline` for a public fallback and service worker. The equals sign protects the install value from the SDK command parser. Add `--push` independently for cookie sign-in, a SQLite device store and an alerts screen. Configure Push settings before enrollment. The updated starter stores spending limits in the same persistent SQLite file as the device registry. Choose PostgreSQL or Redis for multiple machines. These opt-ins use Inertia.Net.Pwa and ship their client sources with the template. [Read the guide](https://inertia-dotnet.temtem.dev/docs/pwa).
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.3
+dotnet new install Inertia.Net.Templates@1.15.4
 dotnet new inertia -n MyApp                       # React (default)
 cd MyApp
 npm install
@@ -90,3 +90,7 @@ With `--aot` the project sets `PublishAot`: `dotnet publish` writes a native exe
 `/products`) and `ClientApp/pages/Products/Index` and `Form`. Pass `--plural Categories` when adding an `s` is wrong. Run it after the
 first restore, then register the store, call `app.MapProducts()` and add the three types to `AppJsonContext`, as the comment at the
 top of the file shows.
+
+## Shared limits
+
+Generated `--push` projects use the persistent SQLite device file for push and subscription budgets. Use a single shared PostgreSQL or Redis store when deploying across machines. Review [budget monitoring and deployment checks](https://inertia-dotnet.temtem.dev/docs/pwa#monitor-daily-usage) before increasing the defaults.

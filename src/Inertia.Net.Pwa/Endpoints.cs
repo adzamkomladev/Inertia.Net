@@ -41,6 +41,8 @@ public static class InertiaPwaExtensions
             services.AddSingleton(_ => new PushTransport(push.MaxConcurrentSends));
             services.AddScoped<IInboxPushSender, InboxSender>();
         }
+        services.AddSingleton<IPwaBudgetMonitor, BudgetMonitor>();
+        if (options.ExpectedLimitPolicy != null) services.AddHostedService<ValidateLimitPolicy>();
         return services.AddSingleton(options);
     }
 
@@ -180,8 +182,20 @@ public static class InertiaPwaExtensions
             !body.Value.TryGetProperty("data", out var fields) || fields.ValueKind != JsonValueKind.Object) return 422;
         var command = new OfflineCommand(partition, path[1], path[2], id, tag.ToString(), fields);
         var result = await services.GetRequiredService<IOfflineCommandStore>().ApplyAsync(command, token).ConfigureAwait(false);
-        if (result == SyncResult.Accepted) http.Response.Headers["X-Operation-Id"] = id.ToString();
-        return (int)result;
+        if (result != SyncResult.Accepted) return (int)result;
+        http.Response.Headers["X-Operation-Id"] = id.ToString();
+        if (!options.ReturnSyncSnapshot || !request.Headers.GetCommaSeparatedValues("Prefer")
+            .Contains("return=representation", StringComparer.OrdinalIgnoreCase)) return 204;
+
+        // A receipt can predate intervening edits. Read with current authorization, including on an identical replay.
+        var current = await services.GetRequiredService<IOfflineStore>().ReadAsync(partition, path[1], path[2], token).ConfigureAwait(false);
+        if (current == null || current.Data.ValueKind != JsonValueKind.Object ||
+            !EntityTagHeaderValue.TryParse(current.ETag, out var revision) || revision.IsWeak || revision.Tag == "*") return 204;
+        // The PUT body is a command, not the stored representation. Its response must not carry an HTTP validator.
+        http.Response.Headers["Preference-Applied"] = "return=representation";
+        await http.Response.WriteAsJsonAsync(new SyncSnapshot(1, current.ETag, current.Data),
+            PwaJson.Default.SyncSnapshot, cancellationToken: token).ConfigureAwait(false);
+        return 0;
     }
 
     private static async Task<JsonElement?> BodyAsync(HttpRequest request, CancellationToken token)
@@ -309,9 +323,11 @@ internal sealed class WriteLimits(InertiaPwaOptions options, SharedLimits? share
 [JsonSerializable(typeof(JsonElement))]
 [JsonSerializable(typeof(PushDevice))]
 [JsonSerializable(typeof(InboxNotification))]
+[JsonSerializable(typeof(SyncSnapshot))]
 [JsonSerializable(typeof(DeliveryEvent))]
 [JsonSerializable(typeof(WriteWindow))]
 [JsonSerializable(typeof(Queue<DateTimeOffset>), TypeInfoPropertyName = "RecentEvents")]
 internal sealed partial class PwaJson : JsonSerializerContext;
 
+internal sealed record SyncSnapshot(int Schema, string Revision, JsonElement Data);
 internal sealed record InboxNotification(int V, string Kind, Guid EventId, int Unread);

@@ -39,6 +39,7 @@ internal static class FieldDemo
             o.Partition = http => http.User.FindFirstValue("field");
             o.EnableOffline("inspections");
             o.EnableBackgroundSync();
+            o.ReturnSyncSnapshot = true;
             o.CustomizeManifest = manifest =>
             {
                 manifest["launch_handler"] = new JsonObject { ["client_mode"] = "focus-existing" };

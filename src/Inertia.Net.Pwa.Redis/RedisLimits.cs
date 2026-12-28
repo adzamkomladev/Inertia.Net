@@ -15,8 +15,24 @@ public static class InertiaPwaRedisLimits
             new RedisLimits(scope, sp.GetRequiredService<IConnectionMultiplexer>().GetDatabase()));
 }
 
-internal sealed class RedisLimits(string scope, IDatabase database) : SharedLimits(scope)
+internal sealed class RedisLimits(string scope, IDatabase database) : SharedLimits(scope, "redis")
 {
+    private const string Write = """
+        local used = tonumber(redis.call('GET', KEYS[1]) or '0')
+        if used == 0 then redis.call('SET', KEYS[1], 1, 'PX', ARGV[2])
+        elseif used >= tonumber(ARGV[1]) then return math.max(1, redis.call('PTTL', KEYS[1]))
+        else redis.call('INCR', KEYS[1]) end
+        return 0
+        """;
+
+    protected override async ValueTask<TimeSpan> WriteAsync(string key, int limit, TimeSpan window, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var result = await database.ScriptEvaluateAsync(Write, [key], [limit, (long)window.TotalMilliseconds])
+            .WaitAsync(token).ConfigureAwait(false);
+        return TimeSpan.FromMilliseconds((long)result);
+    }
+
     private const string Read = """
         local t = redis.call('TIME')
         local result = {t[1] * 1000 + math.floor(t[2] / 1000)}
@@ -24,19 +40,24 @@ internal sealed class RedisLimits(string scope, IDatabase database) : SharedLimi
         return result
         """;
 
-    // Compare every key before writing any. The three arguments per key are the observed
-    // value, replacement and absolute expiry. Empty strings represent absent values.
+    // Compare the event and rate rows before writing anything. Other events can advance the day
+    // counter without invalidating this decision. Re-evaluate the last permit in .NET so callers
+    // still learn exactly when the budget is exhausted. Never advance across a UTC day boundary.
     private const string Commit = """
         local t = redis.call('TIME')
         local now = t[1] * 1000 + math.floor(t[2] / 1000)
-        for i,k in ipairs(KEYS) do
+        local total = tonumber(redis.call('GET', KEYS[1]) or '0')
+        if now >= tonumber(ARGV[3]) or total >= tonumber(ARGV[#ARGV]) then return 0 end
+        if total ~= tonumber(ARGV[1]) and total + 1 == tonumber(ARGV[#ARGV]) then return 0 end
+        for i=2,#KEYS do
             local j = i * 3
-            if (redis.call('GET', k) or '') ~= ARGV[j-2] then return 0 end
+            if (redis.call('GET', KEYS[i]) or '') ~= ARGV[j-2] then return 0 end
             if ARGV[j-1] ~= '' and tonumber(ARGV[j]) <= now then return 0 end
         end
-        for i,k in ipairs(KEYS) do
+        redis.call('SET', KEYS[1], total + 1, 'PXAT', ARGV[3])
+        for i=2,#KEYS do
             local j = i * 3
-            if ARGV[j-1] ~= '' then redis.call('SET', k, ARGV[j-1], 'PXAT', ARGV[j]) end
+            if ARGV[j-1] ~= '' then redis.call('SET', KEYS[i], ARGV[j-1], 'PXAT', ARGV[j]) end
         end
         return 1
         """;
@@ -55,17 +76,19 @@ internal sealed class RedisLimits(string scope, IDatabase database) : SharedLimi
             var result = decide(batch);
             if (batch.Changes.Count == 0) return result;
 
-            var args = new RedisValue[keys.Length * 3];
+            var args = new RedisValue[keys.Length * 3 + 1];
+            args[^1] = batch.DailyLimit;
             for (var i = 0; i < keys.Length; i++)
             {
                 batch.Changes.TryGetValue(i, out var change);
-                args[i * 3] = values[i] ?? "";
+                args[i * 3] = values[i] ?? (i == 0 ? "0" : "");
                 args[i * 3 + 1] = change.Data ?? "";
                 args[i * 3 + 2] = change.Expires;
             }
             token.ThrowIfCancellationRequested();
             if ((long)await database.ScriptEvaluateAsync(Commit, redisKeys, args).WaitAsync(token).ConfigureAwait(false) == 1)
                 return result;
+            LimitMetrics.Retries.Add(1, new KeyValuePair<string, object?>("provider", "redis"));
             if (attempt >= 2) await Task.Delay(Random.Shared.Next(1, 16), token).ConfigureAwait(false);
         }
         throw new TimeoutException("PWA limit reservation could not commit due to concurrent updates.");

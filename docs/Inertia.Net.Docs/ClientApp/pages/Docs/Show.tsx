@@ -1,6 +1,6 @@
 import { Link } from '@inertiajs/react'
 import { ChevronRight } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Component, Suspense, type ReactNode } from 'react'
 import { DocsLayout } from '../../components/DocsLayout'
 import { mdxComponents } from '../../components/Mdx'
 import { PageFooter } from '../../components/PageFooter'
@@ -8,6 +8,18 @@ import { InlineContents } from '../../components/TableOfContents'
 import { getPage } from '../../lib/content'
 import { getDocModule } from '../../lib/page-content'
 import { routes } from '../../types/routes'
+
+class ArticleBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() { return { failed: true } }
+
+  render() {
+    return this.state.failed
+      ? <p role="alert">This article could not load. <button type="button" onClick={() => location.reload()}>Reload page</button></p>
+      : this.props.children
+  }
+}
 
 export default function Show({ slug }: { slug: string }) {
   const page = getPage(slug)
@@ -46,7 +58,11 @@ export default function Show({ slug }: { slug: string }) {
       <InlineContents headings={page.headings} />
 
       <div className="prose prose-neutral max-w-none dark:prose-invert prose-li:my-1.5">
-        <Content components={mdxComponents} />
+        <ArticleBoundary key={slug}>
+          <Suspense fallback={<p role="status">Loading article…</p>}>
+            <Content components={mdxComponents} />
+          </Suspense>
+        </ArticleBoundary>
       </div>
 
       <PageFooter page={page} />

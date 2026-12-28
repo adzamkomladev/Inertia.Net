@@ -1,6 +1,6 @@
 # Samples and the shared sample contract
 
-The samples reference the adapter projects in this checkout. This checkout targets **Inertia.Net 1.15.3**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
+The samples reference the adapter projects in this checkout. This checkout targets **Inertia.Net 1.15.4**. Each sample requests its Inertia.js client at `^3.12.0`; the npm lockfiles select **3.12.0**.
 
 | Sample | Backend | Client | Backend port | Vite dev port |
 |---|---|---|---|---|
@@ -46,7 +46,7 @@ The QuickJS sample builds its browser assets and `ssr/embedded.js` with one Vite
 To generate a separate V8 app on Linux x64 (glibc 2.39+) or Windows x64 or arm64, run these commands in an empty directory:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.3
+dotnet new install Inertia.Net.Templates@1.15.4
 dotnet new inertia --ssr-engine v8 --framework react
 ```
 
@@ -192,3 +192,7 @@ Enabled with the environment variable `INERTIA_SSR=1`:
 - the server-rendered HTML contains `data-server-rendered="true"`.
 
 The React users page demonstrates typed QUERY filtering, a tagged prefetch and invalidation on a successful deletion. The other samples share the held-prop recovery tests. Run `SAMPLE=react npx playwright test specs/props.spec.ts` in `tests/e2e` after the client build.
+
+## Recovery checks in 1.15.4
+
+The React, Vue and Svelte feed pages show a direction-specific retry button when a cursor fetch fails. The shared Field Notes editor and worker request authorized snapshots after a write. The browser suite covers retries, lost receipts, legacy responses and invalid projections. Run `npx playwright test specs/pagination.spec.ts specs/pwa.spec.ts` from `tests/e2e` for each built sample.

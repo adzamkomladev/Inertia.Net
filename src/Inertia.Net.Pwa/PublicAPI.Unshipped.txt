@@ -172,3 +172,15 @@ static Inertia.Net.Pwa.PushDevice.operator !=(Inertia.Net.Pwa.PushDevice? left, 
 static Inertia.Net.Pwa.PushDevice.operator ==(Inertia.Net.Pwa.PushDevice? left, Inertia.Net.Pwa.PushDevice? right) -> bool
 static Inertia.Net.Pwa.PushResult.operator !=(Inertia.Net.Pwa.PushResult? left, Inertia.Net.Pwa.PushResult? right) -> bool
 static Inertia.Net.Pwa.PushResult.operator ==(Inertia.Net.Pwa.PushResult? left, Inertia.Net.Pwa.PushResult? right) -> bool
+Inertia.Net.Pwa.InertiaPwaOptions.ReturnSyncSnapshot.get -> bool
+Inertia.Net.Pwa.InertiaPwaOptions.ReturnSyncSnapshot.set -> void
+Inertia.Net.Pwa.InertiaPwaOptions.ExpectedLimitPolicy.get -> string?
+Inertia.Net.Pwa.InertiaPwaOptions.ExpectedLimitPolicy.set -> void
+Inertia.Net.Pwa.IPwaBudgetMonitor
+Inertia.Net.Pwa.IPwaBudgetMonitor.PolicyId.get -> string!
+Inertia.Net.Pwa.IPwaBudgetMonitor.ReadAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Inertia.Net.Pwa.PushBudgetSnapshot?>
+Inertia.Net.Pwa.PushBudgetSnapshot
+Inertia.Net.Pwa.PushBudgetSnapshot.Limit.get -> int
+Inertia.Net.Pwa.PushBudgetSnapshot.ObservedAt.get -> System.DateTimeOffset
+Inertia.Net.Pwa.PushBudgetSnapshot.ResetsAt.get -> System.DateTimeOffset
+Inertia.Net.Pwa.PushBudgetSnapshot.Used.get -> int

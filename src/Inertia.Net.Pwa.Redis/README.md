@@ -21,7 +21,11 @@ Continue to configure the actual limits in `AddInertiaPwa` and `EnablePushNotifi
 ## Deployment
 
 - Use persistent Redis 6.2 or newer with `noeviction`. Choose [persistence and replication](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) to meet your loss tolerance. Eviction, flushes or lost writes on failover can reopen capacity. Use a dedicated store for budgets.
-- Allow Lua scripts and the TIME, GET and SET commands. Each application scope uses one Redis Cluster slot. Keys have automatic expiries. Changing the database or scope starts a new allowance.
+- Allow Lua scripts and the TIME, GET, SET, INCR and PTTL commands. Each application scope uses one Redis Cluster slot. Keys have automatic expiries. Changing the database or scope starts a new allowance.
 - Storage errors propagate before a protected write or provider call. An uncertain or cancelled request can still consume an allowance. Keep durable limits on stored devices and pending jobs in the host.
 
 See the [PWA guide](https://inertia-dotnet.temtem.dev/docs/pwa#share-limits-across-workers) for rollout and [default limits](https://github.com/adzamkomladev/Inertia.Net/tree/main/src/Inertia.Net.Pwa#spending-limits).
+
+## Monitor the store
+
+Inject `IPwaBudgetMonitor` to read the daily counter and check the deployment policy. The `Inertia.Net.Pwa` meter reports decisions, duration and Redis retries. Fixed-window writes use one script. A delivery validates event and rate observations and advances the current daily count atomically. Investigate sustained retries before adding workers. See the [usage guide](https://inertia-dotnet.temtem.dev/docs/pwa#monitor-daily-usage).

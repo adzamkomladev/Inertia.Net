@@ -145,7 +145,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.3
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.4
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -232,7 +232,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.15.3
+dotnet add package Inertia.Net.MongoDB --version 1.15.4
 ```
 
 ```csharp
@@ -299,3 +299,16 @@ var page = await posts.Find(p => p.Published).ToProjectedCursorPageAsync(
 ```
 
 Keep both cursor keys in the projection. Existing two-key cursors remain valid.
+
+## Retry a failed load
+
+In Inertia.js 3.12 the `next` and `previous` slots receive `failed` and `fetch`. Display a button for the failed direction. A manual retry lets readers continue even if the scroll trigger never leaves the viewport.
+
+```tsx
+<InfiniteScroll data="posts"
+  next={({ failed, fetch }) => failed && <button type="button" onClick={fetch}>Retry next posts</button>}>
+  {posts.data.map(post => <article key={post.id}>{post.title}</article>)}
+</InfiniteScroll>
+```
+
+Use the equivalent named slot in Vue or snippet in Svelte. Each [sample](https://github.com/adzamkomladev/Inertia.Net/tree/main/samples) handles both directions. Keep the existing cursor on a failed request.

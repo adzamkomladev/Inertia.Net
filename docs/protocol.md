@@ -282,6 +282,8 @@ All three (and validation errors) are stored in the state store when a response 
 | preserveFragment | the same mechanism | `preserveFragment: true` on the next rendered page |
 | encryptHistory | global option, or per request | not persisted |
 
+A background endpoint marked with `WithoutInertiaState()` or `[InertiaIgnoreState]` skips loading and persisting redirect state. Even a redirect from the marked endpoint cannot replace pending flash, form errors or history flags. The option only affects state storage. It preserves version negotiation, `Vary` and ordinary response handling. Use it for background routes that never participate in a form redirect.
+
 The mapped SignalR and SSE endpoints skip loading pending page state, so negotiation and reconnects leave it for the next visit. The state is kept (not consumed) when the response is a version-mismatch 409. A prefetch (`Purpose: prefetch`) neither loads nor consumes it, even when the prefetch handler redirects with new state: the prefetched page renders without flash and with empty errors, so the visit that follows still gets them.
 
 `ForgetFlashed(keys)` removes current or restored flash values before rendering or redirecting. An exact key wins over a dot path.

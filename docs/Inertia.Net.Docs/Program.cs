@@ -40,7 +40,9 @@ builder.Services.AddInertia(o =>
 {
     o.Share("appName", "Inertia.Net");
     o.Share("version", typeof(InertiaHeaders).Assembly.GetName().Version!.ToString(3));
+    // Prefetch the article shell without eagerly downloading every section and the search index.
     o.Vite.Prefetch = VitePrefetch.Waterfall;
+    o.Vite.PrefetchEntries = ["ClientApp/pages/Docs/Show.tsx"];
     o.Pages.Directory = "ClientApp/pages";
     o.TypeScript.RoutesOutputPath = "ClientApp/types/routes.ts"; // written in Development, or with --inertia-types
     if (ssr)

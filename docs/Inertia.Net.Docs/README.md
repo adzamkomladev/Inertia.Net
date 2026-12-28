@@ -4,7 +4,7 @@ The documentation site is an Inertia.Net app: an ASP.NET Core Minimal API render
 
 ## Run it
 
-This checkout targets Inertia.Net and Inertia.Net.Ssr.QuickJs **1.15.3** with Inertia.js **3.12.0**. Local builds use project references by default. To check the published packages after building the client, run `dotnet run -c Release -p:InertiaDocsPackage=true`.
+This checkout targets Inertia.Net and Inertia.Net.Ssr.QuickJs **1.15.4** with Inertia.js **3.12.0**. Local builds use project references by default. To check the published packages after building the client, run `dotnet run -c Release -p:InertiaDocsPackage=true`.
 
 ```sh
 bun install
@@ -22,6 +22,8 @@ dotnet run -c Release
 ```
 
 `bun run build` type-checks first (`bun run typecheck`); `bun run bundle` builds without the check. The production build writes `wwwroot/build` with a Vite manifest and `ssr/embedded.js`, the bundle QuickJS runs. `app.html`, `content/docs`, the built assets and the SSR bundle are copied to the output on publish.
+
+For a production navigation check, install the browser dependencies in `tests/e2e`, start the built site on port 5186 and run `node tests/e2e/docs.mjs` from the repository root. Set `DOCS_URL` for a different address. The check covers server-rendered anchors, hydration, section downloads and back navigation in Chromium, Firefox and WebKit.
 
 ## Content
 
@@ -52,6 +54,10 @@ MDX components available in content:
 | `<Badge>`, `<Kbd>` | Inline labels and key hints |
 
 Internal links use normal Markdown and are rendered with the Inertia `Link` component automatically.
+
+## Section bundles
+
+The browser loads the first article before hydration and fetches other sections on demand. The production renderer keeps its eager MDX modules. The client groups articles by frontmatter section in Vite. Prefetch only the article shell so visiting the home page does not download the full site. Check a direct article URL, a link across sections and the back button after changing the page loader.
 
 ## Layout
 
