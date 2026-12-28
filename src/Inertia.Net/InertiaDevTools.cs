@@ -57,6 +57,10 @@ public sealed class InertiaDevToolsOptions
     /// </summary>
     public int MaxResponseBytes { get; set; } = 1024 * 1024;
 
+    /// <summary>Maximum paths in each prop metadata, work and size map, from zero to 512. Defaults to 512.
+    /// Use MaxResponseBytes separately to limit captured values.</summary>
+    public int MaxPropPaths { get; set; } = DevToolsCapture.MaxPaths;
+
     /// <summary>Warn in Development when full page JSON exceeds this many UTF-8 bytes. Null disables the warning.</summary>
     public int? FullPageBudgetBytes { get; set; }
 
@@ -99,7 +103,7 @@ public static class InertiaDevToolsExtensions
         }
 
         options.Validate(o => o.MaxEntriesPerTab > 0 && o.MaxEntries > 0 && o.MaxAge > TimeSpan.Zero && o.MaxBodyBytes >= 0
-            && o.MaxResponseBytes >= 0 && o.MaxTotalBytes > 0 && o.FullPageBudgetBytes is not < 0 && o.PartialPageBudgetBytes is not < 0,
+            && o.MaxPropPaths is >= 0 and <= DevToolsCapture.MaxPaths && o.MaxResponseBytes >= 0 && o.MaxTotalBytes > 0 && o.FullPageBudgetBytes is not < 0 && o.PartialPageBudgetBytes is not < 0,
             "InertiaDevToolsOptions limits must be positive.").ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<DevToolsRecorder>();
@@ -290,6 +294,7 @@ internal sealed partial class DevToolsRecorder
 
         var capture = new DevToolsCapture(Guid.CreateVersion7().ToString("N"), Stopwatch.GetTimestamp(), _options.MaxResponseBytes)
         {
+            PathLimit = _options.MaxPropPaths,
             Recorder = this,
             DeferredRequest = !StringValues.IsNullOrEmpty(request.Headers["X-Inertia-Devtools-Deferred"]),
         };
@@ -764,7 +769,7 @@ internal sealed partial class DevToolsRecorder
             writer.WriteEndObject();
 
             WriteProps(writer, page, capture);
-            WritePropValueBytes(writer, capture.PageJson);
+            WritePropValueBytes(writer, capture.PageJson, capture.PathLimit);
             capture.WriteWork(writer);
 
             writer.WriteStartObject("route");
@@ -817,7 +822,7 @@ internal sealed partial class DevToolsRecorder
     }
 
     // Measure the exact serialized value, but omit a whole prop when any nested property would be redacted.
-    private void WritePropValueBytes(Utf8JsonWriter writer, byte[]? page)
+    private void WritePropValueBytes(Utf8JsonWriter writer, byte[]? page, int remaining)
     {
         if (page is null)
         {
@@ -827,8 +832,7 @@ internal sealed partial class DevToolsRecorder
 
         writer.WriteStartObject("propValueBytes");
         var reader = new Utf8JsonReader(page);
-        var remaining = DevToolsCapture.MaxPaths;
-        while (reader.Read())
+        while (remaining > 0 && reader.Read())
         {
             if (reader.CurrentDepth != 1 || reader.TokenType != JsonTokenType.PropertyName || !reader.ValueTextEquals("props"u8)) continue;
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) break;
@@ -870,8 +874,11 @@ internal sealed partial class DevToolsRecorder
         Dictionary<string, JsonNode?> At(string path)
         {
             if (meta.TryGetValue(path, out var entry)) return entry;
-            if (meta.Count >= DevToolsCapture.MaxPaths || path.Length > DevToolsCapture.MaxPathLength)
+            if (meta.Count >= capture.PathLimit || path.Length > DevToolsCapture.MaxPathLength)
+            {
+                capture.Truncate();
                 return ignored ??= [];
+            }
             return meta[path] = [];
         }
         string MergeOwner(string path) => capture.PropMetadata
@@ -980,7 +987,7 @@ internal sealed partial class DevToolsRecorder
 
         writer.WriteStartObject("props");
         foreach (var (path, entry) in meta) WritePropMetadata(writer, path, entry);
-        var remaining = DevToolsCapture.MaxPaths - meta.Count;
+        var remaining = capture.PathLimit - meta.Count;
         foreach (var (path, recorded) in capture.PropMetadata)
         {
             if (remaining == 0) break;

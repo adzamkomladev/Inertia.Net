@@ -1,4 +1,5 @@
 import './embedded-globals'
+import './lib/server-articles'
 import { createInertiaApp } from '@inertiajs/react'
 import type { ComponentType } from 'react'
 import { renderToString } from 'react-dom/server'

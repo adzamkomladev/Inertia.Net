@@ -205,6 +205,23 @@ public sealed class DevToolsTests
         Assert.Null(entry["componentPath"]);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task Path_budget_limits_detail_without_changing_the_page_or_exposing_secrets(int limit)
+    {
+        await using var app = await StartAsync(o => o.MaxPropPaths = limit);
+        using var client = app.CreateClient();
+        using var response = await client.InertiaGetAsync("/dashboard");
+        var entry = await EntryAsync(client, response);
+        Assert.True((bool?)entry["propWorkTruncated"]);
+        Assert.Equal(limit, entry["props"]!.AsObject().Count);
+        Assert.InRange(entry["propWork"]!.AsObject().Count, 0, limit);
+        Assert.InRange(entry["propValueBytes"]!.AsObject().Count, 0, limit);
+        Assert.DoesNotContain("t0k3n", entry.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal("Ann", (string?)(await response.PageAsync())["props"]!["user"]!["name"]);
+    }
+
     [Fact]
     public async Task Props_metadata_and_values_come_from_the_page_and_secrets_are_redacted()
     {

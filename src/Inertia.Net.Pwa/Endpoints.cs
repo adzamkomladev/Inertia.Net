@@ -41,6 +41,8 @@ public static class InertiaPwaExtensions
             services.AddSingleton(_ => new PushTransport(push.MaxConcurrentSends));
             services.AddScoped<IInboxPushSender, InboxSender>();
         }
+        services.AddSingleton<IPwaBudgetMonitor, BudgetMonitor>();
+        if (options.ExpectedLimitPolicy != null) services.AddHostedService<ValidateLimitPolicy>();
         return services.AddSingleton(options);
     }
 
@@ -168,7 +170,7 @@ public static class InertiaPwaExtensions
         if (!Guid.TryParseExact(request.Headers["X-Operation-Id"], "D", out var id) || id == Guid.Empty ||
             !EntityTagHeaderValue.TryParse(request.Headers.IfMatch.ToString(), out var tag) || tag.IsWeak || tag.Tag == "*") return 400;
         if (!request.HasJsonContentType()) return 415;
-        if (!services.GetRequiredService<WriteLimits>().Allow(http, partition, WriteKind.Sync))
+        if (!await services.GetRequiredService<WriteLimits>().AllowAsync(http, partition, WriteKind.Sync).ConfigureAwait(false))
         {
             http.Response.Headers["X-Pwa-Limit"] = "sync-partition";
             return 429;
@@ -180,8 +182,20 @@ public static class InertiaPwaExtensions
             !body.Value.TryGetProperty("data", out var fields) || fields.ValueKind != JsonValueKind.Object) return 422;
         var command = new OfflineCommand(partition, path[1], path[2], id, tag.ToString(), fields);
         var result = await services.GetRequiredService<IOfflineCommandStore>().ApplyAsync(command, token).ConfigureAwait(false);
-        if (result == SyncResult.Accepted) http.Response.Headers["X-Operation-Id"] = id.ToString();
-        return (int)result;
+        if (result != SyncResult.Accepted) return (int)result;
+        http.Response.Headers["X-Operation-Id"] = id.ToString();
+        if (!options.ReturnSyncSnapshot || !request.Headers.GetCommaSeparatedValues("Prefer")
+            .Contains("return=representation", StringComparer.OrdinalIgnoreCase)) return 204;
+
+        // A receipt can predate intervening edits. Read with current authorization, including on an identical replay.
+        var current = await services.GetRequiredService<IOfflineStore>().ReadAsync(partition, path[1], path[2], token).ConfigureAwait(false);
+        if (current == null || current.Data.ValueKind != JsonValueKind.Object ||
+            !EntityTagHeaderValue.TryParse(current.ETag, out var revision) || revision.IsWeak || revision.Tag == "*") return 204;
+        // The PUT body is a command, not the stored representation. Its response must not carry an HTTP validator.
+        http.Response.Headers["Preference-Applied"] = "return=representation";
+        await http.Response.WriteAsJsonAsync(new SyncSnapshot(1, current.ETag, current.Data),
+            PwaJson.Default.SyncSnapshot, cancellationToken: token).ConfigureAwait(false);
+        return 0;
     }
 
     private static async Task<JsonElement?> BodyAsync(HttpRequest request, CancellationToken token)
@@ -234,7 +248,7 @@ public static class InertiaPwaExtensions
         }
         if (!request.HasJsonContentType()) return 415;
         var limits = http.RequestServices.GetRequiredService<WriteLimits>();
-        if (!limits.Allow(http, partition, WriteKind.Enrollment)) return 429;
+        if (!await limits.AllowAsync(http, partition, WriteKind.Enrollment).ConfigureAwait(false)) return 429;
         var body = await BodyAsync(request, token).ConfigureAwait(false);
         if (body == null) return 413;
         var device = body.Value.Deserialize(PwaJson.Default.PushDevice);
@@ -252,7 +266,7 @@ public static class InertiaPwaExtensions
         {
             // Existing installations can still update their preferences at the new-device limit.
             if (await store.FindAsync(partition, installation, token).ConfigureAwait(false) == null &&
-                !limits.Allow(http, partition, WriteKind.NewInstallation)) return 429;
+                !await limits.AllowAsync(http, partition, WriteKind.NewInstallation).ConfigureAwait(false)) return 429;
             id = await store.BindAsync(partition, installation, device, token).ConfigureAwait(false);
             if (id == null) return 409;
         }
@@ -264,27 +278,40 @@ public static class InertiaPwaExtensions
 
 internal enum WriteKind { Sync, Enrollment, NewInstallation }
 
-internal sealed class WriteLimits(InertiaPwaOptions options) : IDisposable
+internal sealed class WriteLimits(InertiaPwaOptions options, SharedLimits? shared = null) : IDisposable
 {
+    private static TimeSpan Window(WriteKind kind) =>
+        kind == WriteKind.NewInstallation ? TimeSpan.FromDays(1) : TimeSpan.FromMinutes(1);
+
+    private static int Maximum(InertiaPwaOptions options, WriteKind kind) => kind switch
+    {
+        WriteKind.Sync => options.MaxSyncWritesPerPartitionPerMinute,
+        WriteKind.Enrollment => options.Push!.MaxEnrollmentWritesPerPartitionPerMinute,
+        _ => options.Push!.MaxNewInstallationsPerPartitionPerDay
+    };
+
     private readonly PartitionedRateLimiter<(string Partition, WriteKind Kind)> _limiter =
         PartitionedRateLimiter.Create<(string Partition, WriteKind Kind), (string, WriteKind)>(key =>
             RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
             {
-                Window = key.Kind == WriteKind.NewInstallation ? TimeSpan.FromDays(1) : TimeSpan.FromMinutes(1),
-                PermitLimit = key.Kind switch
-                {
-                    WriteKind.Sync => options.MaxSyncWritesPerPartitionPerMinute,
-                    WriteKind.Enrollment => options.Push!.MaxEnrollmentWritesPerPartitionPerMinute,
-                    _ => options.Push!.MaxNewInstallationsPerPartitionPerDay
-                },
+                Window = Window(key.Kind),
+                PermitLimit = Maximum(options, key.Kind),
                 QueueLimit = 0
             }));
 
-    internal bool Allow(HttpContext http, string partition, WriteKind kind)
+    internal async ValueTask<bool> AllowAsync(HttpContext http, string partition, WriteKind kind)
     {
+        // Bound traffic to shared storage even during an outage.
         using var lease = _limiter.AttemptAcquire((partition, kind));
-        if (lease.IsAcquired) return true;
-        http.Response.Headers.RetryAfter = kind == WriteKind.NewInstallation ? "86400" : "60";
+        var retry = Window(kind);
+        if (lease.IsAcquired)
+        {
+            if (shared == null) return true;
+            retry = await shared.ReserveWriteAsync(partition, kind, Maximum(options, kind), retry, http.RequestAborted)
+                .ConfigureAwait(false);
+            if (retry == TimeSpan.Zero) return true;
+        }
+        http.Response.Headers.RetryAfter = Math.Ceiling(retry.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
         return false;
     }
 
@@ -296,6 +323,11 @@ internal sealed class WriteLimits(InertiaPwaOptions options) : IDisposable
 [JsonSerializable(typeof(JsonElement))]
 [JsonSerializable(typeof(PushDevice))]
 [JsonSerializable(typeof(InboxNotification))]
+[JsonSerializable(typeof(SyncSnapshot))]
+[JsonSerializable(typeof(DeliveryEvent))]
+[JsonSerializable(typeof(WriteWindow))]
+[JsonSerializable(typeof(Queue<DateTimeOffset>), TypeInfoPropertyName = "RecentEvents")]
 internal sealed partial class PwaJson : JsonSerializerContext;
 
+internal sealed record SyncSnapshot(int Schema, string Revision, JsonElement Data);
 internal sealed record InboxNotification(int V, string Kind, Guid EventId, int Unread);

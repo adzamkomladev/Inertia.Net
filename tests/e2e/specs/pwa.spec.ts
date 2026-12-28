@@ -252,6 +252,44 @@ test('only scoped sync refusals suspend other writes for this login', async ({ p
   ])
 })
 
+test('sync snapshots save one request only for a valid acknowledged projection', async ({ page }) => {
+  await loadWorkspace(page)
+  const result = await page.evaluate(async () => {
+    const module = '/client/workspace.js'
+    const { openWorkspace } = await import(module)
+    const cases = []
+    for (const mode of ['snapshot', 'legacy', 'invalid', 'mismatch', 'lost-refresh']) {
+      const work = await openWorkspace({ base: '/', partition: mode, view: 'notes', writable: true, returnSnapshot: true })
+      let reads = 0
+      window.fetch = async (url, init) => {
+        if (String(url).endsWith('/session')) return Response.json({ partition: mode, token: 'csrf', header: 'X-Token' })
+        if (init?.method !== 'PUT') {
+          if (++reads > 1 && mode === 'lost-refresh') throw Error('offline')
+          return Response.json({ text: reads === 1 ? 'before' : 'refreshed' }, { headers: { ETag: '"1"' } })
+        }
+        const sent = new Headers(init.headers)
+        const headers = { 'X-Operation-Id': mode === 'mismatch' ? 'different' : sent.get('X-Operation-Id')! }
+        if (sent.get('Prefer') !== 'return=representation' || mode === 'legacy' || mode === 'lost-refresh')
+          return new Response(null, { status: 204, headers })
+        return Response.json({ schema: 1, revision: mode === 'invalid' ? 'weak' : '"2"', data: { text: 'server' } }, { headers })
+      }
+      await work.enqueue(await work.refresh('key'), { text: 'draft' })
+      await work.flush(false)
+      const row = await work.get('key')
+      cases.push([reads, row.data.text, row.etag, !!row.pending, !!row.refreshPending])
+      work.close()
+    }
+    return cases
+  })
+  expect(result).toEqual([
+    [1, 'server', '"2"', false, false],
+    [2, 'refreshed', '"1"', false, false],
+    [2, 'refreshed', '"1"', false, false],
+    [1, 'before', '"1"', true, false],
+    [2, 'before', '"1"', false, true],
+  ])
+})
+
 test('a paused flush checks for discard and logout before dispatch', async ({ page }) => {
   // Load the shipped modules with no service worker so only the foreground flush can write.
   await loadWorkspace(page)

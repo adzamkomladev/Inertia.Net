@@ -25,6 +25,7 @@ Inertia.Net.Pwa.IOfflineCommandStore
 Inertia.Net.Pwa.IOfflineCommandStore.ApplyAsync(Inertia.Net.Pwa.OfflineCommand! command, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.SyncResult>!
 Inertia.Net.Pwa.IOfflineStore
 Inertia.Net.Pwa.IOfflineStore.ReadAsync(string! partition, string! view, string! key, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.OfflineSnapshot?>!
+Inertia.Net.Pwa.InertiaPwaSqlLimits
 Inertia.Net.Pwa.IPushDailyBudget
 Inertia.Net.Pwa.IPushDailyBudget.TryReserveAsync(System.DateOnly utcDay, int maxAttempts, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 Inertia.Net.Pwa.IPushSubscriptionRefreshStore
@@ -158,6 +159,9 @@ override Inertia.Net.Pwa.PushResult.ToString() -> string!
 static Inertia.Net.Pwa.InertiaPwaExtensions.AddInertiaPwa(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Inertia.Net.Pwa.InertiaPwaOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Inertia.Net.Pwa.InertiaPwaExtensions.IsInertiaPwaRequest(this Microsoft.AspNetCore.Http.HttpContext! context) -> bool
 static Inertia.Net.Pwa.InertiaPwaExtensions.MapInertiaPwa(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+static Inertia.Net.Pwa.InertiaPwaSqlLimits.AddInertiaPwaPostgresLimits(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, System.Data.Common.DbConnection!>! createConnection, string! scope = "default", bool autoCreateTable = true) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Inertia.Net.Pwa.InertiaPwaSqlLimits.AddInertiaPwaSqliteLimits(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, System.Data.Common.DbConnection!>! createConnection, string! scope = "default", bool autoCreateTable = true) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Inertia.Net.Pwa.InertiaPwaSqlLimits.CreateTableSql.get -> string!
 static Inertia.Net.Pwa.OfflineCommand.operator !=(Inertia.Net.Pwa.OfflineCommand? left, Inertia.Net.Pwa.OfflineCommand? right) -> bool
 static Inertia.Net.Pwa.OfflineCommand.operator ==(Inertia.Net.Pwa.OfflineCommand? left, Inertia.Net.Pwa.OfflineCommand? right) -> bool
 static Inertia.Net.Pwa.OfflineSnapshot.operator !=(Inertia.Net.Pwa.OfflineSnapshot? left, Inertia.Net.Pwa.OfflineSnapshot? right) -> bool
@@ -168,3 +172,15 @@ static Inertia.Net.Pwa.PushDevice.operator !=(Inertia.Net.Pwa.PushDevice? left, 
 static Inertia.Net.Pwa.PushDevice.operator ==(Inertia.Net.Pwa.PushDevice? left, Inertia.Net.Pwa.PushDevice? right) -> bool
 static Inertia.Net.Pwa.PushResult.operator !=(Inertia.Net.Pwa.PushResult? left, Inertia.Net.Pwa.PushResult? right) -> bool
 static Inertia.Net.Pwa.PushResult.operator ==(Inertia.Net.Pwa.PushResult? left, Inertia.Net.Pwa.PushResult? right) -> bool
+Inertia.Net.Pwa.InertiaPwaOptions.ReturnSyncSnapshot.get -> bool
+Inertia.Net.Pwa.InertiaPwaOptions.ReturnSyncSnapshot.set -> void
+Inertia.Net.Pwa.InertiaPwaOptions.ExpectedLimitPolicy.get -> string?
+Inertia.Net.Pwa.InertiaPwaOptions.ExpectedLimitPolicy.set -> void
+Inertia.Net.Pwa.IPwaBudgetMonitor
+Inertia.Net.Pwa.IPwaBudgetMonitor.PolicyId.get -> string!
+Inertia.Net.Pwa.IPwaBudgetMonitor.ReadAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Inertia.Net.Pwa.PushBudgetSnapshot?>
+Inertia.Net.Pwa.PushBudgetSnapshot
+Inertia.Net.Pwa.PushBudgetSnapshot.Limit.get -> int
+Inertia.Net.Pwa.PushBudgetSnapshot.ObservedAt.get -> System.DateTimeOffset
+Inertia.Net.Pwa.PushBudgetSnapshot.ResetsAt.get -> System.DateTimeOffset
+Inertia.Net.Pwa.PushBudgetSnapshot.Used.get -> int

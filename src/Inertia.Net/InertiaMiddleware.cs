@@ -78,7 +78,13 @@ internal sealed class InertiaMiddleware
         // A prefetch is not the visit: it must leave pending flash and errors for the visit that follows (inertia-laravel #933).
         var prefetch = isInertia && IsPrefetch(request);
         // Negotiation and reconnects can race the page visit following a redirect.
-        if (!prefetch && httpContext.GetEndpoint()?.Metadata.GetMetadata<InertiaLiveEndpointMetadata>() is null
+        var metadata = httpContext.GetEndpoint()?.Metadata;
+        if (metadata?.GetMetadata<InertiaIgnoreStateAttribute>() is not null)
+        {
+            // A background endpoint may itself redirect. Never let it replace another visit's state.
+            httpContext.Inertia().StateFinished = true;
+        }
+        else if (!prefetch && metadata?.GetMetadata<InertiaLiveEndpointMetadata>() is null
             && await _store.LoadAsync(httpContext) is { } state)
         {
             var feature = httpContext.Inertia();

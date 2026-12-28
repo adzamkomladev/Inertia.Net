@@ -1,6 +1,6 @@
 # @inertia-dotnet/client
 
-Independently importable ESM helpers for Inertia.Net 1.15.3, React, Vue and Svelte. Use the same `@inertiajs/core` 3.12.x instance as your framework adapter. TypeScript declarations are included.
+Independently importable ESM helpers for Inertia.Net 1.15.4, React, Vue and Svelte. Use the same `@inertiajs/core` 3.12.x instance as your framework adapter. TypeScript declarations are included.
 
 ```sh
 npm install @inertia-dotnet/client
@@ -8,7 +8,7 @@ npm install @inertia-dotnet/client
 bun add @inertia-dotnet/client
 ```
 
-For a local release candidate, run `bash eng/test-client.sh` from the repository root and install the resulting `artifacts/inertia-dotnet-client-1.15.3.tgz` by path. Templates contain local sources and can run independently of npm publication.
+For a local release candidate, run `bash eng/test-client.sh` from the repository root and install the resulting `artifacts/inertia-dotnet-client-1.15.4.tgz` by path. Templates contain local sources and can run independently of npm publication.
 
 `liveReload` accepts `maxWait` in milliseconds to bound a continuous burst and `reloadOnReconnect: true` to refresh a feed after an unreplayed gap. Use `reset` for merge and scroll props and dispose the helper on unmount. If copying sources, update the helper and both transports together.
 
@@ -74,3 +74,9 @@ console.table(pages)
 ```
 
 Each row reports one reachable dynamic entry, its additional files and uncompressed bytes. Static imports and CSS count once per row. Files already loaded by the current page are excluded. By default the report assumes all manifest entry points are loaded. Supply the actual starting keys for multi-entry apps. Review the results before setting `PrefetchEntriesForPage`. Sizes are per candidate and shared dependencies can overlap.
+
+## Offline sync and live feeds
+
+Set `returnSnapshot: true` in `openWorkspace` on the page and worker. With `ReturnSyncSnapshot` enabled on the server, a matching receipt can include the authorized view and avoid a GET. A legacy server returns 204 and the client still refreshes. Keep `respectPartitionRetryAfter: true` for the built-in write limiter. Rebuild both clients and change the worker revision together.
+
+For occasional bursts, `liveReload(live, event, { only: ['posts'], reset: ['posts'], debounce: 250, jitter: 500, maxWait: 2000 })` assigns each subscription a delay of 250–749 ms. The two-second deadline still caps a continuous burst. The default jitter is zero.

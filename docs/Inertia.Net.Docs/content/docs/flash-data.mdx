@@ -162,3 +162,14 @@ app.MapPost("/logout", async (HttpContext context) =>
 ```
 
 See [Redirects and history](/docs/redirects-and-history).
+
+## Background endpoints
+
+A JSON request between a form redirect and the next page can otherwise consume a pending success message or form error. Mark endpoints that never participate in a page visit.
+
+```csharp
+app.MapGet("/background/count", () => TypedResults.Ok(12))
+    .WithoutInertiaState();
+```
+
+Use `[InertiaIgnoreState]` on an MVC action or controller. The endpoint skips loading, saving and clearing pending page state even when it redirects. Authorization, antiforgery and normal response negotiation still apply. Keep the destination page and ordinary partial reloads unmarked. Map routes before the state middleware runs by using endpoint routing.

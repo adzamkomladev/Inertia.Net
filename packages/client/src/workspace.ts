@@ -14,6 +14,8 @@ export type WorkspaceOptions = {
   registration?: ServiceWorkerRegistration
   /** Share the built-in sync write limit with other views, tabs and workers for this login. */
   respectPartitionRetryAfter?: boolean
+  /** Ask for an authorized snapshot with each successful receipt. Older servers still return 204. */
+  returnSnapshot?: boolean
 }
 type Entry = Pick<SavedRecord, 'key' | 'revision' | 'saved'> & { draft: boolean; work: boolean }
 type Index = { entries: Entry[]; retired?: boolean }
@@ -105,6 +107,10 @@ export async function openWorkspace(options: WorkspaceOptions) {
     return revalidate(key, before)
   }
 
+  function projection(data: unknown): data is Fields {
+    return !!data && typeof data === 'object' && !Array.isArray(data) && JSON.stringify(data).length <= 65536
+  }
+
   async function revalidate(key: string, before?: SavedRecord) {
     const reuse = before && before.schema === 1 && !expired(before) && !before.refreshPending && before.etag
     const response = await network(base, url(key), { headers: {
@@ -115,7 +121,7 @@ export async function openWorkspace(options: WorkspaceOptions) {
       return (await replace(key, before.revision, { ...before, saved: Date.now() }))!
     if (!response.ok || !etag || !response.headers.get('content-type')?.startsWith('application/json')) throw new ApiError(response.status)
     const data = await response.json()
-    if (!data || typeof data !== 'object' || Array.isArray(data) || JSON.stringify(data).length > 65536) throw new Error('Invalid projection')
+    if (!projection(data)) throw new Error('Invalid projection')
     return (await replace(key, before?.revision, { ...before, key, revision: '', saved: Date.now(), schema: 1,
       etag, data, refreshPending: false }))!
   }
@@ -161,16 +167,28 @@ export async function openWorkspace(options: WorkspaceOptions) {
       if (!current.valid || deadline(current.limit?.result) || Date.now() - command.created > 7 * day) return
       response = await network(base, url(row.key), {
         method: 'PUT', body: JSON.stringify({ schema: 1, data: row.draft }),
-        headers: { ...headers(auth), 'X-Operation-Id': command.id, 'If-Match': command.base },
+        headers: { ...headers(auth), 'X-Operation-Id': command.id, 'If-Match': command.base,
+          ...(options.returnSnapshot ? { Prefer: 'return=representation' } : {}) },
       })
       status = response.status
     } catch (error) {
       if (error instanceof ApiError) status = error.status
     }
-    const accepted = status === 204 && response?.headers.get('X-Operation-Id') === command.id
+    const accepted = (status === 204 || (options.returnSnapshot && status === 200)) &&
+      response?.headers.get('X-Operation-Id') === command.id
     let saved: SavedRecord | undefined
     if (accepted) {
-      saved = await replace(row.key, row.revision, { ...row, draft: undefined, draftTag: undefined, pending: undefined, refreshPending: true })
+      const confirmed = { ...row, draft: undefined, draftTag: undefined, pending: undefined }
+      if (status === 200 && response?.headers.get('content-type')?.startsWith('application/json')) {
+        const snapshot = await response.json().catch(() => undefined)
+        if (snapshot?.schema === 1 && typeof snapshot.revision === 'string' &&
+            /^"[!#-~]*"$/.test(snapshot.revision) && projection(snapshot.data)) {
+          await replace(row.key, row.revision, { ...confirmed, saved: Date.now(), etag: snapshot.revision,
+            data: snapshot.data, refreshPending: false })
+          return
+        }
+      }
+      saved = await replace(row.key, row.revision, { ...confirmed, refreshPending: true })
     } else {
       const after = response?.headers.get('retry-after')
       const delay = !after ? 0 : /^\d+$/.test(after) ? Number(after) * 1000
@@ -180,7 +198,8 @@ export async function openWorkspace(options: WorkspaceOptions) {
         const until = Date.now() + delay
         await db.transaction(limitKey, true, (value, store) => store.put(Math.max(deadline(value), until), limitKey))
       }
-      command.status = status
+      // Missing or mismatched acknowledgements are ambiguous. Retry only with the original operation ID.
+      command.status = response?.ok ? 0 : status
       command.attempts++
       command.retry = Date.now() + Math.max(delay || 0, Math.min(300000, 1000 * 2 ** command.attempts) * (1 + Math.random()))
       saved = await replace(row.key, row.revision, row)

@@ -40,10 +40,13 @@ builder.Services.AddInertia(o =>
 var live = builder.Services.AddInertiaLive().AddSignalR().AddSse();
 if (Environment.GetEnvironmentVariable("POSTGRES_URL") is { Length: > 0 } postgres)
 {
+    builder.Services.AddInertiaPwaPostgresLimits(_ => new Npgsql.NpgsqlConnection(postgres), Guid.NewGuid().ToString("N"));
     live.AddPostgresBackplane(o => (o.ConnectionString, o.Channel) = (postgres, $"aot_smoke_{Guid.NewGuid():N}"));
 }
 else if (Environment.GetEnvironmentVariable("REDIS_URL") is { Length: > 0 } redisBackplane)
 {
+    builder.Services.AddSingleton<StackExchange.Redis.IConnectionMultiplexer>(_ => StackExchange.Redis.ConnectionMultiplexer.Connect(redisBackplane));
+    builder.Services.AddInertiaPwaRedisLimits(Guid.NewGuid().ToString("N"));
     live.AddRedisBackplane(o => (o.Configuration, o.Prefix) = (redisBackplane, $"aot-smoke:{Guid.NewGuid():N}:"));
 }
 // Recording on in the published binary too, so the smoke checks cover the DevTools protocol under Native AOT.
@@ -86,6 +89,12 @@ builder.Services.AddInertia("quickjs", o => o.Ssr.UseQuickJs(q => q.Workers = 1)
 
 builder.Services.AddInertiaPwa(o => o.Name = "AOT smoke");
 var app = builder.Build();
+if (app.Services.GetService<IPushDailyBudget>() is { } daily)
+{
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
+    if (!await daily.TryReserveAsync(today, 1, default) || await daily.TryReserveAsync(today, 1, default))
+        throw new InvalidOperationException("The shared push budget must allow exactly one reservation.");
+}
 app.MapInertiaPwa();
 app.UseWhen(c => !c.IsInertiaPwaRequest(), pages => pages.UseInertiaErrorPages());
 var compressedCalls = 0;

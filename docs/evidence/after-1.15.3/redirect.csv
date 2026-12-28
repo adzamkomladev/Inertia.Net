@@ -1,0 +1,15 @@
+runtime,case,held_key,intervening_response,flash_after,plans_after,key_after
+10.0.16,normal,plans,-,Saved,omitted,plans
+10.0.16,prefetch,plans,-,Saved,omitted,plans
+10.0.16,background,plans,12,-,omitted,plans
+10.0.16,ajax,plans,12,-,omitted,plans
+10.0.16,partial,plans,Saved,-,omitted,plans
+10.0.16,fresh,plans,-,Saved,2,plans
+10.0.16,versioned,plans-r1,-,Saved,2,plans-r2
+11.0.1,normal,plans,-,Saved,omitted,plans
+11.0.1,prefetch,plans,-,Saved,omitted,plans
+11.0.1,background,plans,12,-,omitted,plans
+11.0.1,ajax,plans,12,-,omitted,plans
+11.0.1,partial,plans,Saved,-,omitted,plans
+11.0.1,fresh,plans,-,Saved,2,plans
+11.0.1,versioned,plans-r1,-,Saved,2,plans-r2

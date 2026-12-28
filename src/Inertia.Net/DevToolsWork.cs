@@ -12,6 +12,8 @@ internal sealed partial class DevToolsCapture
     internal bool Partial { get; set; }
     internal string? RenderOutcome { get; set; }
     private readonly Dictionary<string, Work> _work = new(StringComparer.Ordinal);
+    internal int PathLimit { get; init; } = MaxPaths;
+    internal void Truncate() => _truncated = true;
     private bool _truncated;
 
     private sealed class Work(string path)
@@ -34,7 +36,7 @@ internal sealed partial class DevToolsCapture
     {
         if (Find(path) is not { } work)
         {
-            if (_work.Count >= MaxPaths || path.Length > MaxPathLength)
+            if (_work.Count >= PathLimit || path.Length > MaxPathLength)
             {
                 _truncated = true;
                 return null;
@@ -92,6 +94,7 @@ internal sealed partial class DevToolsCapture
     // Measure the final buffer, including compact HTML escapes and raw converters. No getter, reserialization or body copy.
     internal void Measure(ReadOnlySpan<byte> page)
     {
+        if (_work.Count == 0) return;
         try
         {
             var reader = new Utf8JsonReader(page);
@@ -131,7 +134,7 @@ internal sealed partial class DevToolsCapture
                         continue;
                     }
                 }
-                else if (path is not null && index < MaxPaths) name = index++.ToString(CultureInfo.InvariantCulture);
+                else if (path is not null && index < PathLimit) name = index++.ToString(CultureInfo.InvariantCulture);
 
                 string? child = null;
                 if (path is not null && name is not null && path.Length + name.Length <= MaxPathLength)

@@ -70,3 +70,16 @@ Assert.True(page.OnceProps.ContainsKey("billing-plans"));
 ```
 
 Revisit the page with the same client and assert that the prop is missing while `onceProps` remains.
+
+## After an edit
+
+Set `Fresh()` on the prop rendered by the destination GET when it must reload. Calling it on a share in the POST does not carry the change through a redirect. If an inexpensive revision is available, change the once key when the data changes.
+
+```csharp
+return Render("Catalog", new InertiaProps
+{
+    ["plans"] = Once(() => LoadPlans()).As($"plans-r{revision}"),
+});
+```
+
+Increment the revision when the update commits. The next visit sends the new value and later visits can reuse it. Scope the revision and the loader to the authorized catalog. Invalidate any server-side cache independently.

@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 
 IDS = {"Inertia.Net"} | {"Inertia.Net." + suffix for suffix in (
-    "Aspire.Hosting EntityFrameworkCore MongoDB Redis Postgres Pwa Mvc FastEndpoints "
+    "Aspire.Hosting EntityFrameworkCore MongoDB Redis Postgres Pwa Pwa.Redis Mvc FastEndpoints "
     "Live.SignalR Live.Sse Ssr.QuickJs Ssr.V8 Testing Templates").split()}
 
 

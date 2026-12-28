@@ -380,7 +380,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.15.3
+dotnet add package Inertia.Net.Live.Sse --version 1.15.4
 ```
 
 ```csharp
@@ -639,3 +639,9 @@ builder.Services.AddInertiaLive().AddSse(o => o.MaxStreamLifetime = TimeSpan.Fro
 ```
 
 Past its lifetime a SignalR connection is aborted and reconnects, and an SSE stream ends with a `retry:` delay and resumes with `Last-Event-ID`. Either way every channel is authorized again. A `removed` event can tell the UI to update, but it is not a security mechanism for revoking access.
+
+## Spread isolated events
+
+For an expensive scroll feed with many readers, add `jitter: 500` to the `liveReload` options. With the default debounce, each subscription draws one delay between 250 and 749 ms. The default jitter is zero. This applies to the optional reload helper and leaves the transport unchanged.
+
+A fixed `maxWait` can still synchronize sustained bursts. Measure total requests, peak arrivals and visible latency together. For ordinary live props, consider sending a shared value or caching the load before introducing delay.

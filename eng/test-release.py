@@ -46,7 +46,7 @@ class ReleaseTests(unittest.TestCase):
             with ZipFile(self.work / f"{name}.1.0.0.nupkg", "w") as archive:
                 archive.writestr(name + ".nuspec",
                     f"<package><metadata><id>{name}</id><version>1.0.0</version></metadata></package>")
-        self.assertEqual(len(list(verify["packages"](self.work, "1.0.0"))), 15)
+        self.assertEqual(len(list(verify["packages"](self.work, "1.0.0"))), 16)
         extra = self.work / "extra.nupkg"
         extra.touch()
         with self.assertRaises(ValueError):

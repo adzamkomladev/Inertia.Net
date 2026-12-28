@@ -57,9 +57,12 @@ internal sealed class PushTransport(HttpMessageHandler handler) : IDisposable
 }
 
 internal sealed class InboxSender(PushOptions options, IPushSubscriptionStore store, PushTransport transport,
-    PushBudget budget, IPushDailyBudget? shared = null) : IInboxPushSender
+    PushBudget budget, IPushDailyBudget? shared = null, SharedLimits? limits = null) : IInboxPushSender
 {
-    private static readonly Meter Meter = new("Inertia.Net.Pwa");
+    private readonly SharedLimits? _limits = limits == null || ReferenceEquals(shared, limits) ? limits :
+        throw new InvalidOperationException("Configure only one shared PWA limit store or IPushDailyBudget.");
+
+    private static readonly Meter Meter = LimitMetrics.Meter;
     private static readonly Counter<long> Attempts = Meter.CreateCounter<long>("inertia.pwa.push.attempts");
 
     private static readonly Counter<long> Refusals = Meter.CreateCounter<long>("inertia.pwa.push.refusals");
@@ -132,12 +135,23 @@ internal sealed class InboxSender(PushOptions options, IPushSubscriptionStore st
         var device = binding.Device;
         if (!ValidDevice(device, options) || unread < 0 || eventId == Guid.Empty) return new(400);
         cancellationToken.ThrowIfCancellationRequested();
-        if (budget.Reserve(binding, eventId, ref expires, out var now) is { } refusal) return Blocked(refusal);
+        DateTimeOffset now;
+        if (_limits != null)
+        {
+            now = budget.Clock.GetUtcNow();
+            var decision = await _limits.ReserveDeliveryAsync(options, binding, eventId, expires,
+                DateOnly.FromDateTime(now.UtcDateTime), cancellationToken).ConfigureAwait(false);
+            if (decision.Exhausted) budget.MarkExhausted(now);
+            if (decision.Refusal is { } blocked) return Blocked(blocked);
+            expires = decision.Expires;
+        }
+        else if (budget.Reserve(binding, eventId, ref expires, out now) is { } refusal) return Blocked(refusal);
         if (shared != null)
         {
-            // Reserve locally first so even an unavailable shared store has bounded traffic.
+            // Built-in stores already reserved the day and event in one transaction.
             var day = DateOnly.FromDateTime(now.UtcDateTime);
-            var reserved = await shared.TryReserveAsync(day, options.MaxAttemptsPerDay, cancellationToken).ConfigureAwait(false);
+            var reserved = _limits != null ||
+                await shared.TryReserveAsync(day, options.MaxAttemptsPerDay, cancellationToken).ConfigureAwait(false);
             if (reserved && await store.FindAsync(binding.Partition, binding.Installation, cancellationToken).ConfigureAwait(false) != binding)
                 return new(403);
             cancellationToken.ThrowIfCancellationRequested();

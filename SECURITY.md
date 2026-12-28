@@ -43,9 +43,10 @@ Use an absolute `Executable` path and disable environment inheritance in product
 
 - Reauthorize each private record and command at the store, including retries. Isolate logins and tenants. Revoke server
   sessions and device bindings on logout, retire local workspaces and define a retention policy for drafts on disconnected devices.
-- Use the built-in PWA endpoints and sender for per-instance write and delivery limits. Register an atomic
-  `IPushDailyBudget` for one daily allowance across replicas and restarts. Enforce stored device count, queue capacity
-  and account limits in shared transactions. See the [PWA guide](docs/Inertia.Net.Docs/content/docs/pwa.mdx#bound-delivery-costs).
+- Use the built-in PWA endpoints and sender. Register [one shared store](docs/Inertia.Net.Docs/content/docs/pwa.mdx#share-limits-across-workers)
+  on every worker for limits across replicas and restarts. Use a common scope, cap and persistent database. For Redis, disable
+  eviction and plan for failover. For SQLite, keep all processes and the file on one host. Without shared storage, counters
+  reset on restart. Enforce stored device count, queue capacity and account limits in shared transactions.
 - Bound prop cache memory with `Props.CacheMaxBytes`. Set separate budgets for remote stores, live connections and SSR workers.
   Set `MaxConnectionLifetime` or `MaxStreamLifetime` to bound the time to reauthorization if the backplane is unavailable.
 
@@ -56,9 +57,9 @@ the same files to the [GitHub Release](https://github.com/adzamkomladev/Inertia.
 release with the GitHub CLI:
 
 ```sh
-gh release download v1.15.3 -R adzamkomladev/Inertia.Net -p 'Inertia.Net.1.15.3.nupkg'
-gh attestation verify Inertia.Net.1.15.3.nupkg -R adzamkomladev/Inertia.Net \
-  --signer-workflow adzamkomladev/Inertia.Net/.github/workflows/release.yml --source-ref refs/tags/v1.15.3
+gh release download v1.15.4 -R adzamkomladev/Inertia.Net -p 'Inertia.Net.1.15.4.nupkg'
+gh attestation verify Inertia.Net.1.15.4.nupkg -R adzamkomladev/Inertia.Net \
+  --signer-workflow adzamkomladev/Inertia.Net/.github/workflows/release.yml --source-ref refs/tags/v1.15.4
 ```
 
 The copy on nuget.org does not match the attestation byte for byte: nuget.org adds its repository signature as a `.signature.p7s`
@@ -66,8 +67,8 @@ entry. To check a nuget.org package, verify the release asset as above, then com
 `.signature.p7s` may differ:
 
 ```sh
-curl -fsSLo nuget.nupkg https://api.nuget.org/v3-flatcontainer/inertia.net/1.15.3/inertia.net.1.15.3.nupkg
-mkdir release nuget && unzip -q Inertia.Net.1.15.3.nupkg -d release && unzip -q nuget.nupkg -d nuget
+curl -fsSLo nuget.nupkg https://api.nuget.org/v3-flatcontainer/inertia.net/1.15.4/inertia.net.1.15.4.nupkg
+mkdir release nuget && unzip -q Inertia.Net.1.15.4.nupkg -d release && unzip -q nuget.nupkg -d nuget
 diff -r -x .signature.p7s release nuget
 ```
 

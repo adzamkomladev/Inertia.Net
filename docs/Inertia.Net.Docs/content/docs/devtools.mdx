@@ -119,3 +119,17 @@ The recorder's `propValueBytes` object maps top-level prop names to the number o
 For cached routes, subscribe to `inertia.output_cache.bypasses` on the `Inertia.Net` meter. `inertia.cache.stage` is `lookup` or `store`; `inertia.cache.reason` identifies an authenticated user, pending state, response state, history encryption, CSP nonce, cache-control or a reload from an old asset version (`old-version`). This is an adapter-veto metric. ASP.NET Core can bypass caching independently.
 
 For `store` / `unkeyed-vary`, compare the response's `Vary` fields with the [output cache key](/docs/deploying#output-caching). A wildcard also prevents storage. The metric omits header names and values.
+
+## Limit recorded paths
+
+Nested lists can generate hundreds of metadata records on a single visit. Lower `MaxPropPaths` to bound the number of paths in each of `props`, `propWork` and `propValueBytes`. The accepted range is 0–512 and the default is 512. Check `propWorkTruncated` for incomplete detail. The cap leaves the rendered page untouched.
+
+```csharp
+builder.Services.AddInertiaDevTools(o =>
+{
+    o.MaxPropPaths = 64;
+    o.MaxResponseBytes = 0;
+});
+```
+
+The second setting omits response bodies and captured prop values. The first setting alone still captures those values. Use `ExcludePaths` to skip whole requests and review redaction rules whenever new sensitive fields are added.

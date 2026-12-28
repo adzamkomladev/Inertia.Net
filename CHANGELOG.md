@@ -7,6 +7,22 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.15.4] - 2026-12-28
+
+### Added
+
+- `IPwaBudgetMonitor` reads daily usage without spending a permit. Pin `ExpectedLimitPolicy` to check worker settings on startup. New metrics report shared store delays, decisions and Redis retries.
+- Enable `ReturnSyncSnapshot` and the client's `returnSnapshot` to save a refresh after an accepted offline write. A matching operation receipt is still required. Older peers keep the 204 plus GET flow.
+- Mark background routes with `WithoutInertiaState()` or `[InertiaIgnoreState]` to preserve pending redirects. Set `MaxPropPaths` to limit DevTools detail. Use `liveReload` with optional `jitter` to spread isolated updates.
+- The sample feeds offer manual retry after a failed cursor load. Documentation now loads articles by section while embedded rendering still includes all articles.
+- Inertia.Net.Pwa can share push attempts, retry counts, event deadlines, fan-out, event rates and write limits through PostgreSQL or SQLite. The optional Inertia.Net.Pwa.Redis package supports Redis and Redis Cluster. The push starter stores limits in its existing SQLite file.
+- [Configure the same shared store](src/Inertia.Net.Pwa/README.md#share-limits-across-workers) in every process. Existing apps retain local defaults. The custom `IPushDailyBudget` hook continues to support a daily cap only. Account for attempts already made when switching to a new store.
+
+### Performance and rollout
+
+- PostgreSQL combines changes for each delivery and uses a conditional upsert for fixed windows. Redis checks a fixed window in one script and allows independent events to advance the same day counter without restarting the decision.
+- For a multi-worker rollout, deploy matching versions and a single persistent store and scope together. Switch at UTC midnight or account for earlier local usage. Rebuild the offline client and worker together. The default wire protocol is unchanged.
+
 ## [1.15.3] - 2026-12-27
 
 ### Added

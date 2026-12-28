@@ -288,3 +288,8 @@ Inertia.Net.InertiaPropsOptions.ChangedRowsMaxBytes.set -> void
 static Inertia.Net.InertiaCacheTags.Table(string! table) -> string!
 Inertia.Net.InertiaOptions.AllowEarlyFetch.get -> System.Func<Microsoft.AspNetCore.Http.HttpContext!, string!, bool>?
 Inertia.Net.InertiaOptions.AllowEarlyFetch.set -> void
+Inertia.Net.InertiaIgnoreStateAttribute
+Inertia.Net.InertiaIgnoreStateAttribute.InertiaIgnoreStateAttribute() -> void
+static Inertia.Net.InertiaEndpointConventionExtensions.WithoutInertiaState<TBuilder>(this TBuilder builder) -> TBuilder
+Inertia.Net.InertiaDevToolsOptions.MaxPropPaths.get -> int
+Inertia.Net.InertiaDevToolsOptions.MaxPropPaths.set -> void

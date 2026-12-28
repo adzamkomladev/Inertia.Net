@@ -87,7 +87,7 @@ async function action(path) {
 async function connect(info) {
   stop?.()
   work?.close()
-  work = await offline.openWorkspace({ base: '/', partition: info.partition, view: 'inspections', writable: true, registration, respectPartitionRetryAfter: true })
+  work = await offline.openWorkspace({ base: '/', partition: info.partition, view: 'inspections', writable: true, registration, respectPartitionRetryAfter: true, returnSnapshot: true })
   if (!await work.get('gate')) await work.refresh('gate')
   await show()
   el('editor').hidden = false

@@ -3,6 +3,10 @@ using Microsoft.AspNetCore.Http;
 
 namespace Inertia.Net;
 
+/// <summary>Leaves pending page state untouched on background endpoints, including redirects.</summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, Inherited = true)]
+public sealed class InertiaIgnoreStateAttribute : Attribute;
+
 /// <summary>Forces <c>Cache-Control: no-store</c> on rendered pages and bypasses Inertia output caching.
 /// Configure history, prop caching and SSR retention independently.</summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, Inherited = true)]
@@ -43,6 +47,13 @@ internal sealed record InertiaLazyEndpointShare(Func<HttpContext, object?> Facto
 /// <summary>Inertia settings for an endpoint or a route group, such as an admin area.</summary>
 public static class InertiaEndpointConventionExtensions
 {
+    /// <summary>Skips loading, saving and clearing pending Inertia page state on background endpoints.</summary>
+    public static TBuilder WithoutInertiaState<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.WithMetadata(new InertiaIgnoreStateAttribute());
+    }
+
     /// <summary>Disables HTTP storage and Inertia output caching for these pages, including grouped endpoints.</summary>
     public static TBuilder WithInertiaNoStore<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder
     {
