@@ -1,0 +1,9 @@
+mode,articles,js_files,bytes,gzip_bytes
+eager,introduction,5,4632797,604102
+eager,installation,5,4632797,604102
+eager,pwa,5,4632797,604102
+eager,all,5,4632797,604102
+split,introduction,6,1031934,250600
+split,installation,6,1061231,256317
+split,pwa,6,1112301,262100
+split,all,63,4641212,645962

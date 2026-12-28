@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <!-- Compile the store implementations unchanged to time reservations alone without exposing them to package consumers. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Lib.Net.Http.WebPush" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="StackExchange.Redis" />
+    <Compile Include="../../src/Inertia.Net.Pwa/*.cs;../../src/Inertia.Net.Pwa/Push/*.cs;../../src/Inertia.Net.Pwa/Limits/*.cs" />
+    <Compile Include="../../src/Inertia.Net.Pwa.Redis/RedisLimits.cs" />
+  </ItemGroup>
+</Project>

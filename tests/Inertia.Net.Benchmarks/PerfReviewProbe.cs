@@ -45,7 +45,7 @@ internal static class PerfReviewProbe
             case ["vary-shapes"]: await VaryShapesAsync(); break;
             case ["negotiate", var accept]: await NegotiateAsync(accept); break;
             case ["broadcast", var size, var blocks]: await BroadcastAsync(size, int.Parse(blocks)); break;
-            case ["devtools", var recording, var kib, var redacted, var blocks]: await DevToolsAsync(recording == "on", int.Parse(kib), redacted == "1", int.Parse(blocks)); break;
+            case ["devtools", var recording, var kib, var redacted, var blocks]: await DevToolsAsync(recording, int.Parse(kib), redacted == "1", int.Parse(blocks)); break;
             default: throw new ArgumentException("Unknown perf-review mode: " + string.Join(' ', args));
         }
     }
@@ -479,13 +479,15 @@ internal static class PerfReviewProbe
     }
 
     // ---- 6. DevTools detail recording ----
-    private static async Task DevToolsAsync(bool recording, int kib, bool redacted, int blocks)
+    private static async Task DevToolsAsync(string mode, int kib, bool redacted, int blocks)
     {
+        if (mode is not ("on" or "off" or "capped")) throw new ArgumentException("Expected on, off or capped.");
+        var recording = mode != "off";
         var services = BenchApp.CreateServices(o => o.Version = "1", s => s.AddInertiaDevTools(o =>
         {
             o.Enabled = recording;
             o.Authorize = _ => true;
-            o.MaxResponseBytes = 1024 * 1024;
+            o.MaxResponseBytes = mode == "capped" ? 0 : 1024 * 1024;
         }));
         var recorder = services.GetRequiredService<DevToolsRecorder>();
         var context = BenchApp.CreateContext(services, "/devtools", (InertiaHeaders.Inertia, "true"), (InertiaHeaders.Version, "1"));
@@ -518,7 +520,8 @@ internal static class PerfReviewProbe
         {
             var capture = recorder.Begin(context)!;
             await result.ExecuteAsync(context);
-            var page = capture.PageJson!;
+            var page = capture.PageBytes;
+            if ((mode == "capped") != (capture.PageJson is null)) throw new InvalidOperationException("Unexpected detail capture.");
             await recorder.CompleteAsync(context, capture, false);
             var entryContext = new DefaultHttpContext { RequestServices = services };
             entryContext.Request.RouteValues["id"] = capture.Id;
@@ -533,9 +536,15 @@ internal static class PerfReviewProbe
             node["__meta"]!.AsObject().Remove("id");
             node["http"]!["responseHeaders"]!.AsObject().Remove("x-inertia-devtools-id");
             node["http"]!["responseHeaders"]!.AsObject().Remove("x-inertia-devtools-parent-out");
+            if (mode == "capped")
+            {
+                var metadata = Encoding.UTF8.GetByteCount(node["props"]!.ToJsonString());
+                var work = Encoding.UTF8.GetByteCount(node["propWork"]!.ToJsonString());
+                Console.WriteLine($"devtools MaxResponseBytes=0 props={metadata} B propWork={work} B truncated={node["propWorkTruncated"]}");
+            }
             var stable = Encoding.UTF8.GetBytes(node.ToJsonString());
-            Console.WriteLine($"devtools page={page.Length} B entry={entry.Length} B entry-sha(stable)={Sha(stable)} leaks={(Encoding.UTF8.GetString(entry).Contains("secret", StringComparison.Ordinal) || Encoding.UTF8.GetString(entry).Contains("hidden", StringComparison.Ordinal))} "
-                + $"propValueBytes={node["propValueBytes"]!.ToJsonString()}");
+            Console.WriteLine($"devtools page={page} B entry={entry.Length} B entry-sha(stable)={Sha(stable)} leaks={(Encoding.UTF8.GetString(entry).Contains("secret", StringComparison.Ordinal) || Encoding.UTF8.GetString(entry).Contains("hidden", StringComparison.Ordinal))} "
+                + $"propValueBytes={node["propValueBytes"]?.ToJsonString() ?? "null"}");
         }
 
         if (blocks == 0) return;
