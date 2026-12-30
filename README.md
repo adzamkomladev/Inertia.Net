@@ -3175,7 +3175,20 @@ before `UseOutputCache()`: a cache hit skips the middleware after it, so a first
 keyed on the server's asset version, so the reload after a deploy gets fresh HTML. Evict by tag with
 `IOutputCacheStore.EvictByTagAsync("pricing", ct)`.
 
-For sensitive pages use `.WithInertiaNoStore()` on an endpoint or group, or `[InertiaNoStore]` on an MVC controller or action. This bypasses both Inertia output policies and forces `no-store` on rendered HTML and JSON. Set `WithoutSsrCache()` separately, scope prop keys to the authorized audience and clear encrypted history on logout. `o.State.PreviousUrlPathOnly = true` omits query strings from the optional previous-URL cookie.
+### Sensitive pages
+
+```csharp
+var account = app.MapGroup("/account").RequireAuthorization().WithInertiaSensitive();
+account.MapGet("/", (HttpContext http) => Render("Account", new { name = http.User.Identity!.Name }));
+```
+
+Use `[InertiaSensitive]` on an MVC controller or action. Run `UseInertia()` after routing and before authorization and output caching so challenges and redirects also get `no-store`. For FastEndpoints use `Description(b => b.WithInertiaSensitive())`. Test with `await response.AssertInertiaAsync(p => p.NoStore().EncryptsHistory())`.
+
+This forces encrypted history even if a handler requests otherwise. It skips Inertia output and SSR caches, prop cache lookups and writes, once and held-prop reuse, early deferred requests, previous-URL writes, prewarming and DevTools recording. Deferred and partial selection still apply. The adapter omits sensitive renderer failure details and skips `OnRenderFailed` for these visits. SSR still sees the page. Use `WithoutSsr()` when the renderer should never receive it.
+
+Keep authorization on every load. Clear history at session changes and retire offline records separately. Apply this policy to **every** page containing private data, including shared props. Purge old cache entries on rollout. Application caches, proxy overrides, logs and client storage need independent controls.
+
+`WithInertiaNoStore()` and `[InertiaNoStore]` retain their narrower HTTP and Inertia output-cache behavior. `o.State.PreviousUrlPathOnly = true` omits query strings from the optional previous-URL cookie.
 
 If a public page varies by a request header, send `Vary` consistently and include that header in the output key. For example,
 pair `Vary: Accept-Language` with `builder.Services.AddOutputCache(o => o.AddBasePolicy(p => p.SetVaryByHeader("Accept-Language"), excludeDefaultPolicy: true))`.
@@ -3531,6 +3544,7 @@ Inertia.Net ships analyzers that check component names, loaders and paging calls
   at run time.
 - INERTIA006 reports `ToCursorPageAsync` on a query or find that is already ordered: the cursor keys set the order, so it throws.
 - INERTIA007 reports a cursor key that is nullable, or of a type the cursor cannot hold (such as `short` or `DateOnly`).
+- INERTIA009 reports an Inertia output cache policy overridden by `WithInertiaSensitive()` or `WithInertiaNoStore()` on the same builder chain.
 - INERTIA008 flags eager EF reads beside reloadable props. Move the query inside a lazy prop when a partial visit can skip it.
 
 INERTIA003 and INERTIA004 check the prop built in the same expression (`Prop(...).Defer().Parallel()`); a prop passed around in a
@@ -3831,6 +3845,7 @@ The tables in this section list the options of each options class, their default
 | `Version` | `null` | Asset version. `null` means the hash of the Vite manifest, or `""` when there is no manifest. |
 | `VersionResolver` | `null` | `Func<HttpContext, string?>` per-request version. Wins over `Version` when non-null. |
 | `ComponentTransformer` | `null` | `Func<string, string?>` that changes a component name before rendering and page-file checks. Null keeps the name. |
+| `PageSizeBudgetBytes` | `null` | Count oversized HTML and JSON page payloads in `inertia.page.over_budget` without truncating them. |
 | `EncryptHistory` | `false` | Encrypt browser history state of every page. |
 | `WithAllErrors` | `false` | Send every validation message per field instead of the first. |
 | `PreserveBigIntegers` | `false` | Emit integers beyond ±(2^53−1) as `{"$bigint":"..."}` and set `preserveBigIntegers`. |

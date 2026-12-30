@@ -2169,6 +2169,11 @@
           "depth": 2
         },
         {
+          "id": "production-budgets-and-diagnostics",
+          "text": "Production budgets and diagnostics",
+          "depth": 3
+        },
+        {
           "id": "cache-compressed-output",
           "text": "Cache compressed output",
           "depth": 3

@@ -15,7 +15,7 @@ Rebuild the client and worker with the same version to opt into faster offline r
 
 ## Upgrading to 1.15.3
 
-When using cookie authentication, move `UseInertiaAntiforgery` after authentication and authorization and before output caching. Check the [deployment example](/docs/deploying#output-caching). The auth starter now applies `WithInertiaNoStore()` and `WithoutSsrCache()` to its dashboard. Apply the same changes to existing sensitive pages where appropriate.
+When using cookie authentication, move `UseInertiaAntiforgery` after authentication and authorization and before output caching. Check the [deployment example](/docs/deploying#output-caching). The auth starter applies `WithInertiaSensitive()` to the whole route group sharing the user identity. Apply the same changes to existing sensitive pages where appropriate.
 
 For feed recovery update the shared client or replace all three copied files together: `inertia-live-reload.ts`, `inertia-sse.ts` and `inertia-signalr.ts`. Enable `respectPartitionRetryAfter` in both the offline page and its worker to share write limits. Rebuild both and change the worker revision. None of these options require deleting pending edits.
 
