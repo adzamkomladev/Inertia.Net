@@ -310,6 +310,27 @@ public sealed class PropDeliveryTests : IDisposable
     }
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void Short_prepends_reuse_the_entire_base_without_an_index(int count)
+    {
+        var rows = Enumerable.Range(1, 5000).ToArray();
+        var prefix = Enumerable.Range(-count, count).ToArray();
+        var old = JsonSerializer.SerializeToUtf8Bytes(rows);
+        var current = JsonSerializer.SerializeToUtf8Bytes(prefix.Concat(rows));
+        var output = new ArrayBufferWriter<byte>();
+        Assert.True(SentLists.TryWriteChanges(old, current, output));
+        output.Clear();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var delta = SentLists.TryWriteChanges(old, current, output);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(delta);
+        Assert.InRange(allocated, 0, 1024);
+        var expected = JsonSerializer.SerializeToNode(new { from = new[] { -1, count, 0, rows.Length }, rows = prefix });
+        Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(output.WrittenSpan)));
+    }
+
+    [Theory]
     [InlineData(20, 1900)]
     [InlineData(1000, 56 * 1024)]
     public void Replacing_every_row_does_not_allocate_a_second_index(int count, int budget)

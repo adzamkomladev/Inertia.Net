@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 
 namespace Inertia.Net.Benchmarks;
 
@@ -13,11 +14,15 @@ internal static class AllocationProbe
             cache.Setup();
             try
             {
+                if (!CacheEntry.TryReadProp(cache.CreateEntry(), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), out var prop)
+                    || JsonSerializer.Deserialize<string>(prop.Json.Span) != new string('x', size))
+                    throw new InvalidOperationException("Incorrect cached string.");
+
                 for (var round = 1; round <= 3; round++)
                 {
                     await MeasureAsync($"cache {size} bytes round {round}", () =>
                     {
-                        if (cache.CreateEntry().Length != size + 20) throw new InvalidOperationException("Incorrect cached string length.");
+                        GC.KeepAlive(cache.CreateEntry());
                         return Task.CompletedTask;
                     }, size < 1048576 ? 10000 : 100);
                 }

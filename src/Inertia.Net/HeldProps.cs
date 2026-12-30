@@ -202,6 +202,7 @@ internal sealed class SentLists(long maxBytes, TimeProvider time, InertiaMetrics
 
         var index = 0;
         var edit = -1;
+        var prepended = false;
         Span<Range> changed = stackalloc Range[4];
         var count = 0;
         var bytes = 0;
@@ -226,10 +227,26 @@ internal sealed class SentLists(long maxBytes, TimeProvider time, InertiaMetrics
             changed[count++] = row;
             bytes += current[row].Length;
             index++;
+
+            // At a complete row boundary, a comma followed by the exact old array contents
+            // means the remaining rows can be copied from zero. Only count them once.
+            var end = (int)after.BytesConsumed;
+            if (edit == 0 && current.Length - end == old.Length && old[0] == (byte)'['
+                && current[end] == (byte)',' && current[(end + 1)..].SequenceEqual(old[1..]))
+            {
+                while (after.Read() && after.TokenType != JsonTokenType.EndArray)
+                {
+                    if (++index > MaxIndexedRows) return false;
+                    after.Skip();
+                }
+
+                prepended = true;
+                break;
+            }
         }
 
         if (edit < 0 || bytes + 48 > current.Length / 2 ||
-            (before.TokenType != JsonTokenType.EndArray && before.Read() && before.TokenType != JsonTokenType.EndArray)) return false;
+            (!prepended && before.TokenType != JsonTokenType.EndArray && before.Read() && before.TokenType != JsonTokenType.EndArray)) return false;
 
         using var writer = new Utf8JsonWriter(output);
         writer.WriteStartObject();
@@ -244,7 +261,7 @@ internal sealed class SentLists(long maxBytes, TimeProvider time, InertiaMetrics
         writer.WriteNumberValue(count);
         if (index > edit + count)
         {
-            writer.WriteNumberValue(edit + count);
+            writer.WriteNumberValue(prepended ? 0 : edit + count);
             writer.WriteNumberValue(index - edit - count);
         }
 
