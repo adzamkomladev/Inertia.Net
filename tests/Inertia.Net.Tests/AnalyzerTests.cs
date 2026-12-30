@@ -352,6 +352,33 @@ public sealed class AnalyzerTests
         return await compilation.WithAnalyzers([new LoaderAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
     }
 
+    [Fact]
+    public async Task Only_a_known_no_store_policy_and_output_cache_on_the_same_builder_conflict()
+    {
+        var compilation = Compile("""
+            using Microsoft.AspNetCore.Builder;
+            public static class Routes
+            {
+                static IEndpointConventionBuilder Other(IEndpointConventionBuilder builder) => builder;
+                public static void Map(IEndpointConventionBuilder endpoints)
+                {
+                    endpoints.WithInertiaSensitive().WithInertiaHistoryEncryption().CacheCompressedInertiaOutput();
+                    endpoints.CacheInertiaOutputPerPurpose().WithInertiaNoStore();
+                    Other(endpoints.WithInertiaSensitive()).CacheInertiaOutput();
+                    endpoints.WithInertiaHistoryEncryption().CacheInertiaOutput();
+                }
+            }
+            """);
+        Assert.Empty(compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        var diagnostics = await compilation.WithAnalyzers([new EndpointPolicyAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic =>
+        {
+            Assert.Equal("INERTIA009", diagnostic.Id);
+            Assert.Equal(DiagnosticSeverity.Info, diagnostic.Severity);
+        });
+    }
+
     private sealed class Page(string path) : AdditionalText
     {
         public override string Path { get; } = path;

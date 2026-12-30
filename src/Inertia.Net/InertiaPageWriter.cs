@@ -251,7 +251,9 @@ internal sealed partial class InertiaPageWriter : IDisposable
                 // A prewarmed page is done only when its values are stored.
                 deferred: Caching.Deferred is { } deferred && httpContext.Features.Get<InertiaPrewarmFeature>() is null ? deferred : null);
 
-            propsWriter.Held = HeldPropsOf(httpContext, request);
+            var sensitive = feature?.Sensitive == true;
+            propsWriter.Sensitive = sensitive;
+            propsWriter.Held = sensitive ? null : HeldPropsOf(httpContext, request);
             writer.WriteStartObject();
             writer.WriteString(ComponentName, component);
             writer.WritePropertyName(PropsName);
@@ -274,7 +276,7 @@ internal sealed partial class InertiaPageWriter : IDisposable
             propsWriter.WriteMetadata(pooledEntries, Options.ExposeSharedPropKeys ? sharedCount : 0, defaultShares);
 
             if (propsWriter.Held?.ResponseTags is { } tags) httpContext.Inertia().PropTags = tags;
-            if (Options.FetchDeferredPropsEarly && !request.IsInertia && HttpMethods.IsGet(httpContext.Request.Method)
+            if (!sensitive && Options.FetchDeferredPropsEarly && !request.IsInertia && HttpMethods.IsGet(httpContext.Request.Method)
                 && propsWriter.DeferredGroups() is { } groups)
             {
                 if (Options.AllowEarlyFetch is { } allow)
@@ -295,7 +297,7 @@ internal sealed partial class InertiaPageWriter : IDisposable
                 writer.WriteBoolean(ClearHistoryName, true);
             }
 
-            if (feature?.HistoryEncrypted ?? Options.EncryptHistory)
+            if (sensitive || (feature?.HistoryEncrypted ?? Options.EncryptHistory))
             {
                 writer.WriteBoolean(EncryptHistoryName, true);
             }

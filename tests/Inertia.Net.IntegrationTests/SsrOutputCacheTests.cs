@@ -3,6 +3,7 @@ using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 
@@ -130,6 +131,44 @@ public sealed class SsrOutputCacheTests
             Assert.Contains("\"component\":\"Home\"", json);
             Assert.Equal(json, await client.GetStringAsync("/spa", ct));
             Assert.Equal(2, spaCalls);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task Sensitive_html_is_rendered_each_time_even_with_explicit_caching()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(root.FullName, "app.html"), "<html>@inertia</html>", ct);
+            var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = root.FullName });
+            builder.WebHost.UseTestServer();
+            var store = new Store();
+            using var renderer = new Renderer(false) { Calls = 1 };
+            builder.Services.AddInertia(o =>
+            {
+                o.Version = "1";
+                o.Ssr.Mode = SsrMode.Required;
+                o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1);
+                o.FetchDeferredPropsEarly = true;
+                o.AllowEarlyFetch = (_, _) => throw new InvalidOperationException("Early requests must be disabled.");
+            });
+            builder.Services.AddSingleton<IInertiaCacheStore>(store);
+            builder.Services.AddHttpClient(InertiaSsr.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => renderer);
+            await using var app = builder.Build();
+            app.UseInertia();
+            app.MapGet("/", () => Render("Account", new InertiaProps { ["later"] = Defer(() => 1) })
+                .WithSsrCache(TimeSpan.FromMinutes(1))).WithMetadata(new InertiaSensitiveAttribute());
+            await app.StartAsync(ct);
+            using var client = app.GetTestClient();
+            Assert.Contains("rendered 2", await client.GetStringAsync("/", ct));
+            Assert.Contains("rendered 3", await client.GetStringAsync("/", ct));
+            Assert.False(store.Written.Task.IsCompleted);
         }
         finally
         {

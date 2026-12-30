@@ -81,6 +81,10 @@ public sealed class InertiaOptions
     /// </summary>
     public bool SegmentLargeStrings { get; set; }
 
+    /// <summary>Report page JSON larger than this many bytes via <c>inertia.page.over_budget</c>.
+    /// No response is rejected or truncated. Null disables reporting (default).</summary>
+    public int? PageSizeBudgetBytes { get; set; }
+
     /// <summary>Lists the top-level shared prop keys in <c>sharedProps</c>. Default true.</summary>
     public bool ExposeSharedPropKeys { get; set; } = true;
 

@@ -41,6 +41,7 @@ public sealed class ConformanceController(ConformanceCounters counters) : Contro
     }
 
     [HttpGet("/secret")]
+    [InertiaSensitive]
     [Microsoft.AspNetCore.Authorization.Authorize]
     public IResult Secret() => Render("Secret");
 

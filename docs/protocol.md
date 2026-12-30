@@ -79,6 +79,12 @@ The middleware runs in this order:
 `UseInertiaAntiforgery()` issues that cookie on page loads and validates every unsafe request (JSON or form body), answering a missing or
 invalid token with `419` like Laravel's `VerifyCsrfToken`; endpoints opt out with antiforgery metadata (`DisableAntiforgery()`).
 
+### Sensitive endpoints
+
+`WithInertiaSensitive()` or `[InertiaSensitive]` forces `encryptHistory: true` and `Cache-Control: no-store`. With `UseInertia` after routing this includes redirects and version conflicts. A re-executed error page on the same request retains the policy. A sensitive visit skips the previous-URL write and DevTools capture. Pending flash, validation errors and `clearHistory` still follow the normal visit rules.
+
+The policy takes precedence over endpoint output policies, render-cache durations and prop recipes. Treat once props as ordinary props with their original loading mode. Ignore `X-Inertia-Except-Once-Props` and `X-Inertia-Held-Props`, omit `onceProps` and `X-Inertia-Prop-Tags` and send requested rows in full. Keep partial filtering and deferred groups, with no early fetch. Internal prewarms stop before the handler. SSR mode stays independent. The built-in gateway omits renderer diagnostics on failure and skips the raw failure callback. No new client support is required.
+
 ## 4. Prop resolution: the PropsResolver algorithm (port of Laravel 3.x)
 
 ```

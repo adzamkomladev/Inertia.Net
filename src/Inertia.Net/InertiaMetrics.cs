@@ -24,6 +24,7 @@ internal sealed class InertiaMetrics
 {
     private readonly Histogram<double> _pageDuration;
     private readonly Histogram<long> _pageSize;
+    private readonly Counter<long> _overBudget;
     private readonly Histogram<double> _ssrDuration;
     private readonly Histogram<double> _ssrQueueDuration;
     private readonly UpDownCounter<long> _ssrActive;
@@ -40,7 +41,7 @@ internal sealed class InertiaMetrics
     private readonly Histogram<double> _cacheStageDuration;
     private readonly Counter<long> _batchFallbacks;
     private readonly Counter<long>[] _backplane;
-    private readonly Counter<long> _stores, _rejectedBytes, _transferred, _decoded, _unused, _joins, _retries;
+    private readonly Counter<long> _stores, _rejectedBytes, _transferred, _decoded, _oversizedReads, _unused, _joins, _retries;
     private readonly UpDownCounter<long> _retained, _waiters, _refreshActive;
     private readonly Histogram<double> _refreshLag;
     private readonly Histogram<long> _valueBytes;
@@ -56,6 +57,7 @@ internal sealed class InertiaMetrics
         _retained = meter.CreateUpDownCounter<long>("inertia.cache.retained", "By", "Estimated retained bytes for observed cache entries.");
         _unused = meter.CreateCounter<long>("inertia.cache.evicted.unused", "{entry}", "Observed cache entries evicted before reuse.");
         _transferred = meter.CreateCounter<long>("inertia.cache.transferred", "By", "Encoded bytes read from the cache store.");
+        _oversizedReads = meter.CreateCounter<long>("inertia.cache.read.over_budget", description: "Cache entries skipped before decoding due to a read budget.");
         _decoded = meter.CreateCounter<long>("inertia.cache.decoded", "By", "Decoded bytes returned by the cache store.");
         _joins = meter.CreateCounter<long>("inertia.cache.joined", "{join}", "Requests joining pending cache work.");
         _waiters = meter.CreateUpDownCounter<long>("inertia.cache.waiters", "{waiter}", "Requests waiting for pending cache work.");
@@ -67,6 +69,7 @@ internal sealed class InertiaMetrics
         _propDecisions = meter.CreateCounter<long>("inertia.props.decisions", "{prop}", "Inclusion and exclusion decisions per top-level prop.");
         _loaders = meter.CreateCounter<long>("inertia.props.loaders", "{loader}", "Loader executions, tagged with their top-level prop's decision.");
         _pageDuration = meter.CreateHistogram<double>("inertia.page.duration", "s", "Time to compose and write an Inertia response.");
+        _overBudget = meter.CreateCounter<long>("inertia.page.over_budget", description: "Page responses exceeding the configured JSON size budget.");
         _pageSize = meter.CreateHistogram<long>("inertia.page.size", "By", "Size of the page JSON.");
         _ssrDuration = meter.CreateHistogram<double>("inertia.ssr.duration", "s", "Time spent on server-side rendering, including the wait for a slot.");
         _ssrQueueDuration = meter.CreateHistogram<double>("inertia.ssr.queue.duration", "s", "Time a render waited for a free slot.");
@@ -174,6 +177,12 @@ internal sealed class InertiaMetrics
         if (unused) _unused.Add(1, tags);
     }
 
+    internal void OverBudget(InertiaCacheEntryKind kind, string layer, long transferred)
+    {
+        Transfer(kind, layer, transferred, 0);
+        if (_oversizedReads.Enabled) _oversizedReads.Add(1, CacheTags(kind, layer));
+    }
+
     internal void Transfer(InertiaCacheEntryKind kind, string layer, long transferred, long decoded)
     {
         if (!_transferred.Enabled && !_decoded.Enabled) return;
@@ -206,7 +215,7 @@ internal sealed class InertiaMetrics
     // Boxed once: a bool tag value would otherwise be boxed on every recorded render.
     private static readonly object True = true, False = false;
 
-    public void RecordPage(double seconds, long bytes, bool json, bool partial, string? mount = null)
+    public void RecordPage(double seconds, long bytes, bool json, bool partial, string? mount = null, int? budget = null)
     {
         var tags = Tags(mount, new("inertia.response", json ? "json" : "html"));
         if (_pageSize.Enabled)
@@ -214,10 +223,12 @@ internal sealed class InertiaMetrics
             _pageSize.Record(bytes, tags);
         }
 
-        if (_pageDuration.Enabled)
+        var overBudget = bytes > budget && _overBudget.Enabled;
+        if (_pageDuration.Enabled || overBudget)
         {
             tags.Add("inertia.partial", partial ? True : False);
-            _pageDuration.Record(seconds, tags);
+            if (overBudget) _overBudget.Add(1, tags);
+            if (_pageDuration.Enabled) _pageDuration.Record(seconds, tags);
         }
     }
 

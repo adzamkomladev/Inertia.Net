@@ -16,6 +16,9 @@ public sealed class InertiaFeature
 {
     internal HttpContext? Context { get; set; }
 
+    // Retain the policy if exception handling clears the original endpoint before rendering.
+    internal bool Sensitive { get; set; }
+
     internal string? OutputCacheBypass { get; set; }
 
     /// <summary>

@@ -17,6 +17,26 @@ public sealed class PropDeliveryTests : IDisposable
 
     public void Dispose() => _root.Dispose();
 
+    [Fact]
+    public async Task Sensitive_bypass_does_not_change_a_shared_prop_or_the_next_render()
+    {
+        var calls = 0;
+        var props = new InertiaProps { ["data"] = Prop(() => ++calls).Cache("shared", TimeSpan.FromMinutes(1)).Once() };
+        var first = await _harness.PageAsync(props, c => c.AsInertia());
+        Assert.Equal(1, (int?)first["props"]!["data"]);
+        var sensitive = await _harness.PageAsync(props, c =>
+        {
+            c.AsInertia().WithHeader(InertiaHeaders.ExceptOnceProps, "data");
+            c.Inertia().Sensitive = true;
+        });
+        Assert.Equal(2, (int?)sensitive["props"]!["data"]);
+        Assert.Null(sensitive["onceProps"]);
+        var next = await _harness.PageAsync(props, c => c.AsInertia());
+        Assert.Equal(1, (int?)next["props"]!["data"]);
+        Assert.NotNull(next["onceProps"]!["data"]);
+        Assert.Equal(2, calls);
+    }
+
     // ---- AnswerReloadsFromOldVersions
 
     private static async Task<HttpContext> RunAsync(Harness harness, HttpContext context, InertiaResult result)

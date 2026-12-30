@@ -64,6 +64,22 @@ internal sealed class InertiaMiddleware
             return;
         }
 
+        var metadata = httpContext.GetEndpoint()?.Metadata;
+        if (metadata?.GetMetadata<InertiaSensitiveAttribute>() is not null)
+        {
+            httpContext.Inertia().Sensitive = true;
+            response.OnStarting(static state =>
+            {
+                ((HttpResponse)state).Headers.CacheControl = "no-store";
+                return Task.CompletedTask;
+            }, response);
+            if (httpContext.Features.Get<InertiaPrewarmFeature>() is not null)
+            {
+                response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+        }
+
         if (isInertia && HttpMethods.IsGet(request.Method) && !_versionProvider.Matches(httpContext))
         {
             if (!_pageWriter.Options.AnswerReloadsFromOldVersions || OldVersionOfReload(request) is not { } oldVersion)
@@ -78,7 +94,6 @@ internal sealed class InertiaMiddleware
         // A prefetch is not the visit: it must leave pending flash and errors for the visit that follows (inertia-laravel #933).
         var prefetch = isInertia && IsPrefetch(request);
         // Negotiation and reconnects can race the page visit following a redirect.
-        var metadata = httpContext.GetEndpoint()?.Metadata;
         if (metadata?.GetMetadata<InertiaIgnoreStateAttribute>() is not null)
         {
             // A background endpoint may itself redirect. Never let it replace another visit's state.

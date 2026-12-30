@@ -89,6 +89,14 @@ public abstract partial class InertiaProp
         return copy;
     }
 
+    internal InertiaProp WithoutReuse()
+    {
+        var copy = (InertiaProp)MemberwiseClone();
+        copy.Caching = null;
+        copy.IsOnce = false;
+        return copy;
+    }
+
     internal InertiaProp WithResolvedCache(PropCaching.Factory factory)
     {
         var copy = (InertiaProp)MemberwiseClone();
@@ -117,8 +125,20 @@ internal sealed partial class PropsWriter
 {
     private Dictionary<InertiaProp, InertiaProp>? _resolvedKeys;
 
+    internal bool Sensitive { get; set; }
+
+    // Keep the planner and writer on the same instance, without mutating shared props or evaluating key factories.
+    private InertiaProp ForSensitivePage(InertiaProp prop)
+    {
+        if (prop.Caching is null && !prop.IsOnce) return prop;
+        _resolvedKeys ??= new(ReferenceEqualityComparer.Instance);
+        if (!_resolvedKeys.TryGetValue(prop, out var copy)) _resolvedKeys.Add(prop, copy = prop.WithoutReuse());
+        return copy;
+    }
+
     private InertiaProp ResolveKey(InertiaProp prop)
     {
+        if (Sensitive) return ForSensitivePage(prop);
         if (prop.Caching is not PropCaching.Factory && prop.Tables is null) return prop;
         _resolvedKeys ??= new(ReferenceEqualityComparer.Instance);
         if (!_resolvedKeys.TryGetValue(prop, out var copy))

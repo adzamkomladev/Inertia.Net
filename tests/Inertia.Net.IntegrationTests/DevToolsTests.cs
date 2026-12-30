@@ -165,6 +165,22 @@ public sealed class DevToolsTests
             }),
         });
 
+    [Fact]
+    public async Task Metadata_only_omits_request_and_response_values()
+    {
+        await using var app = await StartAsync(o => o.MetadataOnly = true);
+        using var client = app.CreateClient();
+        using var response = await client.InertiaGetAsync("/dashboard?name=private-query", r => r.WithHeader("Example", "private-header"));
+        var entry = await EntryAsync(client, response);
+        Assert.DoesNotContain("private-", entry.ToJsonString());
+        Assert.Equal("/dashboard", (string?)entry["__meta"]!["url"]);
+        Assert.Empty(entry["http"]!["requestHeaders"]!.AsObject());
+        Assert.Empty(entry["http"]!["responseHeaders"]!.AsObject());
+        Assert.Equal("omitted", (string?)entry["http"]!["responseBody"]!["status"]);
+        Assert.Null(entry["renderSource"]);
+        Assert.Null(entry["componentPath"]);
+    }
+
     private static async Task<JsonObject> EntryAsync(HttpClient client, HttpResponseMessage response)
     {
         var id = response.Header("X-Inertia-Devtools-Id");

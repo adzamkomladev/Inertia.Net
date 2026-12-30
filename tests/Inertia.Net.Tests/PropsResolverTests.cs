@@ -90,6 +90,23 @@ public class PropsResolverTests
     }
 
     [Fact]
+    public async Task Sensitive_rescues_keep_the_wire_contract_without_logging_prop_names_or_exceptions()
+    {
+        var page = await Page(new InertiaProps
+        {
+            ["private-key"] = Inertia.Defer<string>(() => throw new InvalidOperationException("private-value")).Rescue(),
+        }, c =>
+        {
+            c.AsPartial("private-key");
+            c.Inertia().Sensitive = true;
+        });
+        JsonAssert.Equal("""["private-key"]""", page["rescuedProps"]);
+        var entry = Assert.Single(_harness.Logs.Entries, x => x.Message.Contains("was rescued", StringComparison.Ordinal));
+        Assert.Null(entry.Exception);
+        Assert.DoesNotContain("private-", entry.Message);
+    }
+
+    [Fact]
     public async Task Rescued_defer_prop_is_omitted_and_reported_on_partial_request()
     {
         var page = await Page(

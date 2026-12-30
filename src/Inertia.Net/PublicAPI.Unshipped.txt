@@ -1,4 +1,7 @@
 #nullable enable
+Inertia.Net.InertiaSensitiveAttribute
+Inertia.Net.InertiaSensitiveAttribute.InertiaSensitiveAttribute() -> void
+static Inertia.Net.InertiaEndpointConventionExtensions.WithInertiaSensitive<TBuilder>(this TBuilder builder) -> TBuilder
 Inertia.Net.InertiaStateOptions.PreviousUrlPathOnly.get -> bool
 Inertia.Net.InertiaStateOptions.PreviousUrlPathOnly.set -> void
 Inertia.Net.SsrOptions.StrictConfiguration.get -> bool
@@ -293,3 +296,7 @@ Inertia.Net.InertiaIgnoreStateAttribute.InertiaIgnoreStateAttribute() -> void
 static Inertia.Net.InertiaEndpointConventionExtensions.WithoutInertiaState<TBuilder>(this TBuilder builder) -> TBuilder
 Inertia.Net.InertiaDevToolsOptions.MaxPropPaths.get -> int
 Inertia.Net.InertiaDevToolsOptions.MaxPropPaths.set -> void
+Inertia.Net.InertiaOptions.PageSizeBudgetBytes.get -> int?
+Inertia.Net.InertiaOptions.PageSizeBudgetBytes.set -> void
+Inertia.Net.InertiaDevToolsOptions.MetadataOnly.get -> bool
+Inertia.Net.InertiaDevToolsOptions.MetadataOnly.set -> void

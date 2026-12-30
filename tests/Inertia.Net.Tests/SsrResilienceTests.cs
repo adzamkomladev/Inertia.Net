@@ -69,6 +69,34 @@ public sealed class SsrResilienceTests
         Assert.DoesNotContain("secret", entry.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(SsrMode.Preferred)]
+    [InlineData(SsrMode.Required)]
+    public async Task Sensitive_render_failures_omit_renderer_diagnostics(SsrMode mode)
+    {
+        var servers = new Servers((_, _) => throw new HttpRequestException(HttpRequestError.ConnectionError, "private-marker"));
+        var notified = false;
+        var harness = Create(servers, o =>
+        {
+            o.Mode = mode;
+            o.OnRenderFailed = _ => notified = true;
+        });
+        var context = harness.Context("/?private-marker");
+        context.Inertia().Sensitive = true;
+        var visit = Harness.ExecuteAsync(context, Render("Home"));
+        if (mode == SsrMode.Required)
+        {
+            var failure = await Assert.ThrowsAsync<InertiaSsrException>(() => visit);
+            Assert.Null(failure.InnerException);
+            Assert.DoesNotContain("private-marker", failure.ToString());
+        }
+        else Assert.False(IsServerRendered(await visit));
+        Assert.False(notified);
+        var warning = Assert.Single(harness.Logs.Entries, e => e.Level == LogLevel.Warning);
+        Assert.Null(warning.Exception);
+        Assert.DoesNotContain("private-marker", warning.Message);
+    }
+
     [Fact]
     public void Breaker_opens_after_consecutive_failures_and_lets_one_probe_through_after_the_break()
     {
