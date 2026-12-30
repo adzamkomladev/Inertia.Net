@@ -26,7 +26,7 @@ public sealed class MinimalApiHost : IConformanceHost
         });
 
         app.MapGet("/users", () => Render("Users"));
-        app.MapGet("/secret", () => Render("Secret")).RequireAuthorization();
+        app.MapGet("/secret", () => Render("Secret")).RequireAuthorization().WithInertiaSensitive();
         app.MapMethods("/secret", Mutations, () => Back()).RequireAuthorization();
         app.MapGet("/secret/admin", () => Render("Admin")).RequireAuthorization(p => p.RequireRole("admin"));
         app.MapPost("/sign-in", async (HttpContext context) =>

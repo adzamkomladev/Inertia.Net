@@ -104,7 +104,11 @@ public static class FastEndpointsRoutes
 
     public sealed class SecretEndpoint : EndpointWithoutRequest
     {
-        public override void Configure() => Get("/secret");
+        public override void Configure()
+        {
+            Get("/secret");
+            Description(b => b.WithInertiaSensitive());
+        }
 
         public override Task HandleAsync(CancellationToken ct) => Send.InertiaAsync("Secret");
     }

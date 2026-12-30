@@ -26,6 +26,19 @@ public abstract class ErrorPagesTests<THost> where THost : IConformanceHost
         Assert.Equal(include ? "shared" : null, (string?)page["props"]!["app"]);
         Assert.Equal(include ? "request" : null, (string?)page["props"]!["requestShared"]);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Sensitive_policy_survives_exception_handling(bool inertia)
+    {
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+        using var response = await SendAsync(client, "/private-error", inertia);
+        await response.AssertInertiaAsync(p => p.Status(500).Component("Error").NoStore().EncryptsHistory(),
+            TestContext.Current.CancellationToken);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -363,6 +376,7 @@ public abstract class ErrorPagesTests<THost> where THost : IConformanceHost
         app.MapGet("/body", () => Results.Text("already written", statusCode: 404));
         app.MapGet("/own-error", () => Render("CustomError").WithStatusCode(404));
         app.MapGet("/flash-error", () => Back("/missing").WithFlash("message", "hello"));
+        app.MapGet("/private-error", (Func<IResult>)(() => throw new InvalidOperationException("test"))).WithInertiaSensitive();
         app.MapGet("/api/throw", (Func<IResult>)(() => throw new InvalidOperationException("api failed")));
         app.MapGet("/api/redirect", (Func<IResult>)(() => throw new InvalidOperationException("redirect")));
         await app.StartAsync(TestContext.Current.CancellationToken);

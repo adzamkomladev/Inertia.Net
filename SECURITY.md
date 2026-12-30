@@ -20,9 +20,9 @@ Only the latest minor release receives security fixes.
 
 ## Scope
 
-This policy covers the packages published from `src/` (`Inertia.Net` and its `.Pwa`, `.Mvc`, `.FastEndpoints`, `.Live.SignalR`, `.Live.Sse`,
+This policy covers the packages published from `src/` (`Inertia.Net` and its `.Pwa`, `.Pwa.Redis`, `.Mvc`, `.FastEndpoints`, `.Live.SignalR`, `.Live.Sse`,
 `.Redis`, `.Postgres`, `.EntityFrameworkCore`, `.MongoDB`, `.Ssr.QuickJs`, `.Ssr.V8`, `.Aspire.Hosting`, `.Testing` and `.Templates`
-packages), the first-party npm package `@inertia-dotnet/client`, the native QuickJS and V8 libraries inside the two SSR packages, and the apps that `dotnet new inertia` creates.
+packages), the analyzers and generator shipped inside `Inertia.Net`, the first-party npm package `@inertia-dotnet/client`, the native QuickJS and V8 libraries inside the two SSR packages, and the apps that `dotnet new inertia` creates.
 
 This policy does not cover the samples, the docs site, or the upstream Inertia client packages (`@inertiajs/*`). Report vulnerabilities in
 those client packages to [inertiajs/inertia](https://github.com/inertiajs/inertia/security).
@@ -41,6 +41,8 @@ Use an absolute `Executable` path and disable environment inheritance in product
 
 ## Deployment checks
 
+- Protect private routes with authorization and `WithInertiaSensitive()` or `[InertiaSensitive]`. Audit shared props, error responses, logs, offline stores and renderer access. Disconnect live users and clear history across tabs on logout.
+- When deploying new privacy policies, purge old output and render caches and retire previous worker revisions. Compare generated auth and live handlers with copied code. Check external Node installations and shared-store permissions on every replica. Keep offline receipts and spent push allowances during rollback.
 - Reauthorize each private record and command at the store, including retries. Isolate logins and tenants. Revoke server
   sessions and device bindings on logout, retire local workspaces and define a retention policy for drafts on disconnected devices.
 - Use the built-in PWA endpoints and sender. Register [one shared store](docs/Inertia.Net.Docs/content/docs/pwa.mdx#share-limits-across-workers)
@@ -57,9 +59,9 @@ the same files to the [GitHub Release](https://github.com/adzamkomladev/Inertia.
 release with the GitHub CLI:
 
 ```sh
-gh release download v1.15.4 -R adzamkomladev/Inertia.Net -p 'Inertia.Net.1.15.4.nupkg'
-gh attestation verify Inertia.Net.1.15.4.nupkg -R adzamkomladev/Inertia.Net \
-  --signer-workflow adzamkomladev/Inertia.Net/.github/workflows/release.yml --source-ref refs/tags/v1.15.4
+gh release download v1.15.5 -R adzamkomladev/Inertia.Net -p 'Inertia.Net.1.15.5.nupkg'
+gh attestation verify Inertia.Net.1.15.5.nupkg -R adzamkomladev/Inertia.Net \
+  --signer-workflow adzamkomladev/Inertia.Net/.github/workflows/release.yml --source-ref refs/tags/v1.15.5
 ```
 
 The copy on nuget.org does not match the attestation byte for byte: nuget.org adds its repository signature as a `.signature.p7s`
@@ -67,8 +69,8 @@ entry. To check a nuget.org package, verify the release asset as above, then com
 `.signature.p7s` may differ:
 
 ```sh
-curl -fsSLo nuget.nupkg https://api.nuget.org/v3-flatcontainer/inertia.net/1.15.4/inertia.net.1.15.4.nupkg
-mkdir release nuget && unzip -q Inertia.Net.1.15.4.nupkg -d release && unzip -q nuget.nupkg -d nuget
+curl -fsSLo nuget.nupkg https://api.nuget.org/v3-flatcontainer/inertia.net/1.15.5/inertia.net.1.15.5.nupkg
+mkdir release nuget && unzip -q Inertia.Net.1.15.5.nupkg -d release && unzip -q nuget.nupkg -d nuget
 diff -r -x .signature.p7s release nuget
 ```
 

@@ -1,12 +1,22 @@
 import { expect, test } from '@playwright/test'
 import { productionURL } from './playwright.config'
 
-test('the first visit preloads the todo page and its shared layout', async ({ request }) => {
-  const response = await request.get(productionURL + '/todos')
+test('the first visit preloads the todo page and its shared layout', async ({ page }) => {
+  const response = await page.request.get(productionURL + '/todos')
   expect(response.ok()).toBe(true)
-  const html = await response.text()
-  expect(html).toMatch(/<link rel="modulepreload" href="[^"]*\/Index-[^"]+\.js"/)
-  expect(html).toMatch(/<link rel="modulepreload" href="[^"]*\/Layout-[^"]+\.js"/)
+  const policy = response.headers()['content-security-policy-report-only']
+  const nonce = /'nonce-([^']+)'/.exec(policy)?.[1]
+  expect(nonce).toBeTruthy()
+  // Inspect the first response before hydration or prefetching can add any links.
+  const preloads = await page.evaluate(html => {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    return Array.from(doc.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"]'), link => ({
+      href: link.getAttribute('href'),
+      nonce: link.nonce,
+    }))
+  }, await response.text())
+  expect(preloads).toContainEqual({ href: expect.stringMatching(/\/Index-[^/]+\.js$/), nonce })
+  expect(preloads).toContainEqual({ href: expect.stringMatching(/\/Layout-[^/]+\.js$/), nonce })
 })
 
 test('the deferred stats reload skips the todo list loader', async ({ page }) => {

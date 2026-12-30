@@ -42,6 +42,12 @@ jobs:
           node-version: 24
       - run: dotnet build Inertia.Net.slnx -c Release -warnaserror
       - run: dotnet test --solution Inertia.Net.slnx -c Release --no-build
+      - name: Check benchmark fixtures
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          dotnet run --project tests/Inertia.Net.Benchmarks -c Release --no-build -- --allocation-probe
+          dotnet run --project tests/Inertia.Net.Benchmarks -c Release --no-build -- --changed-rows-probe
+          dotnet run --project tests/Inertia.Net.Benchmarks -c Release --no-build -- --pagination-check
       - name: Test the packed JavaScript client
         if: matrix.os == 'ubuntu-latest'
         run: bash eng/test-client.sh

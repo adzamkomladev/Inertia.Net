@@ -18,6 +18,7 @@ export interface HomePage {
 }
 
 export interface TodosPage {
+  readOnly: boolean
   todos?: Todo[]
   stats?: TodoStats
 }

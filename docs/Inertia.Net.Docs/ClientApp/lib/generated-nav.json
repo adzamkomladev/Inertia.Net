@@ -154,6 +154,11 @@
       "order": 4,
       "headings": [
         {
+          "id": "upgrading-to-1155",
+          "text": "Upgrading to 1.15.5",
+          "depth": 2
+        },
+        {
           "id": "upgrading-to-1154",
           "text": "Upgrading to 1.15.4",
           "depth": 2
@@ -398,6 +403,11 @@
       "section": "Get started",
       "order": 8,
       "headings": [
+        {
+          "id": "whats-new-in-inertianet-1155",
+          "text": "What's new in Inertia.Net 1.15.5",
+          "depth": 2
+        },
         {
           "id": "whats-new-in-inertianet-1154",
           "text": "What's new in Inertia.Net 1.15.4",
@@ -2167,6 +2177,11 @@
           "id": "output-caching",
           "text": "Output caching",
           "depth": 2
+        },
+        {
+          "id": "production-budgets-and-diagnostics",
+          "text": "Production budgets and diagnostics",
+          "depth": 3
         },
         {
           "id": "cache-compressed-output",

@@ -64,6 +64,35 @@ public abstract class CookieAuthenticationTests<THost>
         Assert.Equal(0, app.App.Services.GetRequiredService<AppHandlerCalls>().Login);
     }
 
+    [Theory]
+    [InlineData("full")]
+    [InlineData("partial")]
+    [InlineData("prefetch")]
+    public async Task Protected_pages_require_sign_in_and_preserve_sensitive_metadata(string visit)
+    {
+        await using var app = await StartAsync();
+        using var client = app.CreateClient();
+        Task<HttpResponseMessage> Visit() => client.InertiaGetAsync("/secret", r =>
+        {
+            if (visit == "prefetch") r.WithHeader(InertiaHeaders.Purpose, "prefetch");
+            if (visit == "partial")
+            {
+                r.WithHeader(InertiaHeaders.PartialComponent, "Secret");
+                r.WithHeader(InertiaHeaders.PartialData, "secret");
+            }
+        });
+        using var challenge = await Visit();
+        Assert.Equal(HttpStatusCode.Found, challenge.StatusCode);
+        Assert.True(challenge.Headers.CacheControl?.NoStore);
+        using var login = await client.PostAsync(new Uri("/sign-in", UriKind.Relative), null, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, login.StatusCode);
+        using var response = await Visit();
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var page = await response.PageAsync();
+        Assert.True((bool)page["encryptHistory"]!);
+        Assert.Equal("Secret", (string?)page["component"]);
+    }
+
     [Fact]
     public async Task Prefetch_and_partial_reloads_are_redirected_too()
     {

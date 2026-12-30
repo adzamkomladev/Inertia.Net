@@ -8,6 +8,29 @@ namespace Inertia.Net.Tests;
 public sealed class WorkMetricsTests
 {
     [Fact]
+    public async Task Page_budget_reports_without_rejecting_or_recording_user_data()
+    {
+        var harness = new Harness(o => o.PageSizeBudgetBytes = 256);
+        var meter = harness.Services.GetRequiredService<IMeterFactory>().Create(InertiaDiagnostics.MeterName);
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Meter == meter && instrument.Name == "inertia.page.over_budget")
+                current.EnableMeasurementEvents(instrument);
+        };
+        var labels = new List<string>();
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+            labels.Add(string.Join(",", tags.ToArray().Select(t => t.Value))));
+        listener.Start();
+        await harness.PageAsync(new InertiaProps());
+        var value = new string('a', 1000);
+        var page = await harness.PageAsync(new InertiaProps { ["secret"] = value });
+        Assert.Equal(value, (string?)page["props"]!["secret"]);
+        await harness.PageAsync(new InertiaProps { ["secret"] = value }, c => c.AsInertia());
+        Assert.Equal(["html,False", "json,False"], labels);
+    }
+
+    [Fact]
     public async Task Queue_lag_and_active_workers_follow_the_clock_and_balance_on_failure()
     {
         var clock = new FakeTimeProvider();

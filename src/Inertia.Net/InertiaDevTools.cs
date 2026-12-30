@@ -25,6 +25,10 @@ public sealed class InertiaDevToolsOptions
     /// <summary>Whether requests are recorded. Null (the default) records in Development only.</summary>
     public bool? Enabled { get; set; }
 
+    /// <summary>Omit HTTP headers and bodies, actual URLs, redirect targets, source paths and prop values.
+    /// Route patterns, component names, timing, work summaries and DevTools correlation IDs remain visible.</summary>
+    public bool MetadataOnly { get; set; }
+
     /// <summary>Paths not to record, matched exactly or by a trailing <c>*</c> prefix wildcard.</summary>
     public IList<string> ExcludePaths { get; } = new List<string>();
 
@@ -286,20 +290,22 @@ internal sealed partial class DevToolsRecorder
     public DevToolsCapture? Begin(HttpContext httpContext)
     {
         var request = httpContext.Request;
-        if (!_enabled || request.Path.StartsWithSegments(InertiaDevToolsExtensions.PathPrefix, StringComparison.OrdinalIgnoreCase)
+        if (!_enabled || httpContext.Features.Get<InertiaFeature>()?.Sensitive == true
+            || httpContext.GetEndpoint()?.Metadata.GetMetadata<InertiaSensitiveAttribute>() is not null
+            || request.Path.StartsWithSegments(InertiaDevToolsExtensions.PathPrefix, StringComparison.OrdinalIgnoreCase)
             || SsrGateway.IsExcluded(_options.ExcludePaths, request.Path.Value))
         {
             return null;
         }
 
-        var capture = new DevToolsCapture(Guid.CreateVersion7().ToString("N"), Stopwatch.GetTimestamp(), _options.MaxResponseBytes)
+        var capture = new DevToolsCapture(Guid.CreateVersion7().ToString("N"), Stopwatch.GetTimestamp(), _options.MetadataOnly ? 0 : _options.MaxResponseBytes)
         {
-            PathLimit = _options.MaxPropPaths,
+            PathLimit = _options.MetadataOnly ? 0 : _options.MaxPropPaths,
             Recorder = this,
             DeferredRequest = !StringValues.IsNullOrEmpty(request.Headers["X-Inertia-Devtools-Deferred"]),
         };
         httpContext.Features.Set(capture);
-        if (!string.IsNullOrEmpty(request.Headers[InertiaHeaders.Inertia]) && IsTextBody(request)
+        if (!_options.MetadataOnly && !string.IsNullOrEmpty(request.Headers[InertiaHeaders.Inertia]) && IsTextBody(request)
             && request.ContentLength is > 0 && request.ContentLength <= _options.MaxBodyBytes)
         {
             request.EnableBuffering(); // read back after the handler
@@ -328,7 +334,8 @@ internal sealed partial class DevToolsRecorder
             if (_development && (capture.Partial ? _options.PartialPageBudgetBytes : _options.FullPageBudgetBytes) is { } budget
                 && capture.PageBytes > budget)
                 LogBudget(_logger, capture.Partial ? "partial" : "full", capture.PageBytes, budget);
-            var requestBody = await ReadRequestBodyAsync(httpContext.Request);
+            if (httpContext.Features.Get<InertiaFeature>()?.Sensitive == true) return;
+            var requestBody = _options.MetadataOnly ? Body.Omitted("metadata-only") : await ReadRequestBodyAsync(httpContext.Request);
             var bypass = httpContext.Features.Get<InertiaFeature>()?.OutputCacheBypass;
             if (bypass is "ssr-fallback" or "render-behind") capture.RenderOutcome = bypass;
             var now = _time.GetUtcNow();
@@ -729,7 +736,8 @@ internal sealed partial class DevToolsRecorder
             writer.WriteStartObject();
             writer.WriteString("id", capture.Id);
             writer.WriteString("method", request.Method);
-            writer.WriteString("url", RedactUrl(Microsoft.AspNetCore.Http.Extensions.UriHelper.GetEncodedUrl(request)));
+            writer.WriteString("url", _options.MetadataOnly ? (httpContext.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? ""
+                : RedactUrl(Microsoft.AspNetCore.Http.Extensions.UriHelper.GetEncodedUrl(request)));
             writer.WriteNumber("status", status);
             writer.WriteString("requestType", requestType);
             WriteStringOrNull(writer, "component", capture.Component);
@@ -746,7 +754,7 @@ internal sealed partial class DevToolsRecorder
             var location = RecordedHeader(response.Headers, InertiaHeaders.Location)
                 ?? RecordedHeader(response.Headers, InertiaHeaders.Redirect)
                 ?? (status is >= 300 and < 400 ? RecordedHeader(response.Headers, "Location") : null);
-            if (location is not null)
+            if (!_options.MetadataOnly && location is not null)
             {
                 writer.WriteString("redirectLocation", RedactUrl(location));
             }
@@ -763,7 +771,8 @@ internal sealed partial class DevToolsRecorder
             WriteHeaders(writer, "requestHeaders", request.Headers);
             WriteHeaders(writer, "responseHeaders", response.Headers);
             WriteBody(writer, "requestBody", requestBody);
-            WriteBody(writer, "responseBody", page is not null ? Body.Page(capture.PageJson!)
+            WriteBody(writer, "responseBody", _options.MetadataOnly ? Body.Omitted("metadata-only")
+                : page is not null ? Body.Page(capture.PageJson!)
                 : capture.PageBytes > capture.MaxPageBytes ? Body.Omitted("too-large")
                 : ReadResponseBody(response, capture));
             writer.WriteEndObject();
@@ -781,7 +790,7 @@ internal sealed partial class DevToolsRecorder
             writer.WriteEndObject();
 
             writer.WritePropertyName("renderSource");
-            if (capture.RenderSource is { } source)
+            if (!_options.MetadataOnly && capture.RenderSource is { } source)
             {
                 writer.WriteStartObject();
                 writer.WriteString("file", source.File);
@@ -789,7 +798,7 @@ internal sealed partial class DevToolsRecorder
                 writer.WriteEndObject();
             }
             else writer.WriteNullValue();
-            WriteStringOrNull(writer, "componentPath", capture.Component is { } component ? _pages.Find(component) : null);
+            WriteStringOrNull(writer, "componentPath", !_options.MetadataOnly && capture.Component is { } component ? _pages.Find(component) : null);
             writer.WriteEndObject();
         }
 
@@ -1037,6 +1046,11 @@ internal sealed partial class DevToolsRecorder
     private void WriteHeaders(Utf8JsonWriter writer, string name, IHeaderDictionary headers)
     {
         writer.WriteStartObject(name);
+        if (_options.MetadataOnly)
+        {
+            writer.WriteEndObject();
+            return;
+        }
         foreach (var (header, value) in headers)
         {
             var text = value.ToString();

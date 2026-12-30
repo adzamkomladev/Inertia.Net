@@ -9,11 +9,11 @@ Later visits fetch a page object as JSON: the component name, its props, the URL
 the screen without a full reload. You keep ASP.NET Core routing, authentication and validation. You do not need a separate API
 or a client-side router for these pages.
 
-Inertia.Net **1.15.4** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
+Inertia.Net **1.15.5** is a server adapter for the **Inertia.js v3** protocol. It targets .NET 10 and .NET 11 and supports Minimal APIs, MVC and FastEndpoints. Minimal API apps support Native AOT (ahead-of-time compilation). FastEndpoints apps support Native AOT when you add the FastEndpoints source generator. MVC itself does not support Native AOT.
 
-Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find a task. For v1.15.4, see the [upgrade notes](CHANGELOG.md#1154---2026-12-28) and the [PWA guide](https://inertia-dotnet.temtem.dev/docs/pwa). The examples use Inertia.js 3.12.0.
+Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find a task. For v1.15.5, see the [upgrade notes](CHANGELOG.md#1155---2026-12-30) and the [PWA guide](https://inertia-dotnet.temtem.dev/docs/pwa). The examples use Inertia.js 3.12.0.
 
-**New in 1.15.4** · [Share and monitor push and write limits](src/Inertia.Net.Pwa/README.md#share-limits-across-workers), [return a snapshot during offline sync](packages/client/README.md#offline-sync-and-live-feeds), and [keep background requests away from pending flash](https://inertia-dotnet.temtem.dev/docs/flash-data#background-endpoints). DevTools can cap recorded paths and all three [sample feeds](samples/README.md) include retry controls.
+**New in 1.15.5** · [Protect sensitive pages](#sensitive-pages), [limit Redis reads](src/Inertia.Net.Redis/README.md) and [set offline storage budgets](packages/client/README.md). The [deployment guide](https://inertia-dotnet.temtem.dev/docs/deploying#production-budgets-and-diagnostics) covers renderer access, diagnostics and memory limits.
 
 **Security guides** · [Authentication](https://inertia-dotnet.temtem.dev/docs/authentication) · [Authorization](https://inertia-dotnet.temtem.dev/docs/authorization) · [CSRF Protection](https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery) · [History Encryption](https://inertia-dotnet.temtem.dev/docs/history-encryption)
 
@@ -51,7 +51,7 @@ Use the [feature guide](https://inertia-dotnet.temtem.dev/docs/features) to find
 Install a .NET 10 SDK and Node.js 22.12+ first. In the folder where you want your app, run:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.4
+dotnet new install Inertia.Net.Templates@1.15.5
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -266,7 +266,7 @@ You need the .NET 10 or .NET 11 SDK and JavaScript frontend build tools. npm, Bu
 Install the template once.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.4
+dotnet new install Inertia.Net.Templates@1.15.5
 ```
 
 Run the command for your frontend, then change into the new app directory with `cd MyApp`.
@@ -364,7 +364,7 @@ Use the optional [Inertia.Net.Pwa](src/Inertia.Net.Pwa/README.md) package for a 
 
 [Configurable spending limits](src/Inertia.Net.Pwa/README.md#spending-limits) apply with custom stores and queues. The sender reserves up to 1,000 attempts per UTC day per instance by default. The client preserves muted preferences during credential rotation and [migrates saved work](https://inertia-dotnet.temtem.dev/docs/pwa#save-documents-and-edit-records) on first open.
 
-Version 1.15.4 includes [built-in shared limits](src/Inertia.Net.Pwa/README.md#share-limits-across-workers) for PostgreSQL, [Redis](src/Inertia.Net.Pwa.Redis/README.md) and SQLite. One registration shares daily attempts, retries, event fan-out, deadlines, event rates and write limits across workers and restarts. The push starter uses its existing SQLite file automatically.
+Version 1.15.5 includes [built-in shared limits](src/Inertia.Net.Pwa/README.md#share-limits-across-workers) for PostgreSQL, [Redis](src/Inertia.Net.Pwa.Redis/README.md) and SQLite. One registration shares daily attempts, retries, event fan-out, deadlines, event rates and write limits across workers and restarts. The push starter uses its existing SQLite file automatically.
 
 Run [`prefetchReport`](packages/client/README.md#measure-prefetch-cost) after a production build to choose lazy pages by additional asset bytes.
 
@@ -476,24 +476,24 @@ For Minimal APIs, install only `Inertia.Net` to get started. Add the MVC or Fast
 | [`Inertia.Net.Aspire.Hosting`](https://www.nuget.org/packages/Inertia.Net.Aspire.Hosting) | in a [.NET Aspire](#net-aspire) AppHost: `WithInertiaVite()` runs Vite as a resource and points the app at it |
 
 ```sh
-dotnet add package Inertia.Net --version 1.15.4
-dotnet add package Inertia.Net.Mvc --version 1.15.4 # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.15.4 # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.4 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.15.4 # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.15.4 # live props over SignalR
-dotnet add package Inertia.Net.Pwa --version 1.15.4 # optional PWA support
-dotnet add package Inertia.Net.Pwa.Redis --version 1.15.4 # shared Redis spending limits
-dotnet add package Inertia.Net.Live.Sse --version 1.15.4 # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.15.4 # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.15.4 # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.15.4 # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.4 # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.15.4      # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.4 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.15.5
+dotnet add package Inertia.Net.Mvc --version 1.15.5 # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.15.5 # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.5 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.15.5 # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.15.5 # live props over SignalR
+dotnet add package Inertia.Net.Pwa --version 1.15.5 # optional PWA support
+dotnet add package Inertia.Net.Pwa.Redis --version 1.15.5 # shared Redis spending limits
+dotnet add package Inertia.Net.Live.Sse --version 1.15.5 # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.15.5 # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.15.5 # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.15.5 # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.5 # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.15.5      # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.5 # in a .NET Aspire AppHost
 ```
 
-Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.15.4` for all Inertia.Net packages. Inertia.Net 1.15.4 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
+Inertia.Net requires .NET 10 or .NET 11 and an ASP.NET Core app (`Microsoft.NET.Sdk.Web`). The frontend needs JavaScript build tools with npm, Bun, pnpm or Yarn. Use version `1.15.5` for all Inertia.Net packages. Inertia.Net 1.15.5 uses the Inertia.js v3 protocol. The package version and the protocol version are separate version numbers.
 
 ### .NET 10 and .NET 11
 
@@ -3175,7 +3175,20 @@ before `UseOutputCache()`: a cache hit skips the middleware after it, so a first
 keyed on the server's asset version, so the reload after a deploy gets fresh HTML. Evict by tag with
 `IOutputCacheStore.EvictByTagAsync("pricing", ct)`.
 
-For sensitive pages use `.WithInertiaNoStore()` on an endpoint or group, or `[InertiaNoStore]` on an MVC controller or action. This bypasses both Inertia output policies and forces `no-store` on rendered HTML and JSON. Set `WithoutSsrCache()` separately, scope prop keys to the authorized audience and clear encrypted history on logout. `o.State.PreviousUrlPathOnly = true` omits query strings from the optional previous-URL cookie.
+### Sensitive pages
+
+```csharp
+var account = app.MapGroup("/account").RequireAuthorization().WithInertiaSensitive();
+account.MapGet("/", (HttpContext http) => Render("Account", new { name = http.User.Identity!.Name }));
+```
+
+Use `[InertiaSensitive]` on an MVC controller or action. Run `UseInertia()` after routing and before authorization and output caching so challenges and redirects also get `no-store`. For FastEndpoints use `Description(b => b.WithInertiaSensitive())`. Test with `await response.AssertInertiaAsync(p => p.NoStore().EncryptsHistory())`.
+
+This forces encrypted history even if a handler requests otherwise. It skips Inertia output and SSR caches, prop cache lookups and writes, once and held-prop reuse, early deferred requests, previous-URL writes, prewarming and DevTools recording. Deferred and partial selection still apply. The adapter omits sensitive renderer failure details and skips `OnRenderFailed` for these visits. SSR still sees the page. Use `WithoutSsr()` when the renderer should never receive it.
+
+Keep authorization on every load. Clear history at session changes and retire offline records separately. Apply this policy to **every** page containing private data, including shared props. Purge old cache entries on rollout. Application caches, proxy overrides, logs and client storage need independent controls.
+
+`WithInertiaNoStore()` and `[InertiaNoStore]` retain their narrower HTTP and Inertia output-cache behavior. `o.State.PreviousUrlPathOnly = true` omits query strings from the optional previous-URL cookie.
 
 If a public page varies by a request header, send `Vary` consistently and include that header in the output key. For example,
 pair `Vary: Accept-Language` with `builder.Services.AddOutputCache(o => o.AddBasePolicy(p => p.SetVaryByHeader("Accept-Language"), excludeDefaultPolicy: true))`.
@@ -3531,6 +3544,7 @@ Inertia.Net ships analyzers that check component names, loaders and paging calls
   at run time.
 - INERTIA006 reports `ToCursorPageAsync` on a query or find that is already ordered: the cursor keys set the order, so it throws.
 - INERTIA007 reports a cursor key that is nullable, or of a type the cursor cannot hold (such as `short` or `DateOnly`).
+- INERTIA009 reports an Inertia output cache policy overridden by `WithInertiaSensitive()` or `WithInertiaNoStore()` on the same builder chain.
 - INERTIA008 flags eager EF reads beside reloadable props. Move the query inside a lazy prop when a partial visit can skip it.
 
 INERTIA003 and INERTIA004 check the prop built in the same expression (`Prop(...).Defer().Parallel()`); a prop passed around in a
@@ -3831,6 +3845,7 @@ The tables in this section list the options of each options class, their default
 | `Version` | `null` | Asset version. `null` means the hash of the Vite manifest, or `""` when there is no manifest. |
 | `VersionResolver` | `null` | `Func<HttpContext, string?>` per-request version. Wins over `Version` when non-null. |
 | `ComponentTransformer` | `null` | `Func<string, string?>` that changes a component name before rendering and page-file checks. Null keeps the name. |
+| `PageSizeBudgetBytes` | `null` | Count oversized HTML and JSON page payloads in `inertia.page.over_budget` without truncating them. |
 | `EncryptHistory` | `false` | Encrypt browser history state of every page. |
 | `WithAllErrors` | `false` | Send every validation message per field instead of the first. |
 | `PreserveBigIntegers` | `false` | Emit integers beyond ±(2^53−1) as `{"$bigint":"..."}` and set `preserveBigIntegers`. |

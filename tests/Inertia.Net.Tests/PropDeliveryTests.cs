@@ -17,6 +17,26 @@ public sealed class PropDeliveryTests : IDisposable
 
     public void Dispose() => _root.Dispose();
 
+    [Fact]
+    public async Task Sensitive_bypass_does_not_change_a_shared_prop_or_the_next_render()
+    {
+        var calls = 0;
+        var props = new InertiaProps { ["data"] = Prop(() => ++calls).Cache("shared", TimeSpan.FromMinutes(1)).Once() };
+        var first = await _harness.PageAsync(props, c => c.AsInertia());
+        Assert.Equal(1, (int?)first["props"]!["data"]);
+        var sensitive = await _harness.PageAsync(props, c =>
+        {
+            c.AsInertia().WithHeader(InertiaHeaders.ExceptOnceProps, "data");
+            c.Inertia().Sensitive = true;
+        });
+        Assert.Equal(2, (int?)sensitive["props"]!["data"]);
+        Assert.Null(sensitive["onceProps"]);
+        var next = await _harness.PageAsync(props, c => c.AsInertia());
+        Assert.Equal(1, (int?)next["props"]!["data"]);
+        Assert.NotNull(next["onceProps"]!["data"]);
+        Assert.Equal(2, calls);
+    }
+
     // ---- AnswerReloadsFromOldVersions
 
     private static async Task<HttpContext> RunAsync(Harness harness, HttpContext context, InertiaResult result)
@@ -286,6 +306,27 @@ public sealed class PropDeliveryTests : IDisposable
         var output = new ArrayBufferWriter<byte>();
         Assert.True(SentLists.TryWriteChanges(old, current, output));
         var expected = JsonSerializer.SerializeToNode(new { from = new[] { 0, 100, -1, 4 }, rows = changes });
+        Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(output.WrittenSpan)));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void Short_prepends_reuse_the_entire_base_without_an_index(int count)
+    {
+        var rows = Enumerable.Range(1, 5000).ToArray();
+        var prefix = Enumerable.Range(-count, count).ToArray();
+        var old = JsonSerializer.SerializeToUtf8Bytes(rows);
+        var current = JsonSerializer.SerializeToUtf8Bytes(prefix.Concat(rows));
+        var output = new ArrayBufferWriter<byte>();
+        Assert.True(SentLists.TryWriteChanges(old, current, output));
+        output.Clear();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var delta = SentLists.TryWriteChanges(old, current, output);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(delta);
+        Assert.InRange(allocated, 0, 1024);
+        var expected = JsonSerializer.SerializeToNode(new { from = new[] { -1, count, 0, rows.Length }, rows = prefix });
         Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(output.WrittenSpan)));
     }
 

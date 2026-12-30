@@ -13,6 +13,20 @@ public sealed class InertiaIgnoreStateAttribute : Attribute;
 public sealed class InertiaNoStoreAttribute : Attribute;
 
 /// <summary>
+/// Forces encrypted history and no-store, skips DevTools recording, prewarming, page and prop caching,
+/// once props and changed-row negotiation. SSR still runs when enabled. The built-in gateway suppresses
+/// renderer failure details and the failure callback. Apply authorization separately.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, Inherited = true)]
+public sealed class InertiaSensitiveAttribute : Attribute
+{
+    internal static bool NoStore(HttpContext http) =>
+        http.Features.Get<InertiaFeature>()?.Sensitive == true ||
+        http.GetEndpoint()?.Metadata is { } metadata &&
+        (metadata.GetMetadata<InertiaNoStoreAttribute>() is not null || metadata.GetMetadata<InertiaSensitiveAttribute>() is not null);
+}
+
+/// <summary>
 /// Encrypts the browser history of the Inertia pages of an endpoint, route group or MVC controller, like
 /// <c>httpContext.Inertia().EncryptHistory()</c> in every handler. A handler's own call wins.
 /// </summary>
@@ -52,6 +66,13 @@ public static class InertiaEndpointConventionExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         return builder.WithMetadata(new InertiaIgnoreStateAttribute());
+    }
+
+    /// <summary>Applies <see cref="InertiaSensitiveAttribute"/> to this endpoint or group. Takes precedence over individual caching and history settings.</summary>
+    public static TBuilder WithInertiaSensitive<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.WithMetadata(new InertiaSensitiveAttribute());
     }
 
     /// <summary>Disables HTTP storage and Inertia output caching for these pages, including grouped endpoints.</summary>
@@ -117,6 +138,7 @@ public static class InertiaEndpointConventionExtensions
     internal static void Apply(HttpContext httpContext, ref string? rootView, ref SsrMode? ssrMode)
     {
         if (httpContext.GetEndpoint()?.Metadata is not { Count: > 0 } metadata) return;
+        if (metadata.GetMetadata<InertiaSensitiveAttribute>() is not null) httpContext.Inertia().Sensitive = true;
         rootView ??= metadata.GetMetadata<InertiaRootViewAttribute>()?.RootView;
         ssrMode ??= metadata.GetMetadata<InertiaSsrAttribute>()?.Mode;
         if (metadata.GetMetadata<InertiaEncryptHistoryAttribute>() is { } encrypt && httpContext.Inertia() is { HistoryEncrypted: null } feature)

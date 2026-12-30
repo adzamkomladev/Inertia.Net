@@ -51,6 +51,19 @@ public static class InertiaClientExtensions
         return response;
     }
 
+    /// <summary>Asserts an accepted offline write (204 or 200) with exactly one matching operation ID and no-store.
+    /// Check snapshot contents and durable side effects separately.</summary>
+    public static HttpResponseMessage AssertOfflineReceipt(this HttpResponseMessage response, Guid operationId)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        if (operationId == Guid.Empty) throw new ArgumentException("Expected a non-empty operation ID.", nameof(operationId));
+        if ((int)response.StatusCode is not (200 or 204) || response.Headers.CacheControl?.NoStore != true
+            || !response.Headers.TryGetValues("X-Operation-Id", out var ids)
+            || !ids.SequenceEqual([operationId.ToString("D")], StringComparer.Ordinal))
+            throw new InertiaAssertionException("Expected an accepted offline write with no-store and one matching operation ID.");
+        return response;
+    }
+
     /// <summary>Asserts that the response is a <c>409</c> with <c>X-Inertia-Location</c> (a full page visit), to <paramref name="expected"/> when given.</summary>
     public static HttpResponseMessage AssertInertiaLocation(this HttpResponseMessage response, string? expected = null)
     {

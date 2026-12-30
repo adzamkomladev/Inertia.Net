@@ -3,7 +3,7 @@
 Test helpers for [Inertia.Net](https://inertia-dotnet.temtem.dev/): Laravel-style fluent assertions over Inertia responses, for any test framework. It parses JSON responses and the first-visit HTML `<script data-page>`, and throws `InertiaAssertionException` when an assertion fails.
 
 ```sh
-dotnet add package Inertia.Net.Testing --version 1.15.4
+dotnet add package Inertia.Net.Testing --version 1.15.5
 ```
 
 ```csharp
@@ -123,6 +123,16 @@ visit.PageJsonAtMost(64 * 1024).PropJsonAtMost("users", 32 * 1024);
 ```
 
 `MeasureVisitAsync` counts the existing page, then sends one partial request per deferred group in sequence. `visit.Responses` lists each response's JSON bytes, top-level prop sizes and `RepeatedProps` (same name and byte-identical value seen earlier). The combined budget counts every delivery. Optional `queries` and `loaders` callbacks can read and reset test counters after each response; they receive `null` for the first page and the group name thereafter.
+
+### Check private responses, sign-out and offline writes
+
+```csharp
+await account.AssertInertiaAsync(p => p.NoStore().EncryptsHistory());
+recorder.AssertDisconnectRequested("tenant:42");
+receipt.AssertOfflineReceipt(operationId);
+```
+
+`LiveRecorder` tracks disconnect requests until `Clear()`. Verify actual delivery with a second connected host. The offline assertion requires 200 or 204, a single matching `X-Operation-Id` and `no-store`. Replay the command after a lost response and check that the store applied it once. Change authorization before replay and verify that no private snapshot is returned.
 
 ### Test live form validation
 

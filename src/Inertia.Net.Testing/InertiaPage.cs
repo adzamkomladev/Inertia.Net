@@ -30,6 +30,9 @@ public sealed partial class InertiaPage
     /// <summary>The HTTP response status code, including non-success error page responses.</summary>
     public int StatusCode { get; private init; }
 
+    /// <summary>Whether the HTTP response included the <c>Cache-Control: no-store</c> directive.</summary>
+    public bool NoStore { get; private init; }
+
     /// <summary>The uncompressed UTF-8 bytes of the original page JSON, excluding any surrounding HTML.</summary>
     public int PageJsonBytes { get; private init; }
 
@@ -144,6 +147,7 @@ public sealed partial class InertiaPage
         if (raw["props"] is not JsonObject props) throw Invalid("page has no 'props' object.");
         return new InertiaPage(raw, props, json)
         {
+            NoStore = response.Headers.CacheControl?.NoStore == true,
             StatusCode = (int)response.StatusCode, PageJsonBytes = Encoding.UTF8.GetByteCount(json),
             PropTags = response.Headers.TryGetValues("X-Inertia-Prop-Tags", out var tags) ? string.Join(',', tags) : null,
         };

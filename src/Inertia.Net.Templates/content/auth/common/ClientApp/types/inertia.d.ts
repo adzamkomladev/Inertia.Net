@@ -30,6 +30,7 @@ export interface LoginPage {
 }
 
 export interface TodosPage {
+  readOnly: boolean
   todos?: Todo[]
   stats?: TodoStats
 }

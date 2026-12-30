@@ -1,6 +1,6 @@
 # @inertia-dotnet/client
 
-Independently importable ESM helpers for Inertia.Net 1.15.4, React, Vue and Svelte. Use the same `@inertiajs/core` 3.12.x instance as your framework adapter. TypeScript declarations are included.
+Independently importable ESM helpers for Inertia.Net 1.15.5, React, Vue and Svelte. Use the same `@inertiajs/core` 3.12.x instance as your framework adapter. TypeScript declarations are included.
 
 ```sh
 npm install @inertia-dotnet/client
@@ -8,7 +8,7 @@ npm install @inertia-dotnet/client
 bun add @inertia-dotnet/client
 ```
 
-For a local release candidate, run `bash eng/test-client.sh` from the repository root and install the resulting `artifacts/inertia-dotnet-client-1.15.4.tgz` by path. Templates contain local sources and can run independently of npm publication.
+For a local release candidate, run `bash eng/test-client.sh` from the repository root and install the resulting `artifacts/inertia-dotnet-client-1.15.5.tgz` by path. Templates contain local sources and can run independently of npm publication.
 
 `liveReload` accepts `maxWait` in milliseconds to bound a continuous burst and `reloadOnReconnect: true` to refresh a feed after an unreplayed gap. Use `reset` for merge and scroll props and dispose the helper on unmount. If copying sources, update the helper and both transports together.
 
@@ -53,6 +53,8 @@ work.close()
 Supply your own UI callbacks. Handle failed promises, stale revisions and missing storage. Public worker assets are explicit. The library never stores the current Inertia page or automatically replays forms. See [the full guide](https://inertia-dotnet.temtem.dev/docs/pwa) for worker setup, the server contract, logout, browser limitations and Web Push.
 
 ## Upgrade saved work and push
+
+Set `maxSnapshotBytes` to bound the UTF-8 size of the serialized projection and `maxDraftBytes` to lower the default 32,768-byte draft command limit. Configure the page and worker consistently. The existing snapshot limit of 65,536 JavaScript string units still applies. These checks run after parsing a response. Rejected edits preserve the previous record. Expiry hides old snapshots and preserves drafts. Before logout, offer export or explicit discard, retire the login on the server and call `purge()` on every workspace for that partition. Notify other tabs to clear their views.
 
 Install matching server and client versions. On first open, each workspace moves its records to separate keys in one IndexedDB transaction. Older tabs must reload. Export important drafts before updating, and keep the new reader available if you roll back the server. A conditional refresh keeps the draft and its original write precondition.
 

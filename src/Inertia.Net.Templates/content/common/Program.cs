@@ -5,6 +5,7 @@ using System.ComponentModel.DataAnnotations;
 #if (withAuth)
 using System.Security.Claims;
 #endif
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 #if (withAuth)
@@ -19,6 +20,8 @@ using InertiaStarter;
 #endif
 
 var builder = WebApplication.CreateBuilder(args);
+var reportCsp = !builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Security:ReportOnlyCsp");
+var readOnly = builder.Configuration.GetValue<bool>("Demo:ReadOnly");
 
 // Props are serialized through the app's source-generated JSON context.
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default));
@@ -70,6 +73,13 @@ builder.Services.AddRateLimiter(o =>
 builder.Services.AddInertia(o =>
 {
     o.Share("appName", "InertiaStarter");
+    if (reportCsp) o.CspNonce = http => http.Items["csp-nonce"] as string;
+    o.State.PreviousUrlPathOnly = true;
+    o.SegmentLargeStrings = true;
+    o.PageSizeBudgetBytes = 512 * 1024; // report oversized pages through inertia.page.over_budget
+    o.Props.CacheMaxBytes = 16 * 1024 * 1024;
+    o.Props.CacheMaxEntries = 10_000;
+    o.Props.CacheAccountForOverhead = true;
 #if (withAuth)
     // The signed-in user on every page (page.props.auth.user), typed in the generated SharedProps.
     o.Share("auth", http => new Auth(http.User.Identity?.IsAuthenticated == true
@@ -97,8 +107,13 @@ builder.Services.AddInertia(o =>
     // Server-side rendering. While Vite runs in Development it renders the pages; otherwise the app starts `node ssr/ssr.js` (the
     // build script writes it) and supervises it. Without either, or when a render fails, the page renders on the client.
     o.Ssr.BundlePath = "ssr/ssr.js";
-    o.Ssr.UseNodeProcess(node => node.InheritEnvironment = false); // also sets Ssr.Mode to Preferred
-    o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1); // a render depends only on the page JSON, so identical pages share one
+    var executable = builder.Configuration["Ssr:NodeExecutable"];
+    o.Ssr.StrictConfiguration = executable is not null;
+    o.Ssr.UseNodeProcess(node =>
+    {
+        node.InheritEnvironment = false;
+        if (executable is not null) node.Executable = executable;
+    });
 #elseif (embeddedSsr)
     // Vite renders in Development. In production the embedded engine loads ssr/embedded.js.
     // Preferred mode renders on the client when no server render is available.
@@ -107,15 +122,22 @@ builder.Services.AddInertia(o =>
 #else
     o.Ssr.UseV8();
 #endif
-    o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1); // a render depends only on the page JSON, so identical pages share one
+#endif
+#if (anySsr)
+    o.Ssr.ReduceLogDetails = !builder.Environment.IsDevelopment();
+#if (!withAuth)
+    o.Ssr.Cache.Duration = TimeSpan.FromMinutes(1);
+    o.Ssr.Cache.MaxEntries = 4096;
+    o.Ssr.Cache.AccountForOverhead = true;
+#endif
 #endif
 });
 #if (live == "sse")
 // Live props over Server-Sent Events, for one app instance. Several instances need a backplane (Inertia.Net README, "Live props").
-builder.Services.AddInertiaLive().AddSse();
+builder.Services.AddInertiaLive().AddSse(o => o.MaxStreamLifetime = TimeSpan.FromMinutes(15));
 #elseif (live == "signalr")
 // Live props over SignalR. Several instances need a backplane (Inertia.Net README, "Live props").
-builder.Services.AddInertiaLive().AddSignalR();
+builder.Services.AddInertiaLive().AddSignalR(o => o.MaxConnectionLifetime = TimeSpan.FromMinutes(15));
 #endif
 // Render the Error page for production navigation errors; Development keeps its diagnostics.
 #if (withPwa)
@@ -130,6 +152,7 @@ builder.Services.AddInertiaPwa(o =>
     o.EnableOffline();
 #endif
 #if (push)
+    o.ExpectedLimitPolicy = builder.Configuration["Push:ExpectedLimitPolicy"];
     o.Partition = http => http.User.FindFirstValue("installation-session");
     var push = builder.Configuration.GetSection("Push");
     if (push["PublicKey"] != null) o.EnablePushNotifications(p =>
@@ -141,7 +164,7 @@ builder.Services.AddInertiaPwa(o =>
 #endif
 });
 #endif
-builder.Services.AddInertiaErrorPages();
+builder.Services.AddInertiaErrorPages(o => o.IncludeSharedProps = false);
 builder.Services.AddInertiaDevTools(); // the Inertia DevTools browser extension, in Development only
 
 // Behind a proxy that terminates TLS, forward the client address and scheme (Inertia.Net README, "Deploying behind a proxy"):
@@ -160,8 +183,7 @@ if (!app.Environment.IsDevelopment())
 {
     app.UseHsts();
     app.UseHttpsRedirection();
-    // Baseline security headers, set as the response starts so error pages keep them. Add a Content-Security-Policy that fits the
-    // app (Inertia.Net README, "Content Security Policy").
+    // Set headers as the response starts so error pages keep them too.
     app.Use((context, next) =>
     {
         context.Response.OnStarting(static state =>
@@ -191,6 +213,22 @@ app.UseStaticFiles(new StaticFileOptions
         }
     },
 });
+if (reportCsp)
+{
+    app.Use((http, next) =>
+    {
+        var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+        http.Items["csp-nonce"] = nonce;
+        http.Response.OnStarting(() =>
+        {
+            if (http.Response.ContentType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
+                http.Response.Headers["Content-Security-Policy-Report-Only"] =
+                    $"script-src 'nonce-{nonce}' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+            return Task.CompletedTask;
+        });
+        return next(http);
+    });
+}
 #if (withPwa)
 app.MapInertiaPwa();
 app.UseWhen(c => !c.IsInertiaPwaRequest(), pages =>
@@ -223,12 +261,18 @@ app.MapInertiaLiveSse(); // the event stream at /inertia-live
 app.MapInertiaLiveHub(); // the hub at /inertia-live
 #endif
 
-app.MapInertia("/", HomePage.Component, new HomePage("Welcome to InertiaStarter, an Inertia.js app on ASP.NET Core.")).WithName("home");
+// All these pages receive the shared props, including the signed-in user when authentication is enabled.
+var pages = app.MapGroup("");
+#if (withAuth)
+pages.WithInertiaSensitive();
+#endif
+pages.MapInertia("/", HomePage.Component, new HomePage("Welcome to InertiaStarter, an Inertia.js app on ASP.NET Core.")).WithName("home");
 
 // A named endpoint gets a typed function in ClientApp/types/routes.ts: routes.todos.index() is { url: '/todos', method: 'get' }.
-app.MapGet("/todos", (TodoStore todos) => Render(new TodosPage(
+pages.MapGet("/todos", (TodoStore todos) => Render(new TodosPage(
+    readOnly,
 #if (liveProps)
-    Live(todos.All, AppEvents.TodosChanged), // reloaded in every open tab when another tab publishes TodosChanged
+    readOnly ? Prop(todos.All) : Live(todos.All, AppEvents.TodosChanged), // reloaded in every open tab when another tab publishes TodosChanged
 #else
     Prop(todos.All), // skip the list when the client requests only the deferred stats
 #endif
@@ -238,8 +282,12 @@ app.MapGet("/todos", (TodoStore todos) => Render(new TodosPage(
         return todos.Stats();
     })))).WithName("todos.index");
 
+// The demo list is public. Read-only deployments retain named routes and block handlers and live publishes.
+var mutations = pages.MapGroup("");
+if (readOnly) mutations.AddEndpointFilter(static (_, _) => ValueTask.FromResult<object?>(Results.StatusCode(403)));
+
 // Invalid input never reaches the handler: the client gets a redirect back with the errors.
-app.MapPost("/todos", IResult (HttpContext http, TodoStore todos, NewTodo input) =>
+mutations.MapPost("/todos", IResult (HttpContext http, TodoStore todos, NewTodo input) =>
 {
     if (!todos.TryAdd(input.Title!))
     {
@@ -254,7 +302,7 @@ app.MapPost("/todos", IResult (HttpContext http, TodoStore todos, NewTodo input)
 }).WithInertiaValidation().WithName("todos.store");
 #endif
 
-app.MapPatch("/todos/{id:int}/toggle", (TodoStore todos, int id) =>
+mutations.MapPatch("/todos/{id:int}/toggle", (TodoStore todos, int id) =>
 {
     todos.Toggle(id);
     return Back("/todos");
@@ -264,7 +312,7 @@ app.MapPatch("/todos/{id:int}/toggle", (TodoStore todos, int id) =>
 }).WithName("todos.toggle");
 #endif
 
-app.MapDelete("/todos/{id:int}", (TodoStore todos, int id) =>
+mutations.MapDelete("/todos/{id:int}", (TodoStore todos, int id) =>
 {
     todos.Remove(id);
     return Back("/todos").WithFlash("success", "Todo deleted");
@@ -276,10 +324,10 @@ app.MapDelete("/todos/{id:int}", (TodoStore todos, int id) =>
 
 #if (withAuth)
 // The cookie handler sends signed-out visitors here with ?ReturnUrl=/the/page; the form posts it back.
-app.MapGet("/login", (string? returnUrl, UserStore users) => Render(new LoginPage(returnUrl, users.DemoEnabled))).WithName("login");
+pages.MapGet("/login", (string? returnUrl, UserStore users) => Render(new LoginPage(returnUrl, users.DemoEnabled))).WithName("login");
 
 // WithInertiaPrecognition(): the form checks each field as you leave it, with the same validation as the submit.
-app.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input) =>
+pages.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input) =>
 {
     if (users.Find(input.Email!, input.Password!) is not { } user)
     {
@@ -299,7 +347,7 @@ app.MapPost("/login", async (HttpContext http, UserStore users, LoginInput input
     return Results.LocalRedirect(RedirectHttpResult.IsLocalUrl(input.ReturnUrl) ? input.ReturnUrl! : "/dashboard");
 }).WithInertiaPrecognition().RequireRateLimiting("login").WithName("login.store");
 
-app.MapPost("/logout", async (HttpContext http) =>
+pages.MapPost("/logout", async (HttpContext http) =>
 {
 #if (push)
     if (http.User.FindFirstValue("installation-session") is { } partition)
@@ -307,11 +355,25 @@ app.MapPost("/logout", async (HttpContext http) =>
 #endif
     await http.SignOutAsync();
     http.Inertia().ClearHistory();
+#if (liveProps)
+    // Disconnect all tabs for this user. Private channels must check current membership on reconnect.
+    if (http.User.FindFirstValue(ClaimTypes.NameIdentifier) is { } userId)
+    {
+        try
+        {
+            await http.RequestServices.GetRequiredService<IInertiaLive>().DisconnectAsync(userId);
+        }
+        catch (Exception)
+        {
+            app.Logger.LogWarning("Live disconnect failed after sign-out.");
+        }
+    }
+#endif
     return Results.Redirect("/");
 }).WithName("logout");
 
-app.MapGet("/dashboard", (HttpContext http) => Render(new DashboardPage(http.User.FindFirstValue(ClaimTypes.Name)!)).WithoutSsrCache())
-    .RequireAuthorization().WithInertiaHistoryEncryption().WithInertiaNoStore().WithName("dashboard");
+pages.MapGet("/dashboard", (HttpContext http) => Render(new DashboardPage(http.User.FindFirstValue(ClaimTypes.Name)!)))
+    .RequireAuthorization().WithName("dashboard");
 
 #endif
 app.Run();
@@ -330,6 +392,7 @@ namespace InertiaStarter
 
     /// <summary>The Todos/Index props. The attributes give both loaders result types in the generated TypeScript.</summary>
     public sealed record TodosPage(
+        bool ReadOnly,
         [property: InertiaPropType(typeof(List<Todo>))] InertiaProp Todos,
         [property: InertiaPropType(typeof(TodoStats))] InertiaProp Stats) : IInertiaPage
     {

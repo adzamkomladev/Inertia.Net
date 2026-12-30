@@ -16,12 +16,14 @@ const submit = () => form.submit(routes.todos.store(), { onSuccess: () => form.r
     <ul>
       <li v-for="todo in todos ?? []" :key="todo.id">
         <label :style="{ textDecoration: todo.done ? 'line-through' : undefined }">
-          <input type="checkbox" :checked="todo.done" @change="router.visit(routes.todos.toggle(todo.id))" /> {{ todo.title }}
+          <input :disabled="readOnly" type="checkbox" :checked="todo.done" @change="router.visit(routes.todos.toggle(todo.id))" />
+          {{ todo.title }}
         </label>
-        <button @click="router.visit(routes.todos.destroy(todo.id))">Delete</button>
+        <button :disabled="readOnly" @click="router.visit(routes.todos.destroy(todo.id))">Delete</button>
       </li>
     </ul>
-    <form @submit.prevent="submit">
+    <p v-if="readOnly">Read-only demo</p>
+    <form v-else @submit.prevent="submit">
       <input v-model="form.title" placeholder="What needs doing?" />
       <button type="submit" :disabled="form.processing">Add</button>
       <div v-if="form.errors.title" style="color: crimson">{{ form.errors.title }}</div>

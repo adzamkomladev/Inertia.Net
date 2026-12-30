@@ -19,6 +19,7 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
     private string? _rootView;
     private Dictionary<string, object?>? _viewData;
     private SsrMode? _ssrMode;
+    private static readonly SsrCaching NoRenderCache = new(TimeSpan.Zero, null);
     private SsrCaching? _ssrCache; // one reference, set only by WithSsrCache()
     private InertiaHead? _head;
     private bool? _preserveBigIntegers;
@@ -213,7 +214,8 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
         }
 
         response.StatusCode = _statusCode;
-        if (_statusCode == StatusCodes.Status200OK && pageWriter.Options.State.RememberPreviousUrl)
+        if (_statusCode == StatusCodes.Status200OK && pageWriter.Options.State.RememberPreviousUrl
+            && httpContext.Features.Get<InertiaFeature>()?.Sensitive != true)
         {
             PreviousUrlCookie.Store(httpContext, request, pageWriter.Options.State, component);
         }
@@ -241,7 +243,7 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
                 await writer.WriteAsync(body.Slice(offset, Math.Min(MaxWriteSlice, body.Length - offset)), httpContext.RequestAborted);
             }
 
-            metrics?.RecordPage(started == 0 ? 0 : Stopwatch.GetElapsedTime(started).TotalSeconds, page.WrittenMemory.Length, json: true, partial, pageWriter.Options.Mount);
+            metrics?.RecordPage(started == 0 ? 0 : Stopwatch.GetElapsedTime(started).TotalSeconds, page.WrittenMemory.Length, json: true, partial, pageWriter.Options.Mount, pageWriter.Options.PageSizeBudgetBytes);
             return;
         }
 
@@ -258,14 +260,14 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
             pageWriter.Options.RootElementId,
             ssrMode,
             CspNonce.Resolve(pageWriter.Options.CspNonce, httpContext),
-            _ssrCache));
+            httpContext.Features.Get<InertiaFeature>()?.Sensitive == true ? NoRenderCache : _ssrCache));
         if (devTools is not null)
         {
             // The extension reads the first page's entry id from this tag; after the document is fine for a script data block.
             await response.BodyWriter.WriteAsync(DevToolsRecorder.DiscoveryTag(devTools.Id, httpContext.Request.PathBase.ToUriComponent()), httpContext.RequestAborted);
         }
 
-        metrics?.RecordPage(started == 0 ? 0 : Stopwatch.GetElapsedTime(started).TotalSeconds, page.WrittenMemory.Length, json: false, partial, pageWriter.Options.Mount);
+        metrics?.RecordPage(started == 0 ? 0 : Stopwatch.GetElapsedTime(started).TotalSeconds, page.WrittenMemory.Length, json: false, partial, pageWriter.Options.Mount, pageWriter.Options.PageSizeBudgetBytes);
     }
 
     private static Task SetCacheControl((HttpContext Http, InertiaOptions Options) state)
@@ -277,7 +279,7 @@ public sealed class InertiaResult : IResult, IStatusCodeHttpResult, IContentType
     private static void SetCacheControl(HttpContext httpContext, InertiaOptions options)
     {
         var headers = httpContext.Response.Headers;
-        if (httpContext.GetEndpoint()?.Metadata.GetMetadata<InertiaNoStoreAttribute>() is not null)
+        if (InertiaSensitiveAttribute.NoStore(httpContext))
         {
             if (Microsoft.Net.Http.Headers.CacheControlHeaderValue.TryParse(headers.CacheControl.ToString(), out var policy))
             {

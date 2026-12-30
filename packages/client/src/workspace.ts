@@ -11,6 +11,10 @@ export type SavedRecord = {
 }
 export type WorkspaceOptions = {
   base: string; partition: string; view: string; writable?: boolean; maxAge?: number
+  /** Optional UTF-8 budget for serialized projection data, in addition to the 65536 character limit. */
+  maxSnapshotBytes?: number
+  /** UTF-8 budget for the complete draft command, at most 32768 bytes. */
+  maxDraftBytes?: number
   registration?: ServiceWorkerRegistration
   /** Share the built-in sync write limit with other views, tabs and workers for this login. */
   respectPartitionRetryAfter?: boolean
@@ -32,6 +36,10 @@ const segment = (name: string) => {
 export async function openWorkspace(options: WorkspaceOptions) {
   const { base, view, partition, registration, writable, maxAge = day } = options
   if (!partition || !Number.isFinite(maxAge) || maxAge <= 0) throw new Error('Expected partition and maximum age')
+  const { maxSnapshotBytes, maxDraftBytes = 32768 } = options
+  if ((maxSnapshotBytes !== undefined && (!Number.isSafeInteger(maxSnapshotBytes) || maxSnapshotBytes < 1))
+      || !Number.isSafeInteger(maxDraftBytes) || maxDraftBytes < 1 || maxDraftBytes > 32768)
+    throw new Error('Invalid workspace byte limit')
   const url = (key: string) => 'pwa/views/' + segment(view) + '/' + segment(key)
   const name = JSON.stringify(['inertia', scoped(base, ''), view, partition])
   const db = await database()
@@ -108,7 +116,9 @@ export async function openWorkspace(options: WorkspaceOptions) {
   }
 
   function projection(data: unknown): data is Fields {
-    return !!data && typeof data === 'object' && !Array.isArray(data) && JSON.stringify(data).length <= 65536
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return false
+    const json = JSON.stringify(data)
+    return json.length <= 65536 && (maxSnapshotBytes === undefined || new TextEncoder().encode(json).length <= maxSnapshotBytes)
   }
 
   async function revalidate(key: string, before?: SavedRecord) {
@@ -133,7 +143,7 @@ export async function openWorkspace(options: WorkspaceOptions) {
         (current.pending && !(revise && [409, 412, 422].includes(current.pending.status!))))
       throw new Error('Review pending work first')
     const body = JSON.stringify({ schema: 1, data: fields })
-    if (new TextEncoder().encode(body).length > 32768) throw new Error('Draft too large')
+    if (new TextEncoder().encode(body).length > maxDraftBytes) throw new Error('Draft too large')
     // Refreshing a snapshot must never silently rebase a draft onto a newer server revision.
     const draftTag = revise ? current.etag : current.draftTag ?? current.etag
     const pending = submit ? { id: crypto.randomUUID(), base: draftTag, created: Date.now(), attempts: 0, retry: 0 } : undefined

@@ -5,7 +5,7 @@ import { routes } from './types/routes'
 
 // page.props.appName, page.props.auth and page.flash are typed by types/inertia.d.ts.
 const page = usePage()
-const user = computed(() => page.props.auth.user)
+const user = computed(() => page.props.auth?.user)
 </script>
 
 <template>

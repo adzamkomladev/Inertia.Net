@@ -225,7 +225,8 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             if (DevToolsRecorder.Recording && http.Features.Get<DevToolsCapture>() is { } inspection)
                 inspection.RenderOutcome = cacheDuration <= TimeSpan.Zero ? "bypass" : "miss";
             var pending = cacheDuration <= TimeSpan.Zero
-                ? RenderOnServersAsync(mode, context.PageJson, endpoints, managed: devOrigin is null && _managed, http.RequestAborted)
+                ? RenderOnServersAsync(mode, context.PageJson, endpoints, managed: devOrigin is null && _managed, http.RequestAborted,
+                    sensitive: http.Features.Get<InertiaFeature>()?.Sensitive == true)
                 : RenderCachedAsync(mode, context, cacheDuration, settings?.StaleFor ?? _ssr.Cache.StaleFor, settings?.RenderBehind ?? _ssr.Cache.RenderBehind);
             return http.Features.Get<IOutputCacheFeature>()?.Context.AllowCacheStorage == true
                 ? CheckOutputAsync(http, pending) : pending;
@@ -403,7 +404,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     }
 
     // Selects a server, fails over once on a refused connection, and reports the outcome by the page's SSR mode.
-    private async ValueTask<SsrRender?> RenderOnServersAsync(SsrMode mode, ReadOnlyMemory<byte> pageJson, SsrEndpoint[] endpoints, bool managed, CancellationToken aborted, TimeSpan? timeout = null)
+    private async ValueTask<SsrRender?> RenderOnServersAsync(SsrMode mode, ReadOnlyMemory<byte> pageJson, SsrEndpoint[] endpoints, bool managed, CancellationToken aborted, TimeSpan? timeout = null, bool sensitive = false)
     {
         using var activity = InertiaDiagnostics.ActivitySource.StartActivity("inertia.ssr");
         var started = Stopwatch.GetTimestamp();
@@ -421,7 +422,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             {
                 if (previous is { } last)
                 {
-                    return Complete(mode, activity, started, last, pageJson); // no other server can take the render
+                    return Complete(mode, activity, started, last, pageJson, sensitive); // no other server can take the render
                 }
 
                 Complete(activity, started, null, notReady ? SsrFailure.NotReady : SsrFailure.CircuitOpen);
@@ -432,7 +433,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
             if (previous is { } earlier)
             {
-                LogAttempt(earlier); // failing over to another server
+                LogAttempt(earlier, sensitive); // failing over to another server
             }
 
             activity?.SetTag("inertia.ssr.endpoint", endpoint.Name);
@@ -451,7 +452,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
                 continue;
             }
 
-            return Complete(mode, activity, started, attempt, pageJson);
+            return Complete(mode, activity, started, attempt, pageJson, sensitive);
         }
     }
 
@@ -546,10 +547,10 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         }
     }
 
-    private SsrRender? Complete(SsrMode mode, Activity? activity, long started, Attempt attempt, ReadOnlyMemory<byte> pageJson)
+    private SsrRender? Complete(SsrMode mode, Activity? activity, long started, Attempt attempt, ReadOnlyMemory<byte> pageJson, bool sensitive)
     {
         Complete(activity, started, null, attempt.Failure);
-        if (_ssr.OnRenderFailed is { } notify)
+        if (!sensitive && _ssr.OnRenderFailed is { } notify)
         {
             try
             {
@@ -577,7 +578,8 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
             return Skip(mode, SsrFailure.Overloaded, attempt.Message);
         }
 
-        LogAttempt(attempt);
+        LogAttempt(attempt, sensitive);
+        if (sensitive) return Fail(mode, attempt.Failure, attempt.Failure.Name(), null, null);
         return Fail(mode, attempt.Failure, attempt.Type, attempt.Hint, attempt.Inner);
     }
 
@@ -1245,9 +1247,9 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
     private static string PublicFailureMessage(SsrFailure failure) => $"Inertia SSR failed ({failure.Name()}). See application logs for details.";
 
-    private void LogAttempt(Attempt attempt)
+    private void LogAttempt(Attempt attempt, bool sensitive)
     {
-        if (_ssr.ReduceLogDetails) LogFailure(_logger, null, "render", "(omitted)", null, null, null);
+        if (sensitive || _ssr.ReduceLogDetails) LogFailure(_logger, null, "render", "(omitted)", null, null, null);
         else LogFailure(_logger, attempt.Inner, LogText(attempt.Type)!, LogText(attempt.Message)!, LogText(attempt.Hint),
             LogText(attempt.Details?.BrowserApi?.ToString()), LogText(attempt.Details?.SourceLocation?.ToString()));
     }

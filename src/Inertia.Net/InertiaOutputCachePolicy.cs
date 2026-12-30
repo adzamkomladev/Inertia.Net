@@ -178,7 +178,7 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
     public ValueTask CacheRequestAsync(OutputCacheContext context, CancellationToken cancellation)
     {
         var writer = InertiaMountServices.PageWriter(context.HttpContext);
-        if (context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<InertiaNoStoreAttribute>() is not null)
+        if (InertiaSensitiveAttribute.NoStore(context.HttpContext))
         {
             context.AllowCacheLookup = context.AllowCacheStorage = false;
             writer?.Metrics.RecordOutputCacheBypass("lookup", "no-store", writer.Options.Mount);
@@ -287,7 +287,7 @@ internal sealed class InertiaOutputCachePolicy : IOutputCachePolicy
         var unkeyedEncoding = !negotiated && headers.ContainsKey(HeaderNames.ContentEncoding)
             && http.Features.Get<IHttpsCompressionFeature>() is null;
         // Authentication can run after the lookup when UseOutputCache() comes first: check again before storing.
-        var reason = http.GetEndpoint()?.Metadata.GetMetadata<InertiaNoStoreAttribute>() is not null ? "no-store"
+        var reason = InertiaSensitiveAttribute.NoStore(http) ? "no-store"
             : IsAuthenticated(http) ? "authenticated"
             : feature is { HasState: true } ? "response-state"
             : encrypted ? "history-encryption"

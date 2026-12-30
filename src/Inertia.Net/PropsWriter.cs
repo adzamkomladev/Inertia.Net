@@ -162,6 +162,7 @@ internal sealed partial class PropsWriter
     /// <summary>Drops everything the last render held (request headers, metadata, loaders), so a pooled instance retains no request data.</summary>
     public void Clear()
     {
+        Sensitive = false;
         _request = default;
         _onlyIndexed = false;
         _onlyTopMask = 0;
@@ -342,6 +343,7 @@ internal sealed partial class PropsWriter
         {
             if (value is InertiaProp prop)
             {
+                if (Sensitive) prop = ForSensitivePage(prop);
                 SawParallel |= prop.IsParallel;
                 if (prop.IsParallel || (prop.Caching is not null && !_localStore))
                 {
@@ -853,6 +855,7 @@ internal sealed partial class PropsWriter
             _cancellationToken.ThrowIfCancellationRequested();
             ThrowIfPlanFailed();
             var p = prop as InertiaProp;
+            if (Sensitive && p is not null) p = ForSensitivePage(p);
             SawParallel |= p is { IsParallel: true };
             var inclusion = Decide(p, prop, declaredType, parentWasResolved);
             if (inclusion == Inclusion.Filtered)
@@ -900,7 +903,7 @@ internal sealed partial class PropsWriter
                 // A loader returned a prop: unwrap it once so it takes part in exclusion and metadata.
                 if (value is InertiaProp inner)
                 {
-                    p = inner;
+                    p = Sensitive ? ForSensitivePage(inner) : inner;
                     _capture?.RecordProp(Path, p, _request);
                     if (p.LiveSpec is not null)
                     {
@@ -1282,7 +1285,7 @@ internal sealed partial class PropsWriter
         }
         else
         {
-            var (_, source) = await ResolveAsync(lazy.Source);
+            var (_, source) = await ResolveAsync(sourceProp);
             await WriteObjectAsync(lazy.Apply(source), parentWasResolved);
         }
     }
@@ -1471,7 +1474,8 @@ internal sealed partial class PropsWriter
     {
         Skip(null, "rescued");
         var path = new string(Path);
-        LogRescued(_owner.Logger, exception, path);
+        if (Sensitive) LogSensitiveRescue(_owner.Logger);
+        else LogRescued(_owner.Logger, exception, path);
         ((_uncommon ??= new()).Rescued ??= []).Add(path);
         _owner.Metrics.RecordRescued();
         return (false, null);
@@ -1485,6 +1489,9 @@ internal sealed partial class PropsWriter
             throw new OperationCanceledException("A parallel prop loader failed.");
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "A sensitive Inertia prop failed to resolve and was rescued.")]
+    private static partial void LogSensitiveRescue(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Inertia prop '{Path}' failed to resolve and was rescued.")]
     private static partial void LogRescued(ILogger logger, Exception exception, string path);

@@ -92,13 +92,15 @@ internal sealed partial class RedisInertiaCacheStore : ICacheCoordinationValidat
             var rows = (RedisResult[])(await Database.ScriptEvaluateAsync(RefreshRender, [_ssrFence, name], [Guid.NewGuid().ToString("N")]))!;
             var epoch = (string)rows[0]!;
             if (rows.Length == 1) return (null, new(key, epoch, null, 0));
-            var entry = DecodeMemory(key.Kind, (byte[])rows[2]!);
+            var stored = (byte[])rows[2]!;
+            var entry = OverBudget(key.Kind, stored) ? null : DecodeMemory(key.Kind, stored);
             return (entry, new(key, epoch, (string)rows[1]!, entry is { } bytes ? InertiaCacheObservation.Deadline(bytes.Span) : 0));
         }
         if (!_mgetDenied && SharesSlots && await MultiGetAsync([_ssrFence, name]) is { } values)
         {
             if (values[1].IsNull)
                 return (null, values[0].IsNull ? null : new(key, (string)values[0]!, null, 0));
+            if (OverBudget(key.Kind, ((ReadOnlyMemory<byte>)values[1]).Span)) return (null, null);
             var entry = DecodeMemory(key.Kind, values[1]);
             if (entry is null) DropUnreadable(key, (byte[])values[1]!);
             return (entry, null);
@@ -137,7 +139,7 @@ internal sealed partial class RedisInertiaCacheStore : ICacheCoordinationValidat
         if (TryReadDeadline((byte[])result[2]!, out var deadline)) return new(key, epoch, version, deadline);
         // The header did not fit in the prefix: read the whole value, but only trust a deadline of the observed version.
         var full = (byte[]?)await Database.ScriptEvaluateAsync(ObservedValue, [Name(key)], [version]);
-        return new(key, epoch, version, InertiaCacheObservation.Deadline(Decode(full)));
+        return new(key, epoch, version, OverBudget(key.Kind, full) ? 0 : InertiaCacheObservation.Deadline(Decode(full)));
     }
 
     private const string ObservedValue = """

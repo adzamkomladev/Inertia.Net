@@ -437,8 +437,9 @@ internal static class PerfCacheProbe
         foreach (var (label, tagged, payload, ssr) in new[] { ("prop untagged 64B", false, 64, false), ("prop tagged(2) 64B", true, 64, false), ("prop untagged 1KiB", false, 1024, false), ("ssr 1KiB", false, 1024, true) })
         {
             var options = Options.Create(new InertiaOptions());
-            var memory = new MemoryCache(new MemoryCacheOptions());
-            var store = new MemoryInertiaCacheStore(memory, options, TimeProvider.System);
+            if (ssr) options.Value.Ssr.Cache.MaxBytes = 160 * 1024 * 1024;
+            using var memory = new MemoryCache(new MemoryCacheOptions());
+            using var store = new MemoryInertiaCacheStore(memory, options, TimeProvider.System);
             const int n = 100_000;
             var keys = Enumerable.Range(0, n).Select(i => ssr ? "2." + Convert.ToHexString(SHA256.HashData(BitConverter.GetBytes(i))) : "key:" + i).ToArray();
             var values = Enumerable.Range(0, n).Select(_ => new byte[18 + payload]).ToArray();
@@ -449,7 +450,12 @@ internal static class PerfCacheProbe
                 await store.SetAsync(new InertiaCacheKey(ssr ? InertiaCacheEntryKind.Ssr : InertiaCacheEntryKind.Prop, keys[i]), values[i], new InertiaCacheEntryOptions(TimeSpan.FromHours(1), tags), default);
             GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
             var after = GC.GetTotalMemory(true);
-            Console.WriteLine($"memory {label}: {(after - before) / (double)n:F0} B retained per entry beyond key string and value array ({18 + payload} B value)");
+            var resident = 0;
+            var kind = ssr ? InertiaCacheEntryKind.Ssr : InertiaCacheEntryKind.Prop;
+            foreach (var key in keys)
+                if (await store.GetAsync(new InertiaCacheKey(kind, key), default) is not null) resident++;
+            if (resident != n) throw new InvalidOperationException($"Only {resident}/{n} entries retained for {label}.");
+            Console.WriteLine($"memory {label} ({resident} resident): {(after - before) / (double)n:F0} B retained per entry beyond key string and value array ({18 + payload} B value)");
             GC.KeepAlive(keys); GC.KeepAlive(values); GC.KeepAlive(store);
         }
 
@@ -472,7 +478,7 @@ internal static class PerfCacheProbe
             await Task.Delay(200);
             var present = 0;
             for (var i = 0; i < 200; i++) if (await store.GetAsync(new InertiaCacheKey(InertiaCacheEntryKind.Ssr, "p" + i), default) is not null) present++;
-            Console.WriteLine($"maxbytes 4MiB/64KiB entries (fits 63): 2000 writes, {refused} refused right after write; {present}/200 present after; {ms:F1} ms total");
+            Console.WriteLine($"maxbytes 4MiB/64KiB entries: 2000 writes, {refused} refused right after write; {present}/200 present after; {ms:F1} ms total");
         }
     }
 }

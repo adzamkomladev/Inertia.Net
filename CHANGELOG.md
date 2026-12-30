@@ -7,6 +7,19 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.15.5] - 2026-12-30
+
+### Added
+
+- `WithInertiaSensitive()` and `[InertiaSensitive]` enforce encrypted history, no-store and cache bypass, and suppress DevTools and renderer failure details. SSR still runs when enabled. Apply authorization separately. Inertia.Net.Testing adds `NoStore()`, `AssertDisconnectRequested` and `AssertOfflineReceipt`.
+- `INERTIA009` reports incompatible output-cache conventions. New options include DevTools `MetadataOnly`, report-only `PageSizeBudgetBytes`, Redis `MaxPropReadBytes` and `MaxSsrReadBytes`, and workspace `maxSnapshotBytes` and `maxDraftBytes`.
+
+### Changed
+
+- Short prepends to held lists avoid allocating a row index. Cache benchmarks validate decoded values and resident counts.
+- Starters support `Demo__ReadOnly=true` to disable writes to the shared todo list and `Security__ReportOnlyCsp=true` to report CSP violations outside Development.
+- New starters restrict diagnostics, budget caches and reconnect live clients after 15 minutes. Auth starters skip global render caching and disconnect live users on logout. Compare existing handlers with fresh starter code, purge previous private entries, upgrade NuGet and client packages together and rebuild workers with a new revision.
+
 ## [1.15.4] - 2026-12-28
 
 ### Added

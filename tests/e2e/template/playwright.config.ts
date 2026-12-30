@@ -24,7 +24,7 @@ export default defineConfig({
     },
     {
       command: `dotnet run --project "${dir}" -c Release --no-build --no-launch-profile --urls ${productionURL}`,
-      env: { ASPNETCORE_ENVIRONMENT: 'Production' },
+      env: { ASPNETCORE_ENVIRONMENT: 'Production', Demo__ReadOnly: 'true', Security__ReportOnlyCsp: 'true' },
       url: productionURL,
       reuseExistingServer: false,
       timeout: 120_000,
