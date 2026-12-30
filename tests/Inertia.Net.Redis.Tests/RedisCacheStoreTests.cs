@@ -45,6 +45,38 @@ public sealed class RedisCacheStoreTests
 
     private static InertiaCacheEntryOptions Entry(TimeSpan? ttl = null, params string[] tags) => new(ttl ?? TimeSpan.FromMinutes(1), tags);
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    public async Task Read_budgets_are_applied_before_decoding_without_deleting_shared_entries(int? compression)
+    {
+        await using var writer = App(configure: o => o.CompressionThreshold = compression);
+        await using var reader = App(configure: o =>
+        {
+            o.MaxPropReadBytes = 256;
+            o.MaxSsrReadBytes = 512;
+        });
+        var store = Assert.IsType<RedisInertiaCacheStore>(Store(reader));
+        var prop = Key("large");
+        var small = Key("allowed");
+        var render = new InertiaCacheKey(InertiaCacheEntryKind.Ssr, "html");
+        await Store(writer).SetAsync(prop, new byte[512], Entry(), Ct);
+        await Store(writer).SetAsync(small, new byte[256], Entry(), Ct);
+        await Store(writer).SetAsync(render, new byte[512], Entry(), Ct);
+        Assert.Null(await store.GetAsync(prop, Ct));
+        var batch = await store.GetManyAsync([prop, small], Ct);
+        Assert.Null(batch[0]);
+        Assert.Equal(256, batch[1]?.Length);
+        var limited = await store.ReadLimitedAsync([prop, small], [1024, 128], Ct);
+        Assert.All(limited.Values, value => Assert.Null(value));
+        Assert.Equal(512, (await store.ReadRenderAsync(render, false, Ct)).Entry?.Length);
+        await Store(writer).SetAsync(render, new byte[513], Entry(), Ct);
+        Assert.Null((await store.ReadRenderAsync(render, false, Ct)).Entry);
+        Assert.Null((await store.ReadRenderAsync(render, true, Ct)).Entry);
+        Assert.Equal(513, (await Store(writer).GetAsync(render, Ct))?.Length);
+        Assert.Equal(512, (await Store(writer).GetAsync(prop, Ct))?.Length);
+    }
+
     [Fact]
     public async Task Recipe_limits_leave_larger_entries_available_to_other_readers()
     {

@@ -9,6 +9,7 @@ public sealed class LiveRecorder : IInertiaLiveBroadcaster
 {
     private readonly Lock _gate = new();
     private readonly List<LiveMessage> _messages = [];
+    private readonly HashSet<string> _disconnects = new(StringComparer.Ordinal);
 
     /// <summary>Every message published so far, in order.</summary>
     public IReadOnlyList<LiveMessage> Messages
@@ -27,10 +28,33 @@ public sealed class LiveRecorder : IInertiaLiveBroadcaster
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>Forgets the recorded messages.</summary>
+    /// <summary>Records a user disconnect request without contacting a transport.</summary>
+    public ValueTask DisconnectAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(userId);
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate) _disconnects.Add(userId);
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>Asserts that the app requested a disconnect for this user since the last <see cref="Clear"/>.</summary>
+    public void AssertDisconnectRequested(string userId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(userId);
+        lock (_gate)
+        {
+            if (!_disconnects.Contains(userId)) throw new InertiaAssertionException("No disconnect was requested for the expected user.");
+        }
+    }
+
+    /// <summary>Forgets the recorded messages and disconnect requests.</summary>
     public void Clear()
     {
-        lock (_gate) _messages.Clear();
+        lock (_gate)
+        {
+            _messages.Clear();
+            _disconnects.Clear();
+        }
     }
 
     /// <summary>

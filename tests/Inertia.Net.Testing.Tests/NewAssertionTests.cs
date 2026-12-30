@@ -6,6 +6,19 @@ namespace Inertia.Net.Testing.Tests;
 public class NewAssertionTests
 {
     [Fact]
+    public async Task No_store_requires_the_directive_in_addition_to_history_encryption()
+    {
+        const string json = """{"component":"A","url":"/","props":{},"encryptHistory":true}""";
+        var ct = TestContext.Current.CancellationToken;
+        using var first = ParsingTests.JsonResponse(json);
+        await Assert.ThrowsAsync<InertiaAssertionException>(() => first.AssertInertiaAsync(p => p.NoStore(), ct));
+        using var second = ParsingTests.JsonResponse(json);
+        second.Headers.Add("Cache-Control", "private, no-store");
+        var page = await second.AssertInertiaAsync(p => p.NoStore().EncryptsHistory(), ct);
+        Assert.True(page.NoStore);
+    }
+
+    [Fact]
     public async Task Moving_data_to_deferred_groups_cannot_hide_a_total_payload_regression()
     {
         const string initial = """{"component":"A","url":"/","props":{"shared":"é"},"deferredProps":{"one":["a"],"two":["b"]}}""";
@@ -151,6 +164,37 @@ public class NewAssertionTests
         var head = new HttpResponseMessage(HttpStatusCode.Found) { RequestMessage = new HttpRequestMessage(HttpMethod.Head, "http://localhost/a") };
         head.Headers.Location = new Uri("/b", UriKind.Relative);
         await Assert.ThrowsAsync<InertiaAssertionException>(() => head.FollowRedirectAsync(client, cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.NoContent)]
+    public void Offline_receipts_require_one_matching_operation_and_no_storage(HttpStatusCode status)
+    {
+        using var response = new HttpResponseMessage(status);
+        var operation = Guid.NewGuid();
+        response.Headers.Add("X-Operation-Id", operation.ToString());
+        Assert.Throws<InertiaAssertionException>(() => response.AssertOfflineReceipt(operation));
+        response.Headers.Add("Cache-Control", "no-store");
+        Assert.Same(response, response.AssertOfflineReceipt(operation));
+        Assert.Throws<InertiaAssertionException>(() => response.AssertOfflineReceipt(Guid.NewGuid()));
+        response.StatusCode = HttpStatusCode.Conflict;
+        Assert.Throws<InertiaAssertionException>(() => response.AssertOfflineReceipt(operation));
+        response.StatusCode = status;
+        response.Headers.Add("X-Operation-Id", operation.ToString());
+        Assert.Throws<InertiaAssertionException>(() => response.AssertOfflineReceipt(operation));
+    }
+
+    [Fact]
+    public async Task Live_disconnect_assertions_are_user_specific()
+    {
+        var recorder = new LiveRecorder();
+        IInertiaLiveBroadcaster broadcaster = recorder;
+        await broadcaster.DisconnectAsync("a:42", TestContext.Current.CancellationToken);
+        recorder.AssertDisconnectRequested("a:42");
+        Assert.Throws<InertiaAssertionException>(() => recorder.AssertDisconnectRequested("b:42"));
+        recorder.Clear();
+        Assert.Throws<InertiaAssertionException>(() => recorder.AssertDisconnectRequested("a:42"));
     }
 
     [Fact]

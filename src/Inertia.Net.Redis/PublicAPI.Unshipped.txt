@@ -17,3 +17,7 @@ Inertia.Net.InertiaRedisCacheOptions.MaxSsrEntries.get -> int?
 Inertia.Net.InertiaRedisCacheOptions.MaxSsrEntries.set -> void
 Inertia.Net.InertiaRedisCacheOptions.IndexKindTags.get -> bool
 Inertia.Net.InertiaRedisCacheOptions.IndexKindTags.set -> void
+Inertia.Net.InertiaRedisCacheOptions.MaxPropReadBytes.get -> int?
+Inertia.Net.InertiaRedisCacheOptions.MaxPropReadBytes.set -> void
+Inertia.Net.InertiaRedisCacheOptions.MaxSsrReadBytes.get -> int?
+Inertia.Net.InertiaRedisCacheOptions.MaxSsrReadBytes.set -> void

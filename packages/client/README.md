@@ -54,6 +54,8 @@ Supply your own UI callbacks. Handle failed promises, stale revisions and missin
 
 ## Upgrade saved work and push
 
+Set `maxSnapshotBytes` to bound the UTF-8 size of the serialized projection and `maxDraftBytes` to lower the default 32,768-byte draft command limit. Configure the page and worker consistently. The existing snapshot limit of 65,536 JavaScript string units still applies. These checks run after parsing a response. Rejected edits preserve the previous record. Expiry hides old snapshots and preserves drafts. Before logout, offer export or explicit discard, retire the login on the server and call `purge()` on every workspace for that partition. Notify other tabs to clear their views.
+
 Install matching server and client versions. On first open, each workspace moves its records to separate keys in one IndexedDB transaction. Older tabs must reload. Export important drafts before updating, and keep the new reader available if you roll back the server. A conditional refresh keeps the draft and its original write precondition.
 
 Overlapping `reconcile()` calls for the same login, installation and VAPID key share one check. Unchanged credentials need one GET. A changed subscription needs an atomic refresh store. Handle `rotate` by offering explicit re-enrollment. Keep notification permission prompts behind a user gesture.

@@ -252,6 +252,25 @@ test('only scoped sync refusals suspend other writes for this login', async ({ p
   ])
 })
 
+test('workspace byte limits preserve the prior snapshot and draft on rejection', async ({ page }) => {
+  await loadWorkspace(page)
+  const result = await page.evaluate(async () => {
+    const module = '/client/workspace.js'
+    const { openWorkspace } = await import(module)
+    const work = await openWorkspace({ base: '/', partition: 'limits', view: 'notes', writable: true,
+      maxSnapshotBytes: 16, maxDraftBytes: 40 })
+    let text = 'ok'
+    window.fetch = async () => Response.json({ text }, { headers: { ETag: '"1"' } })
+    const saved = await work.saveDraft(await work.refresh('one'), { text: 'draft' })
+    text = '界界界界'
+    const results = await Promise.allSettled([work.refresh('one'), work.enqueue(saved, { text })])
+    const current = await work.get('one')
+    work.close()
+    return [results.map(result => result.status), current.data.text, current.draft.text, current.revision === saved.revision]
+  })
+  expect(result).toEqual([['rejected', 'rejected'], 'ok', 'draft', true])
+})
+
 test('sync snapshots save one request only for a valid acknowledged projection', async ({ page }) => {
   await loadWorkspace(page)
   const result = await page.evaluate(async () => {

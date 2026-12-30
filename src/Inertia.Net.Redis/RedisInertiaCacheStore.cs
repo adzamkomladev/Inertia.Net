@@ -36,6 +36,14 @@ public sealed class InertiaRedisCacheOptions
     /// </summary>
     public int? CompressionThreshold { get; set; } = 1024;
 
+    /// <summary>Maximum decoded bytes per prop read, including the cache envelope. Larger entries are misses.
+    /// Null leaves the existing format limit in force. Does not limit writes or network traffic.</summary>
+    public int? MaxPropReadBytes { get; set; }
+
+    /// <summary>Maximum decoded bytes per SSR read, including the cache envelope. Larger entries are misses.
+    /// Null leaves the existing format limit in force. Does not limit writes or network traffic.</summary>
+    public int? MaxSsrReadBytes { get; set; }
+
     /// <summary>
     /// The most SSR renders kept at once. The render key includes the page URL with its query string, so without a cap any visitor can
     /// add entries until Redis runs out of memory. Past the cap, the renders closest to expiring are removed. Default 10,000; null for no cap.
@@ -260,7 +268,7 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
         cancellationToken.ThrowIfCancellationRequested();
         // A lease: the reply is read into a pooled buffer and copied once, into the exact array the caller keeps.
         using var lease = await Database.StringGetLeaseAsync(Name(key));
-        if (lease is null) return null;
+        if (lease is null || OverBudget(key.Kind, lease.Span)) return null;
         var value = Decode(lease.Span);
         _metrics?.Transfer(key.Kind, "redis", lease.Span.Length, value?.Length ?? 0);
         if (value is not null) return value;
@@ -299,12 +307,16 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
     public ValueTask<FencedPropRead> ReadLimitedAsync(InertiaCacheKey[] keys, int[] limits, CancellationToken token) =>
         ReadManyAsync(keys, true, token, limits);
 
-    private static bool Exceeds(RedisValue item, int limit)
+    // A wide reader can still use an entry rejected by a narrower one during a rolling deployment.
+    private bool OverBudget(InertiaCacheEntryKind kind, ReadOnlySpan<byte> stored, int? recipe = null)
     {
-        if (item.IsNull) return false;
-        var stored = ((ReadOnlyMemory<byte>)item).Span;
-        return stored.Length != 0 && (stored[0] == Raw ? stored.Length - 1 > limit :
+        var configured = kind == InertiaCacheEntryKind.Ssr ? _options.MaxSsrReadBytes : _options.MaxPropReadBytes;
+        if (configured is null && recipe is null) return false;
+        var limit = Math.Min(configured ?? int.MaxValue, recipe ?? int.MaxValue);
+        var exceeds = stored.Length != 0 && (stored[0] == Raw ? stored.Length - 1 > limit :
             stored[0] == Brotli && stored.Length >= 5 && BinaryPrimitives.ReadInt32LittleEndian(stored[1..]) > limit);
+        if (exceeds) _metrics?.OverBudget(kind, "redis", stored.Length);
+        return exceeds;
     }
 
     private async ValueTask<FencedPropRead> ReadManyAsync(InertiaCacheKey[] keys, bool fenced, CancellationToken cancellationToken, int[]? limits = null)
@@ -324,7 +336,7 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
                 {
                     var item = stored[i + offset];
                     // This key may be valid for another reader. Never drop it for a recipe-specific limit.
-                    if (limits is not null && Exceeds(item, limits[i])) continue;
+                    if (!item.IsNull && OverBudget(keys[i].Kind, ((ReadOnlyMemory<byte>)item).Span, limits?[i])) continue;
                     if (DecodeMemory(keys[i].Kind, item) is { } value) values[i] = value;
                     else if (!item.IsNull) DropUnreadable(keys[i], (byte[])item!);
                 }
@@ -351,7 +363,7 @@ internal sealed partial class RedisInertiaCacheStore : IInertiaCoordinatedCacheS
             try
             {
                 var stored = await reads[i];
-                if (limits is not null && Exceeds(stored, limits[i]))
+                if (!stored.IsNull && OverBudget(keys[i].Kind, ((ReadOnlyMemory<byte>)stored).Span, limits?[i]))
                 {
                     succeeded++;
                     continue;

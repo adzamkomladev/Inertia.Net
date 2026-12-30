@@ -2,6 +2,8 @@
 
 A Redis store for [Inertia.Net](https://inertia-dotnet.temtem.dev/)'s cache: cached props (`.Cache(...)`) and SSR renders are
 shared by every app instance, and `IInertiaCache.RemoveByTagAsync` removes them everywhere while the tag indexes are intact.
+The optional positive read limits include the cache envelope. The smaller of the configured prop limit and a recipe limit wins. Raw and compressed values are checked before copying or expanding the payload. Over-budget entries count in `inertia.cache.read.over_budget` and remain available to other readers. Limits apply after network transfer. Configure write sizes and the local tier separately.
+
 Use a properly sized Redis instance with the `noeviction` policy when tag invalidation must be reliable. Redis eviction can discard a tag index while its cached value survives until expiration.
 
 ```sh
@@ -12,6 +14,8 @@ dotnet add package Inertia.Net.Redis --version 1.15.4
 builder.Services.AddInertia();
 builder.Services.AddInertiaRedisCache(o =>
 {
+    o.MaxPropReadBytes = 512 * 1024;
+    o.MaxSsrReadBytes = 2 * 1024 * 1024;
     o.Configuration = "localhost:6379"; // or leave it unset to use a registered IConnectionMultiplexer
     o.KeyPrefix = "myapp:v1:";          // apps (and cache versions) sharing a server need different prefixes
 });
@@ -62,6 +66,8 @@ Redis pub/sub. It is independent of the cache store:
 ```csharp
 builder.Services.AddInertiaLive().AddSse().AddRedisBackplane(o =>
 {
+    o.MaxPropReadBytes = 512 * 1024;
+    o.MaxSsrReadBytes = 2 * 1024 * 1024;
     o.Configuration = "localhost:6379"; // or leave it unset to use a registered IConnectionMultiplexer
     o.Prefix = "myapp:";                // apps sharing a server need different prefixes
     // o.UseShardedPubSub = true; o.ShardCount = 16;  // Redis 7+ cluster: SPUBLISH/SSUBSCRIBE over 16 channels

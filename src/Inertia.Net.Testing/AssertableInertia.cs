@@ -259,6 +259,13 @@ public sealed class AssertableInertia : AssertableJsonBase<AssertableInertia>
         return this;
     }
 
+    /// <summary>Asserts the HTTP response forbids storage via <c>Cache-Control: no-store</c>.</summary>
+    public AssertableInertia NoStore()
+    {
+        if (!_page.NoStore) Fail("Expected Cache-Control to contain no-store.");
+        return this;
+    }
+
     /// <summary>Asserts the page's <c>encryptHistory</c> flag.</summary>
     public AssertableInertia EncryptsHistory(bool expected = true)
     {
