@@ -4,7 +4,7 @@
   import { routes } from './types/routes'
 
   let { children }: { children: Snippet } = $props()
-  const user = $derived(page.props.auth.user)
+  const user = $derived(page.props.auth?.user)
 </script>
 
 <!-- page.props.appName, page.props.auth and page.flash are typed by types/inertia.d.ts. -->

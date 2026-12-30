@@ -27,8 +27,12 @@ start it first (the app then leaves it alone) or remove `o.Vite.StartDevServer =
 your row to write `wwwroot/build`, then publish with `dotnet publish -c Release`.
 
 Outside Development the app adds HSTS, redirects to HTTPS and sends `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`
-headers. Add a Content-Security-Policy that fits your app. Behind a reverse proxy that terminates TLS, uncomment the forwarded
+headers. Set `Security__ReportOnlyCsp=true` to try a report-only Content Security Policy with a fresh script nonce per response.
+Review violations in the browser console and adjust the policy before enforcing it. Configure a reporting endpoint separately to collect reports.
+Behind a reverse proxy that terminates TLS, uncomment the forwarded
 headers block in `Program.cs` and list your proxy.
+
+**The todo list is public demo data shared by every visitor**, including when sign-in is enabled. Set `Demo__ReadOnly=true` to disable changes on the server and in the UI. Before storing private data, scope reads and writes to the signed-in user and authorize access.
 
 Open `/todos` and inspect the network requests. The first response includes the list. A partial reload fetches the deferred `stats` without running the list loader again. In `Program.cs`, `InertiaPropType` on `TodosPage` tells the TypeScript generator what each loader returns.
 
@@ -42,7 +46,7 @@ The build script type-checks before it bundles. Three more scripts check the cli
 <!--#if (withAuth) -->
 ## Sign-in
 
-The demo ID belongs to one Development account. Use a unique, stable user ID in your application and authorize each resource. The dashboard encrypts browser history. The logout handler signs out and clears the Inertia history key. See the [security guides](https://inertia-dotnet.temtem.dev/docs/authentication).
+The demo ID belongs to one Development account. Use a unique, stable user ID in your application and authorize each resource. The page group sharing the user identity uses `WithInertiaSensitive()` to force encrypted history and bypass caching and diagnostics. Apply it to additional routes with private props. Revoke server access before disconnecting live users. The logout handler signs out and clears the Inertia history key. See the [security guides](https://inertia-dotnet.temtem.dev/docs/authentication).
 
 In Development you can sign in with `demo@example.com` and the password `password`. In any other environment (Production,
 Staging) the demo account is switched off and the login page hides the hint: replace `UserStore` in `Program.cs` with ASP.NET Core
@@ -55,7 +59,7 @@ Identity or your user database before you publish.
 The first visit to a page is rendered on the server. In Development, Vite renders it while `dotnet watch` runs. The `build`
 script also writes `ssr/ssr.js`, a Node server. In other environments the app starts it with restricted environment inheritance (`o.Ssr.UseNodeProcess(n => n.InheritEnvironment = false)`), restarts it
 if it exits and stops it with the app, so Node.js and the production `node_modules` must be installed where the app runs. A failed
-render falls back to the client, and identical pages share a render for a minute (`o.Ssr.Cache.Duration`). To run the server
+render falls back to the client. Set `Ssr__NodeExecutable` to the absolute path of Node in production to enable strict validation. To run the server
 yourself, start the `ssr` script and replace `o.Ssr.UseNodeProcess()` with `o.Ssr.Mode = SsrMode.Preferred`.
 
 <!--#elseif (embeddedSsr) -->
@@ -72,8 +76,7 @@ The `build` script uses the `embedded-ssr` mode in `vite.config.ts` to write `ss
 Publishing copies the bundle. `ClientApp/embedded-runtime.ts` supplies the shared renderer entry point and revives BigInt props
 when the page opts in.
 
-In Development, Vite renders through `ClientApp/ssr` while `dotnet watch` runs. A failed render falls back to the client and
-identical pages share a render for a minute.
+In Development, Vite renders through `ClientApp/ssr` while `dotnet watch` runs. A failed render falls back to the client.
 
 To debug the embedded engine directly, stop Vite's dev server and turn off `o.Vite.StartDevServer`. Build the initial bundle
 with `npx vite build --mode embedded-ssr`, then run the same command with `--watch` in a separate terminal. Set
@@ -139,6 +142,6 @@ The worker build writes wwwroot/sw.js separately from the Vite manifest. Run npm
 Open the app online first. Disconnect and reload the home or Todos URL to see the public fallback. No personal data is saved by this starter. Follow the [offline guide](https://inertia-dotnet.temtem.dev/docs/pwa) for editable snapshots and safe retries.
 <!--#endif -->
 <!--#if (push) -->
-Set Push__Subject, Push__PublicKey and Push__PrivateKey in the host environment or secret store. Keep private keys out of the browser and SSR process. Sign in, open /pwa/alerts.html and choose Enable alerts. Preserve devices.db and the Data Protection key ring. Each login lasts up to eight hours and allows ten devices. Sign-out retires that login. Expired bindings are rejected and cleaned up on the next login. The built-in sender and endpoints share spending limits through devices.db. Workers on the same host must use the same persistent file. For multiple machines, replace AddInertiaPwaSqliteLimits with the [PostgreSQL or Redis registration](https://inertia-dotnet.temtem.dev/docs/pwa#share-limits-across-workers) in every process and use a shared device registry. Add an authorized background job and enforce account and queue limits in the host.
+Pin `Push__ExpectedLimitPolicy` to the approved `IPwaBudgetMonitor.PolicyId` and verify all workers share the same database. Set Push__Subject, Push__PublicKey and Push__PrivateKey in the host environment or secret store. Keep private keys out of the browser and SSR process. Sign in, open /pwa/alerts.html and choose Enable alerts. Preserve devices.db and the Data Protection key ring. Each login lasts up to eight hours and allows ten devices. Sign-out retires that login. Expired bindings are rejected and cleaned up on the next login. The built-in sender and endpoints share spending limits through devices.db. Workers on the same host must use the same persistent file. For multiple machines, replace AddInertiaPwaSqliteLimits with the [PostgreSQL or Redis registration](https://inertia-dotnet.temtem.dev/docs/pwa#share-limits-across-workers) in every process and use a shared device registry. Add an authorized background job and enforce account and queue limits in the host.
 <!--#endif -->
 <!--#endif -->

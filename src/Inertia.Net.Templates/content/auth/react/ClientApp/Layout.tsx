@@ -5,7 +5,7 @@ import { routes } from './types/routes'
 export default function Layout({ children }: { children: ReactNode }) {
   // props.appName, props.auth and flash are typed by types/inertia.d.ts.
   const { props, flash } = usePage()
-  const user = props.auth.user
+  const user = props.auth?.user
   return (
     <div style={{ fontFamily: 'system-ui, sans-serif', maxWidth: 640, margin: '0 auto', padding: 16 }}>
       <header>
