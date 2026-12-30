@@ -1,11 +1,11 @@
 # Inertia.Net.Templates
 
-`dotnet new` templates for ASP.NET Core apps with [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.4 and [Inertia.js](https://inertiajs.com) 3.12.0. The starter references NuGet packages at `1.15.4` and requests `^3.12.0` for the chosen client adapter.
+`dotnet new` templates for ASP.NET Core apps with [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.5 and [Inertia.js](https://inertiajs.com) 3.12.0. The starter references NuGet packages at `1.15.5` and requests `^3.12.0` for the chosen client adapter.
 
 Add `--pwa=install` for install metadata or `--pwa offline` for a public fallback and service worker. The equals sign protects the install value from the SDK command parser. Add `--push` independently for cookie sign-in, a SQLite device store and an alerts screen. Configure Push settings before enrollment. The updated starter stores spending limits in the same persistent SQLite file as the device registry. Choose PostgreSQL or Redis for multiple machines. These opt-ins use Inertia.Net.Pwa and ship their client sources with the template. [Read the guide](https://inertia-dotnet.temtem.dev/docs/pwa).
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.4
+dotnet new install Inertia.Net.Templates@1.15.5
 dotnet new inertia -n MyApp                       # React (default)
 cd MyApp
 npm install

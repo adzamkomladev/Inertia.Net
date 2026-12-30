@@ -1,6 +1,6 @@
 {
   "name": "@inertia-dotnet/client",
-  "version": "1.15.4",
+  "version": "1.15.5",
   "description": "Optional Inertia.Net client, live transports, offline and Web Push helpers",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/adzamkomladev/Inertia.Net.git", "directory": "packages/client" },

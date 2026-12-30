@@ -3,7 +3,7 @@
 Add installation, offline views and Web Push to an ASP.NET Core app on .NET 10 or 11. The companion is optional. Its only package dependency is Lib.Net.Http.WebPush. No sender runs until you configure push.
 
 ```sh
-dotnet add package Inertia.Net.Pwa --version 1.15.4
+dotnet add package Inertia.Net.Pwa --version 1.15.5
 ```
 
 ## Installable app

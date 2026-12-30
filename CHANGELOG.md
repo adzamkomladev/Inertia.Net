@@ -7,6 +7,8 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.15.5] - 2026-12-30
+
 ### Added
 
 - `WithInertiaSensitive()` and `[InertiaSensitive]` enforce encrypted history, no-store and cache bypass, and suppress DevTools and renderer failure details. SSR still runs when enabled. Apply authorization separately. Inertia.Net.Testing adds `NoStore()`, `AssertDisconnectRequested` and `AssertOfflineReceipt`.
