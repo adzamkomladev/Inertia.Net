@@ -21,7 +21,17 @@ internal sealed class LimitBatch(long milliseconds, string?[] values)
 
 internal sealed record WriteWindow(int Used, DateTimeOffset Reset);
 
-internal abstract class SharedLimits(string scope, string provider) : IPushDailyBudget
+/// <summary>Checks store visibility between trusted workers without spending a write or delivery permit.</summary>
+public interface IPwaLimitStoreProbe
+{
+    /// <summary>Replace this scope's single probe marker. Share the returned ID with other workers within ten minutes.</summary>
+    ValueTask<Guid> MarkAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Check the current, unexpired marker. A store failure propagates to the caller.</summary>
+    ValueTask<bool> MatchesAsync(Guid marker, CancellationToken cancellationToken = default);
+}
+
+internal abstract class SharedLimits(string scope, string provider) : IPushDailyBudget, IPwaLimitStoreProbe
 {
     // One Redis Cluster slot per application. Keep raw partitions out of keys and payloads.
     private readonly string _prefix = "inertia:pwa:{" + Hash(scope) + "}:v1:";
@@ -35,10 +45,24 @@ internal abstract class SharedLimits(string scope, string provider) : IPushDaily
         if (services.Any(s => s.ServiceType == typeof(IPushDailyBudget) && !s.IsKeyedService))
             throw new InvalidOperationException("Configure only one shared PWA limit store or IPushDailyBudget.");
         services.AddSingleton(create);
+        services.AddSingleton<IPwaLimitStoreProbe>(sp => sp.GetRequiredService<SharedLimits>());
         return services.AddSingleton<IPushDailyBudget>(sp => sp.GetRequiredService<SharedLimits>());
     }
 
     protected abstract ValueTask<T> UpdateAsync<T>(string[] keys, Func<LimitBatch, T> decide, CancellationToken token);
+
+    public ValueTask<Guid> MarkAsync(CancellationToken cancellationToken = default) =>
+        MarkAsync(_prefix + "probe", Guid.NewGuid(), cancellationToken);
+
+    protected virtual ValueTask<Guid> MarkAsync(string key, Guid marker, CancellationToken cancellationToken) =>
+        UpdateAsync([key], batch =>
+        {
+            batch.Set(0, marker.ToString("N"), batch.Now.AddMinutes(10));
+            return marker;
+        }, cancellationToken);
+
+    public ValueTask<bool> MatchesAsync(Guid marker, CancellationToken cancellationToken = default) =>
+        UpdateAsync([_prefix + "probe"], batch => batch.Values[0] == marker.ToString("N"), cancellationToken);
 
     internal ValueTask<PushBudgetSnapshot> SnapshotAsync(int limit, CancellationToken token) =>
         UpdateAsync<PushBudgetSnapshot>([_prefix + "day"], batch => new(

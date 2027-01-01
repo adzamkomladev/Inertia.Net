@@ -18,6 +18,40 @@ namespace Inertia.Net.IntegrationTests;
 
 public sealed class PwaTests
 {
+    [Theory]
+    [InlineData(1024, null)]
+    [InlineData(1025, null)]
+    [InlineData(2048, 24)]
+    [InlineData(32767, null)]
+    [InlineData(32768, 32768)]
+    [InlineData(32769, 0)]
+    [InlineData(32769, null)]
+    public async Task Body_reader_bounds_fragmented_input_and_owns_the_result(int bytes, int? declared)
+    {
+        var request = new DefaultHttpContext().Request;
+        var text = new string('x', bytes - 2);
+        request.Body = new Fragments(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(text)));
+        request.ContentLength = declared;
+        var body = await InertiaPwaExtensions.BodyAsync(request, Token);
+        Assert.Equal(bytes > 32768 ? null : text, body?.GetString());
+        Assert.Equal(bytes, request.Body.Position);
+    }
+
+    private sealed class Fragments(byte[] data) : MemoryStream(data)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            base.ReadAsync(buffer[..Math.Min(233, buffer.Length)], cancellationToken);
+    }
+
+    [Fact]
+    public async Task Body_reader_preserves_cancellation_and_json_errors()
+    {
+        var request = new DefaultHttpContext().Request;
+        request.Body = new MemoryStream(new byte[4096]);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => InertiaPwaExtensions.BodyAsync(request, new CancellationToken(true)));
+        await Assert.ThrowsAsync<JsonException>(() => InertiaPwaExtensions.BodyAsync(request, Token));
+    }
+
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     private static WebApplication Host(Action<InertiaPwaOptions> setup, Store? store = null, Action<IServiceCollection>? limits = null)
@@ -637,6 +671,13 @@ public sealed class PwaTests
         await using var a = PushHost(store, new Provider(201), p => p.MaxAttemptsPerDay = 2, limits: backend.Register);
         await using var b = PushHost(store, new Provider(201), p => { p.MaxAttemptsPerDay = 2; p.MaxQueuedSends = 0; }, limits: backend.Register);
         await using var c = PushHost(store, new Provider(201), p => p.MaxAttemptsPerDay = 3, limits: backend.Register);
+        var writer = a.GetRequiredService<IPwaLimitStoreProbe>();
+        var reader = b.GetRequiredService<IPwaLimitStoreProbe>();
+        var mark = await writer.MarkAsync(Token);
+        Assert.True(await reader.MatchesAsync(mark, Token));
+        var replacement = await reader.MarkAsync(Token);
+        Assert.False(await writer.MatchesAsync(mark, Token));
+        Assert.True(await writer.MatchesAsync(replacement, Token));
         var monitor = b.GetRequiredService<IPwaBudgetMonitor>();
         Assert.Equal(a.GetRequiredService<IPwaBudgetMonitor>().PolicyId, monitor.PolicyId);
         Assert.NotEqual(c.GetRequiredService<IPwaBudgetMonitor>().PolicyId, monitor.PolicyId);
@@ -652,6 +693,18 @@ public sealed class PwaTests
         Assert.True(await budget.TryReserveAsync(today, 2, Token));
         Assert.False(await budget.TryReserveAsync(today, 2, Token));
         Assert.Equal(2, (await monitor.ReadAsync(Token))!.Used);
+    }
+
+    [Fact]
+    public async Task Equal_policies_do_not_imply_the_same_physical_limit_store()
+    {
+        await using var a = await BudgetBackend.CreateAsync("sqlite");
+        await using var b = await BudgetBackend.CreateAsync("sqlite");
+        await using var one = PushHost(new Store(), new Provider(201), limits: a.RegisterDefault);
+        await using var two = PushHost(new Store(), new Provider(201), limits: b.RegisterDefault);
+        Assert.Equal(one.GetRequiredService<IPwaBudgetMonitor>().PolicyId, two.GetRequiredService<IPwaBudgetMonitor>().PolicyId);
+        var mark = await one.GetRequiredService<IPwaLimitStoreProbe>().MarkAsync(Token);
+        Assert.False(await two.GetRequiredService<IPwaLimitStoreProbe>().MatchesAsync(mark, Token));
     }
 
     [Fact]
@@ -719,6 +772,9 @@ public sealed class PwaTests
             // Establish the socket before racing senders, outside the synchronous DI factory.
             return new(kind, await ConnectionMultiplexer.ConnectAsync(url));
         }
+
+        internal void RegisterDefault(IServiceCollection services) =>
+            services.AddInertiaPwaSqliteLimits(_ => new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_path};Pooling=False"));
 
         internal void Register(IServiceCollection services)
         {

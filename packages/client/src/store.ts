@@ -8,16 +8,19 @@ export async function database() {
   })
   db.onversionchange = () => db.close()
 
-  function transaction<T>(key: IDBValidKey, write: boolean, action: (value: unknown, store: IDBObjectStore) => T): Promise<T> {
+  function transaction<T>(key: IDBValidKey, write: boolean, action: (value: unknown, store: IDBObjectStore, prior: unknown) => T,
+    readFirst?: IDBValidKey): Promise<T> {
     return new Promise((resolve, reject) => {
       const tx = db.transaction('work', write ? 'readwrite' : 'readonly')
       const store = tx.objectStore('work')
+      // IndexedDB delivers requests in order. Queue both before yielding to avoid an extra round trip.
+      const prior = readFirst === undefined ? undefined : store.get(readFirst)
       const request = store.get(key)
       let result: T
       tx.oncomplete = () => resolve(result)
       tx.onabort = () => reject(tx.error ?? new Error('Storage unavailable'))
       request.onsuccess = () => {
-        try { result = action(request.result, store) }
+        try { result = action(request.result, store, prior?.result) }
         catch (error) { reject(error); tx.abort() }
       }
     })
