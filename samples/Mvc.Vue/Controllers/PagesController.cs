@@ -9,7 +9,7 @@ public sealed class PagesController : Controller
     [HttpGet("/users", Name = "users.index")]
     public IResult Users() => Render("Users/Index", new InertiaProps
     {
-        ["users"] = Pagination.Paginate(AppState.Users, PageRequest.From(Request.Query, defaultPerPage: 5, maxPerPage: 5)),
+        ["users"] = Pagination.Paginate(AppState.Users, PageRequest.From(HttpContext, defaultPerPage: 5, maxPerPage: 5)),
         ["stats"] = Defer(async ct =>
         {
             await Task.Delay(300, ct);
@@ -53,7 +53,7 @@ public sealed class PagesController : Controller
     public IResult Feed() => Render("Feed/Index", new InertiaProps
     {
         ["posts"] = Scroll(() => Pagination.Paginate(AppState.Posts,
-            PageRequest.From(Request.Query, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
+            PageRequest.From(HttpContext, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
     });
 
     [HttpGet("/feed/cursor", Name = "feed.cursor")]
