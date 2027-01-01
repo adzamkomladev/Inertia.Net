@@ -124,13 +124,15 @@ public sealed class LiveUserTests
         var (hubA, closedA) = await ConnectHubAsync(a, () => "alice");
         var (hubTab, closedTab) = await ConnectHubAsync(a, () => "alice");
         await using var tab = hubTab;
-        await hubTab.InvokeAsync<bool>("Subscribe", "public", "stats", Ct);
         var (hubB, closedB) = await ConnectHubAsync(b, () => "alice");
         var (hubBob, _) = await ConnectHubAsync(b, () => "bob");
         await using var _1 = hubA;
         await using var _2 = hubB;
         await using var _3 = hubBob;
-        await hubB.InvokeAsync<bool>("Subscribe", "public", "stats", Ct); // connected on the server too
+        // StartAsync can finish before the server registers the hub. A disconnect during
+        // registration deliberately closes any pending sign-in, even for the other user.
+        foreach (var connection in new[] { hubA, hubTab, hubB, hubBob })
+            Assert.True(await SubscribeAsync(connection, LiveChannel.Public("ready")));
 
         if (backplaneDown) backplane.PublishFailure = new IOException("down");
         var live = a.Services.GetRequiredService<IInertiaLive>();
