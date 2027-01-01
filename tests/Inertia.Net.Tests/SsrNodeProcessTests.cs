@@ -110,17 +110,15 @@ public sealed class SsrNodeProcessTests
     // The first of `count` consecutive free loopback ports.
     private static int FreePorts(int count)
     {
-        for (var attempt = 0; ; attempt++)
+        // A port-zero bind can hand the next port to a parallel Kestrel test before Node starts.
+        // Keep the two runtime suites in separate ranges below the runners' ephemeral ports.
+        var start = Environment.Version.Major == 10 ? 16_000 : 22_000;
+        for (var attempt = 0; attempt < 20; attempt++)
         {
-            using var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-            if (port + count - 1 <= IPEndPoint.MaxPort && Enumerable.Range(port + 1, count - 1).All(IsFree) || attempt == 20)
-            {
-                return port;
-            }
+            var port = Random.Shared.Next(start, start + 6_000 - count + 1);
+            if (Enumerable.Range(port, count).All(IsFree)) return port;
         }
+        throw new InvalidOperationException($"Could not find {count} consecutive free loopback ports for the Node fixture.");
 
         static bool IsFree(int port)
         {
