@@ -14,7 +14,8 @@ async function checkNavigation(nav) {
   assert.deepEqual(await pwa.getByRole('link').evaluateAll(links => links.map(link => link.pathname)), [
     '/docs/pwa', '/docs/pwa-offline', '/docs/pwa-push', '/docs/pwa-limits', '/docs/pwa-production',
   ])
-  const left = await nav.locator('a').evaluateAll(links => links.map(link => link.getBoundingClientRect().left))
+  // Measure layout before transforms. WebKit can advance the drawer animation between rectangle reads.
+  const left = await nav.locator('a').evaluateAll(links => links.map(link => link.offsetLeft))
   assert.equal(new Set(left).size, 1, 'All sidebar links should have the same indentation')
 }
 
