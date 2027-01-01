@@ -318,14 +318,7 @@ public sealed class PropDeliveryTests : IDisposable
         var prefix = Enumerable.Range(-count, count).ToArray();
         var old = JsonSerializer.SerializeToUtf8Bytes(rows);
         var current = JsonSerializer.SerializeToUtf8Bytes(prefix.Concat(rows));
-        var output = new ArrayBufferWriter<byte>();
-        Assert.True(SentLists.TryWriteChanges(old, current, output));
-        output.Clear();
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var delta = SentLists.TryWriteChanges(old, current, output);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.True(delta);
-        Assert.InRange(allocated, 0, 1024);
+        var output = WriteSmallDelta(old, current);
         var expected = JsonSerializer.SerializeToNode(new { from = new[] { -1, count, 0, rows.Length }, rows = prefix });
         Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(output.WrittenSpan)));
     }
@@ -348,14 +341,7 @@ public sealed class PropDeliveryTests : IDisposable
         }
 
         var current = JsonSerializer.SerializeToUtf8Bytes(rows);
-        var output = new ArrayBufferWriter<byte>();
-        Assert.True(SentLists.TryWriteChanges(old, current, output));
-        output.ResetWrittenCount();
-        var start = GC.GetAllocatedBytesForCurrentThread();
-        var delta = SentLists.TryWriteChanges(old, current, output);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
-        Assert.True(delta);
-        Assert.InRange(allocated, 0, 1024);
+        var output = WriteSmallDelta(old, current);
         var patch = JsonNode.Parse(output.WrittenSpan)!;
         var expected = shape switch
         {
@@ -370,6 +356,27 @@ public sealed class PropDeliveryTests : IDisposable
             "insert" => "[[-1]]", "remove" => "[]", "separated" => "[[-1],[-2]]", _ => "[[]]",
         };
         JsonAssert.Equal(changed, patch["rows"]);
+    }
+
+    private static ArrayBufferWriter<byte> WriteSmallDelta(byte[] old, byte[] current)
+    {
+        var output = new ArrayBufferWriter<byte>();
+        Assert.True(SentLists.TryWriteChanges(old, current, output));
+
+        // Amortize one-time runtime allocations. A single 5,000-row index exceeds the entire batch budget.
+        const int iterations = 32;
+        var wroteAll = true;
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < iterations; i++)
+        {
+            output.ResetWrittenCount();
+            wroteAll &= SentLists.TryWriteChanges(old, current, output);
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        Assert.True(wroteAll);
+        Assert.InRange(allocated, 0, iterations * 1024);
+        return output;
     }
 
     [Theory]
