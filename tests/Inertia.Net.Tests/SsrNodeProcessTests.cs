@@ -15,6 +15,17 @@ namespace Inertia.Net.Tests;
 /// <summary>Runs a tiny JS SSR server fixture under real Node (skipped when <c>node</c> is not on PATH).</summary>
 public sealed class SsrNodeProcessTests
 {
+    [Theory]
+    [InlineData(9999, true)]
+    [InlineData(10000, true)]
+    [InlineData(10001, false)]
+    public void Readiness_uses_the_current_generation_timestamp_even_when_the_final_poll_is_late(int elapsed, bool expected)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var readyAt = started + Stopwatch.Frequency * elapsed / 1000;
+        Assert.Equal(expected, SsrNodeProcess.ReadyByDeadline(started, readyAt, TimeSpan.FromSeconds(10)));
+    }
+
     // Mirrors the v3 server routes; listens on INERTIA_SSR_PORT like an entry that reads it.
     private const string Fixture = """
         import http from 'node:http'
