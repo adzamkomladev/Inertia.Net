@@ -1,0 +1,35 @@
+---
+title: Content Security Policy
+description: Test the starter policy in report mode, check the script nonce on two visits and enable enforcement.
+section: Security
+order: 5
+---
+
+A Content Security Policy (CSP) tells the browser which scripts a document trusts. The starter can report violations while you test a deployment, then block violations once the app is ready.
+
+## Choose a mode
+
+Set `Security__CspMode` on a staging instance outside Development. The starter leaves CSP off during Development so Vite can serve the app.
+
+| Mode | HTML response |
+|---|---|
+| `off` (default) | The starter adds no CSP header. |
+| `report` | `Content-Security-Policy-Report-Only` lets the page run and reports violations. |
+| `enforce` | `Content-Security-Policy` tells the browser to enforce the policy. |
+
+The old `Security__ReportOnlyCsp=true` setting selects `report` when the mode is absent. Remove the old setting entirely before specifying a mode. Configuring both, even with the old flag set to `false`, stops startup.
+
+## Check the policy before enforcement
+
+1. Set `Security__CspMode=report`. Open a page with a full browser navigation. Check the document response for the report-only header and `Cache-Control: no-store`.
+2. Compare the nonce in `script-src` with the `nonce` property on the page’s script elements. Reload the document and check that the new response uses a different value. An Inertia visit that returns JSON keeps the current document.
+3. Exercise sign-in, redirects, validation, lazy imports and any pages that use server rendering. Check the browser console. The starter allows nonce-bearing scripts and scripts they load with `strict-dynamic`. It restricts form submissions to the same origin and disables plugins, base URLs and framing.
+4. Review any external form destinations or custom scripts your app needs. Switch to `enforce` and repeat the same visits. Return to `report` if a required flow breaks.
+
+To collect reports, set `Security__CspReportUrl` to an HTTPS endpoint without credentials, a query or a fragment. Limit request size, rate and retention at the collector. Strip sensitive URL fields before recording a report.
+
+## Add the policy to an existing app
+
+Updating a NuGet package leaves your existing `Program.cs` in place. Compare it with a new starter using the same options. Copy the configuration checks, `DocumentNonce` function, `o.CspNonce` assignment and response middleware together from the [starter source](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/Inertia.Net.Templates/content/common/Program.cs).
+
+If another middleware already sets CSP, pass its per-request nonce to [`o.CspNonce`](/docs/configuration). The adapter adds that value to the tags it writes. Your middleware supplies the header. Check any script tags that you write yourself, including those in a custom root view. Keep HTML containing a nonce out of shared [output caches](/docs/deploying#output-caching).

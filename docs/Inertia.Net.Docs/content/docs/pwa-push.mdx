@@ -1,0 +1,75 @@
+---
+title: Web Push
+description: Enroll devices, deliver visible notifications and refresh the inbox after reconnecting.
+section: PWA
+order: 3
+---
+
+Use the [push starter or an existing service worker](/docs/pwa#build-a-single-worker). The following example uses a login partition and a worker registered under `/field/`.
+
+## Send Web Push
+
+Store stable base64url VAPID credentials in server configuration under `Push:PublicKey`, `Push:PrivateKey` and `Push:Subject`. The subject is a mailto or HTTPS contact. Keep private keys out of browser configuration, SSR environment variables, telemetry and source control. Configure the sender inside `AddInertiaPwa`.
+
+```csharp
+o.EnablePushNotifications(push =>
+{
+    push.Subject = builder.Configuration["Push:Subject"];
+    push.PublicKey = builder.Configuration["Push:PublicKey"];
+    push.PrivateKey = builder.Configuration["Push:PrivateKey"];
+    push.KeyId = "2026-12";
+});
+```
+
+Set the partition resolver and register a durable `IPushSubscriptionStore`. The [SQLite example](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/Inertia.Net.Templates/content/push/DeviceStore.cs) protects credentials with ASP.NET Core Data Protection. Persist the key ring. Bind each installation and endpoint to one owner atomically. Use a fresh registration ID on changes. Enforce per-account quotas, request rate limits and authorization. Revoke devices during logout and expiry.
+
+```ts
+import { registerPwa, offline } from '@inertia-dotnet/client/pwa'
+import { createPush, pushPermission } from '@inertia-dotnet/client/push'
+
+const { registration, base } = await registerPwa({ base: '/field/' })
+const info = await offline.session(base)
+if (info.publicKey && info.keyId && pushPermission() !== 'unsupported') {
+  const alerts = createPush({ registration, partition: info.partition, publicKey: info.publicKey, keyId: info.keyId })
+  enable.onclick = () => alerts.enable().then(renderStatus).catch(showError)
+  disable.onclick = () => alerts.disable().then(renderStatus).catch(showError)
+  await alerts.reconcile()
+}
+```
+
+Call enable only on a user gesture. Offer an inbox when permission is denied. Use `preference(false)` to mute and `disable(true)` to revoke the partition. Reconcile on foreground return. After rotating credentials, keep old keys available for existing jobs and ask the user to enroll again. The supplied sender uses one active key per configuration.
+
+Commit the inbox event and one delivery job per eligible installation together. Resolve an authorized audience on the server, check quiet hours, deduplicate by event and registration, and recheck authorization immediately before dispatch. Resolve the scoped `IInboxPushSender` in a job scope. Call `SendAsync(binding, eventId, unread, expires, cancellationToken)` once per attempt. It sends a versioned inbox alert and checks the current binding. Notification text and click destinations come from the worker. Reauthorize the inbox on open.
+
+## Subscription endpoints
+
+Send the partition on each request. Get a fresh antiforgery token from `GET pwa/session` for writes.
+
+| Endpoint under the mount | Contract |
+|---|---|
+| GET or PUT `pwa/subscriptions/{installation}` | Check the binding or save endpoint, keys, preference and key ID. The server resolves ownership |
+| PUT `pwa/subscriptions/{installation}/refresh` | Send `If-Match` with the current registration ETag to replace credentials and preserve preferences |
+| DELETE `pwa/subscriptions/{installation}` | Require the matching X-Registration-Id to retire this version |
+| DELETE pwa/subscriptions | Revoke every installation belonging to the current partition |
+
+## Refresh a subscription safely
+
+Concurrent checks for the same installation, login and key in one page share a request. The server returns a credential fingerprint and the registration ETag on the authorized GET. Unchanged subscriptions need no session request or PUT. For rotated credentials the client sends a conditional PUT to `/pwa/subscriptions/{installation}/refresh`.
+
+Implement `IPushSubscriptionRefreshStore` on your registered store. In one transaction check the login, owner and expected registration, preserve the current enabled setting and replace only the credentials. Never insert a missing binding. Return null for a stale registration so the endpoint returns 412 and the client rereads the preference. A store implementing only `IPushSubscriptionStore` can still enroll, mute and revoke. On a credential mismatch the client returns `rotate` for explicit re-enrollment. Update copied starter stores as well as package references.
+
+The sender accepts HTTPS endpoints on fcm.googleapis.com, updates.push.services.mozilla.com and web.push.apple.com over port 443. Other services need a reviewed provider policy. Constrain network egress too. A 201 means provider acceptance. A 404 or 410 revokes the matching version. Respect 429 Retry-After, retry transient failures within the original expiry, and investigate 400, 401, 403 and 413 before sending again. Observe attempts through the Inertia.Net.Pwa meter. Keep application-level opt-in, errors and click counters separate from confirmed reads.
+
+## Keep the inbox current
+
+```ts
+import { onInbox } from '@inertia-dotnet/client/push'
+
+// Inside the mounted inbox, using the framework router.
+const stop = onInbox(() => router.reload({ only: ['inbox'] }))
+// Call stop() on disposal.
+```
+
+Use the refreshed unread count to call `badge.set(count)`. Clear the badge on read or logout. Treat a worker message as a refresh hint. A live or push event may arrive first. Deduplicate application toasts by your persisted event ID. The worker uses one notification tag and ignores click URLs in the payload. It focuses only an exact inbox match or opens a separate window. The standard sender uses classic worker notifications. Test any declarative notification format separately on a supported device before switching formats.
+
+Before adding delivery workers, [set the spending limits](/docs/pwa-limits) and [store registrations and jobs durably](/docs/pwa-production#store-receipts-and-devices-with-ef-core).

@@ -154,6 +154,56 @@
       "order": 4,
       "headings": [
         {
+          "id": "choose-packages-by-feature",
+          "text": "Choose packages by feature",
+          "depth": 2
+        },
+        {
+          "id": "install-from-the-command-line",
+          "text": "Install from the command line",
+          "depth": 2
+        },
+        {
+          "id": "requirements",
+          "text": "Requirements",
+          "depth": 2
+        },
+        {
+          "id": "net-10-and-net-11",
+          "text": ".NET 10 and .NET 11",
+          "depth": 2
+        },
+        {
+          "id": "moving-an-app-to-net-11",
+          "text": "Moving an app to .NET 11",
+          "depth": 3
+        },
+        {
+          "id": "whats-new-on-net-11",
+          "text": "What's new on .NET 11",
+          "depth": 3
+        },
+        {
+          "id": "start-from-the-template",
+          "text": "Start from the template",
+          "depth": 2
+        },
+        {
+          "id": "add-a-page",
+          "text": "Add a page",
+          "depth": 3
+        },
+        {
+          "id": "namespace-and-global-usings",
+          "text": "Namespace and global usings",
+          "depth": 2
+        },
+        {
+          "id": "next-steps",
+          "text": "Next steps",
+          "depth": 2
+        },
+        {
           "id": "upgrading-to-1157",
           "text": "Upgrading to 1.15.7",
           "depth": 2
@@ -207,56 +257,6 @@
           "id": "if-upgrading-from-before-1141",
           "text": "If upgrading from before 1.14.1",
           "depth": 3
-        },
-        {
-          "id": "choose-packages-by-feature",
-          "text": "Choose packages by feature",
-          "depth": 2
-        },
-        {
-          "id": "install-from-the-command-line",
-          "text": "Install from the command line",
-          "depth": 2
-        },
-        {
-          "id": "requirements",
-          "text": "Requirements",
-          "depth": 2
-        },
-        {
-          "id": "net-10-and-net-11",
-          "text": ".NET 10 and .NET 11",
-          "depth": 2
-        },
-        {
-          "id": "moving-an-app-to-net-11",
-          "text": "Moving an app to .NET 11",
-          "depth": 3
-        },
-        {
-          "id": "whats-new-on-net-11",
-          "text": "What's new on .NET 11",
-          "depth": 3
-        },
-        {
-          "id": "start-from-the-template",
-          "text": "Start from the template",
-          "depth": 2
-        },
-        {
-          "id": "add-a-page",
-          "text": "Add a page",
-          "depth": 3
-        },
-        {
-          "id": "namespace-and-global-usings",
-          "text": "Namespace and global usings",
-          "depth": 2
-        },
-        {
-          "id": "next-steps",
-          "text": "Next steps",
-          "depth": 2
         }
       ]
     },
@@ -316,7 +316,7 @@
       "title": "Quick start",
       "description": "Add Inertia.Net to an ASP.NET Core app, create the root template and render your first page.",
       "section": "Get started",
-      "order": 5,
+      "order": 6,
       "headings": [
         {
           "id": "1-register-the-services",
@@ -351,7 +351,7 @@
       "title": "AI agents",
       "description": "Give coding agents the context and conventions they need to build Inertia.Net pages correctly.",
       "section": "Get started",
-      "order": 6,
+      "order": 7,
       "headings": [
         {
           "id": "choose-the-right-reference",
@@ -386,7 +386,7 @@
       "title": "Learn from Kitchen Sink",
       "description": "Explore the official Inertia.js v3 demo, then use the same ideas in ASP.NET Core.",
       "section": "Get started",
-      "order": 7,
+      "order": 8,
       "headings": [
         {
           "id": "pick-one-flow-to-learn",
@@ -411,8 +411,38 @@
       "title": "Feature guide",
       "description": "Find the right Inertia.Net feature for a page, a form, a slow query, a live dashboard or a public site.",
       "section": "Get started",
-      "order": 8,
+      "order": 9,
       "headings": [
+        {
+          "id": "choose-how-a-page-gets-its-data",
+          "text": "Choose how a page gets its data",
+          "depth": 2
+        },
+        {
+          "id": "handle-a-visit-or-a-form",
+          "text": "Handle a visit or a form",
+          "depth": 2
+        },
+        {
+          "id": "choose-where-rendering-runs",
+          "text": "Choose where rendering runs",
+          "depth": 2
+        },
+        {
+          "id": "install-the-app-and-work-offline",
+          "text": "Install the app and work offline",
+          "depth": 2
+        },
+        {
+          "id": "build-test-and-deploy",
+          "text": "Build, test and deploy",
+          "depth": 2
+        },
+        {
+          "id": "secure-your-app",
+          "text": "Secure your app",
+          "depth": 2
+        },
         {
           "id": "whats-new-in-inertianet-1157",
           "text": "What's new in Inertia.Net 1.15.7",
@@ -466,31 +496,6 @@
         {
           "id": "what-changed-in-inertiajs-311",
           "text": "What changed in Inertia.js 3.11?",
-          "depth": 2
-        },
-        {
-          "id": "choose-how-a-page-gets-its-data",
-          "text": "Choose how a page gets its data",
-          "depth": 2
-        },
-        {
-          "id": "handle-a-visit-or-a-form",
-          "text": "Handle a visit or a form",
-          "depth": 2
-        },
-        {
-          "id": "choose-where-rendering-runs",
-          "text": "Choose where rendering runs",
-          "depth": 2
-        },
-        {
-          "id": "build-test-and-deploy",
-          "text": "Build, test and deploy",
-          "depth": 2
-        },
-        {
-          "id": "secure-your-app",
-          "text": "Secure your app",
           "depth": 2
         }
       ]
@@ -919,7 +924,7 @@
       "slug": "authentication",
       "url": "/docs/authentication",
       "title": "Authentication",
-      "description": "Redirect Inertia visits to the login page, send rate-limited forms back with a flash message, and start from the --auth template.",
+      "description": "Set up cookie sign-in, limit failed attempts and protect the pages that share user data.",
       "section": "Security",
       "order": 1,
       "headings": [
@@ -966,6 +971,11 @@
         {
           "id": "share-abilities-with-the-ui",
           "text": "Share abilities with the UI",
+          "depth": 2
+        },
+        {
+          "id": "protect-private-page-data",
+          "text": "Protect private page data",
           "depth": 2
         },
         {
@@ -1056,6 +1066,31 @@
         {
           "id": "test-back-and-forward",
           "text": "Test Back and Forward",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "content-security-policy",
+      "url": "/docs/content-security-policy",
+      "title": "Content Security Policy",
+      "description": "Test the starter policy in report mode, check the script nonce on two visits and enable enforcement.",
+      "section": "Security",
+      "order": 5,
+      "headings": [
+        {
+          "id": "choose-a-mode",
+          "text": "Choose a mode",
+          "depth": 2
+        },
+        {
+          "id": "check-the-policy-before-enforcement",
+          "text": "Check the policy before enforcement",
+          "depth": 2
+        },
+        {
+          "id": "add-the-policy-to-an-existing-app",
+          "text": "Add the policy to an existing app",
           "depth": 2
         }
       ]
@@ -2061,6 +2096,181 @@
       ]
     },
     {
+      "slug": "pwa",
+      "url": "/docs/pwa",
+      "title": "Progressive web apps",
+      "description": "Install an app, register a service worker and choose what works offline.",
+      "section": "PWA",
+      "order": 1,
+      "headings": [
+        {
+          "id": "try-a-starter",
+          "text": "Try a starter",
+          "depth": 2
+        },
+        {
+          "id": "connect-an-existing-app",
+          "text": "Connect an existing app",
+          "depth": 2
+        },
+        {
+          "id": "build-a-single-worker",
+          "text": "Build a single worker",
+          "depth": 2
+        },
+        {
+          "id": "save-documents-and-edit-records",
+          "text": "Save documents and edit records",
+          "depth": 2
+        },
+        {
+          "id": "send-web-push",
+          "text": "Send Web Push",
+          "depth": 2
+        },
+        {
+          "id": "share-limits-across-workers",
+          "text": "Share limits across workers",
+          "depth": 2
+        },
+        {
+          "id": "monitor-daily-usage",
+          "text": "Monitor daily usage",
+          "depth": 2
+        },
+        {
+          "id": "adapt-the-examples-to-production",
+          "text": "Adapt the examples to production",
+          "depth": 2
+        },
+        {
+          "id": "platform-fallbacks",
+          "text": "Platform fallbacks",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "pwa-offline",
+      "url": "/docs/pwa-offline",
+      "title": "Offline storage and sync",
+      "description": "Save selected records in IndexedDB, replay edits and recover from conflicts without losing drafts.",
+      "section": "PWA",
+      "order": 2,
+      "headings": [
+        {
+          "id": "save-documents-and-edit-records",
+          "text": "Save documents and edit records",
+          "depth": 2
+        },
+        {
+          "id": "replay-queued-edits",
+          "text": "Replay queued edits",
+          "depth": 2
+        },
+        {
+          "id": "return-a-snapshot-during-sync",
+          "text": "Return a snapshot during sync",
+          "depth": 2
+        },
+        {
+          "id": "upgrade-saved-work",
+          "text": "Upgrade saved work",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "pwa-push",
+      "url": "/docs/pwa-push",
+      "title": "Web Push",
+      "description": "Enroll devices, deliver visible notifications and refresh the inbox after reconnecting.",
+      "section": "PWA",
+      "order": 3,
+      "headings": [
+        {
+          "id": "send-web-push",
+          "text": "Send Web Push",
+          "depth": 2
+        },
+        {
+          "id": "subscription-endpoints",
+          "text": "Subscription endpoints",
+          "depth": 2
+        },
+        {
+          "id": "refresh-a-subscription-safely",
+          "text": "Refresh a subscription safely",
+          "depth": 2
+        },
+        {
+          "id": "keep-the-inbox-current",
+          "text": "Keep the inbox current",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "pwa-limits",
+      "url": "/docs/pwa-limits",
+      "title": "Shared limits and usage",
+      "description": "Control sync writes, push attempts and daily usage across web hosts and delivery workers.",
+      "section": "PWA",
+      "order": 4,
+      "headings": [
+        {
+          "id": "bound-delivery-costs",
+          "text": "Bound delivery costs",
+          "depth": 2
+        },
+        {
+          "id": "share-limits-across-workers",
+          "text": "Share limits across workers",
+          "depth": 2
+        },
+        {
+          "id": "verify-worker-configuration",
+          "text": "Verify worker configuration",
+          "depth": 2
+        },
+        {
+          "id": "monitor-daily-usage",
+          "text": "Monitor daily usage",
+          "depth": 2
+        }
+      ]
+    },
+    {
+      "slug": "pwa-production",
+      "url": "/docs/pwa-production",
+      "title": "Production checklist",
+      "description": "Persist receipts, handle incoming content and provide fallbacks for optional browser features.",
+      "section": "PWA",
+      "order": 5,
+      "headings": [
+        {
+          "id": "store-receipts-and-devices-with-ef-core",
+          "text": "Store receipts and devices with EF Core",
+          "depth": 2
+        },
+        {
+          "id": "receive-content-safely",
+          "text": "Receive content safely",
+          "depth": 2
+        },
+        {
+          "id": "downloads-display-and-vendor-features",
+          "text": "Downloads, display and vendor features",
+          "depth": 2
+        },
+        {
+          "id": "platform-fallbacks",
+          "text": "Platform fallbacks",
+          "depth": 2
+        }
+      ]
+    },
+    {
       "slug": "vite-integration",
       "url": "/docs/vite-integration",
       "title": "Vite",
@@ -2474,6 +2684,11 @@
           "depth": 2
         },
         {
+          "id": "limit-prop-reads",
+          "text": "Limit prop reads",
+          "depth": 2
+        },
+        {
           "id": "connection-settings",
           "text": "Connection settings",
           "depth": 2
@@ -2496,96 +2711,6 @@
         {
           "id": "expired-rows",
           "text": "Expired rows",
-          "depth": 2
-        }
-      ]
-    },
-    {
-      "slug": "pwa",
-      "url": "/docs/pwa",
-      "title": "Progressive web apps",
-      "description": "Install an app, save selected work offline, recover edits and send visible Web Push notifications.",
-      "section": "Production",
-      "order": 10,
-      "headings": [
-        {
-          "id": "try-a-starter",
-          "text": "Try a starter",
-          "depth": 2
-        },
-        {
-          "id": "connect-an-existing-app",
-          "text": "Connect an existing app",
-          "depth": 2
-        },
-        {
-          "id": "build-a-single-worker",
-          "text": "Build a single worker",
-          "depth": 2
-        },
-        {
-          "id": "save-documents-and-edit-records",
-          "text": "Save documents and edit records",
-          "depth": 2
-        },
-        {
-          "id": "send-web-push",
-          "text": "Send Web Push",
-          "depth": 2
-        },
-        {
-          "id": "refresh-a-subscription-safely",
-          "text": "Refresh a subscription safely",
-          "depth": 3
-        },
-        {
-          "id": "bound-delivery-costs",
-          "text": "Bound delivery costs",
-          "depth": 3
-        },
-        {
-          "id": "share-limits-across-workers",
-          "text": "Share limits across workers",
-          "depth": 3
-        },
-        {
-          "id": "adapt-the-examples-to-production",
-          "text": "Adapt the examples to production",
-          "depth": 2
-        },
-        {
-          "id": "store-receipts-and-devices-with-ef-core",
-          "text": "Store receipts and devices with EF Core",
-          "depth": 3
-        },
-        {
-          "id": "keep-the-inbox-current",
-          "text": "Keep the inbox current",
-          "depth": 3
-        },
-        {
-          "id": "receive-content-safely",
-          "text": "Receive content safely",
-          "depth": 3
-        },
-        {
-          "id": "downloads-display-and-vendor-features",
-          "text": "Downloads, display and vendor features",
-          "depth": 3
-        },
-        {
-          "id": "platform-fallbacks",
-          "text": "Platform fallbacks",
-          "depth": 2
-        },
-        {
-          "id": "monitor-daily-usage",
-          "text": "Monitor daily usage",
-          "depth": 2
-        },
-        {
-          "id": "return-a-snapshot-during-sync",
-          "text": "Return a snapshot during sync",
           "depth": 2
         }
       ]

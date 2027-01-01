@@ -16,6 +16,7 @@ const sectionOrder = [
   'Loading data',
   'Type safety',
   'Server-side rendering (SSR)',
+  'PWA',
   'Production',
   'Reference',
   'Tutorial',
@@ -95,8 +96,8 @@ for (const file of files) {
   }
 
   if (!sectionOrder.includes(frontmatter.section)) throw new Error('Unknown section in ' + slug)
-  if (frontmatter.section === 'Security' && pages.some(p => p.section === 'Security' && p.order === frontmatter.order)) {
-    throw new Error('Duplicate Security order in ' + slug)
+  if (pages.some(p => p.section === frontmatter.section && p.order === frontmatter.order)) {
+    throw new Error('Duplicate section order in ' + slug)
   }
 
   const page = {

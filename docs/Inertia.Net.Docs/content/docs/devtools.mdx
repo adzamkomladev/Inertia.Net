@@ -20,7 +20,7 @@ Entries live in memory and disappear on restart. Render locations depend on debu
 2. Start the app and Vite from [First 10 minutes](/docs/first-10-minutes). Open `http://localhost:5180/todos`, open your browser's developer tools, and select the **Inertia** panel.
 3. Submit an empty todo title. Select the visit in the timeline and look at the request and the resulting page data. The validation message is under `props.errors.title`.
 
-The starter enables recording in Development. To add recording to an existing app, use the setup below.
+The starter enables recording in Development. The `--auth` starter marks its page group [sensitive](/docs/authorization#protect-private-page-data), so visits to those pages produce no records. To add recording to an existing app, use the setup below.
 
 ## Find unnecessary work
 
@@ -58,13 +58,15 @@ a raw-text fallback could expose an unredacted secret.
 To exclude paths, use `o.ExcludePaths.Add("/health")` or `o.ExcludePaths.Add("/assets/*")` in `AddInertiaDevTools(o => ...)`.
 Untagged requests use the global entry/byte/age limits. `MaxEntriesPerTab` applies only when a browser tab ID is supplied.
 
-Each request through `UseInertia()` gets an `X-Inertia-Devtools-Id` and an entry in memory. Entries are kept per browser tab, at most `MaxEntriesPerTab` and `MaxEntries`, for `MaxAge`. An entry holds:
+Each recorded request through `UseInertia()` gets an `X-Inertia-Devtools-Id` and an entry in memory. Entries are kept per browser tab, at most `MaxEntriesPerTab` and `MaxEntries`, for `MaxAge`. An entry holds:
 
 - request type
 - timings
 - headers
 - bodies
 - the page object and its props metadata, including `durationMs`: how long each prop's loader (or its cache lookup) took. A `Parallel()` loader is timed from when it got a slot.
+
+Set `MetadataOnly = true` in `AddInertiaDevTools` to omit request and response headers and bodies, actual URLs, redirect targets, source paths and prop values. Route patterns, component names, timing, work summaries and correlation IDs remain visible.
 
 The first page carries the discovery tag that the extension reads. In props, bodies and headers, DevTools replaces a value with `[REDACTED]` when its name contains `password`, `secret`, `token`, `authorization`, `cookie` or `api_key`. Held prop and response tag headers are redacted too. Add application-specific names with `RedactedKeys`. Nothing leaves the app.
 

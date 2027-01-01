@@ -7,81 +7,7 @@ order: 4
 
 Starting a new project? [Create a working React, Vue or Svelte app](/docs/first-10-minutes) with the templates. For an existing app, install `Inertia.Net` in the web project and follow the [quick start](/docs/quick-start). Minimal APIs are included.
 
-## Upgrading to 1.15.7
-
-Update the .NET packages together and rebuild the client and worker with a fresh revision. Existing offline entries remain readable. Large HTTP renderer responses with no declared size now use temporary blocks. Keep response limits in place and measure process memory during peak traffic.
-
-New SignalR starters set [connection budgets](/docs/live-props#limits-proxies-and-authorization-changes). Existing applications can opt in. To adopt the starter's [CSP mode](/docs/deploying#production-budgets-and-diagnostics), copy the nonce callback and response middleware together. Remove the older report-only setting before enabling the new mode.
-
-## Upgrading to 1.15.6
-
-Update the .NET packages together and rebuild the client and service worker with a new revision. Held props use the existing wire format. An older offline queue needs no migration. Use `PageRequest.From(HttpContext)` in manual handlers to keep the configured page ceiling.
-
-PostgreSQL `LimitPropReads` and `RequireProductionInertiaSsr()` are opt-in. Strict managed Node deployments must allow network interface inspection. In new SSE starters, review the [per-instance and per-client limits](/docs/live-props#limits-proxies-and-authorization-changes) before deploying behind a proxy. Regenerating a starter does not update existing applications.
-
-## Upgrading to 1.15.5
-
-Update the adapter packages together. Add `WithInertiaSensitive()` or `[InertiaSensitive]` to routes sharing private data and purge previous cache entries. Keep authorization checks in place. A trusted renderer still receives page data unless you disable SSR. See [production budgets and diagnostics](/docs/deploying#production-budgets-and-diagnostics).
-
-Compare existing auth and live handlers with a fresh starter. Set `Demo__ReadOnly=true` to disable todo writes or `Security__ReportOnlyCsp=true` to try the report-only policy outside Development. For offline apps, update `@inertia-dotnet/client` to 1.15.7 and rebuild the worker with a new revision before enabling `maxSnapshotBytes` or `maxDraftBytes`.
-
-## Upgrading to 1.15.4
-
-Upgrade all adapter packages together. A [shared spending store](/docs/pwa#share-limits-across-workers) is optional. Configure one persistent store and one scope in each participating process. Existing local counters stay local. The push starter now persists limits alongside its device registry. Review the rollout notes and use the read-only monitor before raising limits.
-
-Rebuild the client and worker with the same version to opt into faster offline replay. Sync continues to work with older peers. Endpoint state isolation, the DevTools path budget and live reload jitter are opt-in. Pending edits need no migration.
-
-## Upgrading to 1.15.3
-
-When using cookie authentication, move `UseInertiaAntiforgery` after authentication and authorization and before output caching. Check the [deployment example](/docs/deploying#output-caching).
-
-For feed recovery update the shared client or replace all three copied files together: `inertia-live-reload.ts`, `inertia-sse.ts` and `inertia-signalr.ts`. Enable `respectPartitionRetryAfter` in both the offline page and its worker to share write limits. Rebuild both and change the worker revision. None of these options require deleting pending edits.
-
-## Upgrading from before 1.15.2
-
-Upgrade existing NuGet references together. [PWA support](/docs/pwa) is opt-in. The core wire protocol is unchanged. Install Inertia.Net.Pwa only where the host needs it. Existing copied helpers can be replaced individually with imports from the shared client. Avoid initializing a helper twice.
-
-For offline apps, update `@inertia-dotnet/client` to 1.15.7 and rebuild the worker with a fresh revision. For generated projects, compare the copied `pwa-lib/worker.ts`, `DeviceStore.cs` and sign-in handlers with a new starter using the same options. Back up or export pending work before changing session storage. Moving to the new SQLite login registry requires a new sign-in and device enrollment.
-
-## Upgrading to 1.14.6
-
-Update all Inertia.Net packages together and regenerate [typed routes](/docs/typed-routes). The existing flat contracts remain available. When methods share a name, select the method-specific request and response types.
-
-1. If your app uses [smaller reloads](/docs/smaller-reloads), replace your copied `inertia-props.ts`. Deploy the server and client together when possible. Keep `FetchDeferredPropsEarly` off during a mixed rollout. Enable it with `setupInertiaProps({ reuseEarly: true })` only when the default client and the early request produce equivalent results. Rebuild your browser and SSR bundles.
-2. Watch list retention during rollout. The per-mount budget now includes key and entry overhead. When a base expires or a tag cannot fit, the affected value travels in full. You can remove `SendChangedRows()` or `SkipUnchanged()` on individual props to compare ordinary responses.
-3. Review the [auth starter](/docs/authentication), [logout flow](/docs/history-encryption) and [Node environment](/docs/ssr-node#keep-secrets-out-of-the-renderer). Installing the templates does not edit existing projects.
-
-## Upgrading to 1.14.5
-
-If you skipped this release, the following options are available.
-
-- **Tabs opened before a deploy:** [`o.AnswerReloadsFromOldVersions = true`](/docs/asset-versioning#keep-old-tabs-updating) keeps their polls and live props working. New starters set it.
-- **Smaller reloads:** [`.SkipUnchanged()` and `.SendChangedRows()`](/docs/smaller-reloads) need the new `inertia-props.ts` client file.
-- **Faster deferred props:** [send a cached value with the page](/docs/deferred-props#send-a-cached-value-with-the-page) or [request them early](/docs/smaller-reloads#request-deferred-props-early).
-- **EF Core caching:** [`.TrackTables()`](/docs/props#follow-ef-core-tables) removes a cached prop when a table it reads changes.
-
-### If upgrading from before 1.14.4
-
-- **Cache-Control:** Page responses that set no `Cache-Control` now send `no-cache, private`. If a CDN caches some of your pages, set the header on those endpoints. `o.DefaultCacheControl = null` restores the old behavior.
-- **Typed routes:** A route function throws when a parameter would add a `.` or `..` path segment.
-- **Cached props and SSR HTML:** The response no longer waits for writes to Redis or PostgreSQL. A test that reads the store right after a request may need to wait for the value. See [When values are written](/docs/redis#when-values-are-written).
-- **New:** [Disconnect a user](/docs/live-props#limits-proxies-and-authorization-changes), [presence](/docs/live-props#who-is-here), [live events from EF Core](/docs/live-props#publish-from-ef-core-saves), [`RouteResponses`](/docs/typed-routes#generate-routests) and a [Node renderer without the app's secrets](/docs/ssr-node#keep-secrets-out-of-the-renderer).
-
-### If upgrading from before 1.14.2
-
-Update the [client and Vite plugin](/docs/client-setup) together for Inertia.js 3.12.0. Rebuild both bundles. New starters preload static page imports. [Redis kind indexing](/docs/redis#frequent-full-clears) is optional.
-
-### If upgrading from before 1.14.1
-
-Update the adapter and its extensions together, including the SSR engine and testing package. Installing the latest templates affects newly generated projects, not the package references in an existing app.
-
-- **Shared cached props:** During a rolling upgrade, disable local copies on older hosts. New readers can use older entries without admitting them locally. Older readers treat new entries as misses, so allow for extra loader calls. Restore local caching once all hosts understand the new tag identity.
-- **Server rendering:** Assign `o.Ssr.Cache.RenderRevision` a stable identifier for each bundle. Keep the previous identifier for rollback. Evict old HTTP output separately from rendered HTML. [Automatic renewal](/docs/ssr-cache) and [worker warmup](/docs/embedded-ssr) are opt-in.
-- **Live delivery:** [Server-Sent Events](/docs/live-props#server-sent-events) reload live props when an older resume ID is presented or the authorized channel set changes. The default SignalR transport also bounds pending sends by count and bytes. Check `MaxQueuedBytes` (4 MiB by default) for large events and test reconnects.
-- **Output caching:** Put authentication and authorization before `UseOutputCache()`. Evict old entries if an endpoint previously cached personalized output.
-- **Vite:** Outside Development the adapter ignores `Inertia:Vite:DevServerUrl` from configuration. Deploy the production manifest and assets.
-
-See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANGELOG.md) for all release notes.
+Already using Inertia.Net? Jump to the [upgrade notes](#upgrading-to-1157) and check each release since your installed version.
 
 ## Choose packages by feature
 
@@ -92,7 +18,7 @@ See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANG
 | [`Inertia.Net.FastEndpoints`](https://www.nuget.org/packages/Inertia.Net.FastEndpoints) | you use FastEndpoints: `Send` extensions, validation pre-processor and Precognition |
 | [`Inertia.Net.Live.SignalR`](https://www.nuget.org/packages/Inertia.Net.Live.SignalR) | you deliver [live props](/docs/live-props) over SignalR: hub, channel authorization and local transport |
 | [`Inertia.Net.Pwa`](https://www.nuget.org/packages/Inertia.Net.Pwa) | your app needs installation, saved records, offline sync or Web Push |
-| [`Inertia.Net.Pwa.Redis`](/docs/pwa#share-limits-across-workers) | you share PWA spending limits through Redis |
+| [`Inertia.Net.Pwa.Redis`](/docs/pwa-limits#share-limits-across-workers) | you share PWA spending limits through Redis |
 | [`Inertia.Net.Live.Sse`](https://www.nuget.org/packages/Inertia.Net.Live.Sse) | you deliver [live props](/docs/live-props#server-sent-events) over Server-Sent Events, with no client library |
 | [`Inertia.Net.Redis`](https://www.nuget.org/packages/Inertia.Net.Redis) | you share [cached props](/docs/props#cached-props) and SSR renders, or carry [live props across instances](/docs/live-props-at-scale), through Redis |
 | [`Inertia.Net.Postgres`](https://www.nuget.org/packages/Inertia.Net.Postgres) | you carry [live props across instances](/docs/live-props-at-scale) and workers over PostgreSQL `LISTEN`/`NOTIFY`, with publish on commit, or keep cached props and SSR renders in a [PostgreSQL table](/docs/postgres-cache) |
@@ -180,7 +106,21 @@ dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```
 
-For another client, choose `--framework vue` or `--framework svelte`. For cookie sign-in, add `--auth` (see [Authentication](/docs/authentication)). `--ssr` adds server-side rendering: an SSR entry, an SSR build and a Node process the app supervises (see [Server-side rendering](/docs/server-side-rendering)). `--ssr-engine quickjs` and `--ssr-engine v8` render in the app's process (see [Embedded SSR](/docs/embedded-ssr)). `--live sse` or `--live signalr` makes the Todos list a [live prop](/docs/live-props) that refreshes in every open tab. `--aot` publishes with [Native AOT](/docs/native-aot). The template includes working pages, a Todos form, validation, flash messages, CSRF protection and Vite configuration. The template's client has `lint` (oxlint), `format` and `format:check` (oxfmt) scripts. The `build` script type-checks first. Outside Development the app redirects to HTTPS and sends HSTS. The app targets .NET 10 (LTS) by default. To target .NET 11, add `--tfm net11.0`.
+The starter targets .NET 10 and includes a Todos form, validation, flash messages, CSRF protection and Vite. Add any of these options to `dotnet new inertia` when you create the app.
+
+| Option | What it adds |
+|---|---|
+| `--framework vue` or `--framework svelte` | Use Vue or Svelte in place of React. |
+| `--auth` | [Cookie sign-in](/docs/authentication) and a protected dashboard. |
+| `--pwa=install` or `--pwa offline` | [Manifest and icons](/docs/pwa) or a worker and offline fallback as well. Keep the equals sign for `install`. |
+| `--push` | [Web Push](/docs/pwa-push), cookie sign-in and a SQLite device registry. Combine with offline mode to share one worker. |
+| `--ssr` | A [server-rendered entry and build](/docs/server-side-rendering) and a supervised Node process. |
+| `--ssr-engine quickjs` or `--ssr-engine v8` | [Render inside the app process](/docs/embedded-ssr). |
+| `--live sse` or `--live signalr` | A [live Todos list](/docs/live-props) that refreshes in every open tab. |
+| `--aot` | Publish with [Native AOT](/docs/native-aot). |
+| `--tfm net11.0` | Target .NET 11. |
+
+The client includes `lint` (oxlint), `format` and `format:check` (oxfmt). Its `build` script type-checks first. Outside Development the app redirects to HTTPS and sends HSTS.
 
 Install dependencies with the package manager you chose for your app. All four are supported:
 
@@ -251,3 +191,79 @@ Set `<InertiaNetImplicitUsings>false</InertiaNetImplicitUsings>` and add `using 
     Install React, Vue or Svelte and configure Vite for development and production.
   </Card>
 </Cards>
+
+## Upgrading to 1.15.7
+
+Update the .NET packages together and rebuild the client and worker with a fresh revision. Existing offline entries remain readable. Large HTTP renderer responses with no declared size now use temporary blocks. Keep response limits in place and measure process memory during peak traffic.
+
+New SignalR starters set [connection budgets](/docs/live-props#limits-proxies-and-authorization-changes). Existing applications can opt in. To adopt the starter's [CSP mode](/docs/content-security-policy), copy the nonce callback and response middleware together. Remove the older report-only setting before enabling the new mode.
+
+## Upgrading to 1.15.6
+
+Update the .NET packages together and rebuild the client and service worker with a new revision. Held props use the existing wire format. An older offline queue needs no migration. Use `PageRequest.From(HttpContext)` in manual handlers to keep the configured page ceiling.
+
+[PostgreSQL `LimitPropReads`](/docs/postgres-cache#limit-prop-reads) and `RequireProductionInertiaSsr()` are opt-in. Strict managed Node deployments must allow network interface inspection. In new SSE starters, review the [per-instance and per-client limits](/docs/live-props#limits-proxies-and-authorization-changes) before deploying behind a proxy. Regenerating a starter does not update existing applications.
+
+## Upgrading to 1.15.5
+
+Update the adapter packages together. Add `WithInertiaSensitive()` or `[InertiaSensitive]` to routes sharing private data and purge previous cache entries. Keep authorization checks in place. A trusted renderer still receives page data unless you disable SSR. See [production budgets and diagnostics](/docs/deploying#production-budgets-and-diagnostics).
+
+Compare existing auth and live handlers with a fresh starter. Set `Demo__ReadOnly=true` to disable todo writes or `Security__CspMode=report` to try the current [starter policy](/docs/content-security-policy) outside Development. Remove the old `Security__ReportOnlyCsp` setting first. For offline apps, update `@inertia-dotnet/client` to 1.15.7 and rebuild the worker with a new revision before enabling `maxSnapshotBytes` or `maxDraftBytes`.
+
+## Upgrading to 1.15.4
+
+Upgrade all adapter packages together. A [shared spending store](/docs/pwa-limits#share-limits-across-workers) is optional. Configure one persistent store and one scope in each participating process. Existing local counters stay local. The push starter now persists limits alongside its device registry. Review the rollout notes and use the read-only monitor before raising limits.
+
+Rebuild the client and worker with the same version to opt into faster offline replay. Sync continues to work with older peers. Endpoint state isolation, the DevTools path budget and live reload jitter are opt-in. Pending edits need no migration.
+
+## Upgrading to 1.15.3
+
+When using cookie authentication, move `UseInertiaAntiforgery` after authentication and authorization and before output caching. Check the [deployment example](/docs/deploying#output-caching).
+
+For feed recovery update the shared client or replace all three copied files together: `inertia-live-reload.ts`, `inertia-sse.ts` and `inertia-signalr.ts`. Enable `respectPartitionRetryAfter` in both the offline page and its worker to share write limits. Rebuild both and change the worker revision. None of these options require deleting pending edits.
+
+## Upgrading from before 1.15.2
+
+Upgrade existing NuGet references together. [PWA support](/docs/pwa) is opt-in. The core wire protocol is unchanged. Install Inertia.Net.Pwa only where the host needs it. Existing copied helpers can be replaced individually with imports from the shared client. Avoid initializing a helper twice.
+
+For offline apps, update `@inertia-dotnet/client` to 1.15.7 and rebuild the worker with a fresh revision. For generated projects, compare the copied `pwa-lib/worker.ts`, `DeviceStore.cs` and sign-in handlers with a new starter using the same options. Back up or export pending work before changing session storage. Moving to the new SQLite login registry requires a new sign-in and device enrollment.
+
+## Upgrading to 1.14.6
+
+Update all Inertia.Net packages together and regenerate [typed routes](/docs/typed-routes). The existing flat contracts remain available. When methods share a name, select the method-specific request and response types.
+
+1. If your app uses [smaller reloads](/docs/smaller-reloads), replace your copied `inertia-props.ts`. Deploy the server and client together when possible. Keep `FetchDeferredPropsEarly` off during a mixed rollout. Enable it with `setupInertiaProps({ reuseEarly: true })` only when the default client and the early request produce equivalent results. Rebuild your browser and SSR bundles.
+2. Watch list retention during rollout. The per-mount budget now includes key and entry overhead. When a base expires or a tag cannot fit, the affected value travels in full. You can remove `SendChangedRows()` or `SkipUnchanged()` on individual props to compare ordinary responses.
+3. Review the [auth starter](/docs/authentication), [logout flow](/docs/history-encryption) and [Node environment](/docs/ssr-node#keep-secrets-out-of-the-renderer). Installing the templates does not edit existing projects.
+
+## Upgrading to 1.14.5
+
+If you skipped this release, the following options are available.
+
+- **Tabs opened before a deploy:** [`o.AnswerReloadsFromOldVersions = true`](/docs/asset-versioning#keep-old-tabs-updating) keeps their polls and live props working. New starters set it.
+- **Smaller reloads:** [`.SkipUnchanged()` and `.SendChangedRows()`](/docs/smaller-reloads) need the new `inertia-props.ts` client file.
+- **Faster deferred props:** [send a cached value with the page](/docs/deferred-props#send-a-cached-value-with-the-page) or [request them early](/docs/smaller-reloads#request-deferred-props-early).
+- **EF Core caching:** [`.TrackTables()`](/docs/props#follow-ef-core-tables) removes a cached prop when a table it reads changes.
+
+### If upgrading from before 1.14.4
+
+- **Cache-Control:** Page responses that set no `Cache-Control` now send `no-cache, private`. If a CDN caches some of your pages, set the header on those endpoints. `o.DefaultCacheControl = null` restores the old behavior.
+- **Typed routes:** A route function throws when a parameter would add a `.` or `..` path segment.
+- **Cached props and SSR HTML:** The response no longer waits for writes to Redis or PostgreSQL. A test that reads the store right after a request may need to wait for the value. See [When values are written](/docs/redis#when-values-are-written).
+- **New:** [Disconnect a user](/docs/live-props#limits-proxies-and-authorization-changes), [presence](/docs/live-props#who-is-here), [live events from EF Core](/docs/live-props#publish-from-ef-core-saves), [`RouteResponses`](/docs/typed-routes#generate-routests) and a [Node renderer without the app's secrets](/docs/ssr-node#keep-secrets-out-of-the-renderer).
+
+### If upgrading from before 1.14.2
+
+Update the [client and Vite plugin](/docs/client-setup) together for Inertia.js 3.12.0. Rebuild both bundles. New starters preload static page imports. [Redis kind indexing](/docs/redis#frequent-full-clears) is optional.
+
+### If upgrading from before 1.14.1
+
+Update the adapter and its extensions together, including the SSR engine and testing package. Installing the latest templates affects newly generated projects, not the package references in an existing app.
+
+- **Shared cached props:** During a rolling upgrade, disable local copies on older hosts. New readers can use older entries without admitting them locally. Older readers treat new entries as misses, so allow for extra loader calls. Restore local caching once all hosts understand the new tag identity.
+- **Server rendering:** Assign `o.Ssr.Cache.RenderRevision` a stable identifier for each bundle. Keep the previous identifier for rollback. Evict old HTTP output separately from rendered HTML. [Automatic renewal](/docs/ssr-cache) and [worker warmup](/docs/embedded-ssr) are opt-in.
+- **Live delivery:** [Server-Sent Events](/docs/live-props#server-sent-events) reload live props when an older resume ID is presented or the authorized channel set changes. The default SignalR transport also bounds pending sends by count and bytes. Check `MaxQueuedBytes` (4 MiB by default) for large events and test reconnects.
+- **Output caching:** Put authentication and authorization before `UseOutputCache()`. Evict old entries if an endpoint previously cached personalized output.
+- **Vite:** Outside Development the adapter ignores `Inertia:Vite:DevServerUrl` from configuration. Deploy the production manifest and assets.
+
+See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANGELOG.md) for all release notes.

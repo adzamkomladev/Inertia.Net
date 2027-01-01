@@ -25,8 +25,9 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `ExposeSharedPropKeys` | `true` | List top-level shared keys in `sharedProps`. |
 | `CompactHtmlPageJson` | `false` | Escape only `<` in the first visit's page JSON ([payload size](/docs/performance#payload-size)). |
 | `SegmentLargeStrings` | `false` | Write plain string props longer than 256 Ki UTF-16 code units in smaller segments. |
+| `PageSizeBudgetBytes` | `null` | Report page JSON over this many bytes via `inertia.page.over_budget`. The starter uses 512 KiB. The response is still served. |
 | `SharePendingCacheReads` | `false` | Share overlapping remote reads of the same immutable entry on this instance. Set on the default mount. |
-| `CspNonce` | `null` | `Func<HttpContext, string?>`: the request's CSP nonce. |
+| `CspNonce` | `null` | Supply the [CSP nonce](/docs/content-security-policy) for the tags the adapter writes. Use the same value as the document header. |
 | `ConvertExternalRedirects` | `true` | Turn an Inertia redirect to another origin into `409` + `X-Inertia-Location`. |
 | `DefaultCacheControl` | `"no-cache, private"` | The `Cache-Control` of page responses that set none, so a proxy or CDN never applies a lifetime of its own to one visitor's page. A header you set wins, and pages the output cache may store are left alone. `null` sends no header. |
 | `UrlResolver` | `null` | `Func<HttpContext, string>`: the page `url`. |
@@ -59,7 +60,7 @@ generation, because a build cannot evaluate an arbitrary runtime callback.
 | `BuildDirectory` | `"build"` | Vite output directory under `PublicDirectory`. Also the URL prefix. |
 | `ManifestPath` | `null` | Manifest path relative to the content root. `null` means `{PublicDirectory}/{BuildDirectory}/.vite/manifest.json`, then `manifest.json`. |
 | `HotFilePath` | `null` | Hot file path relative to the content root. `null` means `{PublicDirectory}/hot`. Read in Development only. |
-| `DevServerUrl` | `null` | Dev server origin, for example `http://localhost:5173`. When set, dev tags always render. |
+| `DevServerUrl` | `null` | Dev server origin, for example `http://localhost:5173`. Setting this in code always selects dev tags. The `Inertia:Vite:DevServerUrl` configuration key applies only in Development. |
 | `AssetBaseUrl` | `null` | Replaces `{PathBase}/{BuildDirectory}` as the URL prefix of built assets. |
 | `Prefetch` | `None` | `Waterfall` or `Aggressive`: prefetch code-split chunks after load. |
 | `PrefetchConcurrency` | `3` | Chunks `Waterfall` downloads at a time. |
@@ -164,6 +165,10 @@ See [Error pages](/docs/error-pages) for setup, shared props and existing except
 | `app.UseInertiaAntiforgery(configure?)` | Issues the `XSRF-TOKEN` cookie and validates unsafe requests (`419` on failure). |
 | `app.MapInertia(pattern, component, props?)` | GET and HEAD endpoint that renders the component. |
 | `group.ExcludeInertiaPagesFromDescription()` | Leaves the group's page endpoints out of OpenAPI and API Explorer. API endpoints stay. |
+| `endpoint.WithInertiaSensitive()` / `[InertiaSensitive]` | [Protect private page data](/docs/authorization#protect-private-page-data) from reuse and recording. Apply authorization separately. |
+| `endpoint.WithInertiaNoStore()` / `[InertiaNoStore]` | Disable HTTP storage and Inertia output caching. Prop caching and history settings remain independent. |
+| `endpoint.WithoutInertiaState()` / `[InertiaIgnoreState]` | Leave redirect state for the next page when serving [background requests](/docs/flash-data#background-endpoints). |
+| `services.RequireProductionInertiaSsr()` | Enable [startup validation](/docs/ssr-node#keep-secrets-out-of-the-renderer) for every enabled renderer. |
 | `services.AddInertiaDevTools(configure?)` / `app.MapInertiaDevTools()` | DevTools recorder and read API. Inertia.Net logs a warning when recording is enabled outside Development without an `Authorize` callback. The read API then returns 404. |
 | `app.UseInertiaAntiforgeryCookie(cookieName = "XSRF-TOKEN")` | Only writes the token cookie. You validate the token yourself. |
 | `endpoint.WithInertiaValidation()` | Minimal API: validation failures redirect back with errors. |

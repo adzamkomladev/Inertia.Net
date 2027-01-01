@@ -31,6 +31,12 @@ Hosts sharing a table can also [coordinate scheduled SSR visits](/docs/ssr-cache
 - SSR cache keys include the page URL with its query string, so every query string makes a row. `MaxSsrEntries` (default 10,000; `null` for no cap) limits them: the background sweep deletes SSR rows past the cap, closest to expiring first, so the table can hold up to 1,024 more per app instance until the next sweep or until they expire. The sweep runs when `AutoRemoveExpired` or `MaxSsrEntries` is set.
 - PostgreSQL compresses large values itself (TOAST), so SSR HTML does not take its full size on disk. On PostgreSQL 14 and later the store switches the value column to lz4, which writes large values about 3x faster than the default compression.
 
+## Limit prop reads
+
+Set `o.LimitPropReads = true` in `AddInertiaPostgresCache` when readers use different byte limits for the same key. PostgreSQL can skip transferring a large value to a reader that cannot use it. The value stays available to other readers. In a batch, the largest requested limit for a key determines the database read. Each consumer still enforces its own limit.
+
+This option defaults to `false` and needs no schema change. Bounded reads skip in-flight read sharing. Compare query counts, `inertia.cache.read.over_budget`, `inertia.cache.transferred` and request latency before enabling it on all instances.
+
 ## Connection settings
 
 When the store builds its own pool from `ConnectionString`, it prepares its few statements (`Max Auto Prepare=16`) and skips the reset each pooled connection would otherwise run before its next command (`No Reset On Close=true`). Together these halve PostgreSQL CPU per cache read. A setting the connection string names always wins.

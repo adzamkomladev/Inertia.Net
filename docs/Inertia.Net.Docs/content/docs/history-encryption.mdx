@@ -11,7 +11,7 @@ Use HTTPS in production. The client needs the browser’s Web Crypto API in a se
 
 ## Choose which pages to protect
 
-Encryption is off by default. To enable it for every Inertia page, set the application option.
+The library defaults to unencrypted history. The `--auth` starter uses the [sensitive policy](/docs/authorization#protect-private-page-data) for all pages that share identity. To enable it for every Inertia page, set the application option.
 
 ```csharp
 builder.Services.AddInertia(o => o.EncryptHistory = true);
@@ -27,7 +27,7 @@ var account = app.MapGroup("/account")
 account.MapGet("/profile", () => Render("Account/Profile"));
 ```
 
-MVC controllers and actions can use `[InertiaEncryptHistory]`. In any handler, `http.Inertia().EncryptHistory()` enables it for that response. Passing `false` overrides a global setting. A redirect does not carry this setting to its destination. Protect the endpoint that renders the page.
+MVC controllers and actions can use `[InertiaEncryptHistory]`. In any handler, `http.Inertia().EncryptHistory()` enables it for that response. Passing `false` overrides a global setting unless the endpoint is marked sensitive. A redirect does not carry this setting to its destination. Protect the endpoint that renders the page.
 
 ## Clear history when signing out
 
@@ -42,7 +42,7 @@ app.MapPost("/logout", async (HttpContext http) =>
 });
 ```
 
-Server sign-out ends the cookie session. `ClearHistory()` sets a flag in the [redirect state store](/docs/flash-data#where-state-is-kept). It survives redirects and is consumed by the next rendered page. The client then discards its previous key. The server state cookie holds the flag. The encrypted page and key stay in the browser.
+Server sign-out ends the cookie session. `ClearHistory()` sets a flag in the [redirect state store](/docs/flash-data#where-state-is-kept). It survives redirects and is consumed by the next rendered page. The client then discards its previous key. With the default state store, only the clear flag travels in the state cookie. The browser manages the encrypted entries and their key.
 
 ## What remains after logout
 

@@ -86,6 +86,9 @@ Your .NET app still handles the request. The adapter adds the protocol middlewar
   <Card title="AOT-friendly by design" icon="rocket" href="/docs/native-aot">
     Props are written through System.Text.Json metadata. Inertia.Net does not use reflection over your page objects.
   </Card>
+  <Card title="Progressive web apps" icon="sparkles" href="/docs/pwa">
+    Install your app, save drafts offline, sync edits and send Web Push notifications.
+  </Card>
 </Cards>
 
 ## Feature matrix
@@ -125,4 +128,4 @@ Use the starter template: `dotnet new install Inertia.Net.Templates`, then `dotn
 
 ## Secure your app
 
-Start with `dotnet new inertia --auth`. Test a signed-out visit and a form submission with an expired token. Follow [Authentication](/docs/authentication), [Authorization](/docs/authorization), [CSRF Protection](/docs/csrf-and-antiforgery) and [History Encryption](/docs/history-encryption).
+Start with `dotnet new inertia --auth`. Test a signed-out visit and a form submission with an expired token. Follow [Authentication](/docs/authentication), [Authorization](/docs/authorization), [CSRF Protection](/docs/csrf-and-antiforgery) and [History Encryption](/docs/history-encryption). Test the [Content Security Policy](/docs/content-security-policy) in report mode before enforcing it.

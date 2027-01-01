@@ -91,6 +91,22 @@ builder.Services.AddInertia(o => o.ShareAbilities("can", "Orders.Read"));
 
 Use `page.props.can["Orders.Read"]` to show a link. This [shared prop](/docs/shared-data) describes a policy evaluated at render time. A visitor can still send a request directly. A resource-specific decision belongs next to the resource lookup.
 
+## Protect private page data
+
+Apply `WithInertiaSensitive()` to the pages that receive private data, including [shared props](/docs/shared-data). Keep your policy and resource checks in place.
+
+```csharp
+var account = app.MapGroup("/account")
+    .RequireAuthorization()
+    .WithInertiaSensitive();
+
+account.MapGet("/profile", () => Render("Account/Profile"));
+```
+
+MVC controllers and actions can combine `[Authorize]` and `[InertiaSensitive]`. The sensitive policy forces encrypted history and `Cache-Control: no-store`. It skips Inertia caching, prewarming, DevTools recording, previous URL writes, once props and changed-row reuse. Purge earlier cached copies when adopting it.
+
+A configured renderer still receives the page data. Use `Render("Account/Profile").WithoutSsr()` when the data must stay out of the renderer. If only HTTP storage and output caching need to be disabled, use `WithInertiaNoStore()` or `[InertiaNoStore]`.
+
 ## Protect every delivery path
 
 - Run the policy and resource check before any loader that returns private data. Partial selectors, deferred groups, prefetches, stale asset versions and held prop tags all come from the client.
@@ -100,4 +116,4 @@ Use `page.props.can["Orders.Read"]` to show a link. This [shared prop](/docs/sha
 
 ## Verify the boundary
 
-Test the same URL as an anonymous visitor, the owner, another user in the same tenant and a user in another tenant. Repeat as a partial reload after removing the permission. Assert that denied responses contain no order fields, counts or live values.
+Test the same URL as an anonymous visitor, the owner, another user in the same tenant and a user in another tenant. Warm the cache with the owner’s session first. Repeat with a different sign-in cookie, a partial reload and a deferred request after removing the permission. Assert that denied responses contain no order fields, counts or live values.
