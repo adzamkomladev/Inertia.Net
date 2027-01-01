@@ -1,6 +1,6 @@
 # InertiaStarter
 
-An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.5 with an Inertia.js client (`^3.12.0` in `package.json`).
+An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.6 with an Inertia.js client (`^3.12.0` in `package.json`).
 
 ## Run it
 
@@ -28,7 +28,7 @@ your row to write `wwwroot/build`, then publish with `dotnet publish -c Release`
 
 Outside Development the app adds HSTS, redirects to HTTPS and sends `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`
 headers. Set `Security__ReportOnlyCsp=true` to try a report-only Content Security Policy with a fresh script nonce per response.
-Review violations in the browser console and adjust the policy before enforcing it. Configure a reporting endpoint separately to collect reports.
+Review violations in the browser console and adjust the policy before enforcing it. Set `Security__CspReportUrl` to an approved HTTPS collector without credentials, query or fragment. Cap report size and rate at the collector, discard URL queries and limit retention. HTML using this policy carries `no-store`.
 Behind a reverse proxy that terminates TLS, uncomment the forwarded
 headers block in `Program.cs` and list your proxy.
 
@@ -59,7 +59,7 @@ Identity or your user database before you publish.
 The first visit to a page is rendered on the server. In Development, Vite renders it while `dotnet watch` runs. The `build`
 script also writes `ssr/ssr.js`, a Node server. In other environments the app starts it with restricted environment inheritance (`o.Ssr.UseNodeProcess(n => n.InheritEnvironment = false)`), restarts it
 if it exits and stops it with the app, so Node.js and the production `node_modules` must be installed where the app runs. A failed
-render falls back to the client. Set `Ssr__NodeExecutable` to the absolute path of Node in production to enable strict validation. To run the server
+render falls back to the client. Set `Ssr__NodeExecutable` to the absolute path of Node in production to enable strict validation. Set `Security__RequireProductionSsr=true` to refuse startup if any enabled mount lacks production settings. To run the server
 yourself, start the `ssr` script and replace `o.Ssr.UseNodeProcess()` with `o.Ssr.Mode = SsrMode.Preferred`.
 
 <!--#elseif (embeddedSsr) -->
@@ -90,6 +90,10 @@ To try the same bundle in Node.js, replace the embedded engine registration with
 <!--#endif -->
 <!--#if (liveProps) -->
 ## Live props
+
+<!--#if (live == "sse") -->
+Open streams are limited to `Live__MaxStreams` (512 per app instance) and `Live__MaxStreamsPerClient` (16 per signed-in user or anonymous address). Configure trusted proxy forwarding before relying on client addresses. Tune for shared networks and several tabs. The limit rejects excess streams with HTTP 429. Limit reconnect attempts at your proxy as well.
+<!--#endif -->
 
 The Todos list is a live prop. Open `/todos` in two tabs and add a todo in one: the endpoints that change the list publish
 `TodosChanged` (`AppEvents` in `Program.cs`), and the other tabs reload `todos`. Publish from a background job with `IInertiaLive`

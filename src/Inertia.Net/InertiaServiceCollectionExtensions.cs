@@ -21,6 +21,39 @@ public static class InertiaServiceCollectionExtensions
         new EventId(1, "ViteDevServerUrlIgnored"),
         "The configuration key {Key} is ignored outside the Development environment. Set o.Vite.DevServerUrl in code to use a Vite dev server there.");
 
+    /// <summary>
+    /// Validates production SSR settings at startup for every enabled mount. Requires reduced log details
+    /// and strict HTTP or managed Node configuration. Embedded engines require reduced details only.
+    /// </summary>
+    /// <param name="services">The service collection containing the Inertia mounts.</param>
+    /// <param name="allowServer">Approves an external renderer URL for a mount (empty name for the default).
+    /// When omitted only loopback URLs are allowed. Managed Node and embedded engines have no external URL.</param>
+    public static IServiceCollection RequireProductionInertiaSsr(this IServiceCollection services, Func<string, Uri, bool>? allowServer = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        return services.AddSingleton<IValidateOptions<InertiaOptions>>(new ProductionSsrValidator(allowServer));
+    }
+
+    private sealed class ProductionSsrValidator(Func<string, Uri, bool>? allowServer) : IValidateOptions<InertiaOptions>
+    {
+        public ValidateOptionsResult Validate(string? name, InertiaOptions options)
+        {
+            var ssr = options.Ssr;
+            if (ssr.Mode == SsrMode.Disabled) return ValidateOptionsResult.Success;
+            var mount = string.IsNullOrEmpty(name) ? "default" : name;
+            if (!ssr.ReduceLogDetails) return ValidateOptionsResult.Fail($"Inertia mount '{mount}' requires Ssr.ReduceLogDetails.");
+            if (ssr.EngineFactory is not null) return ValidateOptionsResult.Success;
+            if (!ssr.StrictConfiguration) return ValidateOptionsResult.Fail($"Inertia mount '{mount}' requires Ssr.StrictConfiguration.");
+            if (ssr.NodeProcess is not null) return ValidateOptionsResult.Success;
+            foreach (var url in SsrGateway.EndpointUrls(ssr))
+            {
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !(allowServer?.Invoke(name ?? "", uri) ?? uri.IsLoopback))
+                    return ValidateOptionsResult.Fail($"Inertia mount '{mount}' has an unapproved SSR destination.");
+            }
+            return ValidateOptionsResult.Success;
+        }
+    }
+
 #pragma warning disable RS0027 // the shipped overload keeps its optional parameter; the named overload is new
     /// <summary>Adds the Inertia.Net services and the options of the default mount.</summary>
     public static IServiceCollection AddInertia(this IServiceCollection services, Action<InertiaOptions>? configure = null) =>

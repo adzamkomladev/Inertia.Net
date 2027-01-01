@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Diagnostics.Metrics;
-using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -29,15 +28,15 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
         this.replayBytes = replayBytes;
         _presence = presence;
         if (meters?.Create(InertiaDiagnostics.MeterName) is not { } meter) return;
-        meter.CreateObservableUpDownCounter("inertia.live.sse.streams", () => _connections.Count, "{stream}", "Open SSE live streams on this instance.");
+        meter.CreateObservableUpDownCounter("inertia.live.sse.streams", () => { lock (_gate) return _connections.Count; }, "{stream}", "Open SSE live streams on this instance.");
         _closed = meter.CreateCounter<long>("inertia.live.sse.closed", "{stream}",
             "SSE streams the server ended: reason = overflow (the client fell behind), resync (a backplane gap), disconnect (DisconnectAsync) or shutdown.");
         _reconnects = meter.CreateCounter<long>("inertia.live.sse.reconnects", "{stream}",
             "SSE streams that reconnected with Last-Event-ID: outcome = resumed (replayed) or reload (the client reloads its live props).");
     }
 
-    private readonly ConcurrentDictionary<string, SseConnection> _connections = new(StringComparer.Ordinal);
-    // All access to channel membership is under _gate. Only _connections has readers outside the lock.
+    private readonly Dictionary<string, SseConnection> _connections = new(StringComparer.Ordinal);
+    // All access to channel membership is under _gate. Close and abort callbacks run outside it.
     private readonly Dictionary<string, Dictionary<string, SseConnection>> _channels = new(StringComparer.Ordinal);
     // Add, Remove and Deliver: an empty channel entry is dropped without racing a join, and a resumed stream's replay and its queue
     // neither overlap nor leave a gap.
@@ -54,7 +53,10 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     // from another instance) is not resumed.
     private readonly SseEventIds _ids = new();
 
-    internal SseConnection[] Snapshot() => [.. _connections.Values];
+    internal SseConnection[] Snapshot()
+    {
+        lock (_gate) return [.. _connections.Values];
+    }
 
     /// <summary>Registers <paramref name="connection"/>; with a <paramref name="lastEventId"/> still in the buffer, sets what it missed.</summary>
     /// <returns>True when the stream resumes: <see cref="SseConnection.Replay"/> holds every event of its channels after <paramref name="lastEventId"/>.</returns>
@@ -220,7 +222,8 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     {
         lock (_gate)
         {
-            if (!_connections.TryRemove(new(connection.Id, connection))) return;
+            if (!_connections.TryGetValue(connection.Id, out var current) || current != connection) return;
+            _connections.Remove(connection.Id);
             foreach (var key in connection.Channels)
             {
                 _presence?.Leave(key, connection.UserId);
@@ -305,9 +308,17 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     public ValueTask DisconnectAsync(string userId, CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref _disconnects);
-        foreach (var connection in _connections.Values)
+        // Most backplane disconnects match no local stream. Snapshot only this user's tabs.
+        List<SseConnection>? matches = null;
+        lock (_gate)
         {
-            if (connection.UserId != userId) continue;
+            foreach (var connection in _connections.Values)
+                if (connection.UserId == userId) (matches ??= []).Add(connection);
+        }
+
+        if (matches is null) return default;
+        foreach (var connection in matches)
+        {
             if (connection.Close()) Closed("disconnect");
             connection.AbortUnlessEnded(); // at once: the events still queued are not for this user any more
         }
@@ -322,7 +333,7 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
     /// </summary>
     internal void CloseAll(string reason)
     {
-        foreach (var connection in _connections.Values)
+        foreach (var connection in Snapshot())
         {
             if (CloseWithRetry(connection)) Closed(reason);
         }

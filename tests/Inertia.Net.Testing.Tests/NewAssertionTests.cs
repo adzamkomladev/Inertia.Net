@@ -1,10 +1,29 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
 
 namespace Inertia.Net.Testing.Tests;
 
 public class NewAssertionTests
 {
+    [Fact]
+    public async Task Endpoint_policy_checks_route_group_inheritance_and_cache_conflicts()
+    {
+        await using var app = WebApplication.CreateSlimBuilder().Build();
+        var group = app.MapGroup("/account").WithInertiaSensitive().WithInertiaSsr(SsrMode.Disabled);
+        group.MapGet("/profile", () => "private");
+        group.MapGet("/cached", () => "conflict").CacheInertiaOutput();
+        app.MapGet("/public", () => "public");
+        var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(s => s.Endpoints)
+            .OfType<RouteEndpoint>().ToDictionary(e => e.RoutePattern.RawText!);
+        endpoints["/account/profile"].AssertInertiaPolicy(true, SsrMode.Disabled);
+        endpoints["/public"].AssertInertiaPolicy(false);
+        Assert.Throws<InertiaAssertionException>(() => endpoints["/public"].AssertInertiaPolicy(true));
+        Assert.Throws<InertiaAssertionException>(() => endpoints["/account/profile"].AssertInertiaPolicy(true, SsrMode.Required));
+        Assert.Throws<InertiaAssertionException>(() => endpoints["/account/cached"].AssertInertiaPolicy(true));
+    }
+
     [Fact]
     public async Task No_store_requires_the_directive_in_addition_to_history_encryption()
     {

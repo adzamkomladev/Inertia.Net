@@ -138,7 +138,7 @@ LoginDemo.MapRoutes(app);
 
 app.MapGet("/users", (HttpContext http) => Render("Users/Index", new InertiaProps
 {
-    ["users"] = Pagination.Paginate(AppState.Users, PageRequest.From(http.Request.Query, defaultPerPage: 5, maxPerPage: 5)),
+    ["users"] = Pagination.Paginate(AppState.Users, PageRequest.From(http, defaultPerPage: 5, maxPerPage: 5)),
     ["stats"] = Defer(async ct =>
     {
         await Task.Delay(300, ct);
@@ -171,7 +171,7 @@ app.MapGet("/live", (HttpContext http) => Render("Live/Index", new InertiaProps
     ["counter"] = Live(() => new Counter(AppState.Counter), SampleEvents.CounterChanged),
     // A scroll prop cannot be Live(): the page reloads it with liveReload() when PostCreated arrives.
     ["posts"] = Scroll(() => Pagination.Paginate(AppState.LivePosts(),
-        PageRequest.From(http.Request.Query, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
+        PageRequest.From(http, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
 })).WithName("live.index");
 
 app.MapPost("/live/posts", async (HttpContext http, IInertiaLive live) =>
@@ -202,7 +202,7 @@ app.MapPost("/newsletter", (HttpContext http, [FromBody] NewsletterForm form) =>
 app.MapGet("/feed", (HttpContext http) => Render("Feed/Index", new InertiaProps
 {
     ["posts"] = Scroll(() => Pagination.Paginate(AppState.Posts,
-        PageRequest.From(http.Request.Query, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
+        PageRequest.From(http, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
 })).WithName("feed.index");
 
 app.MapGet("/feed/cursor", (HttpContext http, FeedDbContext database) => Render("Feed/Cursor", new InertiaProps

@@ -6,7 +6,7 @@ the database you already have. It can publish inside your transaction, so client
 Native AOT compatible.
 
 ```sh
-dotnet add package Inertia.Net.Postgres --version 1.15.5
+dotnet add package Inertia.Net.Postgres --version 1.15.6
 ```
 
 ## Cache store
@@ -18,6 +18,8 @@ table, so a deployment that already has PostgreSQL needs no Redis:
 builder.Services.AddInertiaPostgresCache(o => o.ConnectionString = builder.Configuration.GetConnectionString("Db"));
 ```
 
+- With `o.LimitPropReads = true` the store applies each prop recipe's byte limit in SQL. A value larger than the limit stays available to other readers. A batch uses the largest requested limit for a shared key and each consumer checks its own limit. An unrestricted lookup retains its usual query.
+  This option defaults to false. Bounded reads skip in-flight read sharing. Compare query counts, `inertia.cache.read.over_budget`, `inertia.cache.transferred` and p95 under concurrency before enabling it across replicas. No schema change is needed.
 - One `UNLOGGED` table (default `inertia_cache`) holds a row per entry with its expiry and tags (`text[]`, GIN index). Do not partition it: the
   background sweeps delete by row version (`ctid`), which is unique only within one physical table.
 - Upgrading from 1.12.0 or earlier adds the partial index `{table}_ssr_expires_at_idx` on first use (with `AutoCreateTable`), which

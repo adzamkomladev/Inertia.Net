@@ -10,7 +10,7 @@ public sealed class LiveController(IInertiaLive live) : Controller
         ["counter"] = Live(() => new Counter(AppState.Counter), SampleEvents.CounterChanged),
         // A scroll prop cannot be Live(): the page reloads it with liveReload() when PostCreated arrives.
         ["posts"] = Scroll(() => Pagination.Paginate(AppState.LivePosts(),
-            PageRequest.From(Request.Query, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
+            PageRequest.From(HttpContext, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
     });
 
     [HttpPost("/live/posts", Name = "live.posts.store")]

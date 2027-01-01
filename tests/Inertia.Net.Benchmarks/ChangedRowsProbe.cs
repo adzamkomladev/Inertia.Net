@@ -22,6 +22,11 @@ internal static class ChangedRowsProbe
             late[^1] = late[^1] with { name = "Changed" };
             var extra = rows[0] with { id = size };
             Measure("edit", JsonSerializer.SerializeToUtf8Bytes(edit));
+            var split = edit.ToArray();
+            split[2] = extra;
+            Measure("separated", JsonSerializer.SerializeToUtf8Bytes(split));
+            Measure("insert", JsonSerializer.SerializeToUtf8Bytes(rows.Take(size / 2).Append(extra).Concat(rows.Skip(size / 2))));
+            Measure("delete", JsonSerializer.SerializeToUtf8Bytes(rows.Where((_, i) => i != size / 2)));
             Measure("append", JsonSerializer.SerializeToUtf8Bytes(rows.Append(extra)));
             Measure("prepend", JsonSerializer.SerializeToUtf8Bytes(rows.Prepend(extra)));
             Measure("late-pair", JsonSerializer.SerializeToUtf8Bytes(late));

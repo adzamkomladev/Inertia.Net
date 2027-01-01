@@ -69,3 +69,5 @@ Inertia.Net.Testing.AssertableInertia.NoStore() -> Inertia.Net.Testing.Assertabl
 Inertia.Net.Testing.LiveRecorder.AssertDisconnectRequested(string! userId) -> void
 Inertia.Net.Testing.LiveRecorder.DisconnectAsync(string! userId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 static Inertia.Net.Testing.InertiaClientExtensions.AssertOfflineReceipt(this System.Net.Http.HttpResponseMessage! response, System.Guid operationId) -> System.Net.Http.HttpResponseMessage!
+Inertia.Net.Testing.InertiaEndpointAssertions
+static Inertia.Net.Testing.InertiaEndpointAssertions.AssertInertiaPolicy(this Microsoft.AspNetCore.Http.Endpoint! endpoint, bool sensitive, Inertia.Net.SsrMode? ssr = null) -> void

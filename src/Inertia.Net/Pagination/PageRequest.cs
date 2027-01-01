@@ -34,11 +34,20 @@ public sealed record PageRequest(int Page = 1, int PerPage = 20)
             ? Math.Min(parsed, max) : Math.Min(fallback, max);
     }
 
-    /// <summary>Binds a request from the current HTTP query and configured defaults.</summary>
-    public static ValueTask<PageRequest?> BindAsync(HttpContext context)
+    /// <summary>Reads the query with the current mount's parameter names, page size and maximum page.</summary>
+    public static PageRequest From(HttpContext context) => FromContext(context, null, null);
+
+    /// <summary>Uses the mount's pagination options with a narrower page size for one endpoint.</summary>
+    public static PageRequest From(HttpContext context, int defaultPerPage, int maxPerPage) => FromContext(context, defaultPerPage, maxPerPage);
+
+    private static PageRequest FromContext(HttpContext context, int? defaultPerPage, int? maxPerPage)
     {
+        ArgumentNullException.ThrowIfNull(context);
         var options = (InertiaMountServices.Options(context) ?? context.RequestServices.GetRequiredService<IOptions<InertiaOptions>>().Value).Pagination;
-        return ValueTask.FromResult<PageRequest?>(
-            From(context.Request.Query, options.DefaultPerPage, options.MaxPerPage, options.PageName, options.PerPageName) with { MaxPage = options.MaxPage });
+        return From(context.Request.Query, defaultPerPage ?? options.DefaultPerPage, Math.Min(maxPerPage ?? options.MaxPerPage, options.MaxPerPage),
+            options.PageName, options.PerPageName) with { MaxPage = options.MaxPage };
     }
+
+    /// <summary>Binds a request from the current HTTP query and configured defaults.</summary>
+    public static ValueTask<PageRequest?> BindAsync(HttpContext context) => ValueTask.FromResult<PageRequest?>(From(context));
 }

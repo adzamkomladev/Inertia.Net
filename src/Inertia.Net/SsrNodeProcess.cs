@@ -592,7 +592,7 @@ internal sealed partial class SsrNodeProcess(
     }
 
     // Waits for the instance to become healthy, then checks it every LivenessInterval until it exits or stops answering.
-    // Returns why it ended: "exit", "liveness" (killed after repeated failed checks) or "exposure" (killed for answering beyond loopback).
+    // Returns why it ended: "exit", "liveness" (killed after repeated failed checks) "inspection" (cannot check in strict mode) or "exposure" (killed for answering beyond loopback).
     private async Task<string> RunAsync(Instance instance, Process process, SsrNodeProcessOptions node, CancellationToken stopping)
     {
         var url = InstanceUrl(instance.Port);
@@ -613,17 +613,30 @@ internal sealed partial class SsrNodeProcess(
                 {
                     // Before the ready line, so an exposed server that never prints it is still stopped; again after it, before any render.
                     exposureChecks = announcedNow ? 2 : 1;
-                    if (await FindExposedAddressAsync(instance.Port, stopping).ConfigureAwait(false) is { } exposed)
+                    var inspection = await InspectNetworkAsync(instance.Port, stopping).ConfigureAwait(false);
+                    if (!inspection.Completed)
+                    {
+                        if (options.Value.Ssr.StrictConfiguration)
+                        {
+                            LogStartupFailure(_logger, "Network inspection unavailable. Stopping the managed SSR process in strict mode.");
+                            Kill(process);
+                            await process.WaitForExitAsync(stopping).ConfigureAwait(false);
+                            return "inspection";
+                        }
+
+                        LogInspectionUnavailable(_logger);
+                    }
+                    else if (inspection.Exposed is { } exposed)
                     {
                         if (!node.AllowNetworkExposure)
                         {
-                            LogExposedStopped(_logger, exposed.ToString(), instance.Port);
+                            LogExposedStopped(_logger, options.Value.Ssr.ReduceLogDetails ? "[redacted]" : exposed.ToString(), instance.Port);
                             Kill(process);
                             await process.WaitForExitAsync(stopping).ConfigureAwait(false);
                             return "exposure";
                         }
 
-                        LogExposed(_logger, exposed.ToString(), instance.Port);
+                        LogExposed(_logger, options.Value.Ssr.ReduceLogDetails ? "[redacted]" : exposed.ToString(), instance.Port);
                     }
                 }
 
@@ -869,21 +882,30 @@ internal sealed partial class SsrNodeProcess(
 
     // The v3 SSR server binds the host baked into the bundle (upstream default 0.0.0.0) and serves unauthenticated /render and
     // /shutdown. Once healthy, a connection attempt to each local non-loopback address tells whether it is reachable from the network.
-    internal static async Task<IPAddress?> FindExposedAddressAsync(int port, CancellationToken cancellationToken)
+    internal static async Task<(bool Completed, IPAddress? Exposed)> InspectNetworkAsync(
+        int port, CancellationToken cancellationToken, Func<IPAddress[]>? snapshot = null)
     {
-        IEnumerable<IPAddress> addresses;
-        try
+        snapshot ??= static () => NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses.Select(a => a.Address))
+            .Where(a => !IPAddress.IsLoopback(a) && !a.IsIPv6LinkLocal && (a.AddressFamily == AddressFamily.InterNetwork || Socket.OSSupportsIPv6))
+            .Take(8).ToArray();
+
+        IPAddress[] addresses;
+        for (var attempt = 0; ; attempt++)
         {
-            addresses = NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-                .SelectMany(n => n.GetIPProperties().UnicastAddresses.Select(a => a.Address))
-                .Where(a => !IPAddress.IsLoopback(a) && !a.IsIPv6LinkLocal && (a.AddressFamily == AddressFamily.InterNetwork || Socket.OSSupportsIPv6))
-                .Take(8)
-                .ToList();
-        }
-        catch (NetworkInformationException)
-        {
-            return null;
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                addresses = snapshot();
+                break;
+            }
+            // Linux can report an invalid address while enumerating interfaces. Retry a fresh snapshot once.
+            catch (Exception ex) when (ex is NetworkInformationException or ArgumentException)
+            {
+                if (attempt != 0) return (false, null);
+                await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken).ConfigureAwait(false);
+            }
         }
 
         foreach (var address in addresses)
@@ -894,7 +916,7 @@ internal sealed partial class SsrNodeProcess(
             try
             {
                 await socket.ConnectAsync(address, port, timeout.Token).ConfigureAwait(false);
-                return address;
+                return (true, address);
             }
             catch (Exception ex) when (ex is SocketException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
@@ -903,7 +925,7 @@ internal sealed partial class SsrNodeProcess(
             }
         }
 
-        return null;
+        return (true, null);
     }
 
     private static bool IsOccupied(int port, CancellationToken cancellationToken)
@@ -956,6 +978,9 @@ internal sealed partial class SsrNodeProcess(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "The SSR server at {Url} is healthy.")]
     private static partial void LogHealthy(ILogger logger, string url);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The managed SSR server's network exposure could not be checked. Verify the loopback binding.")]
+    private static partial void LogInspectionUnavailable(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The SSR server also accepts connections on {Address}:{Port}. It serves unauthenticated /render and /shutdown endpoints; bind it to loopback with inertia({{ ssr: {{ host: '127.0.0.1' }} }}) in the Vite config.")]
     private static partial void LogExposed(ILogger logger, string address, int port);

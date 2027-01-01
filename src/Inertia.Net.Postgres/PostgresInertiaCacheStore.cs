@@ -37,6 +37,12 @@ public sealed class InertiaPostgresCacheOptions
     public int? MaxSsrEntries { get; set; } = 10_000;
 
     /// <summary>
+    /// Apply prop recipe byte limits in PostgreSQL before transferring the value. Useful when readers
+    /// share keys with different limits. Bounded lookups bypass shared in-flight reads. Default false.
+    /// </summary>
+    public bool LimitPropReads { get; set; }
+
+    /// <summary>
     /// The SQL that creates the cache table and its indexes, for a migration when <see cref="AutoCreateTable"/> is off
     /// (EF Core: <c>migrationBuilder.Sql(InertiaPostgresCacheOptions.CreateTableSql())</c>). Safe to run more than once. The table is
     /// <c>UNLOGGED</c>: a cache needs no crash safety, and skipping the WAL makes writes cheaper.
@@ -99,14 +105,14 @@ public static class InertiaPostgresCacheExtensions
 /// (<see cref="InertiaCacheTags.Props"/>, <see cref="InertiaCacheTags.Ssr"/>) are implied by the key, so clearing a kind matches the key prefix.
 /// Large values are compressed by PostgreSQL itself (TOAST).
 /// </summary>
-internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCacheStore, IInertiaBulkPropStore, IInertiaFencedPropStore, IInertiaAddStore, IDisposable, IAsyncDisposable
+internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCacheStore, IInertiaBulkPropStore, ILimitedPropReads, IInertiaFencedPropStore, IInertiaAddStore, IDisposable, IAsyncDisposable
 {
     private const int SweepEvery = 1024;
     private const int SweepBatch = 4 * SweepEvery; // more than one cadence of writes, so a backlog of expired rows shrinks
     private readonly NpgsqlDataSource _source;
     private readonly bool _ownsSource;
     private readonly InertiaPostgresCacheOptions _options;
-    private readonly string _get, _getMany, _set, _add, _setMany, _addMany, _remove, _removeTag, _clearKind;
+    private readonly string _get, _getMany, _getLimited, _set, _add, _setMany, _addMany, _remove, _removeTag, _clearKind;
     private readonly Lock _queueLock = new();
     private bool _writing; // a write statement is in flight; writes that arrive meanwhile queue for the next one
     private List<Write>? _queued;
@@ -142,6 +148,12 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
         _get = $"SELECT value FROM {table} WHERE key = $1 AND expires_at > now()";
         // Rows come back by their key's position in the array: no key strings to read back and look up.
         _getMany = $"SELECT array_position($1, key), value FROM {table} WHERE key = ANY($1) AND expires_at > now()";
+        // Preserve the slot of a rejected value so it can be counted separately from a missing key.
+        _getLimited = $"""
+            SELECT array_position($1, key),
+                   CASE WHEN octet_length(value) <= ($2::integer[])[array_position($1, key)] THEN value END
+            FROM {table} WHERE key = ANY($1) AND expires_at > now()
+            """;
         _set = $"""
             INSERT INTO {table} (key, value, expires_at, tags) VALUES ($1, $2, now() + $3 * interval '1 millisecond', $4)
             ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, tags = excluded.tags
@@ -235,21 +247,33 @@ internal sealed partial class PostgresInertiaCacheStore : IInertiaCoordinatedCac
     public ValueTask<FencedPropRead> GetFencedAsync(InertiaCacheKey[] keys, CancellationToken cancellationToken) =>
         ReadManyAsync(keys, fenced: true, cancellationToken);
 
-    private async ValueTask<FencedPropRead> ReadManyAsync(InertiaCacheKey[] keys, bool fenced, CancellationToken cancellationToken)
+    bool ILimitedPropReads.Enabled => _options.LimitPropReads;
+
+    // A narrower reader's miss is not an authoritative absence. The core never records a fence for it.
+    public ValueTask<FencedPropRead> ReadLimitedAsync(InertiaCacheKey[] keys, int[] limits, CancellationToken token) =>
+        ReadManyAsync(keys, false, token, limits);
+
+    private async ValueTask<FencedPropRead> ReadManyAsync(InertiaCacheKey[] keys, bool fenced, CancellationToken cancellationToken, int[]? limits = null)
     {
         await EnsureTableAsync(cancellationToken);
         var offset = fenced ? 1 : 0;
         var names = new string[keys.Length + offset];
         if (fenced) names[0] = "epoch:prop";
         for (var i = 0; i < keys.Length; i++) names[i + offset] = keys[i].ToString();
-        await using var command = _source.CreateCommand(_getMany);
+        await using var command = _source.CreateCommand(limits is null ? _getMany : _getLimited);
         command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = names });
+        if (limits is not null) command.Parameters.Add(new NpgsqlParameter<int[]> { TypedValue = limits });
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var values = new ReadOnlyMemory<byte>?[keys.Length];
         byte[]? fence = null;
         while (await reader.ReadAsync(cancellationToken))
         {
             var slot = reader.GetInt32(0) - 1 - offset;
+            if (limits is not null && reader.IsDBNull(1))
+            {
+                _metrics?.OverBudget(keys[slot].Kind, "postgres", 0);
+                continue;
+            }
             var bytes = reader.GetFieldValue<byte[]>(1);
             if (slot < 0)
             {

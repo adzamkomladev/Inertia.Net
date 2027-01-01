@@ -110,17 +110,15 @@ public sealed class SsrNodeProcessTests
     // The first of `count` consecutive free loopback ports.
     private static int FreePorts(int count)
     {
-        for (var attempt = 0; ; attempt++)
+        // A port-zero bind can hand the next port to a parallel Kestrel test before Node starts.
+        // Keep the two runtime suites in separate ranges below the runners' ephemeral ports.
+        var start = Environment.Version.Major == 10 ? 16_000 : 22_000;
+        for (var attempt = 0; attempt < 20; attempt++)
         {
-            using var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-            if (port + count - 1 <= IPEndPoint.MaxPort && Enumerable.Range(port + 1, count - 1).All(IsFree) || attempt == 20)
-            {
-                return port;
-            }
+            var port = Random.Shared.Next(start, start + 6_000 - count + 1);
+            if (Enumerable.Range(port, count).All(IsFree)) return port;
         }
+        throw new InvalidOperationException($"Could not find {count} consecutive free loopback ports for the Node fixture.");
 
         static bool IsFree(int port)
         {
@@ -361,6 +359,34 @@ public sealed class SsrNodeProcessTests
         var options = new InertiaOptions();
         options.Ssr.UseNodeProcess(n => n.ReadyOutput = readyOutput);
         Assert.Equal(valid, new InertiaOptionsValidator().Validate(Microsoft.Extensions.Options.Options.DefaultName, options).Succeeded);
+    }
+
+    [Fact]
+    public async Task Network_inspection_distinguishes_unavailable_from_an_empty_snapshot()
+    {
+        var calls = 0;
+        var result = await SsrNodeProcess.InspectNetworkAsync(0, TestContext.Current.CancellationToken,
+            () => ++calls == 1 ? throw new ArgumentException("address") : []);
+        Assert.True(result.Completed);
+        Assert.Null(result.Exposed);
+        Assert.Equal(2, calls);
+        var unavailable = await SsrNodeProcess.InspectNetworkAsync(0, TestContext.Current.CancellationToken,
+            () => throw new System.Net.NetworkInformation.NetworkInformationException());
+        Assert.False(unavailable.Completed);
+    }
+
+    [Fact]
+    public async Task Stopping_during_network_inspection_cancels_the_retry()
+    {
+        using var stop = new CancellationTokenSource();
+        var calls = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SsrNodeProcess.InspectNetworkAsync(0, stop.Token, () =>
+        {
+            calls++;
+            stop.Cancel();
+            throw new ArgumentException();
+        }));
+        Assert.Equal(1, calls);
     }
 
     [Fact]

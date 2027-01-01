@@ -24,7 +24,10 @@ export default defineConfig({
     },
     {
       command: `dotnet run --project "${dir}" -c Release --no-build --no-launch-profile --urls ${productionURL}`,
-      env: { ASPNETCORE_ENVIRONMENT: 'Production', Demo__ReadOnly: 'true', Security__ReportOnlyCsp: 'true' },
+      env: {
+        ASPNETCORE_ENVIRONMENT: 'Production', Demo__ReadOnly: 'true', Security__ReportOnlyCsp: 'true',
+        Security__CspReportUrl: 'https://collector.example.test/reports',
+      },
       url: productionURL,
       reuseExistingServer: false,
       timeout: 120_000,

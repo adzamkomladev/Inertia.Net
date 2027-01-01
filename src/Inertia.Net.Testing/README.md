@@ -3,7 +3,7 @@
 Test helpers for [Inertia.Net](https://inertia-dotnet.temtem.dev/): Laravel-style fluent assertions over Inertia responses, for any test framework. It parses JSON responses and the first-visit HTML `<script data-page>`, and throws `InertiaAssertionException` when an assertion fails.
 
 ```sh
-dotnet add package Inertia.Net.Testing --version 1.15.5
+dotnet add package Inertia.Net.Testing --version 1.15.6
 ```
 
 ```csharp
@@ -139,3 +139,15 @@ receipt.AssertOfflineReceipt(operationId);
 Use the existing antiforgery setup, then mark the request with `WithPrecognition("items.0.email")`. Omit field names to validate the whole form. Use `response.AssertSuccessfulPrecognition()` for a 204 with the Precognition headers, or `await response.AssertPrecognitionErrorAsync("items.0.email")` for a validation error. Assert separately that the submit handler made no changes.
 
 Use `ReloadQueryAsync(client, () => new StringContent(json, Encoding.UTF8, "application/json"), "orders")` to send a fresh filter body. `ReloadHeldAsync(client, "rows")` returns the wire page for byte assertions and the reconstructed page for assertions and the next reload.
+
+## Endpoint policies
+
+After mapping the routes, inspect the final metadata. This includes route group conventions and MVC attributes.
+
+```csharp
+var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints);
+var profile = endpoints.OfType<RouteEndpoint>().Single(e => e.RoutePattern.RawText == "/account/profile");
+profile.AssertInertiaPolicy(sensitive: true, ssr: SsrMode.Disabled);
+```
+
+This example requires both `WithInertiaSensitive()` and an explicit `WithInertiaSsr(SsrMode.Disabled)` or the corresponding attributes. The assertion also reports output cache policies on sensitive or no-store endpoints. Check authorization and result overrides with HTTP tests. Visit with two identities, including partial reloads and version conflicts, and verify that the private response sends no-store and makes no renderer call when SSR is disabled.

@@ -300,3 +300,6 @@ Inertia.Net.InertiaOptions.PageSizeBudgetBytes.get -> int?
 Inertia.Net.InertiaOptions.PageSizeBudgetBytes.set -> void
 Inertia.Net.InertiaDevToolsOptions.MetadataOnly.get -> bool
 Inertia.Net.InertiaDevToolsOptions.MetadataOnly.set -> void
+static Inertia.Net.PageRequest.From(Microsoft.AspNetCore.Http.HttpContext! context) -> Inertia.Net.PageRequest!
+static Inertia.Net.PageRequest.From(Microsoft.AspNetCore.Http.HttpContext! context, int defaultPerPage, int maxPerPage) -> Inertia.Net.PageRequest!
+static Inertia.Net.InertiaServiceCollectionExtensions.RequireProductionInertiaSsr(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<string!, System.Uri!, bool>? allowServer = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

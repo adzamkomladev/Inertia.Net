@@ -798,7 +798,7 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
 
                 _metrics.RecordResponseSize(buffer.WrittenMemory.Length);
                 // The stock server's JSON, or the embedded engines' HTML framing from a server that skips JSON.stringify.
-                return ParseEmbeddedRender(buffer.WrittenMemory.Span) is { } page
+                return ParseBufferedRender(buffer) is { } page
                     ? page.Body.Length > 0 ? new Attempt(page) : Invalid(page)
                     : new Attempt(SsrFailure.InvalidResponse, "response", "The SSR server returned an empty or invalid response.");
             }
@@ -893,15 +893,39 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         };
     }
 
-    // Exact for a declared length (plus one byte, so the final zero-length read does not grow the buffer); 16 KiB otherwise.
-    private static int InitialBufferSize(long? contentLength) =>
-        contentLength is { } length ? (int)Math.Clamp(length + 1, 1, 64 * 1024 * 1024) : 16 * 1024;
+    // At exactly the pool limit use the existing single-byte EOF probe rather than an unpooled array.
+    private static int InitialBufferSize(long? contentLength) => contentLength switch
+    {
+        null => 16 * 1024,
+        PooledBufferWriter.MaxPooledLength => PooledBufferWriter.MaxPooledLength,
+        var length => (int)Math.Clamp(length.Value + 1, 1, 64 * 1024 * 1024),
+    };
 
-    /// <summary>
-    /// Reads <c>{"head": string[], "body": string}</c> into UTF-8 HTML in one pooled array: head entries joined with <c>\n</c>, then the
-    /// body. Unescaping only shrinks, so the array never needs more than the JSON's length. Null when the JSON is malformed, not an object,
-    /// or not valid UTF-8. The caller disposes the result to return the array.
-    /// </summary>
+    internal static SsrRender? ParseBufferedRender(PooledBufferWriter buffer)
+    {
+        var data = buffer.WrittenMemory;
+        // Only unpooled responses can outlive the writer. Limit slack retained by a slow response.
+        if (data.Length > PooledBufferWriter.MaxPooledLength && buffer.FreeMemory.Length <= data.Length / 8)
+        {
+            if (data.Span[0] == 0)
+            {
+                var length = EmbeddedHeadLength(data.Span);
+                return length < 0 ? null : new SsrRender(data.Slice(5, length), data[(5 + length)..]);
+            }
+
+            // A plain stock response can use the body verbatim. Escapes, other shapes and even
+            // an extra quote go through the full parser, which still checks the entire document.
+            ReadOnlySpan<byte> prefix = "{\"head\":[],\"body\":\""u8;
+            if (data.Span.StartsWith(prefix) && data.Span.EndsWith("\"}"u8))
+            {
+                var body = data[prefix.Length..^2];
+                if (FastRender.IsPlain(body.Span))
+                    return System.Text.Unicode.Utf8.IsValid(body.Span) ? new SsrRender(default, body) : null;
+            }
+        }
+
+        return ParseEmbeddedRender(data.Span);
+    }
 
     /// <summary>
     /// Reads an embedded engine's output: the JSON text <see cref="ParseRender"/> takes, or, when the bundle returned a
@@ -911,15 +935,29 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     internal static SsrRender? ParseEmbeddedRender(ReadOnlySpan<byte> output)
     {
         if (output.IsEmpty || output[0] != 0) return ParseRender(output);
-        if (output.Length < 5) return null;
-        var headLength = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(output.Slice(1, 4));
+        var headLength = EmbeddedHeadLength(output);
+        if (headLength < 0) return null;
         var html = output[5..];
-        if (headLength > (uint)html.Length || !System.Text.Unicode.Utf8.IsValid(html)) return null;
         var rented = PooledBufferWriter.Rent(Math.Max(html.Length, 1));
         html.CopyTo(rented);
-        return new SsrRender(rented, ..(int)headLength, (int)headLength..html.Length);
+        return new SsrRender(rented, ..headLength, headLength..html.Length);
     }
 
+    private static int EmbeddedHeadLength(ReadOnlySpan<byte> output)
+    {
+        if (output.Length < 5) return -1;
+        var length = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(output.Slice(1, 4));
+        var html = output[5..];
+        if (length > (uint)html.Length) return -1;
+        var split = (int)length;
+        return System.Text.Unicode.Utf8.IsValid(html[..split]) && System.Text.Unicode.Utf8.IsValid(html[split..]) ? split : -1;
+    }
+
+    /// <summary>
+    /// Reads <c>{"head": string[], "body": string}</c> into UTF-8 HTML in one pooled array: head entries joined with <c>\n</c>, then the
+    /// body. Unescaping only shrinks, so the array never needs more than the JSON's length. Null when the JSON is malformed, not an object,
+    /// or not valid UTF-8. The caller disposes the result to return the array.
+    /// </summary>
     internal static SsrRender? ParseRender(ReadOnlySpan<byte> json)
     {
         var output = PooledBufferWriter.Rent(Math.Max(json.Length, 1));
@@ -991,6 +1029,8 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
     private static class FastRender
     {
         private static readonly SearchValues<byte> Special = SearchValues.Create([.. Enumerable.Range(0, 0x20).Select(b => (byte)b), (byte)'"', (byte)'\\']);
+
+        internal static bool IsPlain(ReadOnlySpan<byte> body) => !body.ContainsAny(Special);
 
         public static bool TryParse(ReadOnlySpan<byte> json, byte[] output, out Range head, out Range body)
         {

@@ -16,6 +16,7 @@ internal interface ICombinedCacheReads
 
 internal interface ILimitedPropReads
 {
+    bool Enabled => true;
     ValueTask<FencedPropRead> ReadLimitedAsync(InertiaCacheKey[] keys, int[] limits, CancellationToken token);
 }
 

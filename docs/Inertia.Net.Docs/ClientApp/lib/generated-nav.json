@@ -154,6 +154,11 @@
       "order": 4,
       "headings": [
         {
+          "id": "upgrading-to-1156",
+          "text": "Upgrading to 1.15.6",
+          "depth": 2
+        },
+        {
           "id": "upgrading-to-1155",
           "text": "Upgrading to 1.15.5",
           "depth": 2
@@ -403,6 +408,11 @@
       "section": "Get started",
       "order": 8,
       "headings": [
+        {
+          "id": "whats-new-in-inertianet-1156",
+          "text": "What's new in Inertia.Net 1.15.6",
+          "depth": 2
+        },
         {
           "id": "whats-new-in-inertianet-1155",
           "text": "What's new in Inertia.Net 1.15.5",

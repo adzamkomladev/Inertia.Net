@@ -27,7 +27,7 @@ public sealed class UsersEndpoint : EndpointWithoutRequest
 
     public override Task HandleAsync(CancellationToken ct) => Send.ResultAsync(Render("Users/Index", new InertiaProps
     {
-        ["users"] = Pagination.Paginate(AppState.Users, PageRequest.From(HttpContext.Request.Query, defaultPerPage: 5, maxPerPage: 5)),
+        ["users"] = Pagination.Paginate(AppState.Users, PageRequest.From(HttpContext, defaultPerPage: 5, maxPerPage: 5)),
         ["stats"] = Defer(async ct =>
         {
             await Task.Delay(300, ct);
@@ -60,7 +60,7 @@ public sealed class FeedEndpoint : EndpointWithoutRequest
     public override Task HandleAsync(CancellationToken ct) => Send.InertiaAsync("Feed/Index", new InertiaProps
     {
         ["posts"] = Scroll(() => Pagination.Paginate(AppState.Posts,
-            PageRequest.From(HttpContext.Request.Query, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
+            PageRequest.From(HttpContext, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
     });
 }
 
@@ -92,6 +92,6 @@ public sealed class LiveEndpoint : EndpointWithoutRequest
         ["counter"] = Live(() => new Counter(AppState.Counter), SampleEvents.CounterChanged),
         // A scroll prop cannot be Live(): the page reloads it with liveReload() when PostCreated arrives.
         ["posts"] = Scroll(() => Pagination.Paginate(AppState.LivePosts(),
-            PageRequest.From(HttpContext.Request.Query, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
+            PageRequest.From(HttpContext, defaultPerPage: AppState.PageSize, maxPerPage: AppState.PageSize))),
     });
 }

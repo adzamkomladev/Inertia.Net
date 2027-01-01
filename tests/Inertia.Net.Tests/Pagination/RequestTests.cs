@@ -37,6 +37,24 @@ public class RequestTests
     }
 
     [Fact]
+    public async Task Manual_http_paging_carries_the_same_budget_as_binding()
+    {
+        var context = new Harness(o =>
+        {
+            o.Pagination.PageName = "p";
+            o.Pagination.MaxPage = 3;
+            o.Pagination.MaxPerPage = 25;
+        }).Context("/posts?p=4&perPage=100");
+        var page = PageRequest.From(context);
+        Assert.Equal(await PageRequest.BindAsync(context), page);
+        Assert.True(page.IsBeyondMaxPage);
+        Assert.Equal(25, page.PerPage);
+        Assert.Equal(5, PageRequest.From(context, 5, 5).PerPage);
+        Assert.Equal(25, PageRequest.From(context, 50, 50).PerPage);
+        Assert.Null(PageRequest.From(context.Request.Query).MaxPage);
+    }
+
+    [Fact]
     public async Task Binders_read_configured_defaults_names_and_limits()
     {
         var harness = new Harness(o =>

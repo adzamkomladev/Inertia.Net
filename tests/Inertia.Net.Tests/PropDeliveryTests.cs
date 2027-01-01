@@ -318,16 +318,65 @@ public sealed class PropDeliveryTests : IDisposable
         var prefix = Enumerable.Range(-count, count).ToArray();
         var old = JsonSerializer.SerializeToUtf8Bytes(rows);
         var current = JsonSerializer.SerializeToUtf8Bytes(prefix.Concat(rows));
-        var output = new ArrayBufferWriter<byte>();
-        Assert.True(SentLists.TryWriteChanges(old, current, output));
-        output.Clear();
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var delta = SentLists.TryWriteChanges(old, current, output);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.True(delta);
-        Assert.InRange(allocated, 0, 1024);
+        var output = WriteSmallDelta(old, current);
         var expected = JsonSerializer.SerializeToNode(new { from = new[] { -1, count, 0, rows.Length }, rows = prefix });
         Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(output.WrittenSpan)));
+    }
+
+    [Theory]
+    [InlineData("insert")]
+    [InlineData("remove")]
+    [InlineData("separated")]
+    [InlineData("nested")]
+    public void Small_middle_edits_reconstruct_without_a_row_index(string shape)
+    {
+        var rows = Enumerable.Range(0, 5000).Select(i => new[] { i % 23, i }).ToList();
+        var old = JsonSerializer.SerializeToUtf8Bytes(rows);
+        switch (shape)
+        {
+            case "insert": rows.Insert(2500, [-1]); break;
+            case "remove": rows.RemoveAt(2500); break;
+            case "separated": rows[8] = [-1]; rows[4900] = [-2]; break;
+            case "nested": rows[1] = []; break;
+        }
+
+        var current = JsonSerializer.SerializeToUtf8Bytes(rows);
+        var output = WriteSmallDelta(old, current);
+        var patch = JsonNode.Parse(output.WrittenSpan)!;
+        var expected = shape switch
+        {
+            "insert" => new[] { 0, 2500, -1, 1, 2500, 2500 },
+            "remove" => [0, 2500, 2501, 2499],
+            "separated" => [0, 8, -1, 1, 9, 4891, -1, 1, 4901, 99],
+            _ => [0, 1, -1, 1, 2, 4998],
+        };
+        Assert.Equal(expected, patch["from"]!.Deserialize<int[]>());
+        var changed = shape switch
+        {
+            "insert" => "[[-1]]", "remove" => "[]", "separated" => "[[-1],[-2]]", _ => "[[]]",
+        };
+        JsonAssert.Equal(changed, patch["rows"]);
+    }
+
+    private static ArrayBufferWriter<byte> WriteSmallDelta(byte[] old, byte[] current)
+    {
+        var output = new ArrayBufferWriter<byte>();
+        Assert.True(SentLists.TryWriteChanges(old, current, output));
+
+        // Amortize one-time runtime allocations. A single 5,000-row index exceeds the entire batch budget.
+        const int iterations = 32;
+        var wroteAll = true;
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < iterations; i++)
+        {
+            output.ResetWrittenCount();
+            wroteAll &= SentLists.TryWriteChanges(old, current, output);
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        Assert.True(wroteAll);
+        Assert.InRange(allocated, 0, iterations * 1024);
+        return output;
     }
 
     [Theory]
