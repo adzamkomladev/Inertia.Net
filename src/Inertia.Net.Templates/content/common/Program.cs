@@ -22,9 +22,25 @@ using InertiaStarter;
 #endif
 
 var builder = WebApplication.CreateBuilder(args);
-var reportCsp = !builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Security:ReportOnlyCsp");
+var mode = builder.Configuration["Security:CspMode"]?.ToLowerInvariant();
+if (mode is not (null or "off" or "report" or "enforce"))
+    throw new InvalidOperationException("Security:CspMode must be off, report or enforce.");
+if (mode is not null && builder.Configuration["Security:ReportOnlyCsp"] is not null)
+    throw new InvalidOperationException("Replace Security:ReportOnlyCsp with Security:CspMode before changing the policy.");
+mode ??= builder.Configuration.GetValue<bool>("Security:ReportOnlyCsp") ? "report" : "off";
+var useCsp = !builder.Environment.IsDevelopment() && mode != "off";
+var cspHeader = mode == "enforce" ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only";
+var nonceKey = new object();
+string DocumentNonce(HttpContext http)
+{
+    if (http.Items[nonceKey] is string existing) return existing;
+    var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+    http.Items[nonceKey] = nonce;
+    return nonce;
+}
+
 Uri? reportUri = null;
-if (reportCsp && builder.Configuration["Security:CspReportUrl"] is { } destination &&
+if (useCsp && builder.Configuration["Security:CspReportUrl"] is { } destination &&
     (!Uri.TryCreate(destination, UriKind.Absolute, out reportUri) || reportUri.Scheme != Uri.UriSchemeHttps ||
      reportUri.UserInfo.Length != 0 || reportUri.Query.Length != 0 || reportUri.Fragment.Length != 0))
     throw new InvalidOperationException("Security:CspReportUrl must be an HTTPS URL without credentials, query or fragment.");
@@ -103,7 +119,7 @@ if (builder.Configuration.GetValue<bool>("Security:RequireProductionSsr")) build
 builder.Services.AddInertia(o =>
 {
     o.Share("appName", "InertiaStarter");
-    if (reportCsp) o.CspNonce = http => http.Items["csp-nonce"] as string;
+    if (useCsp) o.CspNonce = DocumentNonce;
     o.State.PreviousUrlPathOnly = true;
     o.SegmentLargeStrings = true;
     o.PageSizeBudgetBytes = 512 * 1024; // report oversized pages through inertia.page.over_budget
@@ -164,10 +180,23 @@ builder.Services.AddInertia(o =>
 });
 #if (live == "sse")
 // Live props over Server-Sent Events, for one app instance. Several instances need a backplane (Inertia.Net README, "Live props").
-builder.Services.AddInertiaLive().AddSse(o => o.MaxStreamLifetime = TimeSpan.FromMinutes(15));
+builder.Services.AddInertiaLive().AddSse(o =>
+{
+    o.MaxStreamLifetime = TimeSpan.FromMinutes(15);
+    o.MaxQueuedEvents = builder.Configuration.GetValue("Live:MaxQueuedEvents", 256);
+    o.MaxQueuedBytes = builder.Configuration.GetValue("Live:MaxQueuedBytes", 4L * 1024 * 1024);
+    o.ReplayBufferBytes = builder.Configuration.GetValue("Live:ReplayBufferBytes", 4L * 1024 * 1024);
+});
 #elseif (live == "signalr")
 // Live props over SignalR. Several instances need a backplane (Inertia.Net README, "Live props").
-builder.Services.AddInertiaLive().AddSignalR(o => o.MaxConnectionLifetime = TimeSpan.FromMinutes(15));
+builder.Services.AddInertiaLive().AddSignalR(o =>
+{
+    o.MaxConnectionLifetime = TimeSpan.FromMinutes(15);
+    o.MaxConnections = builder.Configuration.GetValue("Live:MaxConnections", 512);
+    o.MaxConnectionsPerClient = builder.Configuration.GetValue("Live:MaxConnectionsPerClient", 16);
+    o.MaxQueuedEvents = builder.Configuration.GetValue("Live:MaxQueuedEvents", 256);
+    o.MaxQueuedBytes = builder.Configuration.GetValue("Live:MaxQueuedBytes", 4L * 1024 * 1024);
+});
 #endif
 // Render the Error page for production navigation errors; Development keeps its diagnostics.
 #if (withPwa)
@@ -243,24 +272,26 @@ app.UseStaticFiles(new StaticFileOptions
         }
     },
 });
-if (reportCsp)
+if (useCsp)
 {
+    var endpoint = reportUri is null ? null : $"csp=\"{reportUri.AbsoluteUri}\"";
+    var reportTo = endpoint is null ? "" : "; report-to csp";
+    Task ApplyPolicy(object state)
+    {
+        var http = (HttpContext)state;
+        if (http.Response.ContentType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            var headers = http.Response.Headers;
+            headers.CacheControl = "no-store";
+            if (endpoint is not null) headers["Reporting-Endpoints"] = endpoint;
+            headers[cspHeader] = $"script-src 'nonce-{DocumentNonce(http)}' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'{reportTo}";
+        }
+        return Task.CompletedTask;
+    }
+    Func<object, Task> apply = ApplyPolicy;
     app.Use((http, next) =>
     {
-        var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
-        http.Items["csp-nonce"] = nonce;
-        http.Response.OnStarting(() =>
-        {
-            if (http.Response.ContentType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                http.Response.Headers.CacheControl = "no-store";
-                if (reportUri is not null) http.Response.Headers["Reporting-Endpoints"] = $"csp=\"{reportUri.AbsoluteUri}\"";
-                http.Response.Headers["Content-Security-Policy-Report-Only"] =
-                    $"script-src 'nonce-{nonce}' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" +
-                    (reportUri is null ? "" : "; report-to csp");
-            }
-            return Task.CompletedTask;
-        });
+        http.Response.OnStarting(apply, http);
         return next(http);
     });
 }

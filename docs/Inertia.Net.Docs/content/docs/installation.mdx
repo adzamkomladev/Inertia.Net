@@ -7,6 +7,12 @@ order: 4
 
 Starting a new project? [Create a working React, Vue or Svelte app](/docs/first-10-minutes) with the templates. For an existing app, install `Inertia.Net` in the web project and follow the [quick start](/docs/quick-start). Minimal APIs are included.
 
+## Upgrading to 1.15.7
+
+Update the .NET packages together and rebuild the client and worker with a fresh revision. Existing offline entries remain readable. Large HTTP renderer responses with no declared size now use temporary blocks. Keep response limits in place and measure process memory during peak traffic.
+
+New SignalR starters set [connection budgets](/docs/live-props#limits-proxies-and-authorization-changes). Existing applications can opt in. To adopt the starter's [CSP mode](/docs/deploying#production-budgets-and-diagnostics), copy the nonce callback and response middleware together. Remove the older report-only setting before enabling the new mode.
+
 ## Upgrading to 1.15.6
 
 Update the .NET packages together and rebuild the client and service worker with a new revision. Held props use the existing wire format. An older offline queue needs no migration. Use `PageRequest.From(HttpContext)` in manual handlers to keep the configured page ceiling.
@@ -17,7 +23,7 @@ PostgreSQL `LimitPropReads` and `RequireProductionInertiaSsr()` are opt-in. Stri
 
 Update the adapter packages together. Add `WithInertiaSensitive()` or `[InertiaSensitive]` to routes sharing private data and purge previous cache entries. Keep authorization checks in place. A trusted renderer still receives page data unless you disable SSR. See [production budgets and diagnostics](/docs/deploying#production-budgets-and-diagnostics).
 
-Compare existing auth and live handlers with a fresh starter. Set `Demo__ReadOnly=true` to disable todo writes or `Security__ReportOnlyCsp=true` to try the report-only policy outside Development. For offline apps, update `@inertia-dotnet/client` to 1.15.6 and rebuild the worker with a new revision before enabling `maxSnapshotBytes` or `maxDraftBytes`.
+Compare existing auth and live handlers with a fresh starter. Set `Demo__ReadOnly=true` to disable todo writes or `Security__ReportOnlyCsp=true` to try the report-only policy outside Development. For offline apps, update `@inertia-dotnet/client` to 1.15.7 and rebuild the worker with a new revision before enabling `maxSnapshotBytes` or `maxDraftBytes`.
 
 ## Upgrading to 1.15.4
 
@@ -35,7 +41,7 @@ For feed recovery update the shared client or replace all three copied files tog
 
 Upgrade existing NuGet references together. [PWA support](/docs/pwa) is opt-in. The core wire protocol is unchanged. Install Inertia.Net.Pwa only where the host needs it. Existing copied helpers can be replaced individually with imports from the shared client. Avoid initializing a helper twice.
 
-For offline apps, update `@inertia-dotnet/client` to 1.15.6 and rebuild the worker with a fresh revision. For generated projects, compare the copied `pwa-lib/worker.ts`, `DeviceStore.cs` and sign-in handlers with a new starter using the same options. Back up or export pending work before changing session storage. Moving to the new SQLite login registry requires a new sign-in and device enrollment.
+For offline apps, update `@inertia-dotnet/client` to 1.15.7 and rebuild the worker with a fresh revision. For generated projects, compare the copied `pwa-lib/worker.ts`, `DeviceStore.cs` and sign-in handlers with a new starter using the same options. Back up or export pending work before changing session storage. Moving to the new SQLite login registry requires a new sign-in and device enrollment.
 
 ## Upgrading to 1.14.6
 
@@ -103,24 +109,24 @@ See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANG
 Run only the commands you need. Install the testing helpers in the test project and Aspire hosting in the AppHost. Install the other libraries in the web project.
 
 ```sh
-dotnet add package Inertia.Net --version 1.15.6
-dotnet add package Inertia.Net.Mvc --version 1.15.6            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.15.6  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.6 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.15.6        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.15.6   # live props over SignalR
-dotnet add package Inertia.Net.Pwa --version 1.15.6 # optional PWA support
-dotnet add package Inertia.Net.Pwa.Redis --version 1.15.6 # shared Redis spending limits
-dotnet add package Inertia.Net.Live.Sse --version 1.15.6        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.15.6          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.15.6       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.15.6        # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.6    # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.15.6        # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.6 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.15.7
+dotnet add package Inertia.Net.Mvc --version 1.15.7            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.15.7  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.7 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.15.7        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.15.7   # live props over SignalR
+dotnet add package Inertia.Net.Pwa --version 1.15.7 # optional PWA support
+dotnet add package Inertia.Net.Pwa.Redis --version 1.15.7 # shared Redis spending limits
+dotnet add package Inertia.Net.Live.Sse --version 1.15.7        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.15.7          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.15.7       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.15.7        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.7    # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.15.7        # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.7 # in a .NET Aspire AppHost
 ```
 
-Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.15.6** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
+Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.15.7** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
 
 ## Requirements
 
@@ -169,7 +175,7 @@ Two packages depend on different versions of other libraries depending on your t
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.6
+dotnet new install Inertia.Net.Templates@1.15.7
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```

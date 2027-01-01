@@ -1,6 +1,6 @@
 # InertiaStarter
 
-An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.6 with an Inertia.js client (`^3.12.0` in `package.json`).
+An ASP.NET Core Minimal API app built on [Inertia.Net](https://inertia-dotnet.temtem.dev/) 1.15.7 with an Inertia.js client (`^3.12.0` in `package.json`).
 
 ## Run it
 
@@ -27,7 +27,9 @@ start it first (the app then leaves it alone) or remove `o.Vite.StartDevServer =
 your row to write `wwwroot/build`, then publish with `dotnet publish -c Release`.
 
 Outside Development the app adds HSTS, redirects to HTTPS and sends `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`
-headers. Set `Security__ReportOnlyCsp=true` to try a report-only Content Security Policy with a fresh script nonce per response.
+headers. Set `Security__CspMode=report` to try a report-only Content Security Policy with a fresh script nonce per HTML response.
+Use `enforce` after testing script loads, redirects and forms. The policy restricts form submissions to the same origin. The default is `off`.
+The older `Security__ReportOnlyCsp=true` still enables reporting. Remove it before setting the new mode.
 Review violations in the browser console and adjust the policy before enforcing it. Set `Security__CspReportUrl` to an approved HTTPS collector without credentials, query or fragment. Cap report size and rate at the collector, discard URL queries and limit retention. HTML using this policy carries `no-store`.
 Behind a reverse proxy that terminates TLS, uncomment the forwarded
 headers block in `Program.cs` and list your proxy.
@@ -93,6 +95,15 @@ To try the same bundle in Node.js, replace the embedded engine registration with
 
 <!--#if (live == "sse") -->
 Open streams are limited to `Live__MaxStreams` (512 per app instance) and `Live__MaxStreamsPerClient` (16 per signed-in user or anonymous address). Configure trusted proxy forwarding before relying on client addresses. Tune for shared networks and several tabs. The limit rejects excess streams with HTTP 429. Limit reconnect attempts at your proxy as well.
+<!--#endif -->
+
+<!--#if (live == "signalr") -->
+The hub admits `Live__MaxConnections` (512) logical connections per instance and `Live__MaxConnectionsPerClient` (16) per user ID or anonymous address. Configure trusted proxy forwarding and limit reconnect rates. Excess connections are aborted.
+<!--#endif -->
+
+Tune `Live__MaxQueuedEvents` (256) and `Live__MaxQueuedBytes` (4194304) per connection. Allow room for your largest event. Overflows close the connection.
+<!--#if (live == "sse") -->
+The per-instance `Live__ReplayBufferBytes` (4194304) is separate. Set it to zero to disable replay.
 <!--#endif -->
 
 The Todos list is a live prop. Open `/todos` in two tabs and add a todo in one: the endpoints that change the list publish

@@ -17,6 +17,16 @@ public static class InertiaPwaRedisLimits
 
 internal sealed class RedisLimits(string scope, IDatabase database) : SharedLimits(scope, "redis")
 {
+    // The reservation script increments a daily counter. The independent probe only replaces its own expiring key.
+    protected override async ValueTask<Guid> MarkAsync(string key, Guid marker, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!await database.StringSetAsync(key, marker.ToString("N"), TimeSpan.FromMinutes(10))
+            .WaitAsync(cancellationToken).ConfigureAwait(false))
+            throw new InvalidOperationException("The shared PWA limit probe could not be written.");
+        return marker;
+    }
+
     private const string Write = """
         local used = tonumber(redis.call('GET', KEYS[1]) or '0')
         if used == 0 then redis.call('SET', KEYS[1], 1, 'PX', ARGV[2])

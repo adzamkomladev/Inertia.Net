@@ -1,4 +1,8 @@
 #nullable enable
+Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxConnections.get -> int?
+Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxConnections.set -> void
+Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxConnectionsPerClient.get -> int?
+Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.MaxConnectionsPerClient.set -> void
 Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.AllowExternalHubLifetimeManager.get -> bool
 Inertia.Net.Live.SignalR.InertiaLiveSignalROptions.AllowExternalHubLifetimeManager.set -> void
 override Inertia.Net.Live.SignalR.InertiaLiveHub.OnConnectedAsync() -> System.Threading.Tasks.Task!

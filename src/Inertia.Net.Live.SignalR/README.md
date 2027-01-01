@@ -7,8 +7,16 @@ your app. Native AOT compatible.
 [Live props](https://inertia-dotnet.temtem.dev/docs/live-props) need the Inertia client 3.11.0 or later.
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.15.6
+dotnet add package Inertia.Net.Live.SignalR --version 1.15.7
 ```
+
+## Connection and queue budgets
+
+Set `o.MaxConnections` and `o.MaxConnectionsPerClient` in `AddSignalR` to positive counts. Both are unlimited by default in the library. New SignalR starters set 512 per instance and 16 per user or anonymous address. Use stable tenant-qualified SignalR IDs and trusted proxy forwarding. Missing remote addresses share one bucket. Size for multiple tabs and shared networks.
+
+The hub counts each logical connection once across polls. An excess connection is aborted after the handshake. Limit handshake and reconnect rates at the proxy too. A changed identity after authentication refresh needs fresh admission. Keep authorization checks on subscriptions.
+
+Watch `inertia.live.signalr.connections`, `inertia.live.signalr.refused` (reason `instance` or `client`), `inertia.live.signalr.queued_bytes` and `inertia.live.signalr.overflow`. The byte gauge counts outstanding payloads across recipients using built-in delivery. External lifetime managers own their queues. Choose a byte limit large enough for your largest event and check the product of that limit and the connection ceiling against your process budget.
 
 ## Server
 

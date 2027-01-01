@@ -10,7 +10,7 @@ Use **Inertia.Net.Pwa** for an installable ASP.NET Core app, saved records, queu
 ## Try a starter
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.6
+dotnet new install Inertia.Net.Templates@1.15.7
 dotnet new inertia -n Catalogue --pwa=install
 dotnet new inertia -n Notes --pwa offline
 dotnet new inertia -n Alerts --push
@@ -28,7 +28,7 @@ For an editable example open **Field Notes** in one of the [three framework samp
 ## Connect an existing app
 
 ```sh
-dotnet add package Inertia.Net.Pwa --version 1.15.6
+dotnet add package Inertia.Net.Pwa --version 1.15.7
 npm install @inertia-dotnet/client
 ```
 
@@ -221,6 +221,8 @@ All counts must be positive except `MaxQueuedSends`, which can be zero to refuse
 - **Results.** A policy refusal sets `PushResult.Limit`. Expiry returns 408. Other limits return 429. Check `Transient` before retrying and honor `RetryAfter` only within the original expiry. Terminal device and retry limits have no retry delay. A provider response has `Limit == PushLimit.None`. Monitor `inertia.pwa.push.refusals` by limit and `inertia.pwa.push.attempts` by provider status.
 
 ### Share limits across workers
+
+Use `IPwaLimitStoreProbe` to check the destination separately from the policy. From trusted deployment code call `MarkAsync` on one worker, then pass the ID to `MatchesAsync` on every worker in that scope. SQLite, PostgreSQL and Redis keep one marker for ten minutes. A second mark replaces the first. Check each direction before rollout. The check consumes no permits. Keep it off public endpoints.
 
 **New in 1.15.4.** Version 1.15.2 supports a custom `IPushDailyBudget` for the daily allowance. With the built-in stores below you can share all spending limits without writing that implementation.
 

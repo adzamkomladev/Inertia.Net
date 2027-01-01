@@ -1,6 +1,15 @@
 name: .NET security servicing
 
 on:
+  pull_request:
+    paths:
+      - '**/package-lock.json'
+      - 'benchmarks/frameworks/laravel/composer.lock'
+      - 'eng/audit-locks.mjs'
+      - 'eng/check-dotnet-security.py'
+      - '.github/workflows/dotnet-security.yml'
+      - 'global.json'
+      - 'benchmarks/frameworks/inertianet/*Dockerfile*'
   schedule:
     - cron: '21 9 * * 3'
   workflow_dispatch:

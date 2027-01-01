@@ -701,6 +701,33 @@ public sealed class SsrGatewayTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(262144)]
+    [InlineData(524297)]
+    public async Task Unknown_length_render_checks_the_exact_limit_after_fragmented_tail_reads(int extra)
+    {
+        var length = PooledBufferWriter.MaxPooledLength + extra;
+        var expected = new string('x', length - 21);
+        var bytes = Encoding.UTF8.GetBytes("{\"head\":[],\"body\":\"" + expected + "\"}");
+        var handler = new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new FragmentedRender(bytes)),
+        }));
+        Assert.Contains(expected, await GetAsync(Create(handler, s => s.MaxResponseBytes = length)), StringComparison.Ordinal);
+        var strict = Create(handler, s => { s.Mode = SsrMode.Required; s.MaxResponseBytes = length - 1; });
+        var error = await Assert.ThrowsAsync<InertiaSsrException>(() => GetAsync(strict));
+        Assert.Equal("response-too-large", error.Type);
+    }
+
+    private sealed class FragmentedRender(byte[] data) : MemoryStream(data)
+    {
+        public override bool CanSeek => false;
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            base.ReadAsync(buffer[..Math.Min(buffer.Length, 16381)], cancellationToken);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Large_owned_responses_survive_writer_disposal_without_a_second_large_array(bool embedded)

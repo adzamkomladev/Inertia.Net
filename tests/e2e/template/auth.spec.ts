@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { productionURL } from './playwright.config'
+import { enforcingURL, productionURL } from './playwright.config'
 
 test('signs in, sees the dashboard, signs out and is sent back to the login page', async ({ page }) => {
   await page.goto('/dashboard')
@@ -89,6 +89,34 @@ test('Production can report CSP with fresh nonces and disallow writes to the sha
   expect((await page.request.post(todos, { headers, data: { title: 'Read-only' } })).status()).toBe(403)
   expect((await page.request.patch(todos + '/1/toggle', { headers })).status()).toBe(403)
   expect((await page.request.delete(todos + '/1', { headers })).status()).toBe(403)
+})
+
+test('enforced CSP permits deferred visits and protects error documents with fresh nonces', async ({ page }) => {
+  const violations: string[] = []
+  await page.exposeFunction('collectViolation', (directive: string) => violations.push(directive))
+  await page.addInitScript(() => document.addEventListener('securitypolicyviolation', event =>
+    (window as any).collectViolation(event.effectiveDirective)))
+  const partial = page.waitForResponse(response => response.request().headers()['x-inertia-partial-data'] === 'stats')
+  const visit = async (path: string) => {
+    const headers = (await page.goto(enforcingURL + path))!.headers()
+    expect(headers['cache-control']).toContain('no-store')
+    expect(headers['content-security-policy-report-only']).toBeUndefined()
+    const policy = headers['content-security-policy']
+    expect(policy).toContain("form-action 'self'")
+    const nonce = /'nonce-([^']+)'/.exec(policy)?.[1]
+    expect(nonce).toBeTruthy()
+    const scripts = await page.locator('script[src]').evaluateAll(nodes => nodes.map(node => (node as HTMLScriptElement).nonce))
+    expect(new Set(scripts)).toEqual(new Set([nonce]))
+    return nonce
+  }
+  const first = await visit('/todos')
+  await expect(page.getByText('0 of 2 done')).toBeVisible()
+  expect((await partial).headers()['content-security-policy']).toBeUndefined()
+  await page.getByRole('link', { name: 'Log in' }).click()
+  await expect(page.getByLabel('Email')).toBeVisible()
+  expect(await visit('/not-found')).not.toBe(first)
+  await expect(page.getByRole('heading', { name: /Page not found/ })).toBeVisible()
+  expect(violations).toEqual([])
 })
 
 test('Production rejects the demo account and keeps the dashboard protected', async ({ page, context }) => {

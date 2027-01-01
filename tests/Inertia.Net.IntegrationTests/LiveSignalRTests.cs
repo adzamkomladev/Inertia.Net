@@ -26,6 +26,41 @@ public sealed class LiveSignalRTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Invalid_logical_connection_limits_fail_at_startup(bool perClient)
+    {
+        await Assert.ThrowsAsync<OptionsValidationException>(() => LiveApp.StartAsync(o =>
+        {
+            if (perClient) o.MaxConnectionsPerClient = 0;
+            else o.MaxConnections = -1;
+        }));
+    }
+
+    [Fact]
+    public async Task Hub_admission_counts_logical_connections_and_refuses_a_second_anonymous_client()
+    {
+        await using var app = await LiveApp.StartAsync(o => o.MaxConnectionsPerClient = 1);
+        var factory = app.Services.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>();
+        var refusal = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, source) =>
+        {
+            if (instrument.Meter.Scope == factory && instrument.Name == "inertia.live.signalr.refused")
+                source.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) => refusal.TrySetResult(tags[0].Value as string));
+        listener.Start();
+        await using var first = await app.ConnectAsync();
+        Assert.True(await first.SubscribeAsync(StatsChanged.Channel));
+        await using var other = await app.ConnectAsync();
+        Assert.Equal("client", await refusal.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+        var registry = app.Services.GetRequiredService<SignalRLiveConnections>();
+        Assert.Single(registry.All);
+        Assert.True(await first.SubscribeAsync(LiveChannel.Public("second")));
+    }
+
     [Fact]
     public async Task Long_polling_disconnect_cleans_up_after_the_request_scope_ends()
     {
@@ -33,7 +68,12 @@ public sealed class LiveSignalRTests
         builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.Services.AddInertia();
-        builder.Services.AddInertiaLive().AddSignalR(o => o.MaxConnectionLifetime = TimeSpan.FromMinutes(5));
+        builder.Services.AddInertiaLive().AddSignalR(o =>
+        {
+            o.MaxConnectionLifetime = TimeSpan.FromMinutes(5);
+            o.MaxConnections = 1;
+            o.MaxConnectionsPerClient = 1;
+        });
         var probe = new DisconnectProbe();
         builder.Services.AddSignalR().AddHubOptions<InertiaLiveHub>(o => o.AddFilter(probe));
         await using var app = builder.Build();
@@ -566,6 +606,42 @@ public sealed class LiveSignalRTests
 public sealed class LiveSignalRResyncTests
 {
     [Fact]
+    public void Logical_connection_limits_are_per_client_and_per_instance_and_release_once()
+    {
+        var registry = new SignalRLiveConnections();
+        var limits = new InertiaLiveSignalROptions { MaxConnections = 2, MaxConnectionsPerClient = 1 };
+        var first = new FakeCaller("a", "user");
+        var otherTab = new FakeCaller("b", "user");
+        var anonymous = new FakeCaller("c");
+        Assert.True(registry.Add(first, limits));
+        Assert.False(registry.Add(otherTab, limits));
+        Assert.True(registry.Add(anonymous, limits));
+        Assert.False(registry.Add(new FakeCaller("d", "other"), limits));
+        registry.Remove(first);
+        registry.Remove(first);
+        Assert.False(registry.Add(new FakeCaller("e"), limits));
+        Assert.True(registry.Add(otherTab, limits));
+        registry.Remove(otherTab);
+        registry.Remove(anonymous);
+        Assert.Empty(registry.All);
+    }
+
+    [Fact]
+    public void Shared_reservations_cannot_overlap()
+    {
+        var registry = new SignalRLiveConnections();
+        var caller = new FakeCaller("a");
+        Assert.True(registry.Add(caller));
+        registry.Join(caller, "public:test");
+        var member = Assert.Single(registry.Members("public:test"));
+        Assert.True(member.TryReserveIdle(20));
+        Assert.False(member.TryReserveIdle(20));
+        Assert.Equal(20, member.QueuedBytes);
+        member.Release(20);
+        Assert.Equal(0, member.QueuedBytes);
+    }
+
+    [Fact]
     public async Task A_resync_aborts_every_connection_spread_over_ten_seconds()
     {
         var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
@@ -654,6 +730,28 @@ public sealed class LiveSignalRResyncTests
     }
 
     [Fact]
+    public async Task A_group_send_does_not_charge_the_excluded_socket()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var pending = new TaskCompletionSource();
+        var connections = new SignalRLiveConnections();
+        foreach (var id in new[] { "a", "b", "c" })
+        {
+            var caller = new FakeCaller(id);
+            connections.Add(caller);
+            connections.Join(caller, "public:shared");
+        }
+        var transport = new SignalRLiveTransport(new StalledHub(pending.Task), connections, services,
+            Options.Create(new InertiaLiveSignalROptions()), Microsoft.Extensions.Logging.Abstractions.NullLogger<SignalRLiveTransport>.Instance);
+        var message = new LiveMessage(new LiveEvent("Changed", LiveChannel.Public("shared")), JsonDocument.Parse("{}").RootElement, "b");
+        await transport.DeliverAsync(message, TestContext.Current.CancellationToken);
+        var members = connections.Members("public:shared");
+        foreach (var member in members) Assert.Equal(member.Context.ConnectionId == "b" ? 0 : 2, member.QueuedBytes);
+        pending.SetResult();
+        Assert.All(members, member => Assert.Equal(0, member.QueuedBytes));
+    }
+
+    [Fact]
     public async Task Idle_subscribers_share_one_send_and_get_their_budget_back()
     {
         using var services = new ServiceCollection().BuildServiceProvider();
@@ -729,12 +827,12 @@ public sealed class LiveSignalRResyncTests
         public IClientProxy Users(IReadOnlyList<string> userIds) => this;
     }
 
-    private sealed class FakeCaller(string id) : Microsoft.AspNetCore.SignalR.HubCallerContext
+    private sealed class FakeCaller(string id, string? user = null) : Microsoft.AspNetCore.SignalR.HubCallerContext
     {
         private readonly CancellationTokenSource _aborted = new();
         public bool Aborted => _aborted.IsCancellationRequested;
         public override string ConnectionId => id;
-        public override string? UserIdentifier => null;
+        public override string? UserIdentifier => user;
         public override ClaimsPrincipal? User => null;
         public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
         public override Microsoft.AspNetCore.Http.Features.IFeatureCollection Features { get; } = new Microsoft.AspNetCore.Http.Features.FeatureCollection();

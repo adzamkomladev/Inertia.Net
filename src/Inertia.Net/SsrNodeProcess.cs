@@ -224,6 +224,9 @@ internal sealed partial class SsrNodeProcess(
         lock (_gate) return index < _instances.Length && ReferenceEquals(process, _instances[index].Process) && IsReadyLocked(_instances[index]);
     }
 
+    internal static bool ReadyByDeadline(long started, long readyAt, TimeSpan timeout) =>
+        Stopwatch.GetElapsedTime(started, readyAt) <= timeout;
+
     private async Task StartCoreAsync(CancellationToken cancellationToken)
     {
         var ssr = options.Value.Ssr;
@@ -306,24 +309,40 @@ internal sealed partial class SsrNodeProcess(
         }
 
         var started = Stopwatch.GetTimestamp();
-        while (Stopwatch.GetElapsedTime(started) < node.StartupTimeout)
+        List<string>? pending = null;
+        while (true)
         {
-            var settled = true;
-            for (var i = 0; i < ports.Length; i++)
+            cancellationToken.ThrowIfCancellationRequested();
+            TimeSpan remaining;
+            lock (_gate)
             {
-                if (!IsInstanceReady(i) && !_instances[i].Supervisor.IsCompleted) settled = false;
+                // Capture the decision and any timeout diagnostics together, even on a late wakeup.
+                remaining = node.StartupTimeout - Stopwatch.GetElapsedTime(started);
+                var settled = true;
+                var ready = false;
+                foreach (var instance in instances)
+                {
+                    if (IsReadyLocked(instance) && ReadyByDeadline(started, instance.ReadyAt, node.StartupTimeout))
+                    {
+                        ready = true;
+                        continue;
+                    }
+                    if (!instance.Supervisor.IsCompleted) settled = false;
+                    if (remaining <= TimeSpan.Zero) (pending ??= []).Add(InstanceUrl(instance.Port));
+                }
+
+                if (settled)
+                {
+                    if (!ready) Fail(ssr, "No managed SSR process is running.");
+                    return;
+                }
             }
 
-            if (settled)
-            {
-                if (!IsReady) Fail(ssr, "No managed SSR process is running."); // e.g. stopped for network exposure
-                return;
-            }
-
-            await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+            if (pending is not null) break;
+            await Task.Delay((int)Math.Clamp(Math.Ceiling(remaining.TotalMilliseconds), 1, 100), cancellationToken).ConfigureAwait(false);
         }
 
-        var waiting = string.Join(", ", ports.Where((_, i) => !IsInstanceReady(i)).Select(InstanceUrl));
+        var waiting = string.Join(", ", pending);
         if (ports.Length > 1)
         {
             LogInstancesNotHealthy(_logger, waiting, node.StartupTimeout);
@@ -658,7 +677,11 @@ internal sealed partial class SsrNodeProcess(
                 bool warm;
                 lock (_gate)
                 {
-                    if (!_disposed && !_stopRequested && !process.HasExited && ReferenceEquals(process, instance.Process)) instance.Ready = true;
+                    if (!_disposed && !_stopRequested && !process.HasExited && ReferenceEquals(process, instance.Process))
+                    {
+                        instance.ReadyAt = Stopwatch.GetTimestamp();
+                        instance.Ready = true;
+                    }
                     warm = _warmRestarts;
                 }
 
@@ -958,6 +981,7 @@ internal sealed partial class SsrNodeProcess(
         public ProcessStartInfo StartInfo { get; } = startInfo;
         public Process? Process { get; set; }
         public bool Ready { get; set; }
+        public long ReadyAt { get; set; }
         public bool ReportedReady { get; set; }
         public bool Warm { get; set; }
         public StrongBox<bool> Announced { get; set; } = new();

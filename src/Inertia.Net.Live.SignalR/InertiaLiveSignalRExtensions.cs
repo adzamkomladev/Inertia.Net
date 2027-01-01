@@ -47,6 +47,8 @@ public static class InertiaLiveSignalRExtensions
             "InertiaLiveSignalROptions.MaxSubscriptionsPerConnection must be positive.")
             .Validate(o => o.MaxChannelNameLength > 0,
                 "InertiaLiveSignalROptions.MaxChannelNameLength must be positive.")
+            .Validate(o => o.MaxConnections is null or > 0, "InertiaLiveSignalROptions.MaxConnections must be positive.")
+            .Validate(o => o.MaxConnectionsPerClient is null or > 0, "InertiaLiveSignalROptions.MaxConnectionsPerClient must be positive.")
             .Validate(o => o.MaxConnectionLifetime is null || o.MaxConnectionLifetime > TimeSpan.Zero,
                 "InertiaLiveSignalROptions.MaxConnectionLifetime must be positive.")
             .Validate(o => o.MaxQueuedEvents > 0, "InertiaLiveSignalROptions.MaxQueuedEvents must be positive.")

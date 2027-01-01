@@ -7,6 +7,22 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.15.7] - 2027-01-01
+
+### Added
+
+- SignalR supports per-instance and per-client logical connection limits. New SignalR starters admit 512 connections per instance and 16 per user or anonymous address. Existing library users opt in. Configure trusted proxy forwarding and tune for shared addresses.
+- SSE and SignalR report queued bytes. SignalR also reports open connections, admission refusals and queue overflows. Both starters expose event and byte budgets.
+- New starters accept `Security__CspMode=off`, `report` or `enforce`. Remove the legacy `Security__ReportOnlyCsp` setting before switching. Test scripts and same-origin forms in report mode first. Existing apps must adopt the starter code explicitly.
+- `IPwaLimitStoreProbe` checks marker visibility across workers on a shared limit store without consuming permits.
+
+### Changed
+
+- Large HTTP renderer responses without a declared length grow in blocks. Managed Node uses readiness timestamps and a single timeout snapshot.
+- Offline sync reads the partition deadline alongside the queue index when enabled. Rebuild the client and worker together with a fresh worker revision. Existing queues remain compatible.
+- PWA sync and enrollment reuse cleared input buffers and retain the 32 KiB limit. Shared SignalR sends reserve idle subscribers atomically and skip the excluded socket.
+- Lockfile changes trigger pull request audits in addition to the scheduled checks.
+
 ## [1.15.6] - 2027-01-01
 
 ### Added

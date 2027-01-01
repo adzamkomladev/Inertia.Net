@@ -1,4 +1,7 @@
 #nullable enable
+Inertia.Net.Pwa.IPwaLimitStoreProbe
+Inertia.Net.Pwa.IPwaLimitStoreProbe.MarkAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Guid>
+Inertia.Net.Pwa.IPwaLimitStoreProbe.MatchesAsync(System.Guid marker, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
 Inertia.Net.Pwa.IInboxPushSender
 Inertia.Net.Pwa.IInboxPushSender.SendAsync(Inertia.Net.Pwa.PushBinding! binding, System.Guid eventId, int unread, System.DateTimeOffset expires, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Inertia.Net.Pwa.PushResult!>!
 Inertia.Net.Pwa.InertiaPwaExtensions

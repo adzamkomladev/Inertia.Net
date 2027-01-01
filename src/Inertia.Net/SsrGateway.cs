@@ -781,7 +781,11 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
                     // A zero-byte read into an empty buffer cannot distinguish EOF from a full buffer. A chunked response grows the buffer
                     // instead: a 1-byte read would refill the connection's 4 KiB buffer and every later read would copy through it.
                     var remaining = buffer.FreeMemory;
-                    if (remaining.IsEmpty && length is null) remaining = buffer.GetMemory(1);
+                    if (remaining.IsEmpty && length is null)
+                    {
+                        if (buffer.WrittenMemory.Length == PooledBufferWriter.MaxPooledLength) break;
+                        remaining = buffer.GetMemory(1);
+                    }
                     if (remaining.IsEmpty)
                     {
                         extra ??= new byte[1];
@@ -796,9 +800,11 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
                     buffer.Advance(read);
                 }
 
-                _metrics.RecordResponseSize(buffer.WrittenMemory.Length);
+                using var joined = length is null && buffer.WrittenMemory.Length == PooledBufferWriter.MaxPooledLength
+                    ? await ReadTailAsync(buffer.WrittenMemory, stream, deadline.Token).ConfigureAwait(false) : null;
+                _metrics.RecordResponseSize((joined ?? buffer).WrittenMemory.Length);
                 // The stock server's JSON, or the embedded engines' HTML framing from a server that skips JSON.stringify.
-                return ParseBufferedRender(buffer) is { } page
+                return ParseBufferedRender(joined ?? buffer) is { } page
                     ? page.Body.Length > 0 ? new Attempt(page) : Invalid(page)
                     : new Attempt(SsrFailure.InvalidResponse, "response", "The SSR server returned an empty or invalid response.");
             }
@@ -900,6 +906,45 @@ internal sealed partial class SsrGateway : IInertiaSsrRenderer, IDisposable
         PooledBufferWriter.MaxPooledLength => PooledBufferWriter.MaxPooledLength,
         var length => (int)Math.Clamp(length.Value + 1, 1, 64 * 1024 * 1024),
     };
+
+    // A full pooled buffer may already be the whole chunked response. Avoid doubling unpooled arrays
+    // to find EOF. Collect the bounded tail, then make one exact-sized array the render can keep.
+    private static async ValueTask<PooledBufferWriter?> ReadTailAsync(ReadOnlyMemory<byte> prefix, SsrResponseStream stream,
+        CancellationToken token)
+    {
+        const int Block = 256 * 1024;
+        var blocks = new List<byte[]>();
+        var length = prefix.Length;
+        try
+        {
+            while (true)
+            {
+                var block = ArrayPool<byte>.Shared.Rent(Block);
+                blocks.Add(block);
+                var count = await stream.ReadAtLeastAsync(block.AsMemory(0, Block), Block, false, token).ConfigureAwait(false);
+                length = checked(length + count);
+                if (count < Block) break;
+            }
+
+            if (length == prefix.Length) return null;
+            token.ThrowIfCancellationRequested();
+            var joined = new PooledBufferWriter(length);
+            prefix.CopyTo(joined.GetMemory(prefix.Length));
+            joined.Advance(prefix.Length);
+            foreach (var block in blocks)
+            {
+                var count = Math.Min(Block, length - joined.WrittenMemory.Length);
+                if (count == 0) break;
+                block.AsSpan(0, count).CopyTo(joined.GetSpan(count));
+                joined.Advance(count);
+            }
+            return joined;
+        }
+        finally
+        {
+            foreach (var block in blocks) ArrayPool<byte>.Shared.Return(block, clearArray: true);
+        }
+    }
 
     internal static SsrRender? ParseBufferedRender(PooledBufferWriter buffer)
     {

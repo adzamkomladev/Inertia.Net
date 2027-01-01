@@ -73,20 +73,22 @@ export async function openWorkspace(options: WorkspaceOptions) {
     })
   } catch (error) { db.close(); throw error }
 
-  function transaction<T>(write: boolean, action: (index: Index, store: IDBObjectStore) => T) {
-    return db.transaction(indexKey, write, (value, store) => {
+  function transaction<T>(write: boolean, action: (index: Index, store: IDBObjectStore, pause: number) => T, checkLimit = false) {
+    return db.transaction(indexKey, write, (value, store, limit) => {
       const index = value as Index | undefined
       if (!index || index.retired) throw new Error('Session retired')
-      const result = action(index, store)
+      const result = action(index, store, limit === undefined ? 0 : deadline(limit))
       if (write) store.put(index, indexKey)
       return result
-    })
+    }, checkLimit && options.respectPartitionRetryAfter ? limitKey : undefined)
   }
   const expired = (row: { saved: number }) => Date.now() - row.saved > maxAge
-  function read(select: (item: Entry) => boolean, raw = false) {
-    return transaction(false, (index, store) => {
+  function read(select: (item: Entry) => boolean, raw = false, auto = false) {
+    return transaction(false, (index, store, pause) => {
       const rows: SavedRecord[] = []
       for (const item of index.entries) {
+        // A missing retry entry can be a refresh or an older command. Keep those on the full path.
+        if (pause && item.retry !== undefined) continue
         if (!select(item) || (!raw && expired(item) && !item.draft)) continue
         const request = store.get([name, item.key])
         request.onsuccess = () => {
@@ -95,12 +97,12 @@ export async function openWorkspace(options: WorkspaceOptions) {
         }
       }
       return rows
-    })
+    }, auto)
   }
   const list = () => read(() => true)
   const get = async (key: string) => (await read(item => item.key === key))[0] as SavedRecord | undefined
   const jobs = (manual: boolean) => read(item => item.work && (manual || item.retry === undefined ||
-    (item.retry !== null && item.retry.at <= Date.now() && item.retry.until >= Date.now())))
+    (item.retry !== null && item.retry.at <= Date.now() && item.retry.until >= Date.now())), false, !manual)
 
   function replace(key: string, expected: string | undefined, row?: SavedRecord) {
     return transaction(true, (index, store) => {
@@ -171,7 +173,8 @@ export async function openWorkspace(options: WorkspaceOptions) {
     if (row.schema !== 1 || Date.now() - command.created > 7 * day || [409, 412, 422].includes(command.status!)) return
     if ((!manual && !retryable(command)) ||
         (command.retry > Date.now() && (!manual || command.status === 429))) return
-    if (options.respectPartitionRetryAfter && await cooldown()) return
+    let pause = options.respectPartitionRetryAfter ? await cooldown() : 0
+    if (pause) return pause
     let response: Response | undefined
     let status = 0
     try {
@@ -182,7 +185,8 @@ export async function openWorkspace(options: WorkspaceOptions) {
         const limit = options.respectPartitionRetryAfter ? store.get(limitKey) : undefined
         return { valid, limit }
       })
-      if (!current.valid || deadline(current.limit?.result) || Date.now() - command.created > 7 * day) return
+      pause = deadline(current.limit?.result)
+      if (pause || !current.valid || Date.now() - command.created > 7 * day) return pause
       response = await network(base, url(row.key), {
         method: 'PUT', body: JSON.stringify({ schema: 1, data: row.draft }),
         headers: { ...headers(auth), 'X-Operation-Id': command.id, 'If-Match': command.base,
@@ -214,7 +218,11 @@ export async function openWorkspace(options: WorkspaceOptions) {
       if (options.respectPartitionRetryAfter && status === 429 && response?.headers.get('X-Pwa-Limit') === 'sync-partition'
           && delay > 0 && delay <= day) {
         const until = Date.now() + delay
-        await db.transaction(limitKey, true, (value, store) => store.put(Math.max(deadline(value), until), limitKey))
+        pause = await db.transaction(limitKey, true, (value, store) => {
+          const end = Math.max(deadline(value), until)
+          store.put(end, limitKey)
+          return end
+        })
       }
       // Missing or mismatched acknowledgements are ambiguous. Retry only with the original operation ID.
       command.status = response?.ok ? 0 : status
@@ -225,14 +233,17 @@ export async function openWorkspace(options: WorkspaceOptions) {
     if (accepted || status === 412 || status === 409) {
       try { await revalidate(row.key, saved) } catch { /* Preserve the receipt or conflict until the next refresh. */ }
     }
+    return pause
   }
 
   async function flush(manual = true) {
     if (!writable) return
     const run = async () => {
+      let pause = 0
       for (const row of await jobs(manual)) {
-        if (row.pending) await send(row, manual)
-        else if (row.refreshPending) await refresh(row.key)
+        if (row.pending) {
+          if (!deadline(pause)) pause = await send(row, manual) ?? 0
+        } else if (row.refreshPending) await refresh(row.key)
       }
     }
     // Older engines fall back to atomic revision checks plus the server's receipt constraint.
@@ -244,7 +255,7 @@ export async function openWorkspace(options: WorkspaceOptions) {
     list, get, refresh, flush,
     async nextRetry() {
       if (!writable) return undefined
-      const { times, legacy } = await transaction(false, (index, store) => {
+      const { times, legacy, pause } = await transaction(false, (index, store, pause) => {
         const times: number[] = []
         const legacy: IDBRequest<SavedRecord>[] = []
         for (const item of index.entries) {
@@ -252,13 +263,13 @@ export async function openWorkspace(options: WorkspaceOptions) {
           if (item.retry === undefined) legacy.push(store.get([name, item.key]))
           else if (item.retry && item.retry.until >= Date.now()) times.push(item.retry.at)
         }
-        return { times, legacy }
-      })
+        return { times, legacy, pause }
+      }, true)
       for (const { result: row } of legacy) {
         if (row.schema === 1 && row.pending && retryable(row.pending)) times.push(row.pending.retry)
       }
       if (!times.length) return undefined
-      return Math.max(Math.min(...times), options.respectPartitionRetryAfter ? await cooldown() : 0)
+      return Math.max(Math.min(...times), pause)
     },
     saveDraft: (row: SavedRecord, data: Fields) => edit(row, data, false),
     enqueue: (row: SavedRecord, data: Fields) => edit(row, data, true),

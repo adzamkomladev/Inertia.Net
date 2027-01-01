@@ -252,6 +252,55 @@ test('only scoped sync refusals suspend other writes for this login', async ({ p
   ])
 })
 
+test('an automatic flush checks a cross-view pause once before loading any due commands', async ({ page }) => {
+  await loadWorkspace(page)
+  const result = await page.evaluate(async () => {
+    const module = '/client/workspace.js'
+    const { openWorkspace } = await import(module)
+    const options = { base: '/', partition: 'backoff', writable: true, respectPartitionRetryAfter: true, returnSnapshot: true }
+    const a = await openWorkspace({ ...options, view: 'one' })
+    const b = await openWorkspace({ ...options, view: 'two' })
+    let blocked = true, puts = 0, sessions = 0
+    window.fetch = async (input, init) => {
+      if (String(input).endsWith('/session')) {
+        sessions++
+        return Response.json({ partition: 'backoff', token: 't', header: 'X-Token' })
+      }
+      if (init?.method !== 'PUT') return Response.json({}, { headers: { ETag: '"1"' } })
+      puts++
+      if (blocked) return new Response(null, { status: 429, headers: { 'Retry-After': '60', 'X-Pwa-Limit': 'sync-partition' } })
+      return Response.json({ schema: 1, revision: '"2"', data: {} },
+        { headers: { 'X-Operation-Id': new Headers(init.headers).get('X-Operation-Id')! } })
+    }
+    for (const w of [a, b]) for (let i = 0; i < 10; i++) await w.enqueue(await w.refresh('k' + i), { text: 'keep' })
+    await a.flush(false)
+    const original = IDBObjectStore.prototype.get
+    const clock = Date.now
+    let records = 0, limits = 0
+    try {
+      IDBObjectStore.prototype.get = function (key) {
+        if (Array.isArray(key) && key.length === 2) records++
+        if (Array.isArray(key) && key.length === 3) limits++
+        return original.call(this, key)
+      }
+      await b.flush(false)
+      const paused = { records, limits, puts, sessions }
+      IDBObjectStore.prototype.get = original
+      const next = await b.nextRetry()
+      blocked = false
+      Date.now = () => clock() + 61000
+      await b.flush(false)
+      return { paused, delayed: next > clock(), puts, sessions, pending: (await b.list()).filter(row => row.pending).length }
+    } finally {
+      IDBObjectStore.prototype.get = original
+      Date.now = clock
+      a.close()
+      b.close()
+    }
+  })
+  expect(result).toEqual({ paused: { records: 0, limits: 1, puts: 1, sessions: 1 }, delayed: true, puts: 11, sessions: 11, pending: 0 })
+})
+
 test('retry scheduling skips stored payloads until the command is due', async ({ page }) => {
   await loadWorkspace(page)
   const result = await page.evaluate(async () => {

@@ -6,6 +6,7 @@ if (!dir) throw new Error('Set STARTER_DIR to the folder of an app created with 
 const baseURL = 'http://localhost:5110'
 // The same app in Production, where the demo account is switched off. Web servers start in order, so this one reuses the build.
 export const productionURL = 'http://localhost:5111'
+export const enforcingURL = 'http://localhost:5112'
 
 export default defineConfig({
   testDir: '.',
@@ -29,6 +30,13 @@ export default defineConfig({
         Security__CspReportUrl: 'https://collector.example.test/reports',
       },
       url: productionURL,
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+    {
+      command: `dotnet run --project "${dir}" -c Release --no-build --no-launch-profile --urls ${enforcingURL}`,
+      env: { ASPNETCORE_ENVIRONMENT: 'Production', Demo__ReadOnly: 'true', Security__CspMode: 'enforce' },
+      url: enforcingURL,
       reuseExistingServer: false,
       timeout: 120_000,
     },

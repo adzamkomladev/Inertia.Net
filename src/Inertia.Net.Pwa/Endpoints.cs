@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -198,19 +199,33 @@ public static class InertiaPwaExtensions
         return 0;
     }
 
-    private static async Task<JsonElement?> BodyAsync(HttpRequest request, CancellationToken token)
+    internal static async Task<JsonElement?> BodyAsync(HttpRequest request, CancellationToken token)
     {
         const int Limit = 32768;
         if (request.ContentLength > Limit) return null;
-        // Probe one byte past the declared size. Chunked and understated bodies keep the same hard limit.
-        var buffer = new byte[(int)(request.ContentLength ?? 1024) + 1];
-        var length = await request.Body.ReadAtLeastAsync(buffer, buffer.Length, false, token).ConfigureAwait(false);
-        if (length == buffer.Length && length <= Limit)
+        // Hold only a small rental for a slow chunked request. Keep the overflow probe out of the 64 KiB pool bucket.
+        var capacity = (int)Math.Min((request.ContentLength ?? 1024) + 1, Limit);
+        var buffer = ArrayPool<byte>.Shared.Rent(capacity);
+        capacity = Math.Min(buffer.Length, Limit);
+        try
         {
-            Array.Resize(ref buffer, Limit + 1);
-            length += await request.Body.ReadAtLeastAsync(buffer.AsMemory(length), buffer.Length - length, false, token).ConfigureAwait(false);
+            var length = await request.Body.ReadAtLeastAsync(buffer.AsMemory(0, capacity), capacity, false, token).ConfigureAwait(false);
+            if (length == capacity && capacity < Limit)
+            {
+                var larger = ArrayPool<byte>.Shared.Rent(Limit);
+                buffer.AsSpan(0, length).CopyTo(larger);
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+                buffer = larger;
+                length += await request.Body.ReadAtLeastAsync(buffer.AsMemory(length, Limit - length), Limit - length, false, token)
+                    .ConfigureAwait(false);
+            }
+            if (length == Limit && await request.Body.ReadAsync(new byte[1], token).ConfigureAwait(false) != 0) return null;
+            return JsonSerializer.Deserialize(buffer.AsSpan(0, length), PwaJson.Default.JsonElement);
         }
-        return length > Limit ? null : JsonSerializer.Deserialize(buffer.AsSpan(0, length), PwaJson.Default.JsonElement);
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
     }
 
     private static async Task<int> SubscriptionAsync(HttpContext http, string partition, string[] path, PushOptions options)

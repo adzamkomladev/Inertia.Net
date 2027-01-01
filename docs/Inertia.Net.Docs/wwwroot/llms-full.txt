@@ -1,6 +1,6 @@
 # Inertia.Net documentation
 
-> Inertia.Net 1.15.6 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
+> Inertia.Net 1.15.7 is a .NET 10 and .NET 11 server adapter for Inertia.js v3. The examples target the 3.12.0 clients. ASP.NET Core endpoints (Minimal APIs, MVC or FastEndpoints) return a page component name and props; React, Vue or Svelte renders them. There is no separate JSON API or client-side router.
 
 ---
 
@@ -104,7 +104,7 @@ Your .NET app still handles the request. The adapter adds the protocol middlewar
 | Razor root view | no (`app.html` template) | optional (tag helpers) | no (`app.html` template) |
 | Native AOT | yes | no (MVC itself is not AOT) | yes (with the FastEndpoints source generator) |
 
-These guides use **Inertia.Net 1.15.6** with **Inertia.js 3.12.0**. Choose `@inertiajs/react`, `@inertiajs/vue3` or `@inertiajs/svelte`. [Live props](/docs/features#what-changed-in-inertiajs-311) require 3.11.0 or later. Inertia.Net does not support v2 clients.
+These guides use **Inertia.Net 1.15.7** with **Inertia.js 3.12.0**. Choose `@inertiajs/react`, `@inertiajs/vue3` or `@inertiajs/svelte`. [Live props](/docs/features#what-changed-in-inertiajs-311) require 3.11.0 or later. Inertia.Net does not support v2 clients.
 
 ## This documentation site
 
@@ -326,7 +326,7 @@ Install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.
 Run these commands in the folder where you want to create `MyApp`.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.6
+dotnet new install Inertia.Net.Templates@1.15.7
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 npm install
@@ -460,6 +460,12 @@ URL: https://inertia-dotnet.temtem.dev/docs/installation
 
 Starting a new project? [Create a working React, Vue or Svelte app](/docs/first-10-minutes) with the templates. For an existing app, install `Inertia.Net` in the web project and follow the [quick start](/docs/quick-start). Minimal APIs are included.
 
+## Upgrading to 1.15.7
+
+Update the .NET packages together and rebuild the client and worker with a fresh revision. Existing offline entries remain readable. Large HTTP renderer responses with no declared size now use temporary blocks. Keep response limits in place and measure process memory during peak traffic.
+
+New SignalR starters set [connection budgets](/docs/live-props#limits-proxies-and-authorization-changes). Existing applications can opt in. To adopt the starter's [CSP mode](/docs/deploying#production-budgets-and-diagnostics), copy the nonce callback and response middleware together. Remove the older report-only setting before enabling the new mode.
+
 ## Upgrading to 1.15.6
 
 Update the .NET packages together and rebuild the client and service worker with a new revision. Held props use the existing wire format. An older offline queue needs no migration. Use `PageRequest.From(HttpContext)` in manual handlers to keep the configured page ceiling.
@@ -470,7 +476,7 @@ PostgreSQL `LimitPropReads` and `RequireProductionInertiaSsr()` are opt-in. Stri
 
 Update the adapter packages together. Add `WithInertiaSensitive()` or `[InertiaSensitive]` to routes sharing private data and purge previous cache entries. Keep authorization checks in place. A trusted renderer still receives page data unless you disable SSR. See [production budgets and diagnostics](/docs/deploying#production-budgets-and-diagnostics).
 
-Compare existing auth and live handlers with a fresh starter. Set `Demo__ReadOnly=true` to disable todo writes or `Security__ReportOnlyCsp=true` to try the report-only policy outside Development. For offline apps, update `@inertia-dotnet/client` to 1.15.6 and rebuild the worker with a new revision before enabling `maxSnapshotBytes` or `maxDraftBytes`.
+Compare existing auth and live handlers with a fresh starter. Set `Demo__ReadOnly=true` to disable todo writes or `Security__ReportOnlyCsp=true` to try the report-only policy outside Development. For offline apps, update `@inertia-dotnet/client` to 1.15.7 and rebuild the worker with a new revision before enabling `maxSnapshotBytes` or `maxDraftBytes`.
 
 ## Upgrading to 1.15.4
 
@@ -488,7 +494,7 @@ For feed recovery update the shared client or replace all three copied files tog
 
 Upgrade existing NuGet references together. [PWA support](/docs/pwa) is opt-in. The core wire protocol is unchanged. Install Inertia.Net.Pwa only where the host needs it. Existing copied helpers can be replaced individually with imports from the shared client. Avoid initializing a helper twice.
 
-For offline apps, update `@inertia-dotnet/client` to 1.15.6 and rebuild the worker with a fresh revision. For generated projects, compare the copied `pwa-lib/worker.ts`, `DeviceStore.cs` and sign-in handlers with a new starter using the same options. Back up or export pending work before changing session storage. Moving to the new SQLite login registry requires a new sign-in and device enrollment.
+For offline apps, update `@inertia-dotnet/client` to 1.15.7 and rebuild the worker with a fresh revision. For generated projects, compare the copied `pwa-lib/worker.ts`, `DeviceStore.cs` and sign-in handlers with a new starter using the same options. Back up or export pending work before changing session storage. Moving to the new SQLite login registry requires a new sign-in and device enrollment.
 
 ## Upgrading to 1.14.6
 
@@ -556,24 +562,24 @@ See the [changelog](https://github.com/adzamkomladev/Inertia.Net/blob/main/CHANG
 Run only the commands you need. Install the testing helpers in the test project and Aspire hosting in the AppHost. Install the other libraries in the web project.
 
 ```sh
-dotnet add package Inertia.Net --version 1.15.6
-dotnet add package Inertia.Net.Mvc --version 1.15.6            # MVC only
-dotnet add package Inertia.Net.FastEndpoints --version 1.15.6  # FastEndpoints only
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.6 # EF Core pagination
-dotnet add package Inertia.Net.Testing --version 1.15.6        # test projects
-dotnet add package Inertia.Net.Live.SignalR --version 1.15.6   # live props over SignalR
-dotnet add package Inertia.Net.Pwa --version 1.15.6 # optional PWA support
-dotnet add package Inertia.Net.Pwa.Redis --version 1.15.6 # shared Redis spending limits
-dotnet add package Inertia.Net.Live.Sse --version 1.15.6        # live props over Server-Sent Events
-dotnet add package Inertia.Net.Redis --version 1.15.6          # Redis cache store and live backplane
-dotnet add package Inertia.Net.Postgres --version 1.15.6       # PostgreSQL live backplane and cache store
-dotnet add package Inertia.Net.MongoDB --version 1.15.6        # MongoDB pagination
-dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.6    # SSR in the app's process
-dotnet add package Inertia.Net.Ssr.V8 --version 1.15.6        # V8 SSR on Linux x64 or Windows
-dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.6 # in a .NET Aspire AppHost
+dotnet add package Inertia.Net --version 1.15.7
+dotnet add package Inertia.Net.Mvc --version 1.15.7            # MVC only
+dotnet add package Inertia.Net.FastEndpoints --version 1.15.7  # FastEndpoints only
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.7 # EF Core pagination
+dotnet add package Inertia.Net.Testing --version 1.15.7        # test projects
+dotnet add package Inertia.Net.Live.SignalR --version 1.15.7   # live props over SignalR
+dotnet add package Inertia.Net.Pwa --version 1.15.7 # optional PWA support
+dotnet add package Inertia.Net.Pwa.Redis --version 1.15.7 # shared Redis spending limits
+dotnet add package Inertia.Net.Live.Sse --version 1.15.7        # live props over Server-Sent Events
+dotnet add package Inertia.Net.Redis --version 1.15.7          # Redis cache store and live backplane
+dotnet add package Inertia.Net.Postgres --version 1.15.7       # PostgreSQL live backplane and cache store
+dotnet add package Inertia.Net.MongoDB --version 1.15.7        # MongoDB pagination
+dotnet add package Inertia.Net.Ssr.QuickJs --version 1.15.7    # SSR in the app's process
+dotnet add package Inertia.Net.Ssr.V8 --version 1.15.7        # V8 SSR on Linux x64 or Windows
+dotnet add package Inertia.Net.Aspire.Hosting --version 1.15.7 # in a .NET Aspire AppHost
 ```
 
-Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.15.6** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
+Keep all Inertia.Net packages on the same release, including any embedded SSR engine. The NuGet and npm versions are independent: **Inertia.Net 1.15.7** implements the Inertia.js v3 protocol. The samples use **Inertia.js 3.12.0**. [Live props](/docs/live-props) require 3.11.0 or later. Follow [client setup](/docs/client-setup) to install or upgrade the JavaScript side.
 
 ## Requirements
 
@@ -622,7 +628,7 @@ Two packages depend on different versions of other libraries depending on your t
 ## Start from the template
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.6
+dotnet new install Inertia.Net.Templates@1.15.7
 dotnet new inertia -n MyApp --framework react
 cd MyApp
 ```
@@ -709,7 +715,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/client-setup
 
 Use the [shared client](/docs/pwa#connect-an-existing-app) to import just the props, live transport, PWA or push features you need. The templates keep local copies so installation works before adopting the npm package.
 
-The [starter templates](/docs/first-10-minutes) include the client and Vite configuration. This guide pairs **Inertia.Net 1.15.6** with **Inertia.js 3.12.0**. Choose one framework. Its package brings in `@inertiajs/core` for you.
+The [starter templates](/docs/first-10-minutes) include the client and Vite configuration. This guide pairs **Inertia.Net 1.15.7** with **Inertia.js 3.12.0**. Choose one framework. Its package brings in `@inertiajs/core` for you.
 
 **Upgrading an existing v3 app?** Update your framework package and, if installed, `@inertiajs/vite` together. For example, run `npm install @inertiajs/react@^3.12.0` and `npm install -D @inertiajs/vite@^3.12.0` for React with the plugin. Check the resolved versions with `npm ls @inertiajs/react @inertiajs/core @inertiajs/vite`. Commit the lockfile and rebuild browser and SSR assets together. [Live props](/docs/live-props) require 3.11.0 or later.
 
@@ -1224,11 +1230,11 @@ Use this guide to add Inertia to an existing ASP.NET Core app. To create a new a
 Run these commands from the folder of your existing server project. Every app needs the core package:
 
 ```sh
-dotnet add package Inertia.Net --version 1.15.6
+dotnet add package Inertia.Net --version 1.15.7
 ```
 
 For MVC, also install `Inertia.Net.Mvc`. For FastEndpoints, install `Inertia.Net.FastEndpoints`.
-Use version `1.15.6` for each. You also need Node.js and Vite to build the client. See
+Use version `1.15.7` for each. You also need Node.js and Vite to build the client. See
 [installation](/docs/installation) for all packages, or [client setup](/docs/client-setup) for the frontend files.
 
 The **root template** is your HTML shell. A **page component** is the React, Vue or Svelte file that renders a screen.
@@ -1526,7 +1532,7 @@ The main thing an agent needs is to know the conventions. This page gives you th
 
 ## Choose the right reference
 
-Use the [guide index](/llms.txt) to pick individual pages or the [full text](/llms-full.txt) for offline reference. These exports cover Inertia.Net 1.15.6 and Inertia.js 3.12.0. Check the project's NuGet and client versions before suggesting a newer API.
+Use the [guide index](/llms.txt) to pick individual pages or the [full text](/llms-full.txt) for offline reference. These exports cover Inertia.Net 1.15.7 and Inertia.js 3.12.0. Check the project's NuGet and client versions before suggesting a newer API.
 
 - **Building an app?** Start with [First 10 minutes](/docs/first-10-minutes), then read the guide for the feature you need.
 - **Changing the adapter?** Read the repository's `AGENTS.md`, `docs/protocol.md`, and the README's **For AI agents** section.
@@ -1681,9 +1687,15 @@ URL: https://inertia-dotnet.temtem.dev/docs/features
 
 > Find the right Inertia.Net feature for a page, a form, a slow query, a live dashboard or a public site.
 
-**Inertia.Net 1.15.6** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
+**Inertia.Net 1.15.7** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
 
 Starting a new app? Follow the [first 10 minutes](/docs/first-10-minutes). Adding Inertia to an existing app? Choose the [server packages](/docs/installation), follow the [quick start](/docs/quick-start) and connect [your client](/docs/client-setup).
+
+## What's new in Inertia.Net 1.15.7
+
+- [Set live connection limits](/docs/live-props#limits-proxies-and-authorization-changes) and track queued payload bytes.
+- [Roll out CSP enforcement](/docs/deploying#production-budgets-and-diagnostics) and verify that PWA workers share a store.
+- [Upgrade existing apps](/docs/installation#upgrading-to-1157) for lower allocation overhead in streaming SSR and less work during offline backoff.
 
 ## What's new in Inertia.Net 1.15.6
 
@@ -3284,7 +3296,7 @@ Call `UseRateLimiter()` after `UseInertia()`, so the flash message of a rejected
 `dotnet new inertia --auth` creates an app with both:
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.6
+dotnet new install Inertia.Net.Templates@1.15.7
 dotnet new inertia -n MyApp --auth                # add --framework vue or svelte for another client
 ```
 
@@ -3306,7 +3318,7 @@ builder.Services.AddInertia(o => o.Share("viewerName", http => http.User.Identit
 
 After verifying credentials, accept a local return URL only. Import `Microsoft.AspNetCore.Http.HttpResults` for `RedirectHttpResult`. The starter uses `Results.LocalRedirect(RedirectHttpResult.IsLocalUrl(input.ReturnUrl) ? input.ReturnUrl! : "/dashboard")`. Keep the validation and submission rate limits separate. Behind a proxy, [configure trusted forwarded headers](/docs/deploying#forwarded-headers) before using the client IP.
 
-Use [authorization policies](/docs/authorization) on the dashboard and each write. Protect [JSON and form submissions](/docs/csrf-and-antiforgery). The 1.15.6 auth starter encrypts history on all pages sharing the user identity and [clears the history key after sign-out](/docs/history-encryption#clear-history-when-signing-out). Revoke access separately when ending sessions on all devices.
+Use [authorization policies](/docs/authorization) on the dashboard and each write. Protect [JSON and form submissions](/docs/csrf-and-antiforgery). The 1.15.7 auth starter encrypts history on all pages sharing the user identity and [clears the history key after sign-out](/docs/history-encryption#clear-history-when-signing-out). Revoke access separately when ending sessions on all devices.
 
 ---
 
@@ -4267,7 +4279,7 @@ A page can use the same prop modifiers as other values. For example, `Scroll(ct 
 If your app uses EF Core, install the optional package alongside your database provider:
 
 ```sh
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.6
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.7
 ```
 
 The following example uses an existing `AppDb` as `db`, with a `Posts` set. `request` is a `PageRequest`, `cursorRequest` is a `CursorRequest`, and `ct` is the request cancellation token:
@@ -4354,7 +4366,7 @@ The EF Core package is not marked Native AOT compatible. EF Core has its own com
 `Inertia.Net.MongoDB` builds the same `Page<T>` and `CursorPage<T>` values from a `collection.Find(filter)`:
 
 ```sh
-dotnet add package Inertia.Net.MongoDB --version 1.15.6
+dotnet add package Inertia.Net.MongoDB --version 1.15.7
 ```
 
 ```csharp
@@ -4818,7 +4830,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.15.6
+dotnet add package Inertia.Net.Live.Sse --version 1.15.7
 ```
 
 ```csharp
@@ -5048,6 +5060,10 @@ await response.AssertInertiaAsync(page => page
 ```
 
 ## Limits, proxies and authorization changes
+
+New SignalR starters set `Live__MaxConnections=512` per instance and `Live__MaxConnectionsPerClient=16` per user ID or anonymous address. In the library, set `MaxConnections` and `MaxConnectionsPerClient` on the SignalR options to opt in. One logical connection can span many polls. The hub aborts excess connections after the handshake. Enforce request limits at the proxy too. Monitor `inertia.live.signalr.connections`, `inertia.live.signalr.refused` and `inertia.live.signalr.overflow`.
+
+Both starters expose `Live__MaxQueuedEvents` and `Live__MaxQueuedBytes`. Monitor `inertia.live.sse.queued_bytes` and `inertia.live.signalr.queued_bytes` for outstanding payloads across recipients. These gauges exclude transport buffers and SSE replay. External SignalR lifetime managers own their delivery queues.
 
 New SSE starters reject excess connections with HTTP 429. The defaults are `Live__MaxStreams=512` per instance and `Live__MaxStreamsPerClient=16` per signed-in user or anonymous client address. Trust only known proxies and tune the address limit for shared networks. For SignalR measure active connections separately because long polling uses multiple HTTP requests per connection.
 
@@ -5981,7 +5997,7 @@ Both embedded engines need a [supported platform](/docs/embedded-ssr#choose-an-e
 This example uses React and managed Node.js. Replace `react` with `vue` or `svelte`, or swap `--ssr` for an engine flag above.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.6
+dotnet new install Inertia.Net.Templates@1.15.7
 dotnet new inertia -n MyApp --framework react --ssr
 cd MyApp
 npm install
@@ -6423,7 +6439,7 @@ The embedded build bundles dependencies into one classic script, commonly called
 The template generates the client, render entry, Vite config and .NET registration for React, Vue or Svelte. Choose one embedded engine. Replace the framework or add `--aot` for a Native AOT build.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.6
+dotnet new install Inertia.Net.Templates@1.15.7
 dotnet new inertia -n MyApp --framework vue --ssr-engine v8
 cd MyApp
 npm install
@@ -6438,7 +6454,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 1. **Generate a reference app for your framework.** Run the template in a separate folder. Select `react`, `vue` or `svelte` to match your existing app.
 
    ```sh
-   dotnet new install Inertia.Net.Templates@1.15.6
+   dotnet new install Inertia.Net.Templates@1.15.7
    dotnet new inertia -n EmbeddedReference --framework react --ssr-engine quickjs
    ```
 
@@ -6446,7 +6462,7 @@ Use `--ssr-engine quickjs` to select QuickJS. Both generate the same browser and
 
 3. **Add an embedded Vite build.** Copy the `embedded-ssr` build branch from the reference `vite.config.ts` into yours. It writes one IIFE to `ssr/embedded.js` and bundles the framework and its server renderer. Keep your existing browser build, then add `vite build --mode embedded-ssr` to the end of your build script. Build-time Node.js can run Vite. The deployed embedded renderer only needs the published files and its native library.
 
-4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.15.6 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.15.6` and configure the engine inside your existing `AddInertia` call.
+4. **Install and register the engine.** Install `Inertia.Net.Ssr.QuickJs` or `Inertia.Net.Ssr.V8` at the same version as your core package. For example, with v1.15.7 and V8 on a supported Linux x64 or Windows host, run `dotnet add package Inertia.Net.Ssr.V8 --version 1.15.7` and configure the engine inside your existing `AddInertia` call.
 
    ```csharp
    builder.Services.AddInertia(o =>
@@ -9046,14 +9062,14 @@ Use `.RequireAuthorization().WithInertiaSensitive()` or apply `[Authorize]` and 
 ### Production budgets and diagnostics
 
 - For PostgreSQL with differently sized readers, enable `LimitPropReads` in `AddInertiaPostgresCache` to skip values exceeding a prop recipe's byte limit before transfer. Bounded lookups bypass in-flight read sharing. Compare database query counts, `inertia.cache.read.over_budget` and `inertia.cache.transferred` under load.
-- With `Security__ReportOnlyCsp=true` the starter optionally sends reports to `Security__CspReportUrl`, an HTTPS collector without credentials, query or fragment. Limit report sizes, arrival rate and retention, and strip queries from reported URLs. Check hydration and dynamic imports with a fresh nonce on consecutive HTML visits before enforcement.
+- In new starters, set `Security__CspMode=report` outside Development and check scripts, redirects and same-origin form submissions before switching to `enforce`. The default is `off`. Legacy `Security__ReportOnlyCsp=true` works when the mode is absent. HTML uses a fresh nonce and `no-store`. The starter optionally sends reports to `Security__CspReportUrl`, an HTTPS collector without credentials, query or fragment. Limit report sizes, arrival rate and retention, and strip queries from reported URLs. Check hydration and dynamic imports with a fresh nonce on consecutive HTML visits before enforcement.
 
 - Start with `PageSizeBudgetBytes` and monitor `inertia.page.over_budget` by mount and response type. This counts the serialized page JSON, including escaping on HTML visits. Limit rows, fields, concurrent requests and downstream work before rendering. An oversized page still allocates and is served.
 - Set `Props.CacheMaxBytes`, `CacheMaxEntries` and `CacheAccountForOverhead` together. Monitor retained bytes, process RSS and native workers under simultaneous requests. Use `MaxPropReadBytes` and `MaxSsrReadBytes` with Redis and watch `inertia.cache.read.over_budget`. Keep local tier retention short and check authorization before lookup.
 - For managed Node set an absolute `Ssr__NodeExecutable` in the starter to enable strict validation. Disable environment inheritance and limit loopback access. Reduce logs outside Development. If you use `OnRenderFailed`, record an allowlisted failure category, elapsed time and trace ID only. Review application and renderer logs separately.
 - Leave DevTools disabled in production. For temporary authorized inspection use `MetadataOnly = true` and short retention. Correlation IDs, route patterns, component names, timing and work counts remain visible.
 - Recheck current membership on every private subscription. Use a tenant-qualified user ID across both transports. Revoke access before `DisconnectAsync`. The starter reconnects every 15 minutes. Choose a lifetime within the allowed revocation delay and test a lost backplane message. Prefer authorized reloads for private data.
-- Use one durable limit store across workers and pin `Push__ExpectedLimitPolicy` from `IPwaBudgetMonitor.PolicyId`. Verify an actual shared reservation. A matching fingerprint alone cannot identify the database. Keep receipts and reservations through deploys, and explicitly handle unsent drafts before purging a retired partition.
+- Use one durable limit store across workers and pin `Push__ExpectedLimitPolicy` from `IPwaBudgetMonitor.PolicyId`. Verify store visibility with [a shared marker](/docs/pwa#share-limits-across-workers). A matching fingerprint alone cannot identify the database. Keep receipts and reservations through deploys, and explicitly handle unsent drafts before purging a retired partition.
 
 A prefetch and the visit after it share one entry, so a prefetched page renders once; use `CacheInertiaOutputPerPurpose()` instead if your handler renders a prefetch differently. Stored pages carry a weak `ETag`, so a client that revalidates its copy gets a `304` without the body.
 
@@ -9756,7 +9772,7 @@ URL: https://inertia-dotnet.temtem.dev/docs/redis
 `Inertia.Net.Redis` keeps [cached props](/docs/props#cached-props) (`.Cache(...)`) and SSR renders in Redis. Every app instance shares them, and a call to `IInertiaCache.RemoveByTagAsync` on one instance clears them for all instances. Inertia.Net reads a page's cached props from Redis together, not one round trip after another. The loaders of those props still run in turn unless you mark them `Parallel()`.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.15.6
+dotnet add package Inertia.Net.Redis --version 1.15.7
 ```
 
 ```csharp
@@ -9893,7 +9909,7 @@ Use **Inertia.Net.Pwa** for an installable ASP.NET Core app, saved records, queu
 ## Try a starter
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.6
+dotnet new install Inertia.Net.Templates@1.15.7
 dotnet new inertia -n Catalogue --pwa=install
 dotnet new inertia -n Notes --pwa offline
 dotnet new inertia -n Alerts --push
@@ -9911,7 +9927,7 @@ For an editable example open **Field Notes** in one of the [three framework samp
 ## Connect an existing app
 
 ```sh
-dotnet add package Inertia.Net.Pwa --version 1.15.6
+dotnet add package Inertia.Net.Pwa --version 1.15.7
 npm install @inertia-dotnet/client
 ```
 
@@ -10104,6 +10120,8 @@ All counts must be positive except `MaxQueuedSends`, which can be zero to refuse
 - **Results.** A policy refusal sets `PushResult.Limit`. Expiry returns 408. Other limits return 429. Check `Transient` before retrying and honor `RetryAfter` only within the original expiry. Terminal device and retry limits have no retry delay. A provider response has `Limit == PushLimit.None`. Monitor `inertia.pwa.push.refusals` by limit and `inertia.pwa.push.attempts` by provider status.
 
 ### Share limits across workers
+
+Use `IPwaLimitStoreProbe` to check the destination separately from the policy. From trusted deployment code call `MarkAsync` on one worker, then pass the ID to `MatchesAsync` on every worker in that scope. SQLite, PostgreSQL and Redis keep one marker for ten minutes. A second mark replaces the first. Check each direction before rollout. The check consumes no permits. Keep it off public endpoints.
 
 **New in 1.15.4.** Version 1.15.2 supports a custom `IPushDailyBudget` for the daily allowance. With the built-in stores below you can share all spending limits without writing that implementation.
 
@@ -11910,7 +11928,7 @@ Each feature in this table shows one idea from Inertia.Net. The right column nam
 Install the templates once, then create the app. The `--auth` option adds cookie sign-in, so you do not write that yourself. For the other clients, use `--framework vue` or `--framework svelte`. Then pick the matching tab in the examples below.
 
 ```sh
-dotnet new install Inertia.Net.Templates@1.15.6
+dotnet new install Inertia.Net.Templates@1.15.7
 dotnet new inertia -n ForgetMeNot --framework react --auth
 cd ForgetMeNot
 bun install
@@ -12236,7 +12254,7 @@ Lists and items must survive a restart, so the app needs a database. This tutori
 
 ```sh
 dotnet add package Microsoft.EntityFrameworkCore.Sqlite --version "10.*"
-dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.6
+dotnet add package Inertia.Net.EntityFrameworkCore --version 1.15.7
 ```
 
 <Callout type="tip" title="On .NET 11?">
@@ -14132,7 +14150,7 @@ Now look at the line that connects the worker to the page. In `ListsPage`, you w
 Install the SignalR transport. It carries the "something changed" message to the browser:
 
 ```sh
-dotnet add package Inertia.Net.Live.SignalR --version 1.15.6
+dotnet add package Inertia.Net.Live.SignalR --version 1.15.7
 bun add @microsoft/signalr
 ```
 
@@ -14199,7 +14217,7 @@ dotnet new xunit -n ForgetMeNot.Tests
 cd ForgetMeNot.Tests
 dotnet add reference ../ForgetMeNot/ForgetMeNot.csproj
 dotnet add package Microsoft.AspNetCore.Mvc.Testing --version "10.*"
-dotnet add package Inertia.Net.Testing --version 1.15.6
+dotnet add package Inertia.Net.Testing --version 1.15.7
 ```
 
 The test project starts your real app in memory. For that to work, add one line at the very end of the app's `Program.cs`:
