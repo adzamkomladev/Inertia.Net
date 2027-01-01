@@ -11,6 +11,15 @@ public sealed class InertiaLiveSignalROptions
     /// <summary>Asks the <see cref="ILiveChannelAuthorizer"/> about public channels too. Off by default: anyone may join a public channel.</summary>
     public bool AuthorizePublicChannels { get; set; }
 
+    /// <summary>Maximum open logical hub connections per application instance. Null (the default) leaves admission to the host.</summary>
+    public int? MaxConnections { get; set; }
+
+    /// <summary>
+    /// Maximum logical connections per SignalR user ID or anonymous remote address on this instance. Null by default.
+    /// Configure trusted proxy forwarding before relying on client addresses. Missing addresses share one bucket.
+    /// </summary>
+    public int? MaxConnectionsPerClient { get; set; }
+
     /// <summary>The maximum number of distinct channels a connection may subscribe to. Defaults to 64; must be positive.</summary>
     public int MaxSubscriptionsPerConnection { get; set; } = 64;
 

@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -76,6 +77,7 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
             {
                 if (member.Overflow())
                 {
+                    _connections.Overflow();
                     LogOverflow(_logger, member.Context.ConnectionId);
                     member.Context.Abort();
                 }
@@ -117,39 +119,51 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
     private bool TrySendShared(string key, LiveMessage message, SignalRLiveConnections.Connection[] members, int bytes)
     {
         if (_maxQueuedEvents < 2 || bytes > _maxQueuedBytes / 2) return false; // the shared reservation must leave room for the next event
-        foreach (var member in members)
+        var excluded = message.ExceptSocketId;
+        // Reserve atomically so concurrent publishers cannot both observe an idle subscriber.
+        for (var i = 0; i < members.Length; i++)
         {
-            if (!member.Idle) return false;
+            var member = members[i];
+            if (member.Context.ConnectionId == excluded || member.TryReserveIdle(bytes)) continue;
+            ReleaseShared(members.AsSpan(0, i), excluded, bytes);
+            return false;
         }
 
-        foreach (var member in members) member.Reserve(bytes);
         Task send;
         try
         {
-            var clients = message.ExceptSocketId is { } except ? _hub.Clients.GroupExcept(key, [except]) : _hub.Clients.Group(key);
+            var clients = excluded is null ? _hub.Clients.Group(key) : _hub.Clients.GroupExcept(key, [excluded]);
             send = clients.SendAsync(InertiaLiveHub.ClientMethod, key, message.Payload, CancellationToken.None);
         }
         catch
         {
-            foreach (var member in members) member.Release(bytes);
+            ReleaseShared(members, excluded, bytes);
             throw;
         }
 
         if (send.IsCompleted)
         {
             _ = send.Exception;
-            foreach (var member in members) member.Release(bytes);
+            ReleaseShared(members, excluded, bytes);
         }
-        else
-        {
-            _ = send.ContinueWith(t =>
-            {
-                _ = t.Exception;
-                foreach (var member in members) member.Release(bytes);
-            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        }
+        else ReleaseWhenComplete(send, members, excluded, bytes);
 
         return true;
+    }
+
+    private static void ReleaseShared(ReadOnlySpan<SignalRLiveConnections.Connection> members, string? excluded, int bytes)
+    {
+        foreach (var member in members)
+            if (member.Context.ConnectionId != excluded) member.Release(bytes);
+    }
+
+    private static void ReleaseWhenComplete(Task send, SignalRLiveConnections.Connection[] members, string? excluded, int bytes)
+    {
+        _ = send.ContinueWith(t =>
+        {
+            _ = t.Exception;
+            ReleaseShared(members, excluded, bytes);
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     public ValueTask ResyncAsync(CancellationToken cancellationToken = default)
@@ -184,9 +198,33 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
 }
 
 /// <summary>The hub connections open on this instance, indexed by channel, so a publish reaches its subscribers and a gap aborts them all.</summary>
-internal sealed class SignalRLiveConnections(LivePresence? presence = null)
+internal sealed class SignalRLiveConnections
 {
+    private readonly LivePresence? _presence;
+    private readonly Counter<long>? _refused;
+    private readonly Counter<long>? _overflow;
+    private readonly Dictionary<string, int> _clients = new(StringComparer.Ordinal);
     private int _disconnects;
+
+    public SignalRLiveConnections(LivePresence? presence = null, IMeterFactory? meters = null)
+    {
+        _presence = presence;
+        if (meters?.Create(InertiaDiagnostics.MeterName) is not { } meter) return;
+        meter.CreateObservableUpDownCounter("inertia.live.signalr.connections", () => { lock (_gate) return _connections.Count; }, "{connection}");
+        meter.CreateObservableUpDownCounter("inertia.live.signalr.queued_bytes", () =>
+        {
+            long bytes = 0;
+            lock (_gate)
+            {
+                foreach (var connection in _connections.Values) bytes += connection.QueuedBytes;
+            }
+            return bytes;
+        }, "By");
+        _refused = meter.CreateCounter<long>("inertia.live.signalr.refused", "{connection}");
+        _overflow = meter.CreateCounter<long>("inertia.live.signalr.overflow", "{connection}");
+    }
+
+    public void Overflow() => _overflow?.Add(1);
 
     /// <summary>
     /// How many times a user was disconnected: read when a connection's request arrives and compared once the connection is registered,
@@ -220,17 +258,46 @@ internal sealed class SignalRLiveConnections(LivePresence? presence = null)
         }
     }
 
-    public void Add(HubCallerContext context)
+    private static string Client(HubCallerContext context) => context.UserIdentifier is { Length: > 0 } user
+        ? "user:" + user : "address:" + context.GetHttpContext()?.Connection.RemoteIpAddress;
+
+    // Count once per logical connection. A long-polling client may have many HTTP requests.
+    public bool Add(HubCallerContext context, InertiaLiveSignalROptions? limits = null)
     {
-        lock (_gate) _connections[context.ConnectionId] = new Connection(context);
+        var client = limits?.MaxConnectionsPerClient is null ? null : Client(context);
+        string reason;
+        lock (_gate)
+        {
+            if (limits?.MaxConnections is { } total && _connections.Count >= total) reason = "instance";
+            else if (client is not null && _clients.GetValueOrDefault(client) >= limits!.MaxConnectionsPerClient) reason = "client";
+            else
+            {
+                _connections.Add(context.ConnectionId, new Connection(context, client));
+                if (client is not null) _clients[client] = _clients.GetValueOrDefault(client) + 1;
+                return true;
+            }
+        }
+
+        _refused?.Add(1, new KeyValuePair<string, object?>("reason", reason));
+        return false;
     }
+
+#if NET11_0_OR_GREATER
+    public bool SameClient(HubCallerContext context)
+    {
+        var client = Client(context);
+        lock (_gate) return _connections.TryGetValue(context.ConnectionId, out var connection) && connection.Client == client;
+    }
+#endif
 
     public void Remove(HubCallerContext context)
     {
         lock (_gate)
         {
             if (!_connections.Remove(context.ConnectionId, out var connection)) return;
-            foreach (var key in connection.Channels) Leave(connection, key);
+            if (connection.Client is { } client && --_clients[client] == 0) _clients.Remove(client);
+            if (connection.Channels is { } channels)
+                foreach (var key in channels) Leave(connection, key);
         }
     }
 
@@ -240,10 +307,10 @@ internal sealed class SignalRLiveConnections(LivePresence? presence = null)
         lock (_gate)
         {
             // A connection already gone (its subscribe raced the disconnect) is not indexed again.
-            if (!_connections.TryGetValue(context.ConnectionId, out var connection) || !connection.Channels.Add(key)) return;
+            if (!_connections.TryGetValue(context.ConnectionId, out var connection) || !(connection.Channels ??= new(StringComparer.Ordinal)).Add(key)) return;
             if (!_channels.TryGetValue(key, out var channel)) _channels.Add(key, channel = new());
             channel.Members.Add(connection);
-            presence?.Join(key, context.UserIdentifier);
+            _presence?.Join(key, context.UserIdentifier);
             channel.Snapshot = null;
         }
     }
@@ -252,14 +319,14 @@ internal sealed class SignalRLiveConnections(LivePresence? presence = null)
     {
         lock (_gate)
         {
-            if (_connections.TryGetValue(context.ConnectionId, out var connection) && connection.Channels.Remove(key)) Leave(connection, key);
+            if (_connections.TryGetValue(context.ConnectionId, out var connection) && connection.Channels?.Remove(key) == true) Leave(connection, key);
         }
     }
 
     // Under _gate.
     private void Leave(Connection connection, string key)
     {
-        presence?.Leave(key, connection.Context.UserIdentifier);
+        _presence?.Leave(key, connection.Context.UserIdentifier);
         if (!_channels.TryGetValue(key, out var channel)) return;
         channel.Members.Remove(connection);
         channel.Snapshot = null;
@@ -283,7 +350,7 @@ internal sealed class SignalRLiveConnections(LivePresence? presence = null)
     }
 
     /// <summary>A connection and the sends it has not finished: the events and bytes written to it that its client has not read.</summary>
-    internal sealed class Connection(HubCallerContext context)
+    internal sealed class Connection(HubCallerContext context, string? client)
     {
         private int _events;
         private long _bytes;
@@ -292,7 +359,9 @@ internal sealed class SignalRLiveConnections(LivePresence? presence = null)
         public HubCallerContext Context { get; } = context;
 
         // Under the connections' lock.
-        public HashSet<string> Channels { get; } = new(StringComparer.Ordinal);
+        public HashSet<string>? Channels { get; set; }
+        public string? Client { get; } = client;
+        public long QueuedBytes => Volatile.Read(ref _bytes);
 
         public bool TryReserve(int bytes, int maxEvents, long maxBytes)
         {
@@ -304,12 +373,11 @@ internal sealed class SignalRLiveConnections(LivePresence? presence = null)
             return false;
         }
 
-        public bool Idle => Volatile.Read(ref _events) == 0 && Volatile.Read(ref _overflowed) == 0;
-
-        public void Reserve(int bytes)
+        public bool TryReserveIdle(int bytes)
         {
-            Interlocked.Increment(ref _events);
+            if (Volatile.Read(ref _overflowed) != 0 || Interlocked.CompareExchange(ref _events, 1, 0) != 0) return false;
             Interlocked.Add(ref _bytes, bytes);
+            return true;
         }
 
         public void Release(int bytes)

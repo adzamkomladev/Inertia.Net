@@ -620,6 +620,7 @@ public sealed class LiveSseTests
         await app.Services.GetRequiredService<SseLiveConnections>().ResyncAsync(Ct);
 
         Assert.Contains(("inertia.live.sse.streams", 1L, (string?)null), measured);
+        Assert.Contains(("inertia.live.sse.queued_bytes", 0L, (string?)null), measured);
         Assert.Contains(("inertia.live.sse.reconnects", 1L, (string?)"reload"), measured);
         Assert.Contains(("inertia.live.sse.closed", 1L, (string?)"resync"), measured);
     }

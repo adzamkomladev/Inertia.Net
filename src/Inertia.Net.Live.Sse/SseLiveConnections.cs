@@ -29,6 +29,15 @@ internal sealed class SseLiveConnections : IInertiaLiveLocalTransport
         _presence = presence;
         if (meters?.Create(InertiaDiagnostics.MeterName) is not { } meter) return;
         meter.CreateObservableUpDownCounter("inertia.live.sse.streams", () => { lock (_gate) return _connections.Count; }, "{stream}", "Open SSE live streams on this instance.");
+        meter.CreateObservableUpDownCounter("inertia.live.sse.queued_bytes", () =>
+        {
+            long bytes = 0;
+            lock (_gate)
+            {
+                foreach (var connection in _connections.Values) bytes += connection.QueuedBytes;
+            }
+            return bytes;
+        }, "By");
         _closed = meter.CreateCounter<long>("inertia.live.sse.closed", "{stream}",
             "SSE streams the server ended: reason = overflow (the client fell behind), resync (a backplane gap), disconnect (DisconnectAsync) or shutdown.");
         _reconnects = meter.CreateCounter<long>("inertia.live.sse.reconnects", "{stream}",
@@ -438,6 +447,7 @@ internal sealed class SseConnection(string id, HashSet<string> channels, int cap
     // Events in the queue, counted apart from the ping so that a heartbeat never makes an event look like an overflow.
     private int _events;
     private long _bytes;
+    internal long QueuedBytes => Volatile.Read(ref _bytes);
 
     /// <summary>Reserve both budgets before publishing to the reader; pings bypass both.</summary>
     public bool TryEnqueue(byte[] data)

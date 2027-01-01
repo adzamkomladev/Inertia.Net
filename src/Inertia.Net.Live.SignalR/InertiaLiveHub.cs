@@ -19,23 +19,40 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
     {
         // Tracked so a backplane gap can abort this instance's connections (the hub's constructor is public API, so not injected there).
         // Disconnect can run after the last poll's request scope has been disposed. Keep only the singleton.
-        var connections = Context.GetHttpContext()?.RequestServices.GetService<SignalRLiveConnections>();
-        GetSubscriptions().Connections = connections;
-        connections?.Add(Context);
-        if (Context.UserIdentifier is not null && Context.GetHttpContext()?.Items[DisconnectsKey] is int disconnects && disconnects != connections?.Disconnects)
+        var http = Context.GetHttpContext();
+        var connections = http?.RequestServices.GetService<SignalRLiveConnections>();
+        var limits = options.Value;
+        if (connections is null ? limits.MaxConnections.HasValue || limits.MaxConnectionsPerClient.HasValue : !connections.Add(Context, limits))
         {
             Context.Abort();
             return Task.CompletedTask;
         }
 
-        // Past its lifetime the connection is aborted, so the client's reconnect authorizes its channels again.
-        if (options.Value.MaxConnectionLifetime is { } lifetime)
+        var subscriptions = GetSubscriptions();
+        subscriptions.Connections = connections;
+        try
         {
-            var clock = Context.GetHttpContext()?.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
-            GetSubscriptions().Lifetime = clock.CreateTimer(static state => ((HubCallerContext)state!).Abort(), Context, lifetime, Timeout.InfiniteTimeSpan);
-        }
+            if (Context.UserIdentifier is not null && http?.Items[DisconnectsKey] is int disconnects && disconnects != connections?.Disconnects)
+            {
+                connections?.Remove(Context);
+                Context.Abort();
+                return Task.CompletedTask;
+            }
 
-        return Task.CompletedTask;
+            // Past its lifetime the connection is aborted, so the client's reconnect authorizes its channels again.
+            if (limits.MaxConnectionLifetime is { } lifetime)
+            {
+                var clock = http?.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+                subscriptions.Lifetime = clock.CreateTimer(static state => ((HubCallerContext)state!).Abort(), Context, lifetime, Timeout.InfiniteTimeSpan);
+            }
+
+            return Task.CompletedTask;
+        }
+        catch
+        {
+            connections?.Remove(Context);
+            throw;
+        }
     }
 
     /// <inheritdoc />
@@ -127,6 +144,12 @@ public sealed partial class InertiaLiveHub([FromKeyedServices(InertiaLiveSignalR
         await subscriptions.Gate.WaitAsync(Context.ConnectionAborted);
         try
         {
+            // A changed identity needs a fresh admission decision.
+            if (options.Value.MaxConnectionsPerClient.HasValue && subscriptions.Connections?.SameClient(Context) != true)
+            {
+                Context.Abort();
+                return;
+            }
             foreach (var key in subscriptions.Channels.ToArray())
             {
                 var separator = key.IndexOf(':', StringComparison.Ordinal);
