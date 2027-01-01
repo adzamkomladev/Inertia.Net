@@ -1,0 +1,73 @@
+---
+title: Production checklist
+description: Persist receipts, handle incoming content and provide fallbacks for optional browser features.
+section: PWA
+order: 5
+---
+
+Start with [offline sync](/docs/pwa-offline) or [Web Push](/docs/pwa-push). The examples below cover database consistency and features that depend on the browser or device.
+
+## Store receipts and devices with EF Core
+
+Use the [transactional SQLite sample](https://github.com/adzamkomladev/Inertia.Net/blob/main/samples/Pwa/FieldStore.cs) as a reference for the ordering. With EF Core, configure database constraints in your own context. This example assumes a receipt per operation, a device per installation and an outbox containing jobs for individual device registrations.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder model)
+{
+    model.Entity<Receipt>().HasKey(r => r.OperationId);
+    model.Entity<Inspection>().Property(i => i.Version).IsConcurrencyToken();
+    var devices = model.Entity<Installation>();
+    devices.HasKey(d => d.InstallationId);
+    devices.HasIndex(d => d.EndpointDigest).IsUnique();
+    devices.Property(d => d.RegistrationId).IsConcurrencyToken();
+    model.Entity<Delivery>().HasIndex(j => new { j.EventId, j.RegistrationId }).IsUnique();
+}
+```
+
+Look up the receipt inside the write transaction after authorization. A retry must match all the original fields. Use the original inspection version for the conditional update and increment it on success. Save the receipt and update together. If another transaction wins, roll back and recheck the receipt in a fresh context before returning a stale result. Calculate the endpoint digest on the absolute provider URL and protect the credentials separately. Match both owner and registration ID on removal.
+
+For group delivery, snapshot the authorized recipients when creating the event. Assign a due time, expiry and unique registration to each job. Atomically claim due jobs across instances. Recheck membership, quiet hours, user preferences and revocation when sending. Log a coarse result code and attempt count. Never put endpoint URLs, subscription material or VAPID keys in a log.
+
+## Receive content safely
+
+Use `CustomizeManifest` for platform extensions. For example, an installed app at /field/ with its own preview route could declare these members.
+
+```json
+{
+  "share_target": {
+    "action": "/field/import/preview",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": { "text": "text" }
+  },
+  "protocol_handlers": [
+    { "protocol": "web+fieldnotes", "url": "/field/import/link?target=%s" }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" }
+}
+```
+
+The preview endpoint must accept only a small bounded request, render escaped text and perform no authenticated action. Keep its response private with no-store. Only save on a separate authenticated, antiforgery-protected confirmation. For the protocol example accept only a fixed scheme, action and short opaque record ID. Resolve a local authorized route from that ID. Never redirect to the supplied string. Keep private data out of links. For files use `platform.onLaunch` and `platform.textPreview` with the same limits as manual upload. Preserve an existing draft before offering a preview.
+
+## Downloads, display and vendor features
+
+- Refresh a saved public manual on demand. Call `platform.periodic(registration, true)` only if a user asks for automatic refresh. Handle the worker's periodic event with the same validated download code. Disable with false.
+- For large public packs, feature-detect Background Fetch on the registration. Use a fixed list of same-origin resources, show progress and offer abort. Validate all results into a new revision before making it current. On failure keep the old revision and offer a regular download with retry.
+- Call `platform.index(registration, id, description)` only after a public item has been saved. Omit the description to remove the entry. Handle a browser content deletion event by deleting only the corresponding public item. Never delete drafts in response to that event.
+- Request `platform.keepAwake()` from a button and release the returned lock on hide or disposal. Handle the release event too. If a full-screen display benefits from an orientation lock, offer an explicit toggle and unlock on exit. Keep both portrait and landscape layouts usable.
+- Reserve the title bar area when using a desktop controls overlay. For [Windows widgets](https://learn.microsoft.com/en-us/microsoft-edge/progressive-web-apps-chromium/how-to/widgets), start with a public summary and a fixed in-scope link that rechecks authentication. Keep the equivalent summary in the app. Verify installation and update behavior on Windows separately.
+
+## Platform fallbacks
+
+| Capability | When unavailable or denied |
+|---|---|
+| Install prompt | Offer browser menu instructions. On iPhone and iPad explain Add to Home Screen. Check readiness inside the installed app |
+| Push | On iOS and iPadOS 16.4+ use an installed Home Screen web app and an explicit gesture. Refresh missed inbox items on return on every platform |
+| One-off and periodic sync | Drain on launch, reconnect, focus or user action. No exact background schedule is guaranteed |
+| Badges and alerts | Always show a readable inbox count. Show sync status in the page and avoid prompting on launch |
+| Share sheet | Use share.send with a public URL. Offer copy, selectable text or download. Treat cancellation as final |
+| File, protocol and share targets | Offer a paste or file input. Limit size, validate the type and scheme and preview before an authenticated write |
+| Background fetch and content index | Offer foreground download with cancel and retry, keep a visible list of saved items and check available space |
+| Wake lock, orientation and desktop controls | Keep the layout usable without a lock or window overlay. Release locks when hidden and respect safe areas |
+
+See [WebKit's Home Screen push guidance](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) and [MDN's Background Sync compatibility table](https://developer.mozilla.org/en-US/docs/Web/API/Background_Synchronization_API). Test the actual installation, closed-app alert, OS click, logout and offline launch on each supported device.

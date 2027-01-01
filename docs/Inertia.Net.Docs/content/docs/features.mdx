@@ -2,83 +2,14 @@
 title: Feature guide
 description: Find the right Inertia.Net feature for a page, a form, a slow query, a live dashboard or a public site.
 section: Get started
-order: 8
+order: 9
 ---
 
 **Inertia.Net 1.15.7** runs on .NET 10 and 11. The examples use **Inertia.js 3.12.0** for React, Vue and Svelte. These numbers belong to different packages: install the adapter with NuGet and your framework's client with your JavaScript package manager.
 
 Starting a new app? Follow the [first 10 minutes](/docs/first-10-minutes). Adding Inertia to an existing app? Choose the [server packages](/docs/installation), follow the [quick start](/docs/quick-start) and connect [your client](/docs/client-setup).
 
-## What's new in Inertia.Net 1.15.7
-
-- [Set live connection limits](/docs/live-props#limits-proxies-and-authorization-changes) and track queued payload bytes.
-- [Roll out CSP enforcement](/docs/deploying#production-budgets-and-diagnostics) and verify that PWA workers share a store.
-- [Upgrade existing apps](/docs/installation#upgrading-to-1157) for lower allocation overhead in streaming SSR and less work during offline backoff.
-
-## What's new in Inertia.Net 1.15.6
-
-- [Check renderer settings](/docs/ssr-node#managed-process) on all mounts and [limit concurrent streams](/docs/live-props#limits-proxies-and-authorization-changes).
-- [Apply the configured page limit](/docs/pagination) in manual handlers and [bound PostgreSQL reads](/docs/deploying#production-budgets-and-diagnostics).
-- [Upgrade existing apps](/docs/installation#upgrading-to-1156) to use the offline retry and list comparison improvements.
-
-## What's new in Inertia.Net 1.15.5
-
-- [Protect pages with private props](/docs/deploying#output-caching) from cache reuse and DevTools recording.
-- [Set page and cache budgets](/docs/deploying#production-budgets-and-diagnostics) and reduce renderer diagnostics.
-- [Upgrade existing starters](/docs/installation#upgrading-to-1155) to apply the new authentication, live connection and demo settings.
-
-## What's new in Inertia.Net 1.15.4
-
-- [Share spending limits across workers](/docs/pwa#share-limits-across-workers), [inspect usage](/docs/pwa#monitor-daily-usage) and reduce successful sync requests.
-- [Preserve redirect state](/docs/flash-data#background-endpoints) on background routes and [refresh once props](/docs/once-props#after-an-edit) after a redirect.
-- [Limit DevTools detail](/docs/devtools#limit-recorded-paths), [spread reloads](/docs/live-props#spread-isolated-events) and [retry failed cursor loads](/docs/pagination#retry-a-failed-load).
-
-## What's new in Inertia.Net 1.15.3
-
-- [Validate MVC forms](/docs/precognition) without running a marked action and [assert the identity of a reloaded page](/docs/testing).
-- [Exclude sensitive pages from output caching](/docs/deploying#output-caching) and [restrict renderer settings](/docs/ssr-node#keep-secrets-out-of-the-renderer).
-- [Generate selected routes](/docs/typescript), [refresh a feed after a gap](/docs/live-props) and [share sync retry deadlines](/docs/pwa#save-documents-and-edit-records).
-
-## What's new in Inertia.Net 1.15.2
-
-- [Set delivery budgets](/docs/pwa#bound-delivery-costs) for custom queues, limit writes and preserve notification preferences on refresh.
-- [Update saved records](/docs/pwa#save-documents-and-edit-records) using individual IndexedDB keys and conditional GETs.
-- [Measure prefetch cost](/docs/vite-integration#measure-prefetch-cost) for each lazy page after a build.
-
-## What's new in Inertia.Net 1.15.1
-
-- [Install an app and save work offline](/docs/pwa) with a public launch page, explicit saved records, drafts and recoverable writes.
-- [Enable Web Push](/docs/pwa#send-web-push) independently of the live transport.
-- [Use the shared client](/docs/pwa#connect-an-existing-app) with React, Vue or Svelte.
-
-## What's new in Inertia.Net 1.14.6
-
-- [Typed routes](/docs/typed-routes#long-ids-and-query-bodies) preserve large identifiers and expose request and response types by method.
-- [Smaller reloads](/docs/smaller-reloads#bounds-and-recovery) bound retained lists and browser state. Review the early fetch setup when upgrading.
-- [Test reloads](/docs/testing#testing-optimized-reloads) with held values and QUERY bodies.
-
-## What's new in Inertia.Net 1.14.5
-
-- **After a deploy:** [keep open tabs updating](/docs/asset-versioning#keep-old-tabs-updating) instead of freezing their polls and live props.
-- **Reloads:** [skip unchanged props and send only changed rows](/docs/smaller-reloads).
-- **Deferred props:** [send a cached value with the page](/docs/deferred-props#send-a-cached-value-with-the-page) or [request the data before the JavaScript has loaded](/docs/smaller-reloads#request-deferred-props-early).
-- **EF Core:** [clear cached props when a table they read changes](/docs/props#follow-ef-core-tables).
-
-## What's new in Inertia.Net 1.14.0
-
-- **Navigation:** [load split page chunks](/docs/client-setup#load-page-chunks-on-demand), [type-check reload selectors](/docs/typescript#type-check-reload-paths) and [compile an EF Core cursor feed](/docs/pagination#compiled-cursor-feeds).
-- **Forms:** [skip unrelated validation rules](/docs/precognition#skip-unrelated-rules) during field-level Precognition requests.
-- **Caching:** [reuse a cache recipe](/docs/props#reuse-a-cache-key-and-policy) and [renew active entries](/docs/props#refresh-cached-props) without rerunning the loader when the revision matches.
-- **Diagnostics:** [inspect skipped loaders](/docs/partial-reloads#check-selectors-and-skipped-work) and [test the combined cost of a page and its deferred groups](/docs/testing#measure-a-whole-visit).
-- **Live updates:** [bound queued SSE bytes independently of replay](/docs/live-props#bound-slow-streams-and-replay).
-
-## What changed in Inertia.js 3.11?
-
-[Inertia.js 3.11.0](https://github.com/inertiajs/inertia/releases/tag/v3.11.0) added **live props**. Suppose a worker finishes processing an order while the customer is looking at it. Mark the order prop with `.Live(...)`, publish the matching event and connect the client to a transport. The client can reload just the order or apply values sent with the event. Older clients ignore `liveProps`.
-
-1. Follow [Live props](/docs/live-props) to define the event, authorize access and choose SSE, SignalR or your own broadcaster.
-2. With multiple app instances, add a [Redis or PostgreSQL backplane](/docs/live-props-at-scale). Publish after the database commit so a reload sees the new value.
-3. If another process does the work, see [Background jobs](/docs/background-jobs). Test delivery with the [live assertions and recorder](/docs/testing#redirects-and-live-publishes).
+For recent changes, see [what’s new in 1.15.7](#whats-new-in-inertianet-1157).
 
 ## Choose how a page gets its data
 
@@ -117,6 +48,12 @@ The browser can draw the entire page. A normal Inertia link visit still requests
 | Let the browser draw the first miss while the server saves HTML | [Render-behind](/docs/render-behind) |
 | Investigate a fallback, a busy queue or a slow first visit | [SSR diagnostics](/docs/ssr-diagnostics) and [benchmarks by vCPU budget](/docs/ssr-benchmarks) |
 
+## Install the app and work offline
+
+- [Set up a progressive web app](/docs/pwa) with a manifest and one service worker.
+- [Save drafts, replay edits and resolve conflicts](/docs/pwa-offline) when connectivity returns.
+- [Enroll devices for Web Push](/docs/pwa-push), [share limits across workers](/docs/pwa-limits) and [plan browser fallbacks](/docs/pwa-production#platform-fallbacks).
+
 ## Build, test and deploy
 
 - **Contracts:** [Page records and analyzers](/docs/page-records), [generated TypeScript](/docs/typescript) and [typed routes and request bodies](/docs/typed-routes). Check the generated contracts in CI.
@@ -127,4 +64,75 @@ The browser can draw the entire page. A normal Inertia link visit still requests
 
 ## Secure your app
 
-Start with `dotnet new inertia --auth`. Test a signed-out visit and a form submission with an expired token. Follow [Authentication](/docs/authentication), [Authorization](/docs/authorization), [CSRF Protection](/docs/csrf-and-antiforgery) and [History Encryption](/docs/history-encryption).
+Start with `dotnet new inertia --auth`. Test a signed-out visit and a form submission with an expired token. Follow [Authentication](/docs/authentication), [Authorization](/docs/authorization), [CSRF Protection](/docs/csrf-and-antiforgery) and [History Encryption](/docs/history-encryption). Test the [Content Security Policy](/docs/content-security-policy) in report mode before enforcing it.
+
+## What's new in Inertia.Net 1.15.7
+
+- [Set live connection limits](/docs/live-props#limits-proxies-and-authorization-changes) and track queued payload bytes.
+- [Roll out CSP enforcement](/docs/content-security-policy) and [verify that PWA workers share a store](/docs/pwa-limits#verify-worker-configuration).
+- [Upgrade existing apps](/docs/installation#upgrading-to-1157) for lower allocation overhead in streaming SSR and less work during offline backoff.
+
+## What's new in Inertia.Net 1.15.6
+
+- [Check renderer settings](/docs/ssr-node#managed-process) on all mounts and [limit concurrent streams](/docs/live-props#limits-proxies-and-authorization-changes).
+- [Apply the configured page limit](/docs/pagination) in manual handlers and [bound PostgreSQL reads](/docs/deploying#production-budgets-and-diagnostics).
+- [Upgrade existing apps](/docs/installation#upgrading-to-1156) to use the offline retry and list comparison improvements.
+
+## What's new in Inertia.Net 1.15.5
+
+- [Protect pages with private props](/docs/deploying#output-caching) from cache reuse and DevTools recording.
+- [Set page and cache budgets](/docs/deploying#production-budgets-and-diagnostics) and reduce renderer diagnostics.
+- [Upgrade existing starters](/docs/installation#upgrading-to-1155) to apply the new authentication, live connection and demo settings.
+
+## What's new in Inertia.Net 1.15.4
+
+- [Share spending limits across workers](/docs/pwa-limits#share-limits-across-workers), [inspect usage](/docs/pwa-limits#monitor-daily-usage) and reduce successful sync requests.
+- [Preserve redirect state](/docs/flash-data#background-endpoints) on background routes and [refresh once props](/docs/once-props#after-an-edit) after a redirect.
+- [Limit DevTools detail](/docs/devtools#limit-recorded-paths), [spread reloads](/docs/live-props#spread-isolated-events) and [retry failed cursor loads](/docs/pagination#retry-a-failed-load).
+
+## What's new in Inertia.Net 1.15.3
+
+- [Validate MVC forms](/docs/precognition) without running a marked action and [assert the identity of a reloaded page](/docs/testing).
+- [Exclude sensitive pages from output caching](/docs/deploying#output-caching) and [restrict renderer settings](/docs/ssr-node#keep-secrets-out-of-the-renderer).
+- [Generate selected routes](/docs/typescript), [refresh a feed after a gap](/docs/live-props) and [share sync retry deadlines](/docs/pwa-offline#save-documents-and-edit-records).
+
+## What's new in Inertia.Net 1.15.2
+
+- [Set delivery budgets](/docs/pwa-limits#bound-delivery-costs) for custom queues, limit writes and preserve notification preferences on refresh.
+- [Update saved records](/docs/pwa-offline#save-documents-and-edit-records) using individual IndexedDB keys and conditional GETs.
+- [Measure prefetch cost](/docs/vite-integration#measure-prefetch-cost) for each lazy page after a build.
+
+## What's new in Inertia.Net 1.15.1
+
+- [Install an app and save work offline](/docs/pwa) with a public launch page, explicit saved records, drafts and recoverable writes.
+- [Enable Web Push](/docs/pwa-push#send-web-push) independently of the live transport.
+- [Use the shared client](/docs/pwa#connect-an-existing-app) with React, Vue or Svelte.
+
+## What's new in Inertia.Net 1.14.6
+
+- [Typed routes](/docs/typed-routes#long-ids-and-query-bodies) preserve large identifiers and expose request and response types by method.
+- [Smaller reloads](/docs/smaller-reloads#bounds-and-recovery) bound retained lists and browser state. Review the early fetch setup when upgrading.
+- [Test reloads](/docs/testing#testing-optimized-reloads) with held values and QUERY bodies.
+
+## What's new in Inertia.Net 1.14.5
+
+- **After a deploy:** [keep open tabs updating](/docs/asset-versioning#keep-old-tabs-updating) instead of freezing their polls and live props.
+- **Reloads:** [skip unchanged props and send only changed rows](/docs/smaller-reloads).
+- **Deferred props:** [send a cached value with the page](/docs/deferred-props#send-a-cached-value-with-the-page) or [request the data before the JavaScript has loaded](/docs/smaller-reloads#request-deferred-props-early).
+- **EF Core:** [clear cached props when a table they read changes](/docs/props#follow-ef-core-tables).
+
+## What's new in Inertia.Net 1.14.0
+
+- **Navigation:** [load split page chunks](/docs/client-setup#load-page-chunks-on-demand), [type-check reload selectors](/docs/typescript#type-check-reload-paths) and [compile an EF Core cursor feed](/docs/pagination#compiled-cursor-feeds).
+- **Forms:** [skip unrelated validation rules](/docs/precognition#skip-unrelated-rules) during field-level Precognition requests.
+- **Caching:** [reuse a cache recipe](/docs/props#reuse-a-cache-key-and-policy) and [renew active entries](/docs/props#refresh-cached-props) without rerunning the loader when the revision matches.
+- **Diagnostics:** [inspect skipped loaders](/docs/partial-reloads#check-selectors-and-skipped-work) and [test the combined cost of a page and its deferred groups](/docs/testing#measure-a-whole-visit).
+- **Live updates:** [bound queued SSE bytes independently of replay](/docs/live-props#bound-slow-streams-and-replay).
+
+## What changed in Inertia.js 3.11?
+
+[Inertia.js 3.11.0](https://github.com/inertiajs/inertia/releases/tag/v3.11.0) added **live props**. Suppose a worker finishes processing an order while the customer is looking at it. Mark the order prop with `.Live(...)`, publish the matching event and connect the client to a transport. The client can reload just the order or apply values sent with the event. Older clients ignore `liveProps`.
+
+1. Follow [Live props](/docs/live-props) to define the event, authorize access and choose SSE, SignalR or your own broadcaster.
+2. With multiple app instances, add a [Redis or PostgreSQL backplane](/docs/live-props-at-scale). Publish after the database commit so a reload sees the new value.
+3. If another process does the work, see [Background jobs](/docs/background-jobs). Test delivery with the [live assertions and recorder](/docs/testing#redirects-and-live-publishes).

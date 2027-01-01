@@ -29,10 +29,11 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 
 ## Security
 
-- [Authentication](https://inertia-dotnet.temtem.dev/docs/authentication): Redirect Inertia visits to the login page, send rate-limited forms back with a flash message, and start from the --auth template.
+- [Authentication](https://inertia-dotnet.temtem.dev/docs/authentication): Set up cookie sign-in, limit failed attempts and protect the pages that share user data.
 - [Authorization](https://inertia-dotnet.temtem.dev/docs/authorization): Protect endpoints and individual orders with ASP.NET Core policies, then share abilities with the UI.
 - [CSRF Protection](https://inertia-dotnet.temtem.dev/docs/csrf-and-antiforgery): Protect forms with the XSRF-TOKEN cookie and the X-XSRF-TOKEN header.
 - [History Encryption](https://inertia-dotnet.temtem.dev/docs/history-encryption): Encrypt browser history for private pages and clear history on logout, including after a redirect.
+- [Content Security Policy](https://inertia-dotnet.temtem.dev/docs/content-security-policy): Test the starter policy in report mode, check the script nonce on two visits and enable enforcement.
 
 ## Loading data
 
@@ -63,6 +64,14 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 - [Failures and monitoring](https://inertia-dotnet.temtem.dev/docs/ssr-diagnostics): Diagnose client fallbacks, queue pressure and renderer outages.
 - [SSR benchmarks](https://inertia-dotnet.temtem.dev/docs/ssr-benchmarks): Compare caching, prewarming and render-behind, then explore adaptive V8 and QuickJS throughput, CPU and memory.
 
+## PWA
+
+- [Progressive web apps](https://inertia-dotnet.temtem.dev/docs/pwa): Install an app, register a service worker and choose what works offline.
+- [Offline storage and sync](https://inertia-dotnet.temtem.dev/docs/pwa-offline): Save selected records in IndexedDB, replay edits and recover from conflicts without losing drafts.
+- [Web Push](https://inertia-dotnet.temtem.dev/docs/pwa-push): Enroll devices, deliver visible notifications and refresh the inbox after reconnecting.
+- [Shared limits and usage](https://inertia-dotnet.temtem.dev/docs/pwa-limits): Control sync writes, push attempts and daily usage across web hosts and delivery workers.
+- [Production checklist](https://inertia-dotnet.temtem.dev/docs/pwa-production): Persist receipts, handle incoming content and provide fallbacks for optional browser features.
+
 ## Production
 
 - [Vite](https://inertia-dotnet.temtem.dev/docs/vite-integration): Vite manifest tags, SPA and SSR preload timings, prefetching, the dev server, asset URLs and CSP nonces.
@@ -73,7 +82,6 @@ Full documentation as one file: https://inertia-dotnet.temtem.dev/llms-full.txt.
 - [Multiple apps and libraries](https://inertia-dotnet.temtem.dev/docs/mounts): Mount a second Inertia UI under its own path, with its own shared props, asset version, state cookie, root view, error pages and SSR.
 - [Redis cache](https://inertia-dotnet.temtem.dev/docs/redis): Share cached props and SSR renders between app instances with the Inertia.Net.Redis cache store.
 - [PostgreSQL cache](https://inertia-dotnet.temtem.dev/docs/postgres-cache): Share cached props and SSR renders between app instances with a PostgreSQL table, so a deployment needs no Redis.
-- [Progressive web apps](https://inertia-dotnet.temtem.dev/docs/pwa): Install an app, save selected work offline, recover edits and send visible Web Push notifications.
 - [Framework comparison](https://inertia-dotnet.temtem.dev/docs/framework-comparison): Compare complete application stacks: ASP.NET Core with Inertia.Net, Next.js, TanStack Start, Nuxt and Laravel with Inertia. Understand their setup, strengths and measured performance.
 - [Live props at scale](https://inertia-dotnet.temtem.dev/docs/live-props-at-scale): Live props across every app instance and every job, on the Redis or PostgreSQL you already run.
 - [Background jobs](https://inertia-dotnet.temtem.dev/docs/background-jobs): Publish live props from Runwick, Hangfire, Quartz and BackgroundService, in the web process or in a separate worker.

@@ -1,15 +1,15 @@
 ---
 title: Authentication
-description: Redirect Inertia visits to the login page, send rate-limited forms back with a flash message, and start from the --auth template.
+description: Set up cookie sign-in, limit failed attempts and protect the pages that share user data.
 section: Security
 order: 1
 ---
 
-Use `UseInertiaRedirects()` to redirect Inertia visits to the login page, and `InertiaRateLimiting.OnRejected()` to send rate-limited forms back with a flash message. The `dotnet new inertia --auth` template creates an app with both.
+For a new app, [start from the auth template](#start-from-the-template). For an existing app, configure the cookie handler and middleware below, then protect your routes with [authorization policies](/docs/authorization).
 
 ## Cookie sign-in
 
-The cookie handler answers an Inertia visit with 401, because the client sends `X-Requested-With`. Call `UseInertiaRedirects()` so that Inertia visits are redirected to the login page like browser requests. The redirect is a 302 for GET and HEAD and a 303 for other Inertia methods, including QUERY. Ordinary requests and Precognition validation keep the configured cookie handlers. When access is denied, the 403 error page renders if `AddInertiaErrorPages()` handles 403. Otherwise the request is redirected to `AccessDeniedPath`.
+A cookie challenge can return 401 on an Inertia visit because the client sends `X-Requested-With`. Call `UseInertiaRedirects()` so that Inertia visits are redirected to the login page like browser requests. The redirect is a 302 for GET and HEAD and a 303 for other Inertia methods, including QUERY. Ordinary requests and Precognition validation keep the configured cookie handlers. When access is denied, the 403 error page renders if `AddInertiaErrorPages()` handles 403. Otherwise the request is redirected to `AccessDeniedPath`.
 
 ```csharp
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -62,7 +62,7 @@ Call `UseRateLimiter()` after `UseInertia()`, so the flash message of a rejected
 
 ## Start from the template
 
-`dotnet new inertia --auth` creates an app with both:
+Install the templates and generate an app with cookie sign-in.
 
 ```sh
 dotnet new install Inertia.Net.Templates@1.15.7
@@ -70,9 +70,9 @@ dotnet new inertia -n MyApp --auth                # add --framework vue or svelt
 ```
 
 - A `/login` page whose form checks fields with [Precognition](/docs/precognition). The demo sign-in is demo@example.com / password, accepted only in Development.
-- A protected `/dashboard`, and logout.
+- A protected `/dashboard` and a POST to `/logout` that signs out and clears the history key.
 - The signed-in user shared as `auth.user`.
-- A sign-in rate limit that sends the form back with a flash message.
+- Separate limits per client address for sign-in attempts (5 per minute) and field checks (30 per minute). A rejected submission returns to the form with a flash message.
 - Inertia visits to a protected page are redirected to the login page (`UseInertiaRedirects()`). Signing in returns to the page that asked for it (`ReturnUrl`, local paths only).
 
 The cookie handler sends signed-out visitors to `/login?ReturnUrl=/the/page`, and the login form posts the value back. Replace the in-memory `UserStore` with ASP.NET Core Identity or your user database.
@@ -87,4 +87,6 @@ builder.Services.AddInertia(o => o.Share("viewerName", http => http.User.Identit
 
 After verifying credentials, accept a local return URL only. Import `Microsoft.AspNetCore.Http.HttpResults` for `RedirectHttpResult`. The starter uses `Results.LocalRedirect(RedirectHttpResult.IsLocalUrl(input.ReturnUrl) ? input.ReturnUrl! : "/dashboard")`. Keep the validation and submission rate limits separate. Behind a proxy, [configure trusted forwarded headers](/docs/deploying#forwarded-headers) before using the client IP.
 
-Use [authorization policies](/docs/authorization) on the dashboard and each write. Protect [JSON and form submissions](/docs/csrf-and-antiforgery). The 1.15.7 auth starter encrypts history on all pages sharing the user identity and [clears the history key after sign-out](/docs/history-encryption#clear-history-when-signing-out). Revoke access separately when ending sessions on all devices.
+Use [authorization policies](/docs/authorization) on the dashboard and each write. Protect [JSON and form submissions](/docs/csrf-and-antiforgery). The auth starter puts every page that receives `auth.user` in a [sensitive route group](/docs/authorization#protect-private-page-data). That includes the home page and login form even though signed-out visitors can open them.
+
+On logout, [clear the history key](/docs/history-encryption#clear-history-when-signing-out). With live props enabled the starter also asks the transport to disconnect that user’s tabs. With [Web Push](/docs/pwa-push) it retires the installation session. Revoke access separately when ending sessions on all devices.

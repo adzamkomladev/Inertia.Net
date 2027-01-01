@@ -1,0 +1,102 @@
+---
+title: Shared limits and usage
+description: Control sync writes, push attempts and daily usage across web hosts and delivery workers.
+section: PWA
+order: 4
+---
+
+The default counters live in one process. If multiple processes share a budget, [choose a shared store](#share-limits-across-workers) before scaling out. The `--push` starter already uses SQLite on a single host.
+
+## Bound delivery costs
+
+The built-in sender applies one set of limits across scopes, including jobs from a custom queue and bindings from a custom store. Set these options in `AddInertiaPwa`. The example uses the default limits and loads [Web Push credentials](/docs/pwa-push) from configuration.
+
+```csharp
+o.MaxSyncWritesPerPartitionPerMinute = 120;
+o.EnablePushNotifications(push =>
+{
+    push.Subject = builder.Configuration["Push:Subject"];
+    push.PublicKey = builder.Configuration["Push:PublicKey"];
+    push.PrivateKey = builder.Configuration["Push:PrivateKey"];
+    push.MaxAttemptsPerDay = 1000;
+    push.MaxAttemptsPerDelivery = 5;
+    push.MaxDevicesPerEvent = 10;
+    push.MaxEventsPerPartitionPerMinute = 10;
+    push.MaxDeliveryLifetime = TimeSpan.FromMinutes(5);
+    push.MaxConcurrentSends = 8;
+    push.MaxQueuedSends = 100;
+    push.MaxEnrollmentWritesPerPartitionPerMinute = 30;
+    push.MaxNewInstallationsPerPartitionPerDay = 10;
+});
+```
+
+All counts must be positive except `MaxQueuedSends`, which can be zero to refuse work as soon as every slot is busy. Delivery lifetime must be between one second and one day. Invalid values fail registration.
+
+- **Writes.** Sync and subscription PUTs have separate fixed one-minute windows per authenticated partition. The package checks these before reading the body. A valid subscription with no current binding also consumes one new-installation attempt in a fixed 24-hour window. A rejected bind can consume that attempt. Existing devices can update at the new-installation limit. Throttled PUTs return 429 with `Retry-After`. GET and DELETE remain available.
+- **Events.** Use a unique, stable event ID and keep the original expiry on every retry. The first reservation for an event in each partition counts toward its rolling minute. The device limit covers the event across partitions. A new registration for the same installation and partition keeps the same retry count. The first reservation fixes the event deadline at the earlier of the supplied expiry and the configured lifetime. The sender also limits the [provider TTL](https://www.rfc-editor.org/rfc/rfc8030.html#section-5.2) to the remaining time.
+- **Attempts.** Each eligible send reserves one attempt before provider I/O, including retries. Timeouts, failures and cancellation after reservation still count. The daily counter resets at UTC midnight. An event spanning midnight keeps its deadline and attempt history. Event history covers the current and previous UTC day. Keep permanent deduplication in your outbox.
+- **Results.** A policy refusal sets `PushResult.Limit`. Expiry returns 408. Other limits return 429. Check `Transient` before retrying and honor `RetryAfter` only within the original expiry. Terminal device and retry limits have no retry delay. A provider response has `Limit == PushLimit.None`. Monitor `inertia.pwa.push.refusals` by limit and `inertia.pwa.push.attempts` by provider status.
+
+## Share limits across workers
+
+Choose one registration in every web host and delivery worker. Use `using Inertia.Net.Pwa;` and the same database, scope and limit values everywhere. Registration works before or after `AddInertiaPwa`. A stable scope such as `"orders-prod"` separates applications using the same store. Changing the scope or database starts a fresh allowance. Keep server clocks synchronized to UTC.
+
+**PostgreSQL** is a good choice for multiple machines. Reference Npgsql and supply a new, closed connection each time. You can use a pooled data source already registered with dependency injection.
+
+```csharp
+builder.Services.AddInertiaPwaPostgresLimits(
+    sp => sp.GetRequiredService<Npgsql.NpgsqlDataSource>().CreateConnection(),
+    scope: "orders-prod");
+```
+
+**SQLite** works for processes sharing a durable local file on one machine. Reference Microsoft.Data.Sqlite. The new `--push` starter uses its existing `devices.db` automatically. Keep the file on persistent storage. Separate container files create separate allowances. For workers on different machines, use a server database instead of a [network-mounted SQLite file](https://www.sqlite.org/useovernet.html).
+
+```csharp
+builder.Services.AddInertiaPwaSqliteLimits(
+    _ => new Microsoft.Data.Sqlite.SqliteConnection("Data Source=/var/lib/orders/limits.db"),
+    scope: "orders-prod");
+```
+
+Both SQL stores create `inertia_pwa_limits` and an expiry index on first use. To keep schema changes in migrations, apply `InertiaPwaSqlLimits.CreateTableSql` once and pass `autoCreateTable: false`. Grant the runtime account read, insert, update and delete permissions. The connection factory runs from the root service provider. Supply a dedicated connection outside any request or outbox transaction. The store commits before sending and removes expired rows in small batches as traffic arrives.
+
+**Redis** requires the matching `Inertia.Net.Pwa.Redis` package and one registered StackExchange.Redis multiplexer. Reuse an existing multiplexer or register it as shown. Use Redis 6.2 or newer with scripting enabled.
+
+```csharp
+var redis = builder.Configuration.GetConnectionString("Redis")
+    ?? throw new InvalidOperationException("Set the Redis connection string.");
+builder.Services.AddSingleton<StackExchange.Redis.IConnectionMultiplexer>(
+    _ => StackExchange.Redis.ConnectionMultiplexer.Connect(redis));
+builder.Services.AddInertiaPwaRedisLimits(scope: "orders-prod");
+```
+
+Use a dedicated, persistent Redis deployment with `noeviction`. Set [persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) and replication to meet your loss tolerance. Application restarts preserve the allowance while Redis keeps the keys. Eviction, flushes or a failover that loses acknowledged writes can reopen capacity. One scope uses a single cluster slot so a script can commit the reservation atomically. Keys expire automatically.
+
+**What is shared.** The daily allowance, attempts per delivery, device count per event, first delivery deadline and rolling event rate are reserved together. The sender checks the device again before delivery. The same store enforces sync writes, enrollment writes and new installation windows, even when apps supply their own stores and queues. Push reservations use the store clock and refuse a different UTC day. Failed or cancelled sends after reservation still count. A storage error stops the operation and propagates to the host. Reads and revocations do not reserve capacity.
+
+**What stays local.** Active and queued sender slots protect each process. The local write limiter runs before the shared check to bound storage traffic during outages. Either window can return 429. Without a shared store, all counters remain local and reset on restart. A custom `IPushDailyBudget` remains supported for a daily cap only. Choose either that implementation or a built-in store. Keep limits on stored devices, pending jobs and per-account usage in your own transactions. Direct provider calls bypass the sender.
+
+**Rollout.** Upgrade all workers together. Existing local counters cannot be imported. Switch at UTC midnight or temporarily reduce the shared cap by attempts already made. Keep IDs and expiries stable across retries. The Field Notes sample already reserves its daily allowance when claiming jobs. Remove that reservation before moving its daily cap to the sender. Test revocation after enqueue and verify live delivery on consenting devices.
+
+## Verify worker configuration
+
+Use `IPwaLimitStoreProbe` to check the destination separately from the policy. From trusted deployment code call `MarkAsync` on one worker, then pass the ID to `MatchesAsync` on every worker in that scope. SQLite, PostgreSQL and Redis keep one marker for ten minutes. A second mark replaces the first. Check each direction before rollout. The check consumes no permits. Keep it off public endpoints.
+
+To detect configuration differences, record `IPwaBudgetMonitor.PolicyId` from a known-good configuration. Deploy that value independently to every worker and set `o.ExpectedLimitPolicy = builder.Configuration["Pwa:ExpectedLimitPolicy"]` inside `AddInertiaPwa`. The push starter reads `Push__ExpectedLimitPolicy` instead. A mismatch stops the host at startup. The ID covers the built-in provider, application scope and spending settings. It excludes credentials, connection details, local concurrency and queue lengths. Verify the database destination separately. Changing a cap does not clear recorded usage. Drain older workers before changing the expected ID and policy together.
+
+## Monitor daily usage
+
+Resolve `IPwaBudgetMonitor` in a trusted service. The package does not expose a public status route. Reading the counter never reserves a permit. The initial SQL read can provision the schema when automatic creation is enabled.
+
+```csharp
+var monitor = app.Services.GetRequiredService<IPwaBudgetMonitor>();
+var usage = await monitor.ReadAsync(cancellationToken);
+if (usage is not null)
+{
+    var remaining = Math.Max(0, usage.Limit - usage.Used);
+    logger.LogInformation("Push permits remaining {Remaining} until {Reset}", remaining, usage.ResetsAt);
+}
+```
+
+`ObservedAt` comes from the store clock, or the process clock in local mode. The snapshot reports reservations, including provider failures. Treat it as informational. Concurrent workers can spend permits immediately after a read. A disabled sender or custom `IPushDailyBudget` returns null. A failed store read throws. Never treat missing data as a full allowance.
+
+Subscribe to the `Inertia.Net.Pwa` meter. `inertia.pwa.limits.decisions` counts completed shared write and delivery checks. `inertia.pwa.limits.duration` measures seconds. Both use bounded `provider`, `operation` and `outcome` tags. Outcomes are `allowed`, `denied`, `cancelled` or `error`. `inertia.pwa.limits.retries` counts Redis comparisons that need another attempt. The earlier `inertia.pwa.push.attempts` and `inertia.pwa.push.refusals` counters still describe sender results. A locally rejected request never reaches the shared store.

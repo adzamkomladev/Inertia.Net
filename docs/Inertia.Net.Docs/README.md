@@ -38,7 +38,7 @@ order: 2
 ---
 ```
 
-`section` must be one of the sections in `scripts/generate-docs.mjs` (`Get started`, `Essentials`, `Security`, `Loading data`, `Type safety`, `Server-side rendering (SSR)`, `Production`, `Reference`, `Tutorial`); `order` controls the position inside the section. The prebuild script writes the navigation manifest, the lazy search index, and `wwwroot/llms.txt` and `wwwroot/llms-full.txt` for coding agents, so adding a page only requires the MDX file. Commit the regenerated files with the content change.
+`section` must be one of the sections in `scripts/generate-docs.mjs` (`Get started`, `Essentials`, `Security`, `Loading data`, `Type safety`, `Server-side rendering (SSR)`, `PWA`, `Production`, `Reference`, `Tutorial`); `order` must be unique within its section. The prebuild script writes the navigation manifest, the lazy search index, and `wwwroot/llms.txt` and `wwwroot/llms-full.txt` for coding agents, so adding a page only requires the MDX file. Commit the regenerated files with the content change.
 
 The SSR comparison reads `ClientApp/lib/generated-ssr-benchmarks.json`. The normal docs build uses the checked-in measurements. Each vCPU split has its own measured route, worker and build choices. To refresh them, follow the [benchmark instructions](../../benchmarks/ssr-memory-results/README.md#refresh-the-site-from-github-actions). Regenerate the chart JSON **before** building the site so the CSV in `llms-full.txt` matches the chart.
 
