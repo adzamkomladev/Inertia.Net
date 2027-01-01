@@ -331,6 +331,48 @@ public sealed class PropDeliveryTests : IDisposable
     }
 
     [Theory]
+    [InlineData("insert")]
+    [InlineData("remove")]
+    [InlineData("separated")]
+    [InlineData("nested")]
+    public void Small_middle_edits_reconstruct_without_a_row_index(string shape)
+    {
+        var rows = Enumerable.Range(0, 5000).Select(i => new[] { i % 23, i }).ToList();
+        var old = JsonSerializer.SerializeToUtf8Bytes(rows);
+        switch (shape)
+        {
+            case "insert": rows.Insert(2500, [-1]); break;
+            case "remove": rows.RemoveAt(2500); break;
+            case "separated": rows[8] = [-1]; rows[4900] = [-2]; break;
+            case "nested": rows[1] = []; break;
+        }
+
+        var current = JsonSerializer.SerializeToUtf8Bytes(rows);
+        var output = new ArrayBufferWriter<byte>();
+        Assert.True(SentLists.TryWriteChanges(old, current, output));
+        output.ResetWrittenCount();
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var delta = SentLists.TryWriteChanges(old, current, output);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        Assert.True(delta);
+        Assert.InRange(allocated, 0, 1024);
+        var patch = JsonNode.Parse(output.WrittenSpan)!;
+        var expected = shape switch
+        {
+            "insert" => new[] { 0, 2500, -1, 1, 2500, 2500 },
+            "remove" => [0, 2500, 2501, 2499],
+            "separated" => [0, 8, -1, 1, 9, 4891, -1, 1, 4901, 99],
+            _ => [0, 1, -1, 1, 2, 4998],
+        };
+        Assert.Equal(expected, patch["from"]!.Deserialize<int[]>());
+        var changed = shape switch
+        {
+            "insert" => "[[-1]]", "remove" => "[]", "separated" => "[[-1],[-2]]", _ => "[[]]",
+        };
+        JsonAssert.Equal(changed, patch["rows"]);
+    }
+
+    [Theory]
     [InlineData(20, 1900)]
     [InlineData(1000, 56 * 1024)]
     public void Replacing_every_row_does_not_allocate_a_second_index(int count, int budget)

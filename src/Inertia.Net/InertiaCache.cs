@@ -270,7 +270,7 @@ internal sealed partial class InertiaCaching
         var local = settings?.AllowLocal == false ? null : Local;
         var generation = Local?.Generation ?? 0;
         ReadOnlyMemory<byte>? value;
-        if (settings is PropCaching.Recipe { MaxBytes: { } limit } && Store is ILimitedPropReads limited)
+        if (settings is PropCaching.Recipe { MaxBytes: { } limit } && Store is ILimitedPropReads { Enabled: true } limited)
         {
             // A smaller reader's miss must never be shared with another recipe for the same key.
             value = (await limited.ReadLimitedAsync([key], [limit], cancellationToken)).Values[0];
@@ -510,7 +510,7 @@ internal sealed partial class InertiaCaching
             try
             {
                 ReadOnlyMemory<byte>?[] answers;
-                if (bounded && Store is ILimitedPropReads limited)
+                if (bounded && Store is ILimitedPropReads { Enabled: true } limited)
                 {
                     // Decode once up to the largest limit per key. Each consumer still enforces its own limit below.
                     var limits = new int[rest.Length];

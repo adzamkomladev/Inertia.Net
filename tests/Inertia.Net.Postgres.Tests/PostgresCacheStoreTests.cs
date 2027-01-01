@@ -35,6 +35,28 @@ public sealed class PostgresCacheStoreTests : IAsyncDisposable
     private static InertiaCacheKey Prop(string key) => new(InertiaCacheEntryKind.Prop, key);
 
     [Fact]
+    public async Task Limited_reads_keep_slots_and_do_not_remove_a_wider_readers_value()
+    {
+        var store = Store(o => o.LimitPropReads = true);
+        var limited = Assert.IsAssignableFrom<ILimitedPropReads>(store);
+        Assert.True(limited.Enabled);
+        var large = new byte[128 * 1024];
+        new Random(42).NextBytes(large);
+        await store.SetAsync(Prop("large"), large, Entry(), Ct);
+        await store.SetAsync(Prop("small"), [7, 8], Entry(), Ct);
+        var read = await limited.ReadLimitedAsync([Prop("large"), Prop("missing"), Prop("small")], [1024, 1024, 2], Ct);
+        Assert.Null(read.Fence);
+        Assert.Null(read.Values[0]);
+        Assert.Null(read.Values[1]);
+        Assert.Equal([7, 8], read.Values[2]!.Value.ToArray());
+        var wider = await limited.ReadLimitedAsync([Prop("large")], [large.Length], Ct);
+        Assert.Equal(large, wider.Values[0]!.Value.ToArray());
+        Assert.Equal(large, await store.GetAsync(Prop("large"), Ct));
+        await store.RemoveAsync(Prop("large"), Ct);
+        Assert.Null((await limited.ReadLimitedAsync([Prop("large")], [large.Length], Ct)).Values[0]);
+    }
+
+    [Fact]
     public async Task Partitioned_prewarm_owner_is_fenced_after_reconnect()
     {
         var peer = Store();

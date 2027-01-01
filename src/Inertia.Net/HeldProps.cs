@@ -183,13 +183,11 @@ internal sealed class SentLists(long maxBytes, TimeProvider time, InertiaMetrics
         return true;
     }
 
-    // A short run of replacements or tail appends needs no row index. Nothing reaches output
-    // until the shape and the size have been checked, so moves can use the general path.
+    // Keep a few edits on the stack. Compare suffixes only at whole-row boundaries.
+    // Nothing reaches output before shape and size checks, so moves can still use the index.
     private static bool TryWriteAlignedChanges(ReadOnlySpan<byte> old, ReadOnlySpan<byte> current, IBufferWriter<byte> output)
     {
         if (current.Length < 96) return false;
-        // A short aligned edit usually leaves at least one end untouched. When both ends
-        // differ, go straight to the general comparison. This hint never decides equality.
         const int edge = 64;
         if (old.Length >= 2 * edge && current.Length >= 2 * edge &&
             !old[..edge].SequenceEqual(current[..edge]) && !old[^edge..].SequenceEqual(current[^edge..])) return false;
@@ -200,77 +198,117 @@ internal sealed class SentLists(long maxBytes, TimeProvider time, InertiaMetrics
         if (!before.Read() || before.TokenType != JsonTokenType.StartArray ||
             !after.Read() || after.TokenType != JsonTokenType.StartArray) return false;
 
-        var index = 0;
-        var edit = -1;
-        var prepended = false;
         Span<Range> changed = stackalloc Range[4];
+        Span<int> at = stackalloc int[4];
+        var index = 0;
         var count = 0;
         var bytes = 0;
+        var firstMismatch = -1;
+        var deleted = -1;
+        var inserted = 0;
+        var matchedSuffix = false;
         while (after.Read() && after.TokenType != JsonTokenType.EndArray)
         {
+            if (index == MaxIndexedRows) return false;
             var start = (int)after.TokenStartIndex;
             after.Skip();
-            var row = start..(int)after.BytesConsumed;
-            if (before.TokenType != JsonTokenType.EndArray && before.Read() && before.TokenType != JsonTokenType.EndArray)
+            var end = (int)after.BytesConsumed;
+            if (NextRow(ref before))
             {
                 var previous = (int)before.TokenStartIndex;
                 before.Skip();
-                if (old[previous..(int)before.BytesConsumed].SequenceEqual(current[row]))
+                var previousEnd = (int)before.BytesConsumed;
+                if (old[previous..previousEnd].SequenceEqual(current[start..end]))
                 {
                     index++;
                     continue;
                 }
+
+                if (count == 0)
+                {
+                    firstMismatch = previous;
+                    if (previousEnd < old.Length && old[previousEnd] == (byte)','
+                        && old[(previousEnd + 1)..].SequenceEqual(current[start..]))
+                    {
+                        deleted = index++;
+                        matchedSuffix = true;
+                        break;
+                    }
+                }
             }
 
-            if (edit < 0) edit = index;
-            if (count == changed.Length || index != edit + count) return false;
-            changed[count++] = row;
-            bytes += current[row].Length;
-            index++;
+            if (count == changed.Length) return false;
+            at[count] = index++;
+            changed[count++] = start..end;
+            bytes += end - start;
 
-            // At a complete row boundary, a comma followed by the exact old array contents
-            // means the remaining rows can be copied from zero. Only count them once.
-            var end = (int)after.BytesConsumed;
-            if (edit == 0 && current.Length - end == old.Length && old[0] == (byte)'['
-                && current[end] == (byte)',' && current[(end + 1)..].SequenceEqual(old[1..]))
+            // Up to four consecutive inserts anywhere, including a prepend.
+            if (firstMismatch >= 0 && index == at[0] + count && end < current.Length && current[end] == (byte)','
+                && current[(end + 1)..].SequenceEqual(old[firstMismatch..]))
             {
-                while (after.Read() && after.TokenType != JsonTokenType.EndArray)
-                {
-                    if (++index > MaxIndexedRows) return false;
-                    after.Skip();
-                }
+                inserted = count;
+                matchedSuffix = true;
+                break;
+            }
 
-                prepended = true;
+            // After a single edit the same suffix need only be parsed once to count rows.
+            if (count == 1 && current[end..].SequenceEqual(old[(int)before.BytesConsumed..]))
+            {
+                matchedSuffix = true;
                 break;
             }
         }
 
-        if (edit < 0 || bytes + 48 > current.Length / 2 ||
-            (!prepended && before.TokenType != JsonTokenType.EndArray && before.Read() && before.TokenType != JsonTokenType.EndArray)) return false;
+        if (matchedSuffix)
+        {
+            while (after.Read() && after.TokenType != JsonTokenType.EndArray)
+            {
+                if (++index > MaxIndexedRows) return false;
+                after.Skip();
+            }
+            if (deleted >= 0 && index == MaxIndexedRows) return false;
+        }
+        else if (NextRow(ref before)) return false;
 
+        if ((count == 0 && deleted < 0) || bytes + 32 + 16 * count > current.Length / 2) return false;
         using var writer = new Utf8JsonWriter(output);
         writer.WriteStartObject();
         writer.WriteStartArray("from");
-        if (edit > 0)
+        var position = 0;
+        for (var i = 0; i < count; i++)
         {
-            writer.WriteNumberValue(0);
-            writer.WriteNumberValue(edit);
+            Copy(writer, position, at[i] - position);
+            var first = i;
+            while (i + 1 < count && at[i + 1] == at[i] + 1) i++;
+            writer.WriteNumberValue(-1);
+            writer.WriteNumberValue(i - first + 1);
+            position = at[i] + 1;
         }
 
-        writer.WriteNumberValue(-1);
-        writer.WriteNumberValue(count);
-        if (index > edit + count)
+        if (deleted >= 0)
         {
-            writer.WriteNumberValue(prepended ? 0 : edit + count);
-            writer.WriteNumberValue(index - edit - count);
+            Copy(writer, 0, deleted);
+            Copy(writer, deleted + 1, index - deleted);
         }
-
+        else Copy(writer, position - inserted, index - position);
         writer.WriteEndArray();
         writer.WriteStartArray("rows");
         foreach (var row in changed[..count]) writer.WriteRawValue(current[row], skipInputValidation: true);
         writer.WriteEndArray();
         writer.WriteEndObject();
         return true;
+
+        // Skip() on an array-valued row leaves an inner EndArray under the cursor.
+        static bool NextRow(ref Utf8JsonReader reader) =>
+            (reader.TokenType != JsonTokenType.EndArray || reader.CurrentDepth != 0)
+            && reader.Read() && reader.TokenType != JsonTokenType.EndArray;
+
+        static void Copy(Utf8JsonWriter writer, int start, int length)
+        {
+            if (length == 0) return;
+            writer.WriteNumberValue(start);
+            writer.WriteNumberValue(length);
+        }
     }
 
     private static int Hash(ReadOnlySpan<byte> row)

@@ -47,3 +47,5 @@ Inertia.Net.InertiaPostgresCacheOptions.AutoRemoveExpired.get -> bool
 Inertia.Net.InertiaPostgresCacheOptions.AutoRemoveExpired.set -> void
 Inertia.Net.InertiaPostgresCacheOptions.MaxSsrEntries.get -> int?
 Inertia.Net.InertiaPostgresCacheOptions.MaxSsrEntries.set -> void
+Inertia.Net.InertiaPostgresCacheOptions.LimitPropReads.get -> bool
+Inertia.Net.InertiaPostgresCacheOptions.LimitPropReads.set -> void
