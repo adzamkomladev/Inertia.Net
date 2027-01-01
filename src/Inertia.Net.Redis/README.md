@@ -7,7 +7,7 @@ The optional positive read limits include the cache envelope. The smaller of the
 Use a properly sized Redis instance with the `noeviction` policy when tag invalidation must be reliable. Redis eviction can discard a tag index while its cached value survives until expiration.
 
 ```sh
-dotnet add package Inertia.Net.Redis --version 1.15.5
+dotnet add package Inertia.Net.Redis --version 1.15.6
 ```
 
 ```csharp

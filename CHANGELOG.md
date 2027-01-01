@@ -7,6 +7,22 @@ Release versions use `MAJOR.MINOR.PATCH`; observable behavior changes are docume
 
 ## [Unreleased]
 
+## [1.15.6] - 2027-01-01
+
+### Added
+
+- `RequireProductionInertiaSsr()` checks every enabled mount at startup. `AssertInertiaPolicy` in the testing package checks final endpoint metadata, including inherited conventions.
+- `PageRequest.From(HttpContext)` applies the mounted pagination options in manual handlers. An endpoint can lower the page size limit. Existing query-only calls keep their previous behavior.
+- PostgreSQL can apply prop recipe byte limits before transferring values. Enable `LimitPropReads` for readers with differing budgets and compare database query counts under load.
+
+### Changed
+
+- Held lists avoid the general row index for small separated edits, middle inserts, single deletions and array-valued rows. Live disconnects copy only matching connections.
+- Large, tightly sized HTTP renderer responses can reuse the input array for framed HTML and plain bodies. Managed Node retries interface discovery once. Strict mode stops the worker if inspection remains unavailable.
+- The offline client skips reading future retries while scheduling automatic work. Update the client and worker together with a fresh worker revision. Existing queues remain readable.
+- New SSE starters cap concurrent streams at 512 per instance and 16 per user or anonymous address. Review those values and trusted forwarding before deployment. Report-only CSP supports a configured HTTPS collector. Existing applications need to adopt starter changes explicitly.
+- Updated sample WebSocket dependencies and benchmark locks. The weekly servicing workflow also audits tracked npm locks.
+
 ## [1.15.5] - 2026-12-30
 
 ### Added

@@ -242,6 +242,10 @@ Build before `dotnet publish`. Ship `wwwroot/build` and its manifest with the ap
 
 ## Managed process
 
+Call `builder.Services.RequireProductionInertiaSsr()` outside Development to validate every enabled mount on startup. It requires `Ssr.ReduceLogDetails`, plus `Ssr.StrictConfiguration` for managed Node and HTTP servers. For managed Node set an absolute executable path, disable environment inheritance, retain the ready line and bind only to loopback. A failed network interface inspection is retried once. Strict mode stops the worker if inspection stays unavailable. Other configurations log a warning. Keep network isolation in place independently.
+
+External servers default to loopback approval only with this check. Pass a predicate to approve every configured destination explicitly. For example, `builder.Services.RequireProductionInertiaSsr((mount, uri) => mount == "shop" && uri == new Uri("https://render.example.com/"))` permits a single destination for the shop mount. The predicate also sees the default loopback URL if an external server has no configured URL. Apply authorization and minimize the data sent to any approved renderer.
+
 For local development use `builder.Services.AddInertia(o => o.Ssr.UseNodeProcess(n => n.InheritEnvironment = false));`. In production bind the bundle to `127.0.0.1`, use the absolute path to Node or Bun and allow only required environment variables:
 
 ```csharp

@@ -380,7 +380,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.15.5
+dotnet add package Inertia.Net.Live.Sse --version 1.15.6
 ```
 
 ```csharp
@@ -610,6 +610,8 @@ await response.AssertInertiaAsync(page => page
 ```
 
 ## Limits, proxies and authorization changes
+
+New SSE starters reject excess connections with HTTP 429. The defaults are `Live__MaxStreams=512` per instance and `Live__MaxStreamsPerClient=16` per signed-in user or anonymous client address. Trust only known proxies and tune the address limit for shared networks. For SignalR measure active connections separately because long polling uses multiple HTTP requests per connection.
 
 For public SSE endpoints, limit concurrent open streams as well as connection attempts. A single request can hold a connection for hours. Apply a concurrency limit at the proxy or with ASP.NET Core rate limiting, allow room for reconnects and check behavior from several tabs behind the same NAT. Each connection attempt can call the channel authorizer once per requested channel, up to `MaxSubscriptionsPerConnection` (64), so also limit attempts and keep the authorizer cheap.
 

@@ -97,6 +97,9 @@ Use `.RequireAuthorization().WithInertiaSensitive()` or apply `[Authorize]` and 
 
 ### Production budgets and diagnostics
 
+- For PostgreSQL with differently sized readers, enable `LimitPropReads` in `AddInertiaPostgresCache` to skip values exceeding a prop recipe's byte limit before transfer. Bounded lookups bypass in-flight read sharing. Compare database query counts, `inertia.cache.read.over_budget` and `inertia.cache.transferred` under load.
+- With `Security__ReportOnlyCsp=true` the starter optionally sends reports to `Security__CspReportUrl`, an HTTPS collector without credentials, query or fragment. Limit report sizes, arrival rate and retention, and strip queries from reported URLs. Check hydration and dynamic imports with a fresh nonce on consecutive HTML visits before enforcement.
+
 - Start with `PageSizeBudgetBytes` and monitor `inertia.page.over_budget` by mount and response type. This counts the serialized page JSON, including escaping on HTML visits. Limit rows, fields, concurrent requests and downstream work before rendering. An oversized page still allocates and is served.
 - Set `Props.CacheMaxBytes`, `CacheMaxEntries` and `CacheAccountForOverhead` together. Monitor retained bytes, process RSS and native workers under simultaneous requests. Use `MaxPropReadBytes` and `MaxSsrReadBytes` with Redis and watch `inertia.cache.read.over_budget`. Keep local tier retention short and check authorization before lookup.
 - For managed Node set an absolute `Ssr__NodeExecutable` in the starter to enable strict validation. Disable environment inheritance and limit loopback access. Reduce logs outside Development. If you use `OnRenderFailed`, record an allowlisted failure category, elapsed time and trace ID only. Review application and renderer logs separately.
