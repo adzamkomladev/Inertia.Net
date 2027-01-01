@@ -8,8 +8,10 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-#if (withAuth)
+#if (withAuth || live == "sse")
 using System.Threading.RateLimiting;
+#endif
+#if (withAuth)
 using InertiaStarter;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -21,6 +23,11 @@ using InertiaStarter;
 
 var builder = WebApplication.CreateBuilder(args);
 var reportCsp = !builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Security:ReportOnlyCsp");
+Uri? reportUri = null;
+if (reportCsp && builder.Configuration["Security:CspReportUrl"] is { } destination &&
+    (!Uri.TryCreate(destination, UriKind.Absolute, out reportUri) || reportUri.Scheme != Uri.UriSchemeHttps ||
+     reportUri.UserInfo.Length != 0 || reportUri.Query.Length != 0 || reportUri.Fragment.Length != 0))
+    throw new InvalidOperationException("Security:CspReportUrl must be an HTTPS URL without credentials, query or fragment.");
 var readOnly = builder.Configuration.GetValue<bool>("Demo:ReadOnly");
 
 // Props are serialized through the app's source-generated JSON context.
@@ -69,6 +76,29 @@ builder.Services.AddRateLimiter(o =>
     });
     o.OnRejected = InertiaRateLimiting.OnRejected(); // back to the form, with flash.error
 });
+#endif
+#if (live == "sse")
+// Limit long-lived streams both per instance and per user (or trusted client address).
+builder.Services.AddRateLimiter(o =>
+{
+    var streams = builder.Configuration.GetValue("Live:MaxStreams", 512);
+    var perClient = builder.Configuration.GetValue("Live:MaxStreamsPerClient", 16);
+    if (streams <= 0 || perClient <= 0) throw new InvalidOperationException("Live stream limits must be positive.");
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http =>
+        http.Request.Path.StartsWithSegments("/inertia-live")
+            ? RateLimitPartition.GetConcurrencyLimiter("streams", _ => new ConcurrencyLimiterOptions { PermitLimit = streams })
+            : RateLimitPartition.GetNoLimiter("pages"));
+    o.AddPolicy("streams", http =>
+    {
+        var client = http.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value is { } user
+            ? "user:" + user : "address:" + http.Connection.RemoteIpAddress;
+        return RateLimitPartition.GetConcurrencyLimiter(client, _ => new ConcurrencyLimiterOptions { PermitLimit = perClient });
+    });
+});
+#endif
+#if (anySsr)
+if (builder.Configuration.GetValue<bool>("Security:RequireProductionSsr")) builder.Services.RequireProductionInertiaSsr();
 #endif
 builder.Services.AddInertia(o =>
 {
@@ -222,8 +252,13 @@ if (reportCsp)
         http.Response.OnStarting(() =>
         {
             if (http.Response.ContentType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                http.Response.Headers.CacheControl = "no-store";
+                if (reportUri is not null) http.Response.Headers["Reporting-Endpoints"] = $"csp=\"{reportUri.AbsoluteUri}\"";
                 http.Response.Headers["Content-Security-Policy-Report-Only"] =
-                    $"script-src 'nonce-{nonce}' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+                    $"script-src 'nonce-{nonce}' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" +
+                    (reportUri is null ? "" : "; report-to csp");
+            }
             return Task.CompletedTask;
         });
         return next(http);
@@ -239,6 +274,8 @@ app.UseWhen(c => !c.IsInertiaPwaRequest(), pages =>
 #if (withAuth)
 app.UseAuthentication();
 app.UseAuthorization();
+#endif
+#if (withAuth || live == "sse")
 app.UseRateLimiter();
 #endif
 app.UseWhen(c => !c.IsInertiaPwaRequest(), pages => pages.UseInertiaAntiforgery());
@@ -248,15 +285,15 @@ app.UseInertia();
 #if (withAuth)
 app.UseAuthentication(); // after UseInertiaErrorPages(): a 403 renders the Error page
 app.UseAuthorization();
-app.UseRateLimiter(); // after UseInertia(): a rejected sign-in redirects back with a flash message
-app.UseInertiaAntiforgery(); // after UseAuthentication(): the token is tied to the signed-in user
-#else
-app.UseInertiaAntiforgery(); // after UseAuthentication() once the app has sign-in
 #endif
+#if (withAuth || live == "sse")
+app.UseRateLimiter();
+#endif
+app.UseInertiaAntiforgery(); // after authentication, as the token is tied to the signed-in user
 #endif
 app.MapInertiaDevTools();
 #if (live == "sse")
-app.MapInertiaLiveSse(); // the event stream at /inertia-live
+app.MapInertiaLiveSse().RequireRateLimiting("streams"); // the event stream at /inertia-live
 #elseif (live == "signalr")
 app.MapInertiaLiveHub(); // the hub at /inertia-live
 #endif

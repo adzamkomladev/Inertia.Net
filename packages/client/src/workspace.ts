@@ -21,12 +21,22 @@ export type WorkspaceOptions = {
   /** Ask for an authorized snapshot with each successful receipt. Older servers still return 204. */
   returnSnapshot?: boolean
 }
-type Entry = Pick<SavedRecord, 'key' | 'revision' | 'saved'> & { draft: boolean; work: boolean }
+const day = 86400000
+const retryable = (command: Command) => command.attempts < 6 &&
+  Date.now() - command.created <= 7 * day && (!command.status || command.status === 408 || command.status === 429 || command.status >= 500)
+
+// Keep scheduling metadata with the existing atomic index. A missing field on older entries
+// means we still have to read the record. Never use the index to authorize a write.
+type Entry = Pick<SavedRecord, 'key' | 'revision' | 'saved'> & {
+  draft: boolean; work: boolean; retry?: { at: number; until: number } | null
+}
 type Index = { entries: Entry[]; retired?: boolean }
 function entry(row: SavedRecord): Entry {
-  return { key: row.key, revision: row.revision, saved: row.saved, draft: !!row.draft, work: !!(row.pending || row.refreshPending) }
+  const item: Entry = { key: row.key, revision: row.revision, saved: row.saved, draft: !!row.draft, work: !!(row.pending || row.refreshPending) }
+  if (row.pending) item.retry = row.schema === 1 && retryable(row.pending)
+    ? { at: row.pending.retry, until: row.pending.created + 7 * day } : null
+  return item
 }
-const day = 86400000
 const segment = (name: string) => {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(name)) throw new Error('Invalid offline key')
   return name
@@ -89,7 +99,8 @@ export async function openWorkspace(options: WorkspaceOptions) {
   }
   const list = () => read(() => true)
   const get = async (key: string) => (await read(item => item.key === key))[0] as SavedRecord | undefined
-  const jobs = () => read(item => item.work)
+  const jobs = (manual: boolean) => read(item => item.work && (manual || item.retry === undefined ||
+    (item.retry !== null && item.retry.at <= Date.now() && item.retry.until >= Date.now())))
 
   function replace(key: string, expected: string | undefined, row?: SavedRecord) {
     return transaction(true, (index, store) => {
@@ -155,9 +166,6 @@ export async function openWorkspace(options: WorkspaceOptions) {
     return saved!
   }
 
-  const retryable = (command: Command) => command.attempts < 6 &&
-    Date.now() - command.created <= 7 * day && (!command.status || command.status === 408 || command.status === 429 || command.status >= 500)
-
   async function send(row: SavedRecord, manual: boolean) {
     const command = row.pending!
     if (row.schema !== 1 || Date.now() - command.created > 7 * day || [409, 412, 422].includes(command.status!)) return
@@ -222,7 +230,7 @@ export async function openWorkspace(options: WorkspaceOptions) {
   async function flush(manual = true) {
     if (!writable) return
     const run = async () => {
-      for (const row of await jobs()) {
+      for (const row of await jobs(manual)) {
         if (row.pending) await send(row, manual)
         else if (row.refreshPending) await refresh(row.key)
       }
@@ -235,8 +243,20 @@ export async function openWorkspace(options: WorkspaceOptions) {
   return {
     list, get, refresh, flush,
     async nextRetry() {
-      const times = (await jobs()).flatMap(row => writable && row.schema === 1 && row.pending && retryable(row.pending)
-        ? [row.pending.retry] : [])
+      if (!writable) return undefined
+      const { times, legacy } = await transaction(false, (index, store) => {
+        const times: number[] = []
+        const legacy: IDBRequest<SavedRecord>[] = []
+        for (const item of index.entries) {
+          if (!item.work) continue
+          if (item.retry === undefined) legacy.push(store.get([name, item.key]))
+          else if (item.retry && item.retry.until >= Date.now()) times.push(item.retry.at)
+        }
+        return { times, legacy }
+      })
+      for (const { result: row } of legacy) {
+        if (row.schema === 1 && row.pending && retryable(row.pending)) times.push(row.pending.retry)
+      }
       if (!times.length) return undefined
       return Math.max(Math.min(...times), options.respectPartitionRetryAfter ? await cooldown() : 0)
     },

@@ -67,7 +67,11 @@ test('all pages sharing identity forbid storage and errors work without shared p
 test('Production can report CSP with fresh nonces and disallow writes to the shared demo', async ({ page }) => {
   const visit = async () => {
     const response = await page.goto(productionURL + '/todos')
-    const policy = response!.headers()['content-security-policy-report-only']
+    const headers = response!.headers()
+    const policy = headers['content-security-policy-report-only']
+    expect(headers['cache-control']).toContain('no-store')
+    expect(headers['reporting-endpoints']).toBe('csp="https://collector.example.test/reports"')
+    expect(policy).toContain('report-to csp')
     const nonce = /'nonce-([^']+)'/.exec(policy)?.[1]
     expect(nonce).toBeTruthy()
     const scripts = await page.locator('script[src]').evaluateAll(nodes => nodes.map(node => (node as HTMLScriptElement).nonce))

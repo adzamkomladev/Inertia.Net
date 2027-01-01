@@ -252,6 +252,38 @@ test('only scoped sync refusals suspend other writes for this login', async ({ p
   ])
 })
 
+test('retry scheduling skips stored payloads until the command is due', async ({ page }) => {
+  await loadWorkspace(page)
+  const result = await page.evaluate(async () => {
+    const module = '/client/workspace.js'
+    const { openWorkspace } = await import(module)
+    const work = await openWorkspace({ base: '/', partition: 'schedule', view: 'notes', writable: true })
+    let puts = 0, records = 0
+    window.fetch = async (input, init) => {
+      if (String(input).endsWith('/session')) return Response.json({ partition: 'schedule', token: 't', header: 'X-Token' })
+      if (init?.method !== 'PUT') return Response.json({ text: 'old' }, { headers: { ETag: '"1"' } })
+      puts++
+      return new Response(null, { status: 429, headers: { 'Retry-After': '60' } })
+    }
+    await work.enqueue(await work.refresh('key'), { text: 'keep' })
+    await work.flush(false)
+    const original = IDBObjectStore.prototype.get
+    IDBObjectStore.prototype.get = function (key) {
+      if (Array.isArray(key) && key.length === 2) records++
+      return original.call(this, key)
+    }
+    try {
+      const delayed = (await work.nextRetry()) > Date.now()
+      await work.flush(false)
+      return { delayed, records, puts }
+    } finally {
+      IDBObjectStore.prototype.get = original
+      work.close()
+    }
+  })
+  expect(result).toEqual({ delayed: true, records: 0, puts: 1 })
+})
+
 test('workspace byte limits preserve the prior snapshot and draft on rejection', async ({ page }) => {
   await loadWorkspace(page)
   const result = await page.evaluate(async () => {
