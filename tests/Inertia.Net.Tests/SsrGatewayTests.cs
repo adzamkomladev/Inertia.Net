@@ -10,6 +10,29 @@ namespace Inertia.Net.Tests;
 
 public sealed class SsrGatewayTests
 {
+    [Fact]
+    public void Production_requirements_check_each_mount_and_omit_rejected_destinations()
+    {
+        var services = new ServiceCollection();
+        services.AddInertia();
+        services.AddInertia("admin", o =>
+        {
+            o.Ssr.Mode = SsrMode.Preferred;
+            o.Ssr.StrictConfiguration = o.Ssr.ReduceLogDetails = true;
+            o.Ssr.Urls.Add("https://render.example.test");
+            o.Ssr.Urls.Add("https://other.example.test");
+        });
+        services.AddInertia("shop", o => o.Ssr.Mode = SsrMode.Required);
+        services.RequireProductionInertiaSsr((mount, uri) => mount == "admin" && uri.Host == "render.example.test");
+        using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<IOptionsMonitor<InertiaOptions>>();
+        Assert.Equal(SsrMode.Disabled, options.CurrentValue.Ssr.Mode);
+        var denied = Assert.Throws<OptionsValidationException>(() => options.Get("admin"));
+        Assert.Contains("admin", denied.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("example.test", denied.Message, StringComparison.Ordinal);
+        Assert.Throws<OptionsValidationException>(() => options.Get("shop"));
+    }
+
     [Theory]
     [InlineData("http://renderer.test:13714")]
     [InlineData("http://renderer.test:13714/")]
@@ -677,6 +700,67 @@ public sealed class SsrGatewayTests
         Assert.Contains(expected, html, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Large_owned_responses_survive_writer_disposal_without_a_second_large_array(bool embedded)
+    {
+        var length = PooledBufferWriter.MaxPooledLength + 100;
+        using var buffer = new PooledBufferWriter(length);
+        var span = buffer.GetSpan(length)[..length];
+        span.Fill((byte)'x');
+        if (embedded) new byte[] { 0, 1, 0, 0, 0 }.CopyTo(span);
+        else
+        {
+            "{\"head\":[],\"body\":\""u8.CopyTo(span);
+            "\"}"u8.CopyTo(span[^2..]);
+        }
+        buffer.Advance(length);
+        using var warm = SsrGateway.ParseBufferedRender(buffer);
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        using var result = SsrGateway.ParseBufferedRender(buffer);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        buffer.Dispose();
+        Assert.NotNull(result);
+        Assert.InRange(allocated, 0, 1024);
+        Assert.Equal(embedded ? 1 : 0, result.Head.Length);
+        Assert.Equal(length - (embedded ? 6 : 21), result.Body.Length);
+        Assert.False(result.Body.Span.ContainsAnyExcept((byte)'x'));
+    }
+
+    [Fact]
+    public void Large_buffered_JSON_still_checks_escapes_control_characters_and_utf8()
+    {
+        using var buffer = new PooledBufferWriter(PooledBufferWriter.MaxPooledLength + 64);
+        var span = buffer.GetSpan();
+        span.Fill((byte)'x');
+        "{\"head\":[],\"body\":\""u8.CopyTo(span);
+        "\\n\"}"u8.CopyTo(span[^4..]);
+        buffer.Advance(span.Length);
+        using var result = SsrGateway.ParseBufferedRender(buffer);
+        Assert.Equal((byte)'\n', result!.Body.Span[^1]);
+        foreach (var invalid in new byte[] { 0xff, 0, (byte)'"' })
+        {
+            span[^4] = invalid;
+            Assert.Null(SsrGateway.ParseBufferedRender(buffer));
+        }
+    }
+
+    [Fact]
+    public async Task Declared_length_at_the_pool_boundary_still_probes_for_an_extra_byte()
+    {
+        var limit = PooledBufferWriter.MaxPooledLength;
+        var json = "{\"head\":[],\"body\":\"" + new string('x', limit - 21) + "\"}";
+        var handler = new FakeHandler((_, _) =>
+        {
+            var content = new ByteArrayContent(Encoding.UTF8.GetBytes(json + " "));
+            content.Headers.ContentLength = limit;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        var harness = Create(handler, s => { s.MaxResponseBytes = limit; s.Mode = SsrMode.Required; });
+        await Assert.ThrowsAsync<InertiaSsrException>(() => GetAsync(harness));
+    }
+
     [Fact]
     public void An_embedded_head_and_body_object_is_read_as_html()
     {
@@ -700,6 +784,7 @@ public sealed class SsrGatewayTests
     }
 
     [Theory]
+    [InlineData(new byte[] { 0, 1, 0, 0, 0, 0xC3, 0xA9 })]
     [InlineData(new byte[] { 0 })]
     [InlineData(new byte[] { 0, 9, 0, 0, 0, 0x61 })]
     [InlineData(new byte[] { 0, 0, 0, 0, 0, 0xC3, 0x28 })]

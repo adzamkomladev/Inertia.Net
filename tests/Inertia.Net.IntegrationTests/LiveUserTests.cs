@@ -118,9 +118,13 @@ public sealed class LiveUserTests
         await using var a = await HostAsync(backplane);
         await using var b = await HostAsync(backplane);
         var (_, streamA) = await OpenStreamAsync(a, "alice.orders", Orders);
+        var (_, otherTab) = await OpenStreamAsync(a, "alice.orders", Orders);
         var (_, streamB) = await OpenStreamAsync(b, "alice.orders", Orders);
         var (_, bob) = await OpenStreamAsync(a, "bob.orders", Orders);
         var (hubA, closedA) = await ConnectHubAsync(a, () => "alice");
+        var (hubTab, closedTab) = await ConnectHubAsync(a, () => "alice");
+        await using var tab = hubTab;
+        await hubTab.InvokeAsync<bool>("Subscribe", "public", "stats", Ct);
         var (hubB, closedB) = await ConnectHubAsync(b, () => "alice");
         var (hubBob, _) = await ConnectHubAsync(b, () => "bob");
         await using var _1 = hubA;
@@ -133,7 +137,7 @@ public sealed class LiveUserTests
         if (backplaneDown) await Assert.ThrowsAsync<IOException>(() => live.DisconnectAsync("alice", Ct).AsTask());
         else await live.DisconnectAsync("alice", Ct);
 
-        Task[] ended = backplaneDown ? [streamA, closedA] : [streamA, closedA, streamB, closedB];
+        Task[] ended = backplaneDown ? [streamA, closedA, otherTab, closedTab] : [streamA, closedA, otherTab, closedTab, streamB, closedB];
         await Task.WhenAll(ended).WaitAsync(TimeSpan.FromSeconds(10), Ct);
         if (backplaneDown)
         {

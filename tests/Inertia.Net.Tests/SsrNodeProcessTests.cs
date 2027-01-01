@@ -364,6 +364,34 @@ public sealed class SsrNodeProcessTests
     }
 
     [Fact]
+    public async Task Network_inspection_distinguishes_unavailable_from_an_empty_snapshot()
+    {
+        var calls = 0;
+        var result = await SsrNodeProcess.InspectNetworkAsync(0, TestContext.Current.CancellationToken,
+            () => ++calls == 1 ? throw new ArgumentException("address") : []);
+        Assert.True(result.Completed);
+        Assert.Null(result.Exposed);
+        Assert.Equal(2, calls);
+        var unavailable = await SsrNodeProcess.InspectNetworkAsync(0, TestContext.Current.CancellationToken,
+            () => throw new System.Net.NetworkInformation.NetworkInformationException());
+        Assert.False(unavailable.Completed);
+    }
+
+    [Fact]
+    public async Task Stopping_during_network_inspection_cancels_the_retry()
+    {
+        using var stop = new CancellationTokenSource();
+        var calls = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SsrNodeProcess.InspectNetworkAsync(0, stop.Token, () =>
+        {
+            calls++;
+            stop.Cancel();
+            throw new ArgumentException();
+        }));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void A_custom_ready_line_may_start_with_a_bracket() => Assert.True(SsrNodeProcess.IsReadyLine("[SSR] Listening", "[SSR] Listening"));
 
     // A server that answers /health without our process printing ReadyOutput may be another local user's listener on the port.

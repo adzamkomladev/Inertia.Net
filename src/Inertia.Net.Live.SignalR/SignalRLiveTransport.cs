@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -163,11 +162,8 @@ internal sealed partial class SignalRLiveTransport : IInertiaLiveLocalTransport
 
     public ValueTask DisconnectAsync(string userId, CancellationToken cancellationToken = default)
     {
-        _connections.Disconnected();
-        foreach (var connection in _connections.All)
-        {
-            if (connection.UserIdentifier == userId) connection.Abort();
-        }
+        if (_connections.Disconnecting(userId) is { } matches)
+            foreach (var connection in matches) connection.Abort();
 
         return default;
     }
@@ -198,13 +194,31 @@ internal sealed class SignalRLiveConnections(LivePresence? presence = null)
     /// </summary>
     public int Disconnects => Volatile.Read(ref _disconnects);
 
-    public void Disconnected() => Interlocked.Increment(ref _disconnects);
+    // Read the current user, including after authentication refresh. Abort outside the registry lock.
+    public List<HubCallerContext>? Disconnecting(string userId)
+    {
+        Interlocked.Increment(ref _disconnects);
+        List<HubCallerContext>? matches = null;
+        lock (_gate)
+        {
+            foreach (var connection in _connections.Values)
+                if (connection.Context.UserIdentifier == userId) (matches ??= []).Add(connection.Context);
+        }
 
-    private readonly ConcurrentDictionary<string, Connection> _connections = new(StringComparer.Ordinal);
+        return matches;
+    }
+
+    private readonly Dictionary<string, Connection> _connections = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Channel> _channels = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
 
-    public IEnumerable<HubCallerContext> All => _connections.Values.Select(static c => c.Context);
+    public IEnumerable<HubCallerContext> All
+    {
+        get
+        {
+            lock (_gate) return _connections.Values.Select(static c => c.Context).ToArray();
+        }
+    }
 
     public void Add(HubCallerContext context)
     {
@@ -215,7 +229,7 @@ internal sealed class SignalRLiveConnections(LivePresence? presence = null)
     {
         lock (_gate)
         {
-            if (!_connections.TryRemove(context.ConnectionId, out var connection)) return;
+            if (!_connections.Remove(context.ConnectionId, out var connection)) return;
             foreach (var key in connection.Channels) Leave(connection, key);
         }
     }

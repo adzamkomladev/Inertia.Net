@@ -338,21 +338,28 @@ public sealed class SsrResilienceTests
         {
             s.Concurrency.MaxActive = 1;
             s.Concurrency.MaxQueued = 0;
-            s.Timeout = TimeSpan.FromMilliseconds(100);
+            s.Timeout = TimeSpan.FromSeconds(5);
         });
 
+        var gateway = harness.Services.GetRequiredService<SsrGateway>();
+        var settings = harness.Services.GetRequiredService<IOptions<InertiaOptions>>().Value.Ssr;
         for (var i = 0; i < 3; i++)
         {
             Assert.False(IsServerRendered(await GetAsync(harness)));
         }
 
+        Assert.Equal(0, gateway.Endpoints[0].InFlight);
         mode = "hang";
+        settings.Timeout = TimeSpan.FromMilliseconds(100);
         Assert.False(IsServerRendered(await GetAsync(harness))); // timeout
+        Assert.Equal(0, gateway.Endpoints[0].InFlight);
+        settings.Timeout = TimeSpan.FromSeconds(5);
         mode = "abort";
         var context = harness.Context();
         context.RequestAborted = aborted.Token;
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Harness.ExecuteAsync(context, Render("Home")));
 
+        Assert.Equal(0, gateway.Endpoints[0].InFlight);
         mode = "ok";
         Assert.True(IsServerRendered(await GetAsync(harness)));
         Assert.Equal(0, harness.Services.GetRequiredService<SsrGateway>().Endpoints[0].InFlight);
