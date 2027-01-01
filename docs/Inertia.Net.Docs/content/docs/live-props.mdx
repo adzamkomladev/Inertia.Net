@@ -380,7 +380,7 @@ The [package README](https://github.com/adzamkomladev/Inertia.Net/blob/main/src/
 `Inertia.Net.Live.Sse` delivers live props over one `text/event-stream` endpoint. The browser reads it with its built-in `EventSource`, so there is no client library to install.
 
 ```sh
-dotnet add package Inertia.Net.Live.Sse --version 1.15.6
+dotnet add package Inertia.Net.Live.Sse --version 1.15.7
 ```
 
 ```csharp
@@ -610,6 +610,10 @@ await response.AssertInertiaAsync(page => page
 ```
 
 ## Limits, proxies and authorization changes
+
+New SignalR starters set `Live__MaxConnections=512` per instance and `Live__MaxConnectionsPerClient=16` per user ID or anonymous address. In the library, set `MaxConnections` and `MaxConnectionsPerClient` on the SignalR options to opt in. One logical connection can span many polls. The hub aborts excess connections after the handshake. Enforce request limits at the proxy too. Monitor `inertia.live.signalr.connections`, `inertia.live.signalr.refused` and `inertia.live.signalr.overflow`.
+
+Both starters expose `Live__MaxQueuedEvents` and `Live__MaxQueuedBytes`. Monitor `inertia.live.sse.queued_bytes` and `inertia.live.signalr.queued_bytes` for outstanding payloads across recipients. These gauges exclude transport buffers and SSE replay. External SignalR lifetime managers own their delivery queues.
 
 New SSE starters reject excess connections with HTTP 429. The defaults are `Live__MaxStreams=512` per instance and `Live__MaxStreamsPerClient=16` per signed-in user or anonymous client address. Trust only known proxies and tune the address limit for shared networks. For SignalR measure active connections separately because long polling uses multiple HTTP requests per connection.
 

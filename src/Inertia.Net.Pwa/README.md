@@ -3,7 +3,7 @@
 Add installation, offline views and Web Push to an ASP.NET Core app on .NET 10 or 11. The companion is optional. Its only package dependency is Lib.Net.Http.WebPush. No sender runs until you configure push.
 
 ```sh
-dotnet add package Inertia.Net.Pwa --version 1.15.6
+dotnet add package Inertia.Net.Pwa --version 1.15.7
 ```
 
 ## Installable app
@@ -108,6 +108,18 @@ if (usage is not null)
 To detect configuration differences, record `monitor.PolicyId` from a known-good configuration. Deploy that value independently to every worker and set `o.ExpectedLimitPolicy = builder.Configuration["Pwa:ExpectedLimitPolicy"]` inside `AddInertiaPwa`. A mismatch stops the host at startup. The ID covers the built-in provider, application scope and spending settings. It excludes credentials, connection details, local concurrency and queue lengths. Verify the database destination separately. Changing a cap does not clear recorded usage. Drain older workers before changing the expected ID and policy together.
 
 Subscribe to the `Inertia.Net.Pwa` meter. `inertia.pwa.limits.decisions` counts completed shared write and delivery checks. `inertia.pwa.limits.duration` measures seconds. Both use bounded `provider`, `operation` and `outcome` tags. Outcomes are `allowed`, `denied`, `cancelled` or `error`. `inertia.pwa.limits.retries` counts Redis comparisons that need another attempt. The earlier `inertia.pwa.push.attempts` and `inertia.pwa.push.refusals` counters still describe sender results. A locally rejected request never reaches the shared store.
+
+## Verify shared storage
+
+Resolve `IPwaLimitStoreProbe` from trusted application code on workers using the built-in SQLite, PostgreSQL or Redis store. Run one coordinated deployment check per scope.
+
+```csharp
+var marker = await firstWorker.GetRequiredService<IPwaLimitStoreProbe>().MarkAsync(ct);
+if (!await secondWorker.GetRequiredService<IPwaLimitStoreProbe>().MatchesAsync(marker, ct))
+    throw new InvalidOperationException("The workers did not see the same PWA limit marker.");
+```
+
+Pass the marker to each replica through your deployment tooling. Only one marker per scope is retained. It expires after ten minutes and another check replaces it. Check in both directions when workers can use different write endpoints. A missing, replaced or expired marker returns false. Store errors propagate. Keep these operations off public routes. They do not consume permits or authorize delivery. Pin the policy separately.
 
 ## Return a snapshot during sync
 
